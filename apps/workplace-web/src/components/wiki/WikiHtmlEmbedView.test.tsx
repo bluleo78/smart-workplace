@@ -16,7 +16,7 @@ import { doneView, htmlScriptsCheckHandlers, htmlScriptsHash } from '@/test/kits
 import { server } from '@/test/msw/server'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
-import { NoteScriptFrame, useHtmlSourceScripts, WikiHtmlBlockScopeProvider, WikiHtmlScriptBar } from './wikiHtmlBlockSecurity'
+import { CONFIRM_CHANGED_MESSAGE, NoteScriptFrame, useHtmlSourceScripts, useNoteScriptsRunning, WikiHtmlBlockScopeProvider, WikiHtmlScriptBar } from './wikiHtmlBlockSecurity'
 import { type WikiHtmlEmbedAi, WikiHtmlEmbedAiProvider } from './WikiHtmlEmbedAiContext'
 import { HTML_EMBED_DEFAULT_HEIGHT, HTML_EMBED_HEIGHT_SCRIPT, HTML_EMBED_MAX_HEIGHT } from './wikiHtmlEmbedFrame'
 import { HIGHLIGHT_MAX_CHARS } from './wikiHtmlEmbedHighlight'
@@ -1266,26 +1266,93 @@ describe('노트 HTML 블록 스크립트 스위치(WP-1290)', () => {
 
   it('목록에 없는 소스는 스위치를 켠 노트에서도 멈추고, 제안(proposalOf)은 스위치를 켠 노트의 허용한 바탕일 때만 돈다(WP-3504)', async () => {
     server.use(...htmlScriptsCheckHandlers().handlers)
+    // 제안은 AI 비교 미리보기처럼 판정만 읽는다.
+    const Proposal = ({ of, id }: { of: string; id: string }) => <output data-testid={id}>{useNoteScriptsRunning(SECOND, of) ? '실행' : '멈춤'}</output>
     renderWithProviders(
       <WikiHtmlBlockScopeProvider scope={{ pageId: 7 }}>
         <WikiHtmlScriptBar />
         <NoteScriptFrame html={SOURCE} title="허용" data-testid="listed" />
         <NoteScriptFrame register={false} html={SECOND} title="목록 밖" data-testid="unlisted" />
-        <NoteScriptFrame register={false} proposalOf={SOURCE} html={SECOND} title="허용한 바탕의 제안" data-testid="of-listed" />
-        <NoteScriptFrame register={false} proposalOf="<p>스크립트 없음</p>" html={SECOND} title="스크립트 없는 바탕의 제안" data-testid="of-plain" />
-        <NoteScriptFrame register={false} proposalOf="<script>other()</script>" html={SECOND} title="목록 밖 바탕의 제안" data-testid="of-unlisted" />
+        <Proposal of={SOURCE} id="of-listed" />
+        <Proposal of="<p>스크립트 없음</p>" id="of-plain" />
+        <Proposal of="<script>other()</script>" id="of-unlisted" />
       </WikiHtmlBlockScopeProvider>,
     )
     const sandbox = (id: string) => screen.getByTestId(id).getAttribute('sandbox')
     const bar = await screen.findByTestId('wiki-html-script-bar')
     // 스위치가 꺼져 있으면 바탕에 스크립트가 없어도 제안의 스크립트는 멈춘다.
-    expect(sandbox('of-plain')).not.toContain('allow-scripts')
+    expect(screen.getByTestId('of-plain')).toHaveTextContent('멈춤')
     await turnOn(bar)
     expect(sandbox('listed')).toContain('allow-scripts')
     expect(sandbox('unlisted')).not.toContain('allow-scripts')
-    expect(sandbox('of-listed')).toContain('allow-scripts')
-    expect(sandbox('of-plain')).toContain('allow-scripts')
-    expect(sandbox('of-unlisted')).not.toContain('allow-scripts')
+    expect(screen.getByTestId('of-listed')).toHaveTextContent('실행')
+    expect(screen.getByTestId('of-plain')).toHaveTextContent('실행')
+    expect(screen.getByTestId('of-unlisted')).toHaveTextContent('멈춤')
+  })
+
+  it('AI 결과를 보는 동안 블록이 바뀌면 비교 미리보기에 「스크립트 멈춤」을 붙이고, 스위치를 다시 켜도 멈춰 있으면 다시 요청하라고 알린다(WP-3504)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      mockAi()
+      const { ed, bar } = await mountNote({}, BODY, aiContext())
+      await turnOn(bar)
+      await requestAiFix(`<h1>AI</h1>${SOURCE}`)
+      const paused = () => ['before', 'after'].filter((side) => screen.queryByTestId(`wiki-html-embed-ai-${side}-paused`))
+      expect(paused()).toEqual([])
+      expect(screen.queryByTestId('wiki-html-embed-ai-outdated')).not.toBeInTheDocument()
+
+      // 스위치가 꺼진 동안은 표지만 — 켜면 되는 일이라 다시 요청하라고 하지 않는다.
+      await changeFirstBlock(ed)
+      await waitFor(() => expect(bar).toHaveAttribute('data-on', 'false'))
+      expect(paused()).toEqual(['before', 'after'])
+      expect(screen.queryByTestId('wiki-html-embed-ai-outdated')).not.toBeInTheDocument()
+
+      // 다시 켜도 요청 때 소스는 허용한 것이 아니라 멈춘 채다 — 판정은 그대로, 까닭과 할 일을 보인다.
+      await turnOn(bar)
+      expect(paused()).toEqual(['before', 'after'])
+      for (const side of ['before', 'after']) expect(screen.getByTestId(`wiki-html-embed-ai-${side}-frame`).getAttribute('sandbox')).not.toContain('allow-scripts')
+      expect(screen.getByTestId('wiki-html-embed-ai-outdated')).toHaveTextContent('다시 요청')
+      expect(screen.getByTestId('wiki-html-embed-ai-retry')).toBeEnabled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  const HIGH_REASON = '바깥으로 데이터를 보내는 스크립트입니다'
+  /** 「높음」으로 점검된 노트를 띄우고 스위치를 눌러 확인 창을 연다. */
+  async function openHighConfirm() {
+    const hash = await htmlScriptsHash([SOURCE])
+    const note = await mountNote({ hash, blockCount: 1, view: { ...doneView('HIGH'), headline: HIGH_REASON } }, BODY)
+    await waitFor(() => expect(note.bar).toHaveAttribute('data-risk', 'HIGH'))
+    fireEvent.click(within(note.bar).getByRole('switch', { name: '스크립트 실행' }))
+    return { ...note, dialog: await screen.findByRole('alertdialog') }
+  }
+
+  it('「높음」 확인 창이 떠 있는 사이 스크립트가 바뀌면 「그래도 실행」을 눌러도 켜지 않고 알린다(WP-3504)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.mocked(toast.info).mockClear()
+    try {
+      const { ed, bar, dialog } = await openHighConfirm()
+      await changeFirstBlock(ed)
+      // 점검 결과가 새 소스와 맞지 않게 돼도 창의 이유 글은 연 때 그대로다.
+      await waitFor(() => expect(bar).not.toHaveAttribute('data-risk'))
+      expect(dialog).toHaveTextContent(HIGH_REASON)
+      fireEvent.click(within(dialog).getByRole('button', { name: '그래도 실행' }))
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+      expect(toast.info).toHaveBeenCalledExactlyOnceWith(CONFIRM_CHANGED_MESSAGE)
+      expect(bar).toHaveAttribute('data-on', 'false')
+      expect(sandboxes()[0]).not.toContain('allow-scripts')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('확인 창을 연 때 그대로면 「그래도 실행」으로 켠다(WP-3504)', async () => {
+    vi.mocked(toast.info).mockClear()
+    const { bar, dialog } = await openHighConfirm()
+    fireEvent.click(within(dialog).getByRole('button', { name: '그래도 실행' }))
+    await waitFor(() => expect(bar).toHaveAttribute('data-on', 'true'))
+    expect(toast.info).not.toHaveBeenCalled()
   })
 
   it('「글자 고치기」를 끝낸 직후 「크게 보기」는 고친 소스로 열려 멈추지 않는다(WP-3504)', async () => {

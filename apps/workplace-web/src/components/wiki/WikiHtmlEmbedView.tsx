@@ -23,7 +23,7 @@ import { cn } from '@/lib/utils'
 
 import { SandboxedHtmlFrame } from '../SandboxedHtmlFrame'
 import { useEmbedFrame } from './useEmbedFrame'
-import { useHtmlSourceScripts } from './wikiHtmlBlockSecurity'
+import { ScriptPausedBadge, useHtmlSourceScripts } from './wikiHtmlBlockSecurity'
 import { useWikiHtmlEmbedAi } from './WikiHtmlEmbedAiContext'
 import { WikiHtmlEmbedAiPanel } from './WikiHtmlEmbedAiPanel'
 import { WikiHtmlEmbedExpandDialog, WikiHtmlEmbedReuploadDialog } from './WikiHtmlEmbedDialogs'
@@ -606,13 +606,4 @@ export function HtmlBlockPicks({ picker }: { picker: HtmlPicker }) {
 /** 블록 스크립트 차단·실행(WP-1290) — 실행 여부는 노트 하나로 정한다(본문 위 줄). */
 function useBlockScript(source: string, anchor: RefObject<Element | null>) {
   return useHtmlSourceScripts(source, anchor)
-}
-
-/** 문서 스크립트가 멈춘 동안 블록 오른쪽 위에 작게 두는 표지(WP-1290). */
-function ScriptPausedBadge() {
-  return (
-    <span className="wiki-html-embed__badge" data-testid="wiki-html-block-badge">
-      스크립트 멈춤
-    </span>
-  )
 }

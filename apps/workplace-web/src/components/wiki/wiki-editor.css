@@ -692,6 +692,11 @@
   font-size: 0.75rem;
   font-weight: 600;
 }
+/* 멈춘 비교 미리보기의 「스크립트 멈춤」(WP-3504) — 내용을 덮지 않게 이름 옆에 둔다. */
+.wiki-html-embed-scope .wiki-html-embed__ai-caption .wiki-html-embed__badge {
+  margin-left: 0.375rem;
+  font-weight: 400;
+}
 /* 미리보기 높이는 안 문서가 알려 준 값 — 칸이 끝없이 길어지지 않게 상한 안에서 스크롤한다. */
 .wiki-html-embed-scope .wiki-html-embed__ai-frame-box {
   max-height: min(28rem, 60vh);
@@ -819,11 +824,13 @@
 .wiki-editor .ProseMirror .wiki-html-embed__preview {
   position: relative;
 }
-.wiki-editor .ProseMirror .wiki-html-embed__badge {
+.wiki-editor .ProseMirror .wiki-html-embed__preview > .wiki-html-embed__badge {
   position: absolute;
   top: 0.375rem;
   right: 0.375rem;
   z-index: 1;
+}
+.wiki-html-embed-scope .wiki-html-embed__badge {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;

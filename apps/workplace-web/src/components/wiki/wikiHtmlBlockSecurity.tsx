@@ -7,6 +7,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Code } from 'lucide-react'
 import { type ComponentProps, createContext, type ReactNode, type RefObject, useCallback, useContext, useEffect, useId, useMemo, useState } from 'react'
+import { toast } from 'sonner'
 
 import { client } from '@/api/client'
 import { shareHeaders } from '@/api/wiki'
@@ -180,6 +181,7 @@ export function WikiHtmlBlockScopeProvider({ scope, children }: { scope: WikiHtm
       scope,
       count,
       hash,
+      joined,
       running,
       onAllow: (on: boolean) => setAllowed(on ? { joined, sources: new Set(Object.values(sources).map((r) => r.source)) } : null),
     }),
@@ -196,6 +198,8 @@ interface ScriptBarState {
   scope: WikiHtmlBlockScope
   count: number
   hash: string | undefined
+  /** 지금 소스 묶음(이어 붙인 것) — 「높음」 확인 창을 연 뒤 바뀌었는지 견준다. */
+  joined: string
   running: boolean
   onAllow: (on: boolean) => void
 }
@@ -225,7 +229,10 @@ export function WikiHtmlScriptBar({ className }: { className?: string }) {
   return <ScriptBar {...state} className={className} />
 }
 
-function ScriptBar({ scope, count, hash, running, onAllow, className }: ScriptBarState & { className?: string }) {
+/** 「높음」 확인 창이 떠 있는 사이 스크립트가 바뀌어 켜지 않았을 때 알림(WP-3504). */
+export const CONFIRM_CHANGED_MESSAGE = '확인하는 사이 스크립트가 바뀌어 켜지 않았습니다 — 바뀐 내용을 확인하고 다시 켜 주세요'
+
+function ScriptBar({ scope, count, hash, joined, running, onAllow, className }: ScriptBarState & { className?: string }) {
   const publicView = !!scope.publicToken
   const aiAvailable = useAiAvailable()
   const { view, matched, pollingExhausted, request, requesting, errored } = useHtmlScriptsCheck(scope, hash)
@@ -233,13 +240,23 @@ function ScriptBar({ scope, count, hash, running, onAllow, className }: ScriptBa
   const chipView = view ?? (hash ? EMPTY_VIEW : undefined)
   const chip = securityChip(chipView, { pollingExhausted, requesting, aiAvailable: aiAvailable || publicView, errored })
   const high = view?.status === 'DONE' && view.risk === 'HIGH'
+  // 「높음」 확인 창 — 열 때의 소스 묶음과 AI 가 본 이유를 쥔다. 창이 떠 있는 사이 바뀐, 보지 않은 소스까지 허용하지 않고(WP-3504),
+  // 점검 결과가 빠져도 창의 이유 글이 바뀌지 않게.
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [asked, setAsked] = useState<{ joined: string; headline?: string | null }>({ joined: '' })
   const blockedReason = publicView ? publicRunBlock(view, matched) : undefined
   const noticeText = running ? '스크립트 실행 중' : high && view?.headline ? view.headline : '스크립트가 멈춰 있습니다'
   const toggle = (on: boolean) => {
     if (!on) onAllow(false)
-    else if (high) setConfirmOpen(true)
-    else onAllow(true)
+    else if (high) {
+      setAsked({ joined, headline: view?.headline })
+      setConfirmOpen(true)
+    } else onAllow(true)
+  }
+  /** 「그래도 실행」 — 창을 열 때 본 소스 그대로일 때만 허용한다. */
+  const confirm = () => {
+    if (asked.joined === joined) onAllow(true)
+    else toast.info(CONFIRM_CHANGED_MESSAGE)
   }
   return (
     <div
@@ -273,10 +290,10 @@ function ScriptBar({ scope, count, hash, running, onAllow, className }: ScriptBa
       <HighRiskScriptConfirm
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
-        headline={view?.headline}
+        headline={asked.headline}
         fallbackHeadline="AI가 이 노트의 스크립트를 위험하게 봤습니다."
         scopeNote="이 노트의 HTML 블록이 모두 실행됩니다. 블록 안에서만 돌고, 앱의 로그인 정보와 데이터에는 닿지 못합니다."
-        onConfirm={() => onAllow(true)}
+        onConfirm={confirm}
       />
     </div>
   )
@@ -317,38 +334,64 @@ export function useHtmlSourceScripts(
   const id = useId()
   const hasScripts = useMemo(() => htmlHasScripts(source), [source])
   const page = useHtmlBlockPageScripts(id, hasScripts ? source : null, anchor)
-  // running 을 먼저 본다 — 스위치가 꺼진 동안 그릴 때마다 allows 가 큰 소스에서 스크립트를 다시 찾지 않게.
-  return { running: !hasScripts || !page || (page.running && page.allows(source)), allows: page?.allows ?? allowAll }
+  return { running: useScriptsRunning(hasScripts, page, source), allows: page?.allows ?? allowAll }
+}
+
+/**
+ * 스크립트를 돌릴지 — 스크립트가 없거나 범위가 없으면 늘 참, 아니면 노트가 실행 중이고 basis 가 허용한 소스일 때.
+ * 판정은 묶어 둔다 — allows 가 목록에 없는 소스에서 스크립트를 다시 찾으므로, 그릴 때마다 수 MB 소스를 훑지 않게(WP-3504).
+ */
+function useScriptsRunning(hasScripts: boolean, page: Pick<PageScripts, 'running' | 'allows'> | null, basis: string): boolean {
+  const pageRunning = page?.running ?? false
+  const allows = page?.allows
+  return useMemo(() => !hasScripts || !allows || (pageRunning && allows(basis)), [hasScripts, allows, pageRunning, basis])
+}
+
+/**
+ * 노트에 알리지 않고 판정만 읽는다 — AI 비교 미리보기가 쓴다(스크립트를 돌릴지·「스크립트 멈춤」 표지를 같은 값으로).
+ * proposalOf 는 「이 소스는 그 바탕 소스를 고친 제안」이라는 뜻이다(아직 노트에 없는 AI 「바뀐 뒤」) — 제안 자체는 허용 목록에 있을 수 없으므로
+ * 노트가 실행 중이고 바탕이 허용한 소스일 때 돌린다. 바탕을 보지 않으면 동료가 방금 바꾼 스크립트가 AI 결과에 실려 돌고, 노트의 실행 여부를 빼면
+ * 스크립트 없는 바탕은 늘 허용이라 AI 가 새로 넣은 스크립트가 스위치 없이 돈다.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function useNoteScriptsRunning(source: string, proposalOf: string = source): boolean {
+  const page = useContext(PageScriptsContext)
+  const hasScripts = useMemo(() => htmlHasScripts(source), [source])
+  return useScriptsRunning(hasScripts, page, proposalOf)
 }
 
 /** 범위(Provider)가 없는 화면의 판정 — 막을 노트 스위치가 없다. */
 const allowAll = () => true
 
+/** 「스크립트 멈춤」 표지(WP-1290) — 멈춘 블록의 오른쪽 위와 AI 비교 미리보기의 이름 옆(WP-3504)이 함께 쓴다. 자리는 놓인 곳의 CSS 가 정한다. */
+export function ScriptPausedBadge(props: ComponentProps<'span'>) {
+  return (
+    <span className="wiki-html-embed__badge" data-testid="wiki-html-block-badge" {...props}>
+      스크립트 멈춤
+    </span>
+  )
+}
+
 /**
- * 노트 스위치를 따르는 격리 iframe — HTML 문서 페이지·크게 보기·AI 비교처럼 블록 NodeView 밖에서 노트 HTML 을 그릴 때 쓴다.
+ * 노트 스위치를 따르는 격리 iframe — HTML 문서 페이지·크게 보기처럼 블록 NodeView 밖에서 노트 HTML 을 그릴 때 쓴다.
  * 스크립트가 든 소스는 노트에 알려 지문에 넣고, 노트가 실행 중이고 허용한 소스일 때만 스크립트를 돌린다(WP-3504). register=false 면 알리지 않고
- * 판정만 따른다(같은 블록의 다른 미리보기 — 크게 보기·AI 비교 — 가 지문을 바꾸지 않게).
- * proposalOf 는 「이 소스는 그 바탕 소스를 고친 제안」이라는 뜻이다(아직 노트에 없는 AI 「바뀐 뒤」 미리보기) — 제안 자체는 허용 목록에 있을 수 없으므로
- * 노트가 실행 중이고 바탕이 허용한 소스일 때 돌린다. 바탕을 보지 않으면 동료가 방금 바꾼 스크립트가 AI 결과에 실려 돌고, running 을 빼면
- * 스크립트 없는 바탕은 늘 허용이라 AI 가 새로 넣은 스크립트가 스위치 없이 돈다.
+ * 판정만 따른다(같은 블록의 다른 미리보기 — 크게 보기 — 가 지문을 바꾸지 않게).
  */
 export function NoteScriptFrame({
   html,
   scriptSource = html,
   register = true,
-  proposalOf,
   ...props
 }: {
   html: string
   /** 스크립트 판정·지문에 쓸 소스 — html 이 높이 보고 스크립트를 덧붙인 문서일 때 원래 소스를 넘긴다. */
   scriptSource?: string
   register?: boolean
-  proposalOf?: string
 } & Omit<ComponentProps<typeof SandboxedHtmlFrame>, 'html' | 'allowScripts'>) {
   const id = useId()
   const hasScripts = useMemo(() => htmlHasScripts(scriptSource), [scriptSource])
   const page = useHtmlBlockPageScripts(id, register && hasScripts ? scriptSource : null)
-  const running = !hasScripts || !page || (page.running && page.allows(proposalOf ?? scriptSource))
+  const running = useScriptsRunning(hasScripts, page, scriptSource)
   return <SandboxedHtmlFrame {...props} html={html} allowScripts={running} />
 }
 
