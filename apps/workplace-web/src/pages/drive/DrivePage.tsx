@@ -545,8 +545,12 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     }, [viewItems.folders, selFolders]),
   )
   const selCount = visibleSelFiles.size + visibleSelFolders.size
-  // WP-3161 사용자가 고른 수(거르기와 무관) — 선택 개수 안내의 키. 보이는 수(selCount)는 바 글자·안내 문구에 쓴다.
-  const pickedCount = selFiles.size + selFolders.size
+  // WP-3417 사용자가 고른 항목(거르기와 무관) — 선택 안내의 키. 개수가 같아도 항목이 바뀌면 키가 달라진다. 보이는 수(selCount)는 바 글자·안내 문구에 쓴다.
+  // 파일·폴더는 번호가 겹칠 수 있어 따로 담고, 고른 순서만 다른 같은 묶음은 같은 키가 되도록 정렬한다.
+  const pickedKey = useMemo(
+    () => JSON.stringify([selFiles, selFolders].map((ids) => [...ids].sort((a, b) => a - b))),
+    [selFiles, selFolders],
+  )
 
   // WP-216: 모바일(<lg) 행 액션 — 행마다 ⋮ 로 여는 액션 시트 + 길게 누르기로 들어가는 다중 선택 모드.
   // 데스크톱의 호버 액션(group-hover/group-kbd)은 터치로 열 수 없어 모바일에선 이 경로가 유일한 진입점이다.
@@ -2068,8 +2072,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
       </div>
       </Page.Body>
       </DriveDndProvider>
-      {/* WP-3161: 선택 개수 안내 — 바와 무관하게 늘 마운트(같이 생긴 live region 은 읽히지 않는다). 키는 고른 수라 거르기로 보이는 수만 바뀌면 다시 읽지 않고 문구만 소리 없이 맞춘다(WP-3395). */}
-      <ResultStatus conditionKey={String(pickedCount)} ready text={bulkSelectionAnnouncement(selCount)} testId="drive-bulk-status" />
+      {/* WP-3161: 선택 개수 안내 — 바와 무관하게 늘 마운트(같이 생긴 live region 은 읽히지 않는다). 고른 항목이 바뀌면 읽고(WP-3417), 거르기로 보이는 수만 바뀌면 다시 읽지 않고 문구만 소리 없이 맞춘다(WP-3395). */}
+      <ResultStatus conditionKey={pickedKey} ready text={bulkSelectionAnnouncement(selCount)} testId="drive-bulk-status" />
       {renderMobileBulkBar()}
 
       {/* 폴더 이름 입력 다이얼로그 — 상태는 컴포넌트 안에 둔다(WP-2537: 열고 입력할 때 목록을 다시 그리지 않게). */}

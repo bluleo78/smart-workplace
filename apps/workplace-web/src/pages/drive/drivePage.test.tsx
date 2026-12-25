@@ -23,6 +23,7 @@ import { DRIVE_ROW_HIGHLIGHT_MS } from '@/pages/drive/useDriveRowHighlight'
 import { currentScreenContext, withScreenContextProbe } from '@/test/kits/ai/ScreenContextProbe'
 import { API, driveBaseHandlers, fileSideHandlers, manyMeetingNotes, renderDrivePage, spyScrollIntoView } from '@/test/kits/drive/testkit-b6'
 import { clickRetryAndExpectErrorKept, gate, showElementsWithin } from '@/test/loadErrorRetry'
+import { recordAnnouncements } from '@/test/recordAnnouncements'
 import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
 import { renderScreen } from '@/test/renderScreen'
 import type { BulkSelection, DriveFile, DriveFolder } from '@/types/drive'
@@ -3074,7 +3075,7 @@ describe('일괄 바 스크린리더 안내 (WP-3161)', () => {
     await user.click(screen.getByTestId('select-file-41'))
     await user.click(screen.getByTestId('select-file-42'))
     await waitFor(() => expect(status).toHaveTextContent('선택 2개, 일괄 작업 사용 가능'))
-    // 거르기로 b.txt 가 가려지면 바는 보이는 수(1개)로 바뀌지만, 사용자가 고른 수는 그대로라 status 는 소리 내어 읽지 않고 문구만 맞춘다(WP-3395).
+    // 거르기로 b.txt 가 가려지면 바는 보이는 수(1개)로 바뀌지만, 고른 항목은 그대로라 status 는 소리 내어 읽지 않고 문구만 맞춘다(WP-3395).
     await user.type(screen.getByTestId('drive-filter-input'), 'a.')
     await waitFor(() => expect(within(screen.getByTestId('bulk-toolbar')).getByText('선택 1개')).toBeInTheDocument())
     await waitFor(() => expect(status).toHaveTextContent('선택 1개, 일괄 작업 사용 가능'))
@@ -3082,6 +3083,53 @@ describe('일괄 바 스크린리더 안내 (WP-3161)', () => {
     // 고른 항목이 모두 가려지면 일괄 바와 함께 문구도 빈다 — 없는 선택 개수를 남기지 않는다.
     await user.paste('zzz')
     await waitFor(() => expect(status).toHaveTextContent(/^$/))
+  })
+
+  const PICKED_ONE = '선택 1개, 일괄 작업 사용 가능'
+  const twoFiles = (): Items => ({
+    folders: [],
+    files: [createFile({ id: 41, name: 'a.txt', folderId: null }), createFile({ id: 42, name: 'b.txt', folderId: null })],
+  })
+
+  /** 항목 하나를 고른 뒤 a.txt 만 보이게 걸러 문구가 빈 상태까지 만든다 — 고른 항목은 가려진 채 남는다. */
+  async function pickThenHide(items: Items, pickTestId: string) {
+    const { user } = await openDrive(items)
+    await screen.findByText('a.txt')
+    const status = screen.getByTestId('drive-bulk-status')
+    await user.click(screen.getByTestId(pickTestId))
+    await waitFor(() => expect(status).toHaveTextContent(PICKED_ONE))
+    await user.type(screen.getByTestId('drive-filter-input'), 'a.')
+    await waitFor(() => expect(status).toHaveTextContent(/^$/))
+    return { user, status }
+  }
+
+  test('고른 항목이 같은 개수의 다른 항목으로 바뀌면 다시 읽는다 (WP-3417)', async () => {
+    const { user, status } = await pickThenHide(twoFiles(), 'select-file-42')
+    const { records, stop } = recordAnnouncements(status)
+    await user.click(screen.getByRole('checkbox', { name: '전체 선택' }))
+    await waitFor(() => expect(records).toContainEqual([PICKED_ONE, 'polite']))
+    stop()
+  })
+
+  test('거르기를 풀어 고른 항목이 다시 보여도 읽지 않는다 (WP-3417)', async () => {
+    const { user, status } = await pickThenHide(twoFiles(), 'select-file-42')
+    const { records, stop } = recordAnnouncements(status)
+    await user.clear(screen.getByTestId('drive-filter-input'))
+    await waitFor(() => expect(status).toHaveTextContent(PICKED_ONE))
+    stop()
+    expect(records.map(([, live]) => live)).not.toContain('polite')
+  })
+
+  test('번호가 같은 파일과 폴더는 다른 선택으로 읽는다 (WP-3417)', async () => {
+    const items: Items = {
+      folders: [createFolder({ id: 41, name: 'b폴더' })],
+      files: [createFile({ id: 41, name: 'a.txt', folderId: null })],
+    }
+    const { user, status } = await pickThenHide(items, 'select-folder-41')
+    const { records, stop } = recordAnnouncements(status)
+    await user.click(screen.getByRole('checkbox', { name: '전체 선택' }))
+    await waitFor(() => expect(records).toContainEqual([PICKED_ONE, 'polite']))
+    stop()
   })
 })
 
