@@ -13,6 +13,7 @@ import com.workplace.jooq.tables.UserGroupMember;
 import com.workplace.user.dto.UserKind;
 import java.util.Collection;
 import org.jooq.Condition;
+import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.Record1;
 import org.jooq.Select;
@@ -25,7 +26,8 @@ import org.jooq.impl.DSL;
  * 서로의 패키지를 import 하지 않는다는 규칙(apps/workplace-api/CLAUDE.md) 때문에 공용(global)에 둔다.
  *
  * <p>조회를 실행하지 않고 jOOQ 조각(조건·부분 질의·파생 테이블)만 만든다 — 멤버 테이블을 직접 읽는 쿼리가 많아, 쓰는 쪽이 자기 쿼리 안에 끼워 넣어 한 번의
- * 조회로 판정하게 하려는 것이다. 사용자 값은 바인드로만 들어간다. 트리는 RLS 로 지금 워크스페이스의 그룹만 보인다.
+ * 조회로 판정하게 하려는 것이다(조직도 트리 잠금 {@link #lockTree}·{@link #lockTreeShared} 만은 예외로 바로 실행한다). 사용자 값은
+ * 바인드로만 들어간다. 트리는 RLS 로 지금 워크스페이스의 그룹만 보인다.
  *
  * <p>트리 탐색은 조직도 부서(SHARED)뿐 아니라 개인 그룹(PERSONAL) 트리에도 쓸 수 있다 — 하위 그룹은 부모와 공개 범위·주인이 같다({@code
  * UserGroupService#validateParent}). 부서만 대상으로 할 때는 출발점을 SHARED 로 거르는 것이 쓰는 쪽의 몫이다. 사이클 데이터에도 끝나도록
@@ -37,6 +39,25 @@ public final class Departments {
 
   /** 조직도 부서(공유 그룹)의 공개 범위 값. 개인 그룹(PERSONAL)은 부서가 아니다. */
   public static final String SHARED = "SHARED";
+
+  /** 조직도 트리 잠금 classId — 2-인자 pg_advisory_xact_lock(classId, tenantId)(WP-790). */
+  private static final int TREE_LOCK_CLASS = 790;
+
+  /**
+   * 조직도를 바꾸는 쪽의 배타 잠금 — 트랜잭션 끝까지 잡는다(자동 해제). 다른 변경은 물론 {@link #lockTreeShared} 를 잡은 쪽과도 서로 기다린다.
+   * 그룹은 테넌트 안에서만 이어지므로 테넌트 단위로 잠근다.
+   */
+  public static void lockTree(DSLContext dsl, long tenantId) {
+    dsl.execute("SELECT pg_advisory_xact_lock(?, ?)", TREE_LOCK_CLASS, (int) tenantId);
+  }
+
+  /**
+   * 조직도로 받은 권한을 판정해 쓰는 쪽(노트 쓰기)의 공유 잠금 — 트랜잭션 끝까지 잡는다. 공유끼리는 기다리지 않고, 조직도를 바꾸는 {@link #lockTree} 와만
+   * 서로 기다려, 부서를 떠나는 변경과 겹친 쓰기가 그 커밋 뒤의 권한으로 판정된다(WP-3497). 다른 어떤 잠금보다 먼저 잡는다.
+   */
+  public static void lockTreeShared(DSLContext dsl, long tenantId) {
+    dsl.execute("SELECT pg_advisory_xact_lock_shared(?, ?)", TREE_LOCK_CLASS, (int) tenantId);
+  }
 
   /**
    * 부서 구성원으로 셀 사람인가 — 이 워크스페이스(tenantId)의 활성({@link WorkspaceActive}) 사람(HUMAN)(WP-1023, #832).

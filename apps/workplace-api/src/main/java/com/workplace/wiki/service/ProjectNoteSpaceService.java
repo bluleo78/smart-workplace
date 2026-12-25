@@ -82,6 +82,7 @@ public class ProjectNoteSpaceService {
   private final WikiShareLifecycle shareLifecycle;
   private final WikiChangeNotifier notifier;
   private final ApplicationEventPublisher publisher;
+  private final WikiEditorLocks editorLocks;
 
   // ── 프로젝트 변경 반영(리스너·백필) ──
 
@@ -212,6 +213,9 @@ public class ProjectNoteSpaceService {
   @Transactional
   public WikiProjectSpaceResponse link(long callerId, String projectKey, long targetSpaceId) {
     ProjectInfo project = requireSpaceProject(projectKey);
+    // 조직도 트리 공유 락을 프로젝트 락보다 먼저 잡는다(WP-3497) — 조직도 변경은 배타 락을 쥔 채 커밋 직전에 프로젝트 멤버를 맞추며 프로젝트 락을
+    // 기다린다. 아래 옮기기도 이 락을 잡으므로, 여기서 먼저 잡지 않으면 프로젝트 락을 쥔 채 기다려 교착한다.
+    editorLocks.lockDepartmentTree();
     // 프로젝트 단위로 차례를 세운다 — 같은 프로젝트의 멤버 맞추기·다른 연결이 이 연결의 읽기-후-쓰기 사이에 끼지 않게.
     projects.lockProject(project.id());
     String projectRole =

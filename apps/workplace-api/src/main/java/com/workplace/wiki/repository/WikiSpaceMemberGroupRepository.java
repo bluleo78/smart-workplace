@@ -83,6 +83,14 @@ public class WikiSpaceMemberGroupRepository {
   }
 
   /**
+   * 조직도 트리의 공유 잠금({@link Departments#lockTreeShared}, WP-3497) — 부서를 떠나는 변경과 겹친 노트 쓰기가 그 커밋 뒤의 권한으로
+   * 판정되게 한다. 트랜잭션 끝까지 남고, 다른 어떤 잠금보다 먼저 잡는다.
+   */
+  public void lockDepartmentTreeShared(long tenantId) {
+    Departments.lockTreeShared(dsl, tenantId);
+  }
+
+  /**
    * 스페이스의 부서 행 전부를 잠근다(FOR SHARE, WP-3489) — 진행 중인 부서 제거·역할 변경이 있으면 그 커밋을 기다리고, 잠근 뒤엔 이 트랜잭션이 끝날
    * 때까지 막는다. 내 부서만 고르지 않는 까닭은 어느 행이 내 역할을 주는지가 조직도에 달려 있어서다. 여러 행을 잠그는 쪽끼리 엇갈리지 않게 group_id 순.
    */
