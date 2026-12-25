@@ -1,8 +1,12 @@
 package com.workplace.mail;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
+import com.workplace.mail.exception.MailValidationException;
 import com.workplace.mail.service.MailSignatureHtmlSanitizer;
+import java.time.Duration;
 import org.jsoup.nodes.Element;
 import org.junit.jupiter.api.Test;
 
@@ -16,6 +20,19 @@ class MailSignatureHtmlSanitizerTest {
 
   private String clean(String html) {
     return MailSignatureHtmlSanitizer.toHtml(sanitizer.clean(html));
+  }
+
+  @Test
+  void clean_tooSlow_rejected() {
+    // 읽는 시간이 길이의 제곱으로 늘어나는 5MB 입력(WP-3585).
+    String slow = "<table><b>".repeat(500_000);
+
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(15),
+        () ->
+            assertThatThrownBy(() -> sanitizer.clean(slow))
+                .isInstanceOf(MailValidationException.class)
+                .hasMessage("서명의 서식이 너무 복잡해 저장할 수 없습니다. 서식을 줄여 다시 시도해 주세요"));
   }
 
   @Test

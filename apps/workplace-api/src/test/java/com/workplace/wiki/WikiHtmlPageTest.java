@@ -183,6 +183,30 @@ class WikiHtmlPageTest extends IntegrationTestBase {
     assertThat(none.toString()).doesNotContain("\"id\":" + id);
   }
 
+  /** WP-3585 — jsoup 이 제곱으로 느려지는 문서도 원본 그대로 저장되고 그 글자로 검색된다. */
+  @Test
+  void save_manyAttributes_keepsSourceAndIsSearchable() throws Exception {
+    StringBuilder slow = new StringBuilder();
+    for (int i = 0; i < 60_000; i++) slow.append("<body a").append(i).append("=x>");
+    String html = slow.append("<p>느린문서 찾을 글자</p>").toString();
+    JsonNode page = json(create(editorId, null, "느린 문서", ""));
+    long id = page.get("id").asLong();
+
+    JsonNode saved =
+        json(saveHtml(id, editorId, html, page.get("version").asInt()).andExpect(status().isOk()));
+    assertThat(saved.get("html").asString()).isEqualTo(html);
+
+    JsonNode hits =
+        json(
+            call(
+                    get("/api/v1/wiki/search")
+                        .param("q", "느린문서 찾을 글자")
+                        .param("spaceId", "" + spaceId),
+                    viewerId)
+                .andExpect(status().isOk()));
+    assertThat(hits.toString()).contains("\"id\":" + id);
+  }
+
   /** 종류 경계 — HTML 문서에 마크다운 본문 저장은 409(제목만은 된다), 노트에 원본 저장도 409. 동기화 서버 연결·문서 로드도 거절한다. */
   @Test
   void kind_boundaries_are_enforced() throws Exception {

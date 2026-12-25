@@ -54,7 +54,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -149,13 +148,23 @@ public class MailComposeService {
    * 공유하며(prepare) 전송·폴더 생성 등 어떤 쓰기도 하지 않는다.
    *
    * @throws EmailAccountNotFoundException 내 계정이 아님
-   * @throws MailValidationException 수신자 0명·잘못된 주소 형식·쓸 수 없는 첨부·첨부 합계 상한(기본 25MB) 초과
+   * @throws MailValidationException 수신자 0명·잘못된 주소 형식·쓸 수 없는 첨부·첨부 합계 상한(기본 25MB) 초과·본문 서식이 너무 복잡해
+   *     정해진 시간 안에 읽지 못함(400)
    * @throws EmailMessageNotFoundException 답장 대상 원본 메일 없음
    * @throws MailSendException 지원하지 않는 메일 공급자
    */
-  @Transactional(readOnly = true)
   public void validateSendable(long userId, long accountId, MailSendRequest req) {
-    prepare(userId, accountId, req);
+    readOnlyTx().executeWithoutResult(status -> prepare(userId, accountId, req));
+    // 본문 읽기는 send 에서는 링크를 바꿀 때 하므로, 보내기 전에 검증만 하는 길(대기열·확인 카드)은 여기서 본다(WP-3585). 느린 본문이 DB 연결을
+    // 쥐고 있지 않게 트랜잭션 밖에서 읽는다.
+    appLinkRenderer.requireReadable(req.bodyHtml());
+  }
+
+  /** 읽기 전용 트랜잭션 — 오래 걸리는 일(본문 읽기·파일 받기)을 밖에 두려고 조회만 감쌀 때 쓴다. */
+  private TransactionTemplate readOnlyTx() {
+    TransactionTemplate tx = new TransactionTemplate(txManager);
+    tx.setReadOnly(true);
+    return tx;
   }
 
   /**
@@ -384,14 +393,13 @@ public class MailComposeService {
       String notFoundMessage,
       String failMessage) {
     try {
-      TransactionTemplate readTx = new TransactionTemplate(txManager);
-      readTx.setReadOnly(true);
       AttachmentDownloadContext ctx =
-          readTx.execute(
-              status ->
-                  attachmentRepo
-                      .findContextForDownload(userId, attachmentId)
-                      .orElseThrow(() -> new EmailAttachmentNotFoundException(attachmentId)));
+          readOnlyTx()
+              .execute(
+                  status ->
+                      attachmentRepo
+                          .findContextForDownload(userId, attachmentId)
+                          .orElseThrow(() -> new EmailAttachmentNotFoundException(attachmentId)));
       AttachmentDownload dl =
           attachmentService.downloadForPreview(
               userId, ctx, size -> budget.requireRoomFor(size, quoted));

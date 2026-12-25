@@ -51,6 +51,7 @@ import com.workplace.mail.service.MailAttachmentService.GraphAttachment;
 import com.workplace.mail.service.MailComposeAttachmentService;
 import com.workplace.mail.service.MailComposeService;
 import com.workplace.mail.service.MailMessageService;
+import com.workplace.mail.service.MailSendQueueService;
 import com.workplace.support.ExternalClientMockedTestBase;
 import com.workplace.support.TestFixtures;
 import jakarta.mail.BodyPart;
@@ -89,6 +90,7 @@ class MailComposeAttachmentTest extends ExternalClientMockedTestBase {
 
   @Autowired DSLContext dsl;
   @Autowired MailComposeService composeService;
+  @Autowired MailSendQueueService sendQueueService;
   @Autowired MailComposeAttachmentService uploadService;
   @Autowired StagedFileClaimer claimer;
   @Autowired EmailAccountRepository accountRepo;
@@ -250,6 +252,39 @@ class MailComposeAttachmentTest extends ExternalClientMockedTestBase {
   }
 
   // ---- 발송 ----
+
+  /** 서식이 지나치게 복잡한 본문(WP-3585) — 화면의 보내기(대기열)와 곧바로 보내기 모두 400 이고, 업로드는 다시 쓸 수 있다. */
+  @Test
+  void send_tooComplexBody_rejectedAndUploadReusable() {
+    long user = TestFixtures.createHuman(dsl);
+    long accountId = smtpAccount(user);
+    var pdf = upload(user, "a.pdf", "application/pdf", PDF);
+    MailSendRequest slow =
+        new MailSendRequest(
+            List.of("rcpt@test.local"),
+            List.of(),
+            List.of(),
+            "첨부 메일",
+            "<table><b>".repeat(500_000),
+            "본문",
+            null,
+            null,
+            List.of(pdf.id()),
+            null);
+    String message = "본문의 서식이 너무 복잡해 보낼 수 없습니다. 서식을 줄여 다시 시도해 주세요";
+
+    assertThatThrownBy(() -> sendQueueService.enqueue(user, accountId, slow))
+        .isInstanceOf(MailValidationException.class)
+        .hasMessage(message);
+    assertThatThrownBy(() -> composeService.send(user, accountId, slow))
+        .isInstanceOf(MailValidationException.class)
+        .hasMessage(message);
+    assertThat(greenMail.getReceivedMessages()).isEmpty();
+
+    composeService.send(user, accountId, request(List.of(pdf.id()), null));
+
+    assertThat(greenMail.getReceivedMessages()).hasSize(1);
+  }
 
   /** 업로드 첨부 2개(한글 파일명 포함) → multipart/mixed, 파일명·타입·바이트 일치, 발송 성공 뒤 임시 업로드는 만료된다. */
   @Test

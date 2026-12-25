@@ -1,12 +1,14 @@
 package com.workplace.mail.service;
 
+import com.workplace.global.util.BoundedHtml;
+import com.workplace.mail.exception.MailValidationException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.jsoup.safety.Cleaner;
@@ -22,6 +24,8 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class MailSignatureHtmlSanitizer {
+
+  private static final String TOO_COMPLEX = "서명의 서식이 너무 복잡해 저장할 수 없습니다. 서식을 줄여 다시 시도해 주세요";
 
   /** 정확히 이 이름이면 허용하는 CSS 속성. */
   private static final Set<String> CSS_EXACT =
@@ -95,9 +99,16 @@ public class MailSignatureHtmlSanitizer {
    * HTML 을 정리해 body 요소로 돌려준다(이미지 처리 전). style 속성은 허용 CSS 선언만 남기고, 남는 게 없으면 속성을 지운다.
    *
    * @param html 붙여 넣은 서명 HTML(null 은 빈 문자열)
+   * @throws MailValidationException 서식이 복잡해 정해진 시간 안에 읽지 못함(400)
    */
   public Element clean(String html) {
-    Document dirty = Jsoup.parseBodyFragment(html == null ? "" : html);
+    Document dirty;
+    try {
+      dirty = BoundedHtml.parseBodyFragment(html == null ? "" : html, BoundedHtml.deadline());
+    } catch (UncheckedIOException e) {
+      // 정리하지 못한 HTML 은 저장할 수 없어 거절한다(WP-3585).
+      throw new MailValidationException(TOO_COMPLEX);
+    }
     Document cleaned = new Cleaner(safelist).clean(dirty);
     cleaned.outputSettings().prettyPrint(false);
     Element body = cleaned.body();

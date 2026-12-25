@@ -1,14 +1,18 @@
 package com.workplace.wiki.service;
 
+import com.workplace.global.util.BoundedHtml;
+import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
-import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.jsoup.nodes.Node;
 import org.jsoup.nodes.TextNode;
+import org.jsoup.parser.Parser;
 import org.jsoup.select.NodeTraversor;
 import org.jsoup.select.NodeVisitor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * HTML 문서 원본 → 사람이 읽는 본문 글자(WP-1307). HTML 문서 페이지의 {@code wiki_page.body} 로 저장해 검색 색인·AI 요약·링크
@@ -22,8 +26,13 @@ import org.jsoup.select.NodeVisitor;
  * </ul>
  *
  * 줄 안 공백은 하나로, 빈 줄은 접는다.
+ *
+ * <p>jsoup 이 마감 안에 못 읽는 문서는 태그만 걷어 내는 한 번 훑기({@link #extractLightly})로 글자를 뽑는다 — 저장이 몇 분씩 멈추지 않으면서
+ * 검색은 된다(WP-3585).
  */
 public final class WikiHtmlText {
+
+  private static final Logger log = LoggerFactory.getLogger(WikiHtmlText.class);
 
   /** 글자를 뽑지 않는 요소 — 스크립트·스타일·템플릿 등 화면 글자가 아닌 것. */
   private static final Set<String> SKIP =
@@ -74,8 +83,10 @@ public final class WikiHtmlText {
   private static final Pattern SPACES = Pattern.compile("[\\s\\u00A0]+");
 
   /** 글자로 읽을 수 없는 내용을 품은 요소. */
-  private static final String UNREADABLE_SELECTOR =
-      "canvas, svg, script, iframe, object, video, embed";
+  private static final Set<String> UNREADABLE =
+      Set.of("canvas", "svg", "script", "iframe", "object", "video", "embed");
+
+  private static final String UNREADABLE_SELECTOR = String.join(", ", UNREADABLE);
 
   /** 읽지 못하는 내용이 있음을 알리는 표시 줄. */
   private static final String UNREADABLE_MARK = "[스크립트로 그리는 내용 — 읽지 못함]";
@@ -92,7 +103,12 @@ public final class WikiHtmlText {
 
   /** 원본 HTML → 줄 구조를 남긴 본문 글자. null·빈 원본은 빈 문자열. */
   public static String extract(String html) {
-    return collect(html, false);
+    return extract(html, BoundedHtml.deadline());
+  }
+
+  /** {@link #extract(String)} — 마감 시각을 정해서. 여러 벌을 읽는 곳이 시간을 함께 쓴다. */
+  static String extract(String html, long deadline) {
+    return collect(html, false, deadline);
   }
 
   /**
@@ -100,15 +116,34 @@ public final class WikiHtmlText {
    * 쓴다. 캔버스·스크립트 등으로 그려 글자로 읽을 수 없는 내용이 있으면 끝에 표시 한 줄을 붙인다. {@link #extract} 와 달리 목록 들여쓰기를 지우지 않는다.
    */
   public static String extractStructured(String html) {
-    return collect(html, true);
+    return extractStructured(html, BoundedHtml.deadline());
+  }
+
+  /** {@link #extractStructured(String)} — 마감 시각을 정해서. */
+  static String extractStructured(String html, long deadline) {
+    return collect(html, true, deadline);
   }
 
   /** 두 추출의 공통 흐름 — 파싱·제목 줄·본문 순회·정규화. {@code structured} 면 표시를 달고 읽지 못함 표시를 붙인다. */
-  private static String collect(String html, boolean structured) {
+  private static String collect(String html, boolean structured, long deadline) {
     if (html == null || html.isBlank()) {
       return "";
     }
-    Document doc = Jsoup.parse(html);
+    // 앞 블록이 시간을 다 쓴 뒤의 블록들 — 읽어 볼 것도 없고, 블록마다 같은 경고를 남기지 않는다.
+    if (BoundedHtml.isPast(deadline)) {
+      return extractLightly(html, structured);
+    }
+    Document doc;
+    try {
+      doc = BoundedHtml.parse(html, deadline);
+    } catch (RuntimeException e) {
+      // 시간을 넘겼거나 jsoup 이 읽다가 오류를 낸 문서. 문서 내용이 새지 않게 예외 종류와 길이만 남긴다(메시지에 내용이 섞일 수 있다).
+      log.warn(
+          "[wiki-html] HTML 읽기 실패 — 태그만 걷어 낸다: {}, 길이 {}",
+          e.getClass().getSimpleName(),
+          html.length());
+      return extractLightly(html, structured);
+    }
     StringBuilder out = new StringBuilder();
     String title = doc.title();
     if (!title.isBlank()) {
@@ -121,6 +156,137 @@ public final class WikiHtmlText {
       out.append('\n').append(UNREADABLE_MARK);
     }
     return normalize(out.toString());
+  }
+
+  /**
+   * 트리를 만들지 않고 원문을 앞으로만 한 번 훑어 태그를 걷어 낸다(WP-3585) — 걸리는 시간이 길이에 비례한다. 주석·선언·속성 값과 {@link #SKIP} 요소
+   * 안 글자는 뺀다. 제목·목록 표시는 달지 않는다.
+   */
+  private static String extractLightly(String html, boolean structured) {
+    StringBuilder out = new StringBuilder();
+    boolean unreadable = false;
+    int textFrom = 0;
+    int lt = html.indexOf('<');
+    while (lt >= 0) {
+      boolean closing = html.startsWith("</", lt);
+      int nameFrom = lt + (closing ? 2 : 1);
+      int end;
+      if (nameFrom < html.length() && isAsciiLetter(html.charAt(nameFrom))) {
+        int nameTo = nameFrom;
+        while (nameTo < html.length() && !endsTagName(html.charAt(nameTo))) nameTo++;
+        String tag = html.substring(nameFrom, nameTo).toLowerCase(Locale.ROOT);
+        end = tagEnd(html, nameTo);
+        appendText(out, html, textFrom, lt);
+        unreadable |= UNREADABLE.contains(tag);
+        if (BLOCKS.contains(tag) || "br".equals(tag) || "title".equals(tag)) {
+          out.append('\n');
+        } else if (closing && ("td".equals(tag) || "th".equals(tag))) {
+          out.append(' ');
+        } else if (!closing && SKIP.contains(tag) && !"head".equals(tag)) {
+          // <svg/> 는 안이 없는 요소라 닫는 태그를 찾지 않는다. head 는 제목을 읽어야 해 건너뛰지 않는다.
+          if (!("svg".equals(tag) && html.startsWith("/>", end - 2))) {
+            end = skipElement(html, end, tag);
+          }
+        }
+      } else if (html.startsWith("<!--", lt)) {
+        appendText(out, html, textFrom, lt);
+        end = commentEnd(html, lt);
+      } else if (closing || html.startsWith("<!", lt) || html.startsWith("<?", lt)) {
+        appendText(out, html, textFrom, lt);
+        end = after(html, ">", lt + 2);
+      } else {
+        // 비교식처럼 태그가 아닌 '<' 는 글자다.
+        lt = html.indexOf('<', lt + 1);
+        continue;
+      }
+      textFrom = end;
+      lt = html.indexOf('<', end);
+    }
+    appendText(out, html, textFrom, html.length());
+    if (structured && unreadable) {
+      out.append('\n').append(UNREADABLE_MARK);
+    }
+    return normalize(out.toString());
+  }
+
+  /** 태그 사이 글자를 문자 참조를 풀어 붙인다. */
+  private static void appendText(StringBuilder out, String html, int from, int to) {
+    if (from < to) {
+      out.append(Parser.unescapeEntities(html.substring(from, to), false));
+    }
+  }
+
+  /** {@code from} 뒤에서 처음 나오는 {@code mark} 의 다음 자리 — 없으면 문서 끝. */
+  private static int after(String html, String mark, int from) {
+    int at = html.indexOf(mark, from);
+    return at < 0 ? html.length() : at + mark.length();
+  }
+
+  /**
+   * {@code lt} 에서 시작한 주석의 끝 다음 자리 — 브라우저처럼 느낌표가 낀 닫는 표시도 끝으로 보고(먼저 나온 쪽), 없으면 문서 끝. 두 표시를 따로 찾으면
+   * 주석마다 문서 끝까지 훑을 수 있어 이어진 줄표만 따라가며 한 번에 본다.
+   */
+  private static int commentEnd(String html, int lt) {
+    // 여는 "--" 도 "<!-->" 처럼 바로 닫는 표시가 될 수 있어 거기서부터 본다. "--!>" 는 여는 표시 뒤에서만 끝이다.
+    for (int at = html.indexOf("--", lt + 2); at >= 0; at = html.indexOf("--", at + 1)) {
+      if (html.startsWith(">", at + 2)) {
+        return at + 3;
+      }
+      if (at >= lt + 4 && html.startsWith("!>", at + 2)) {
+        return at + 4;
+      }
+    }
+    return html.length();
+  }
+
+  /** 태그 이름 뒤부터 태그를 닫는 '>' 의 다음 자리 — 따옴표로 감싼 속성 값 안의 '>' 는 지나친다. 없으면 문서 끝. */
+  private static int tagEnd(String html, int from) {
+    int i = from;
+    while (i < html.length()) {
+      char c = html.charAt(i++);
+      if (c == '>') {
+        return i;
+      }
+      if (c != '=') {
+        continue;
+      }
+      while (i < html.length() && Character.isWhitespace(html.charAt(i))) i++;
+      if (i >= html.length()) {
+        break;
+      }
+      char quote = html.charAt(i);
+      if (quote == '"' || quote == '\'') {
+        i = after(html, String.valueOf(quote), i + 1);
+      } else {
+        // 따옴표 없는 값 안의 '=' 뒤 따옴표는 값의 글자다.
+        while (i < html.length()
+            && html.charAt(i) != '>'
+            && !Character.isWhitespace(html.charAt(i))) i++;
+      }
+    }
+    return html.length();
+  }
+
+  /** {@code from} 뒤에서 {@code tag} 를 닫는 태그의 다음 자리(대소문자 무시) — 없으면 문서 끝. */
+  private static int skipElement(String html, int from, String tag) {
+    for (int at = html.indexOf("</", from); at >= 0; at = html.indexOf("</", at + 2)) {
+      int nameTo = at + 2 + tag.length();
+      if (html.regionMatches(true, at + 2, tag, 0, tag.length())
+          && (nameTo >= html.length() || endsTagName(html.charAt(nameTo)))) {
+        return tagEnd(html, nameTo);
+      }
+    }
+    return html.length();
+  }
+
+  /** 태그 이름은 영문자로만 시작한다 — 「a < 가」처럼 다른 글자가 오면 태그가 아니라 글자다. */
+  private static boolean isAsciiLetter(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+  }
+
+  /** 태그 이름을 끝내는 글자. */
+  private static boolean endsTagName(char c) {
+    return c == '>' || c == '/' || Character.isWhitespace(c);
   }
 
   /** 줄 안 공백은 하나로, 줄 앞뒤 공백·빈 줄은 접는다. 목록 들여쓰기 표지(INDENT)는 공백으로 바꿔 남긴다. */

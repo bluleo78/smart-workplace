@@ -1,6 +1,8 @@
 package com.workplace.mail.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -12,13 +14,16 @@ import com.workplace.drive.service.DriveShareLinkService;
 import com.workplace.drive.service.DriveSharePreview;
 import com.workplace.drive.service.DriveShareTarget;
 import com.workplace.global.tenant.TenantContext;
+import com.workplace.mail.exception.MailValidationException;
 import com.workplace.mail.service.MailAppLinkRenderer.Rendered;
+import java.time.Duration;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -51,6 +56,40 @@ class MailAppLinkRendererTest {
 
   private Document render(String html) {
     return Jsoup.parseBodyFragment(renderer.render(html, null).bodyHtml());
+  }
+
+  @Test
+  void render_tooSlow_rejected() {
+    // 읽는 시간이 길이의 제곱으로 늘어나는 5MB 입력(WP-3585).
+    String slow = "<table><b>".repeat(500_000);
+
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(15),
+        () ->
+            assertThatThrownBy(() -> renderer.render(slow, "본문"))
+                .isInstanceOf(MailValidationException.class)
+                .hasMessage("본문의 서식이 너무 복잡해 보낼 수 없습니다. 서식을 줄여 다시 시도해 주세요"));
+  }
+
+  /** WP-3585 — 읽기는 금방 끝나도 링크를 돌며 형제·조상을 훑는 일이 제곱으로 늘어나는 본문. 정해진 시간 안에 끝나거나 거절한다. */
+  @ParameterizedTest
+  @ValueSource(strings = {"br", "nested", "br-href", "nested-href"})
+  void render_manyChips_finishesInTime(String shape) {
+    String open = "<a data-app-link=1" + (shape.endsWith("-href") ? " href='" + ISSUE + "'>" : ">");
+    String html =
+        shape.startsWith("br")
+            ? "<div>" + "<br>".repeat(80_000) + (open + "x</a>").repeat(80_000)
+            : (open + "<b>").repeat(160_000);
+
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(15),
+        () -> {
+          try {
+            assertThat(renderer.render(html, "본문").bodyHtml()).doesNotContain("data-app-link");
+          } catch (MailValidationException e) {
+            assertThat(e).hasMessage("본문의 서식이 너무 복잡해 보낼 수 없습니다. 서식을 줄여 다시 시도해 주세요");
+          }
+        });
   }
 
   @ParameterizedTest
@@ -266,6 +305,23 @@ class MailAppLinkRendererTest {
     assertThat(definition.getValue().getPropagationBehavior())
         .isEqualTo(TransactionDefinition.PROPAGATION_NOT_SUPPORTED);
     verify(shareLinks).previewCard(any());
+  }
+
+  /** WP-3585 — 조회가 느린 것은 서식 탓이 아니니 거절하지 않고, 조회 시간을 다 쓴 뒤의 링크는 이름 없이 보낸다. */
+  @Test
+  void render_slowShareLookups_notRejected() {
+    when(shareLinks.previewCard(any()))
+        .thenAnswer(
+            call -> {
+              Thread.sleep(5_100);
+              return new DriveSharePreview.Open("견적.pdf", "application/pdf", 10, null);
+            });
+    String second = SHARE + "d";
+
+    Document d = render("<p>" + chip(SHARE, SECRET) + "</p><p>" + chip(second, SECRET) + "</p>");
+
+    assertThat(d.select("table a").eachText()).containsExactly("견적.pdf ›", "Gen:iA Works 파일 열기 ›");
+    verify(shareLinks).previewCard("sl_abc");
   }
 
   /** 제목을 실은 속성을 가진 감싼 요소. */
