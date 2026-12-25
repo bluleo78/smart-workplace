@@ -210,11 +210,35 @@ class InitialPasswordEndedSessionTest extends IntegrationTestBase {
                     AuthDetails.SSO,
                     jwt.getSessionIdFromToken(second)));
 
-    assertThat(result).isInstanceOf(CurrentPasswordMismatchException.class);
+    assertThat(result)
+        .isInstanceOfSatisfying(
+            CurrentPasswordMismatchException.class,
+            e -> assertThat(e).hasMessageContaining("비밀번호가 이미 설정되어 있습니다"));
     String stored = userRepository.findPasswordById(user.id()).orElseThrow();
     assertThat(passwordEncoder.matches(NEW_PASSWORD, stored)).isTrue();
     assertThat(baseDsl.fetchExists(LOGIN_ATTEMPTS, LOGIN_ATTEMPTS.USERNAME.eq(user.username())))
         .isFalse();
+  }
+
+  /** 이미 정한 뒤 낡은 「비밀번호 설정」 화면에서 또 보내면 새로고침을 안내하고, 여러 번 보내도 로그인 실패로 세거나 비밀번호를 덮지 않는다. */
+  @Test
+  void initialPasswordAgain_isRejectedWithoutCountingFailures() {
+    String staleTab = ssoAccess().accessToken();
+    assertThat(setViaHttp(ssoAccess().accessToken()).getStatusCode())
+        .isEqualTo(HttpStatus.NO_CONTENT);
+
+    // 로그인 잠금 기준(5회)을 넘겨 보낸다.
+    for (int i = 0; i < 6; i++) {
+      ResponseEntity<String> res = setViaHttp(staleTab);
+      assertThat(res.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+      assertThat(res.getBody()).contains("비밀번호가 이미 설정되어 있습니다");
+    }
+
+    assertThat(baseDsl.fetchExists(LOGIN_ATTEMPTS, LOGIN_ATTEMPTS.USERNAME.eq(user.username())))
+        .isFalse();
+    assertThat(passwordSetAudits()).isEqualTo(1);
+    assertThat(authService.login(new LoginRequest(user.username(), NEW_PASSWORD)).accessToken())
+        .isNotBlank();
   }
 
   /** 최초 설정이 커밋 전일 때 같은 세션의 토큰 갱신은 세션 잠금만 기다렸다가 성공한다(교착하지 않는다). */

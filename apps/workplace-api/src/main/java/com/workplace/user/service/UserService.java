@@ -760,7 +760,8 @@ public class UserService {
    *     세션이면 401. 세션 표식 없는 토큰(null)은 확인 없이 받는다. 일반 변경은 확인하지 않는다 — 현재 비밀번호가 본인 확인이다
    * @return 일반 변경이면 바꾼 브라우저 세션이 이어 쓸 새 refresh 토큰(WP-566 — 옛 세션은 모두 폐기된다), 브라우저 세션이 아니거나 SSO 전용 계정의
    *     최초 설정이면 null
-   * @throws CurrentPasswordMismatchException 현재 비밀번호가 틀렸거나, 겹친 다른 요청이 먼저 바꾸거나 정했으면(400, WP-3520)
+   * @throws CurrentPasswordMismatchException 현재 비밀번호가 틀렸거나, 겹친 다른 요청이 먼저 바꾸거나 정했으면(400, WP-3520).
+   *     현재 비밀번호 없이 보냈는데 이미 정해져 있으면 같은 400 이지만 새로고침을 안내한다(WP-3542)
    */
   @Transactional(noRollbackFor = CurrentPasswordMismatchException.class)
   public String changePassword(
@@ -778,7 +779,8 @@ public class UserService {
       String encodedPassword = passwordEncoder.encode(newPassword);
       // WP-3520: 겹친 최초 설정은 먼저 끝난 것만 남긴다. 이 UPDATE 가 사용자 행을 먼저 잠가 「사용자 행 → 세션」 순서가 된다(WP-3542).
       if (!userRepository.updatePassword(userId, null, encodedPassword)) {
-        throw rejectPasswordChange(userId, resolveUsername(userId), "다른 변경이 먼저 완료됨");
+        auditPasswordChangeFailed(userId, resolveUsername(userId), "다른 변경이 먼저 완료됨");
+        throw CurrentPasswordMismatchException.alreadySet();
       }
       // WP-3542: 로그아웃으로 끊긴 SSO 로그인의 access 토큰은 만료 전이어도 최초 비밀번호를 정하지 못한다 — 끝난 세션이면 예외로 위 저장까지
       // 롤백된다. 세션을 트랜잭션 끝까지 잠가, 겹친 로그아웃과 차례로 돈다.
@@ -799,6 +801,10 @@ public class UserService {
           null);
       return null;
     }
+    // WP-3542: 다른 탭에서 이미 정한 뒤 낡은 「비밀번호 설정」 화면이 보낸 요청이다. 비밀번호를 맞혀 본 것이 아니므로 실패 횟수도 감사도 남기지 않는다.
+    if (currentPassword == null) {
+      throw CurrentPasswordMismatchException.alreadySet();
+    }
     // WP-626: 현재 비밀번호 확인이 대입 창구가 되지 않게 로그인과 같은 계정별 실패 카운터(5회·15분)를 함께 쓴다 — 탈취한 토큰으로
     // 현재 비밀번호를 무제한 추측해 바꿔 계정을 가져가거나, 로그인 잠금을 우회해 비밀번호를 맞혀 보는 길을 막는다.
     String username = resolveUsername(userId);
@@ -806,18 +812,19 @@ public class UserService {
       throw new AccountLockedException("비밀번호를 여러 번 틀려 잠시 막았습니다. 15분 뒤 다시 시도해 주세요.");
     }
     // 현재 비밀번호 불일치 시 400 Bad Request로 명확한 한국어 메시지 반환 (#27)
-    if (currentPassword == null
-        || !passwordEncoder.matches(currentPassword, storedPassword.get())) {
+    if (!passwordEncoder.matches(currentPassword, storedPassword.get())) {
       // 카운터와 실패 감사는 불일치 예외에 롤백하지 않는 이 트랜잭션에 함께 남긴다 — 별도 트랜잭션(REQUIRES_NEW)으로 두 번째 커넥션을 빌리면
       // 동시 요청이 풀을 교착시킨다(WP-752).
       loginAttemptService.loginFailed(username);
-      throw rejectPasswordChange(userId, username, "현재 비밀번호 불일치");
+      auditPasswordChangeFailed(userId, username, "현재 비밀번호 불일치");
+      throw new CurrentPasswordMismatchException();
     }
     // WP-3520: 확인한 해시가 그대로일 때만 바꾼다 — 그사이 다른 변경이 끝났으면 입력한 값은 더 이상 현재 비밀번호가 아니다. 틀리게 입력한 것은 아니라
     // 실패 횟수는 건드리지 않고, 횟수 지우기는 바뀐 것이 확정된 뒤에 한다.
     if (!userRepository.updatePassword(
         userId, storedPassword.get(), passwordEncoder.encode(newPassword))) {
-      throw rejectPasswordChange(userId, username, "다른 변경이 먼저 완료됨");
+      auditPasswordChangeFailed(userId, username, "다른 변경이 먼저 완료됨");
+      throw new CurrentPasswordMismatchException();
     }
     loginAttemptService.loginSucceeded(username);
     // WP-567: 본인 비밀번호 변경 기록(행위자=대상=본인).
@@ -826,9 +833,8 @@ public class UserService {
     return authService.revokeSessionsAfterPasswordChange(userId, TenantContext.get(), authMethod);
   }
 
-  /** 현재 비밀번호 불일치로 거절한다 — 실패 감사(틀린 입력과 겹친 변경은 reason 으로 구분)를 남기고, 던질 예외를 돌려준다. */
-  private CurrentPasswordMismatchException rejectPasswordChange(
-      Long userId, String username, String reason) {
+  /** 비밀번호 변경 실패 감사 — 틀린 입력과 겹친 변경은 reason 으로 구분한다. */
+  private void auditPasswordChangeFailed(Long userId, String username, String reason) {
     auditLogService.log(
         userId,
         username,
@@ -841,7 +847,6 @@ public class UserService {
         "FAILURE",
         null,
         null);
-    return new CurrentPasswordMismatchException();
   }
 
   /**
