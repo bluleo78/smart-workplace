@@ -148,6 +148,20 @@ describe('AI 위임 작업 이슈별 보기 — 상세를 닫은 뒤 초점 복�
     expect(seen.list).toBe(1)
   })
 
+  // 창 렌더링(WP-3574) — 창 밖에 있는 행은 표에 고정을 부탁해 그리게 한 뒤 초점을 준다.
+  test('150행에서 연 행이 창 밖으로 옮겨 가도 그 제목 링크로 돌아온다', async () => {
+    const rows = Array.from({ length: 150 }, (_, i) => issue(i + 1, `이슈 ${i + 1}`))
+    const { handlers, db } = api(rows)
+    const view = renderPage('/me/ai-tasks', { handlers })
+    await findRow('ai-row-2')
+    await openByEnter(view, titleLink('ai-row-2', '이슈 2'))
+    await detailShown()
+    db.rows = [...rows.filter((r) => r.number !== 2), rows[1]]
+    view.queryClient.removeQueries({ queryKey: ['ai-tasks'] })
+    await escapeFromDetail(view)
+    await waitFor(() => expect(document.activeElement).toBe(titleLink('ai-row-2', '이슈 2')))
+  })
+
   test('돌아온 뒤 연 행만 목록에서 빠지면 다른 행은 남고 목록 영역에 초점이 간다', async () => {
     const { handlers, db } = api([FIRST, SECOND, THIRD])
     const view = renderPage('/me/ai-tasks', { handlers })

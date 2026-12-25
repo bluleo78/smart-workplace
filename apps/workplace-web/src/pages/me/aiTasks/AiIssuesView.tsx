@@ -1,7 +1,7 @@
 // AI 위임 작업 「이슈별」 보기 본문(WP-377) — AI 진행 빠른 필터 칩 + 이슈 목록(무한 스크롤).
 // 조회는 서버 조건(/me/ai-tasks: 범위·AI 진행 상태·facet)이고 정렬도 서버 순서(급한 순) 그대로 쓴다.
 // 칩 건수·AI 화면 컨텍스트 건수는 /me/ai-tasks/counts 에서 받는다(로드된 행 수가 아니라 서버 건수).
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAiScreenContext'
@@ -82,8 +82,17 @@ export function AiIssuesView({ scrollEl }: { scrollEl: HTMLDivElement | null }) 
     () => toReturnPager(loaded, hasNextPage, fetchNextPage),
     [loaded, hasNextPage, fetchNextPage],
   )
+  // 창 렌더링으로 그려지지 않은 행도 초점 복귀가 찾게 표에 고정을 부탁한다(WP-3574). 표만 다시 그려지면 이 화면의 복귀 효과가 돌지 않으므로 함께 다시 그린다.
+  const pinRowRef = useRef<((issueKey: string) => boolean) | null>(null)
+  const [, setPinCount] = useState(0)
+  const pinRow = useCallback((issueKey: string) => {
+    const found = pinRowRef.current?.(issueKey) ?? false
+    if (found) setPinCount((n) => n + 1)
+    return found
+  }, [])
   const returnFocus = useIssueReturnFocus({
     root: rootEl,
+    pinRow,
     settled:
       query.data != null && !query.isFetching && !query.isPlaceholderData && (items.length === 0 || committedItems === items),
     enabled: !isMobile,
@@ -114,7 +123,15 @@ export function AiIssuesView({ scrollEl }: { scrollEl: HTMLDivElement | null }) 
           ) : isMobile ? (
             <AiTasksMobileList items={items} />
           ) : (
-            <AiTasksTable items={items} done={state === 'DONE'} resetKey={dataKey} onRowsCommitted={setCommittedItems} />
+            <AiTasksTable
+              items={items}
+              done={state === 'DONE'}
+              resetKey={dataKey}
+              onRowsCommitted={setCommittedItems}
+              scrollEl={scrollEl}
+              hasMore={hasNextPage}
+              pinRowRef={pinRowRef}
+            />
           )}
         </div>
       )}

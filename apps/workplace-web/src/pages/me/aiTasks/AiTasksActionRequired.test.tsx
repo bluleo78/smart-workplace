@@ -179,35 +179,36 @@ describe('표 재렌더 절약(WP-2804)', () => {
     expect(priorityBarsRender).toHaveBeenCalledTimes(4)
   })
 
+  // 아래 세 테스트는 창 렌더링(WP-3574)이 꺼지는 크기에서 본다 — 프로젝트 머리 줄까지 100줄을 넘으면 화면 근처만 그려 붙은 행 수를 셀 수 없다.
   test('큰 목록은 앞 40행만 먼저 붙고 나머지가 서버 순서대로 이어 붙는다', async () => {
-    const rows = makeRows(1000, 100)
+    const rows = makeRows(1000, 99)
     render(table(rows))
-    // act 직후에는 INITIAL_ROWS(40)행까지만 — 한 번에 100행을 붙이면 commit 이 길어 INP 가 나빠진다.
+    // act 직후에는 INITIAL_ROWS(40)행까지만 — 한 번에 99행을 붙이면 commit 이 길어 INP 가 나빠진다.
     expect(rowIds()).toHaveLength(40)
-    expect(await screen.findByTestId('ai-row-1099')).toBeInTheDocument()
+    expect(await screen.findByTestId('ai-row-1098')).toBeInTheDocument()
     // 모두 붙은 뒤에도 서버 순서 그대로(앞에서부터).
     expect(rowIds()).toEqual(rows.map((r) => String(r.id)))
   })
 
   test('resetKey 가 바뀌면(조회 조건 전환·복귀) 같은 행이어도 다시 앞 40행부터 붙는다', async () => {
-    const rows = makeRows(1000, 100)
+    const rows = makeRows(1000, 99)
     const { rerender } = render(table(rows, 'all'))
-    expect(await screen.findByTestId('ai-row-1099')).toBeInTheDocument()
+    expect(await screen.findByTestId('ai-row-1098')).toBeInTheDocument()
     rerender(table(rows, 'working'))
     expect(rowIds()).toEqual(rows.slice(0, 40).map((r) => String(r.id)))
-    expect(await screen.findByTestId('ai-row-1099')).toBeInTheDocument()
+    expect(await screen.findByTestId('ai-row-1098')).toBeInTheDocument()
     expect(rowIds()).toEqual(rows.map((r) => String(r.id)))
   })
 
   test('같은 resetKey 에서 목록이 줄고 늘고 첫 행이 바뀌고 쪽이 붙어도(백그라운드 재조회) 붙은 행은 접히지 않는다', async () => {
-    const rows = makeRows(1000, 100)
+    const rows = makeRows(1000, 88)
     const { rerender } = render(table(rows, 'all'))
-    expect(await screen.findByTestId('ai-row-1099')).toBeInTheDocument()
+    expect(await screen.findByTestId('ai-row-1087')).toBeInTheDocument()
     // 단계마다 동기로 붙은 행 수가 목록 길이와 같다 — 40행으로 접히면 사용자의 스크롤 위치가 눌린다.
     const urgent = makeRows(3000, 1)
     const more = makeRows(1100, 10)
     const steps = [
-      rows.slice(0, 99), // 작업 하나가 끝나 줄어듦
+      rows.slice(0, 87), // 작업 하나가 끝나 줄어듦
       rows, // 다시 늘어남
       [...urgent, ...rows], // 새 급한 행이 맨 앞에 생겨 첫 행이 바뀜
       [...urgent, ...rows, ...more], // 다음 쪽이 뒤에 붙음

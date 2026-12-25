@@ -12,6 +12,7 @@ import { createAiAgentsResponse, createAiAgentStatus, createAiAgentWork } from '
 import { createIssue, createIssueSearchResponse } from '../../factories/issue.factory'
 import { GROUPED_ROWS } from '../../fixtures/ai-tasks-groups'
 import { expectHeaderBottomAt56, expectStartAligned } from '../../fixtures/layout'
+import { nextFrame } from '../../fixtures/wait'
 import type { IssueResponse } from '../../../src/types/issue'
 import type { UserSummary } from '../../../src/types/user'
 
@@ -521,4 +522,85 @@ test('AI별 보기에서도 범위와 뷰 전환이 32px 한 윗선이다 (WP-31
   await page.goto('/me/ai-tasks?view=agents')
   await expect(page.getByTestId('ai-agent-11')).toBeVisible()
   await expectToolbarBoxes(page, ['ai-scope-mine', 'ai-scope-all', 'ai-view-issues', 'ai-view-agents'])
+})
+
+// 창 렌더링(WP-3574) — 행이 많아도 화면 안은 빈 줄 없이 행으로 차고, 생략한 구간의 높이가 실제 행 높이와 맞는다. 실제 배치·스크롤·초점은 브라우저만 판정한다.
+test('행이 300개면 화면 근처만 그리고, 중간에서도 화면이 행으로 차며 ⋯ 메뉴를 닫으면 자리와 초점이 그대로다', { tag: ['@layout', '@input'] }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const many = Array.from({ length: 300 }, (_, i) =>
+    createIssue({
+      id: 1000 + i, number: 1000 + i, projectKey: i < 150 ? 'WP' : 'OPS', title: `행 ${i + 1}`, status: 'IN_PROGRESS', assignees: [agent],
+      // 묶음 머리가 섞인 높이도 본다 — WP 앞 20행은 에픽 묶음, OPS 앞 20행은 「에픽 없음」 묶음이고 나머지는 머리 없는 행이다.
+      aiGroup: i < 20 ? { epicNumber: 999, size: 20, epicChildCount: 20, epicChildDoneCount: 0 } : i >= 150 && i < 170 ? { epicNumber: null, size: 20, epicChildCount: 0, epicChildDoneCount: 0 } : undefined,
+      agentWork: [createAgentWork({ state: 'WORKING', note: '작업 중', updatedAt: minutesAgo(90) })],
+    }),
+  )
+  await setup(page, many)
+  await page.goto('/me/ai-tasks')
+  await expect(page.getByTestId('ai-row-1000')).toBeVisible()
+  const table = page.getByTestId('ai-tasks-table').locator('table')
+  const rows = table.locator('tr[data-testid^="ai-row-"]')
+  expect(await rows.count()).toBeLessThan(100)
+
+  /** 표를 담은 세로 스크롤 영역의 위치를 읽거나(to 생략) 옮긴다 — to 는 스크롤 범위에 대한 비율. */
+  const scroll = (to?: number) =>
+    table.evaluate((el, ratio) => {
+      let box = el.parentElement!
+      // 표를 감싼 가로 스크롤 칸도 overflow-y 가 auto 로 계산되므로, 세로로 실제 넘치는 칸을 고른다.
+      while (!(/(auto|scroll)/.test(getComputedStyle(box).overflowY) && box.scrollHeight > box.clientHeight + 1)) box = box.parentElement!
+      if (ratio !== null) box.scrollTop = (box.scrollHeight - box.clientHeight) * ratio
+      return box.scrollTop
+    }, to ?? null)
+
+  // 처음부터 끝까지 훑으며 줄마다 실제 높이를 모은다 — 생략 구간(빈 줄) 높이가 실제 줄 높이와 맞는지 볼 기준.
+  const heights = new Map<string, number>()
+  // 같은 줄이 화면 가운데에서와 창 가장자리(빈 줄 옆)에서 다르게 재진 경우 — 다르면 재 둔 높이가 어긋나 전체 높이가 틀어진다.
+  const unstable: string[] = []
+  for (let step = 0; step <= 30; step++) {
+    await scroll(step / 30)
+    await nextFrame(page)
+    for (const [id, height] of await table.locator('tbody tr[data-index]').evaluateAll((els) =>
+      els.map((e) => [e.getAttribute('data-testid')!, e.getBoundingClientRect().height] as const),
+    )) {
+      const known = heights.get(id)
+      if (known !== undefined && Math.abs(known - height) >= 0.25) unstable.push(`${id}: ${known} → ${height}`)
+      heights.set(id, height)
+    }
+  }
+  expect(unstable).toEqual([])
+  // 프로젝트 머리 2 + 묶음 머리 2 + 행 300.
+  expect(heights.size).toBe(304)
+  const expected = [...heights.values()].reduce((sum, h) => sum + h, 0)
+  await expect
+    .poll(async () => Math.abs((await table.evaluate((el) => el.getBoundingClientRect().height - el.querySelector('thead')!.getBoundingClientRect().height)) - expected))
+    .toBeLessThanOrEqual(1)
+  // 끝까지 내리면 마지막 행의 아랫면이 표 아랫면이다.
+  await scroll(1)
+  await expect
+    .poll(async () => {
+      const row = (await page.getByTestId('ai-row-1299').boundingBox())!
+      const box = (await table.boundingBox())!
+      return Math.abs(row.y + row.height - (box.y + box.height))
+    })
+    .toBeLessThanOrEqual(2)
+
+  // 중간 — 화면 가운데가 빈 줄이 아니라 행이다.
+  await scroll(0.5)
+  const viewportCenter = async () => {
+    const box = (await table.boundingBox())!
+    return page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('tr')?.getAttribute('data-testid') ?? null, [box.x + 200, 450] as const)
+  }
+  await expect.poll(viewportCenter).toMatch(/^ai-row-\d+$/)
+  expect(await rows.count()).toBeLessThan(100)
+
+  // 보이는 행의 ⋯ 를 열고 Esc 로 닫는다.
+  const id = (await viewportCenter())!
+  const more = page.getByTestId(`${id}-more`)
+  const before = await scroll()
+  await more.click()
+  await expect(page.getByTestId(`${id}-menu`)).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId(`${id}-menu`)).toHaveCount(0)
+  await expect(more).toBeFocused()
+  expect(await scroll()).toBe(before)
 })

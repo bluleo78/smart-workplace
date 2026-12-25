@@ -54,6 +54,9 @@ export const AgentWorkRowMenu = memo(function AgentWorkRowMenu({ issue, testId }
         onClick={(e) => {
           // 링크(<a>) 안에 놓여도 이동하지 않는다.
           e.preventDefault();
+          // Safari 는 마우스로 누른 단추에 초점을 주지 않는다(WP-3574) — 창 렌더링 표는 초점이 든 행을 고정하므로, 직접 주지 않으면
+          // 메뉴·확인 창이 열린 채 재조회로 행이 창 밖에 옮겨 갈 때 함께 사라진다.
+          e.currentTarget.focus({ preventScroll: true });
           setAnchor(rowLinkMenuAnchorFromButton(e.currentTarget));
         }}
       >

@@ -5,12 +5,13 @@
 // e2e/pages/me/ai-tasks.spec.ts 에서 옮겼다. 폭에 따른 접기·헤더 정렬·표 넘침(@layout)·다시 시도 초점(@input)·
 // 대표 행 구조(@wiring)는 E2E 에 남는다.
 // 페이지 컴포넌트(AiDelegatedTasksPage)를 renderScreen 으로 띄운다 — 앱 셸·라우트가 필요 없다(빈 상태 「AI 배정하기」 이동은 location() 으로 본다).
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { OFFLINE_NO_SINCE_TOOLTIP, STALE_TOOLTIP } from '@/lib/agentWork'
+import { stubFirstVisitSentinel } from '@/test/firstVisitSentinel'
 import { renderScreen } from '@/test/renderScreen'
 import type { IssueResponse } from '@/types/issue'
 import type { UserSummary } from '@/types/user'
@@ -368,6 +369,106 @@ describe('AI 위임 작업 표', () => {
     expect(marker).toHaveTextContent(/^직접 실행$/)
     expect(marker).toHaveAttribute('title', '직접 실행')
     expect(marker.querySelector('svg')).toBeNull()
+  })
+})
+
+// 창 렌더링(WP-3574) — 행이 많으면 화면 근처만 그린다. jsdom 은 clientHeight 가 0 이라 window.innerHeight 만큼으로 어림해 그린다.
+describe('AI 위임 작업 표 창 렌더링', () => {
+  /** AI 작업이 걸린 행 n 개 — 번호 1..n, 서버 순서 그대로. */
+  const manyIssues = (n: number) =>
+    Array.from({ length: n }, (_, i) =>
+      createIssue({
+        id: i + 1, number: i + 1, title: `이슈 ${i + 1}`, assignees: [agent],
+        agentWork: [createAgentWork({ state: 'WORKING', updatedAt: minutesAgo(5) })],
+      }),
+    )
+  const table = () => within(screen.getByTestId('ai-tasks-table')).getByRole('table')
+  const drawnRows = () => rowOrder().length
+  const spacers = () => table().querySelectorAll('tbody tr[aria-hidden="true"]')
+
+  test('150행이면 화면 근처 행만 그리고 전체 줄 수를 aria-rowcount 로 알린다', async () => {
+    renderAiTasks('/me/ai-tasks', manyIssues(150))
+    await screen.findByTestId('ai-row-1')
+    expect(drawnRows()).toBeLessThan(60)
+    // 머리 행 1 + 프로젝트 머리 1 + 150행.
+    expect(table()).toHaveAttribute('aria-rowcount', '152')
+    expect(screen.getByTestId('ai-row-1')).toHaveAttribute('aria-rowindex', '3')
+    expect(spacers().length).toBeGreaterThan(0)
+  })
+
+  test('다음 쪽이 남아 있으면 aria-rowcount 는 -1 이다', async () => {
+    const stopScrolling = stubFirstVisitSentinel()
+    renderAiTasks('/me/ai-tasks', (sp) =>
+      sp.get('cursor')
+        ? HttpResponse.json(createIssueSearchResponse([], null))
+        : HttpResponse.json(createIssueSearchResponse(manyIssues(150), 'p2')),
+    )
+    stopScrolling()
+    await screen.findByTestId('ai-row-1')
+    expect(table()).toHaveAttribute('aria-rowcount', '-1')
+  })
+
+  test('60행이면 모두 그리고 aria-rowcount·빈 줄이 없다', async () => {
+    renderAiTasks('/me/ai-tasks', manyIssues(60))
+    await screen.findByTestId('ai-row-60')
+    expect(drawnRows()).toBe(60)
+    expect(table()).not.toHaveAttribute('aria-rowcount')
+    expect(screen.getByTestId('ai-row-1')).not.toHaveAttribute('aria-rowindex')
+    expect(spacers()).toHaveLength(0)
+  })
+
+  test('다음 쪽을 받아 60행에서 160행이 돼도 첫 행 요소는 그대로다', async () => {
+    const rows = manyIssues(160)
+    const { rerender } = render(<MemoryRouter><AiTasksTable items={rows.slice(0, 60)} /></MemoryRouter>)
+    await screen.findByTestId('ai-row-60')
+    const first = screen.getByTestId('ai-row-1')
+
+    rerender(<MemoryRouter><AiTasksTable items={rows} /></MemoryRouter>)
+
+    await waitFor(() => expect(table()).toHaveAttribute('aria-rowcount', '162'))
+    expect(screen.getByTestId('ai-row-1')).toBe(first)
+  })
+
+  test('⋯ 메뉴를 연 채 재조회로 그 행이 멀리 옮겨 가도 메뉴가 남고, Esc 뒤 초점이 ⋯ 로 돌아온다', async () => {
+    let rows = manyIssues(150)
+    const view = renderAiTasks('/me/ai-tasks', () => HttpResponse.json(createIssueSearchResponse(rows)))
+    await screen.findByTestId('ai-row-1')
+    const trigger = within(screen.getByTestId('ai-row-1')).getByRole('button')
+    await view.user.click(trigger)
+    const menu = await screen.findByRole('menu')
+
+    rows = [...rows].reverse()
+    await act(() => view.queryClient.invalidateQueries({ queryKey: ['ai-tasks'] }))
+    await screen.findByTestId('ai-row-150')
+
+    expect(menu).toBeInTheDocument()
+    await view.user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
+    await waitFor(() => expect(document.activeElement).toBe(within(screen.getByTestId('ai-row-1')).getByRole('button')))
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  // Safari 는 마우스로 누른 단추에 초점을 주지 않는다 — fireEvent.click 은 초점을 옮기지 않아 그 상황 그대로다.
+  test.each([
+    ['⋯ 메뉴가', false],
+    ['「작업 기록 정리」 확인 창이', true],
+  ])('누른 단추가 초점을 받지 않는 브라우저에서도 재조회로 그 행이 멀리 옮겨 갈 때 %s 남는다', async (_name, openDialog) => {
+    let rows = manyIssues(150).map((it) => ({ ...it, agentWork: it.agentWork!.map((w) => ({ ...w, viewerCanCancel: true })) }))
+    const view = renderAiTasks('/me/ai-tasks', () => HttpResponse.json(createIssueSearchResponse(rows)))
+    await screen.findByTestId('ai-row-1')
+    fireEvent.click(screen.getByTestId('ai-row-1-more'))
+    await screen.findByRole('menu')
+    if (openDialog) {
+      await view.user.click(screen.getByRole('menuitem', { name: '작업 기록 정리…' }))
+      await screen.findByText('작업 기록을 정리할까요?')
+    }
+
+    rows = [...rows].reverse()
+    await act(() => view.queryClient.invalidateQueries({ queryKey: ['ai-tasks'] }))
+    await screen.findByTestId('ai-row-150')
+
+    if (openDialog) expect(screen.getByText('작업 기록을 정리할까요?')).toBeInTheDocument()
+    else expect(screen.getByRole('menu')).toBeInTheDocument()
   })
 })
 

@@ -3,7 +3,8 @@
 // 행 순서는 서버가 준 급한 순 그대로(클라이언트 재정렬 금지 — 무한 스크롤 페이지 경계와 어긋나지 않게).
 // 프로젝트별 구간(WP-426): 서버가 프로젝트 단위로 이어 준 행을 머리 줄(배지·이름·키 · 건수) 아래에 묶어 그린다.
 // 에픽 묶음은 서버가 묶음 단위로 정렬해 연속으로 준다(WP-375) — 화면은 묶음 머리 + 들여쓴 하위 행으로 그린다.
-import { Fragment, memo, type ReactNode, useDeferredValue, useEffect, useMemo } from 'react'
+// 행이 많으면 창 렌더링(WP-3574) — 머리 줄까지 한 줄로 편 항목(aiTaskTableEntries) 중 화면 근처만 그리고 나머지는 높이만 차지하는 빈 줄로 둔다.
+import { memo, type ReactNode, type Ref, useDeferredValue, useEffect, useImperativeHandle, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import {
@@ -23,16 +24,19 @@ import { IssueStatusIcon } from '@/components/issues/IssueStatusIcon'
 import { ParentChip } from '@/components/issues/ParentChip'
 import { IssueTypeBadge } from '@/components/issueTypes/IssueTypeBadge'
 import { AssigneeAvatar } from '@/components/users/UserAvatar'
+import { useMeasuredRowWindow } from '@/hooks/useMeasuredRowWindow'
 import { useResetOnChange } from '@/hooks/useResetOnChange'
 import { agentToolLabel, displayState, humanTurnOnly, isNextRunOverdue, lastReportKind, nextRunTooltip, primaryWork, progressView, reportLine, stateLinkPath } from '@/lib/agentWork'
 import { formatIssueKey } from '@/lib/issueKey'
 import { LIST_HEAD_CELL_CLASS } from '@/lib/listStyles'
-import { splitByProject } from '@/lib/projectRuns'
+import { ROW_WINDOW_THRESHOLD } from '@/lib/rowWindow'
 import { isInactiveUser, withInactiveSuffix } from '@/lib/userStatus'
 import { cn } from '@/lib/utils'
+import { clipSegments, entryPosition } from '@/pages/projects/components/issueListWindow'
 import type { AgentWorkView, IssueResponse } from '@/types/issue'
 
-import { type AiTaskEntry, familyLastReport, familyReportAt, groupAiTasks } from './aiTaskGroups'
+import { type AiTaskEntry, familyLastReport, familyReportAt } from './aiTaskGroups'
+import { type AiTableEntry, buildAiTableEntries, entryOriginKey } from './aiTaskTableEntries'
 import { EpicHeadTitle, NoEpicHeadTitle } from './EpicHeadTitle'
 
 /** 행 점진 마운트(WP-2804) — 처음에 붙이는 행 수와, 이어서 한 걸음마다 더 붙이는 행 수·걸음 사이 간격.
@@ -40,6 +44,26 @@ import { EpicHeadTitle, NoEpicHeadTitle } from './EpicHeadTitle'
 const INITIAL_ROWS = 40
 const ROWS_STEP = 40
 const ROWS_STEP_DELAY_MS = 16
+
+/** 창 렌더링이 아직 재지 않은 줄의 어림 높이(px, 1440 폭 실측) — 첫 프로젝트 머리 · 그다음 프로젝트 머리(위 여백이 큼) · 묶음 머리 · 행. */
+const FIRST_PROJECT_HEAD_H = 41
+const PROJECT_HEAD_H = 53
+const GROUP_HEAD_H = 37
+const ROW_H = 39
+
+/** 초점 줄의 앞뒤로 함께 그릴 줄 수 — 행 사이에 링크 없는 머리 줄이 둘(프로젝트·「에픽 없음」) 끼어도 Tab·Shift+Tab 이 바로 옆 행으로 간다. */
+const PIN_NEIGHBORS = 3
+
+/** 항목의 어림 높이. */
+function estimateHeight(entry: AiTableEntry) {
+  if (entry.kind === 'project') return entry.first ? FIRST_PROJECT_HEAD_H : PROJECT_HEAD_H
+  return entry.kind === 'head' ? GROUP_HEAD_H : ROW_H
+}
+
+/** 줄의 위치 속성 — data-index 는 늘(창이 꺼진 동안에도 높이를 재고 초점을 기억한다), aria-rowindex 는 그리지 않은 줄이 있는 창 렌더링 중에만(머리 행이 1번). */
+function rowPosition(index: number, windowed: boolean) {
+  return { 'data-index': index, ...entryPosition(windowed ? index : undefined) }
+}
 
 const DASH = <span className="text-muted-foreground">—</span>
 
@@ -197,11 +221,11 @@ function AiCells({ it, tid }: { it: IssueResponse | null; tid: string }) {
 /** 일반 행 — inGroup 이면 제목 칸만 들여쓴다. 에픽 묶음 하위는 부모 칩을 숨기고(이슈 목록 groupBy epic 의 hideEpic 과 같은 규칙),
  *  「에픽 없음」 묶음 하위(showParent — 다른 프로젝트 에픽·비에픽 부모, WP-1211)는 머리가 부모를 말하지 않으니 칩을 남긴다.
  *  memo — props 가 원시값·같은 행 객체 참조라 얕은 비교로 충분해, 쪽이 붙거나 필터를 되돌려도 안 바뀐 행은 건너뛴다(WP-2804). */
-const AiTaskRow = memo(function AiTaskRow({ it, inGroup, showParent = !inGroup, depth = 1 }: { it: IssueResponse; inGroup: boolean; showParent?: boolean; depth?: 1 | 2 }) {
+const AiTaskRow = memo(function AiTaskRow({ it, inGroup, showParent, depth, index, windowed }: { it: IssueResponse; inGroup: boolean; showParent: boolean; depth: 1 | 2; index: number; windowed: boolean }) {
   const tid = `ai-row-${it.id}`
   return (
     // 상세를 닫고 돌아왔을 때 열었던 행을 다시 찾는 표식(WP-3344) — 이슈 키와 제목 링크.
-    <tr className="row-divider hover:bg-accent" data-testid={tid} data-menu-origin={formatIssueKey(it.projectKey, it.number)}>
+    <tr className="row-divider hover:bg-accent" data-testid={tid} data-menu-origin={formatIssueKey(it.projectKey, it.number)} {...rowPosition(index, windowed)}>
       <td className="py-2.5"><IssueStatusIcon status={it.status} name={it.statusName} color={it.statusColor} /></td>
       <td><IssuePriorityBars priority={it.priority} /></td>
       <td className="font-mono text-muted-foreground">{it.projectKey}-{it.number}</td>
@@ -243,9 +267,9 @@ const AiTaskRow = memo(function AiTaskRow({ it, inGroup, showParent = !inGroup, 
 
 /** 묶음 머리 줄 — 앞 4칸(상태·우선순위·ID·제목)을 합쳐 제목 조각(에픽 「Layers · 키 · 제목 · └ n/m」, 「에픽 없음」 「대시 · 에픽 없음 · n건」 — WP-1211),
  *  뒤 6칸은 에픽 자신의 AI 작업(없거나 「에픽 없음」이면 비움). */
-function GroupHeadRow({ tid, head, originKey, children }: { tid: string; head: IssueResponse | null; originKey?: string; children: ReactNode }) {
+function GroupHeadRow({ tid, head, originKey, index, windowed, children }: { tid: string; head: IssueResponse | null; originKey?: string; index: number; windowed: boolean; children: ReactNode }) {
   return (
-    <tr className="row-divider bg-muted/40" data-testid={tid} data-menu-origin={originKey}>
+    <tr className="row-divider bg-muted/40" data-testid={tid} data-menu-origin={originKey} {...rowPosition(index, windowed)}>
       <td colSpan={4} className="py-2">
         <div className="flex min-w-0 items-center gap-1.5 pr-4">{children}</div>
       </td>
@@ -255,14 +279,14 @@ function GroupHeadRow({ tid, head, originKey, children }: { tid: string; head: I
 }
 
 /** 묶음 항목의 머리 줄 — 에픽 묶음은 에픽 제목, 「에픽 없음」 묶음은 건수. */
-function groupHead(e: Exclude<AiTaskEntry, { kind: 'row' }>) {
+function groupHead(e: Exclude<AiTaskEntry, { kind: 'row' }>, key: string, index: number, windowed: boolean) {
   if (e.kind === 'noEpic') {
     const tid = `ai-no-epic-${e.projectKey}`
-    return <GroupHeadRow tid={tid} head={null}><NoEpicHeadTitle size={e.size} tid={tid} /></GroupHeadRow>
+    return <GroupHeadRow key={key} tid={tid} head={null} index={index} windowed={windowed}><NoEpicHeadTitle size={e.size} tid={tid} /></GroupHeadRow>
   }
   const tid = `ai-epic-${e.epic.number}`
   // 초점 복귀 키는 머리 행이 아니라 에픽 요약에서(WP-3344) — 에픽 행이 목록에 없는 묶음도 머리 링크로 돌아와야 한다.
-  return <GroupHeadRow tid={tid} head={e.head} originKey={formatIssueKey(e.epic.projectKey, e.epic.number)}><EpicHeadTitle epic={e.epic} tid={tid} /></GroupHeadRow>
+  return <GroupHeadRow key={key} tid={tid} head={e.head} originKey={formatIssueKey(e.epic.projectKey, e.epic.number)} index={index} windowed={windowed}><EpicHeadTitle epic={e.epic} tid={tid} /></GroupHeadRow>
 }
 
 /** done — 완료 보기(WP-396): 마지막 칸이 마지막 보고 대신 종료 시각이라 칸 제목을 「종료」로 바꾼다.
@@ -272,10 +296,19 @@ export function AiTasksTable({
   done = false,
   resetKey = '',
   onRowsCommitted,
+  scrollEl = null,
+  hasMore = false,
+  pinRowRef,
 }: {
   items: IssueResponse[]
   done?: boolean
   resetKey?: string
+  /** 화면의 스크롤 영역 — 창 렌더링이 보이는 범위를 여기서 읽는다. */
+  scrollEl?: HTMLElement | null
+  /** 아직 받지 않은 쪽이 있다 — 창 렌더링 중 전체 줄 수를 모른다고(-1) 알린다. */
+  hasMore?: boolean
+  /** 이슈 키의 줄을 창 밖이어도 그리게 하는 함수를 건넨다(상세에서 돌아온 초점, WP-3574) — 불러온 줄에 있으면 true. */
+  pinRowRef?: Ref<(issueKey: string) => boolean>
   /** 받은 행을 끝까지 붙인 뒤 그 배열을 알린다(WP-3344) — 지연 값·나눠 붙이기의 커밋은 부모를 다시 그리지 않아, 부모의 초점 복귀 판정이 이것으로 깨어난다. */
   onRowsCommitted?: (items: IssueResponse[]) => void
 }) {
@@ -285,30 +318,70 @@ export function AiTasksTable({
   // 조회 조건이 바뀐 목록만 처음부터 다시 붙인다 — 백그라운드 재조회로 행이 늘거나 주는 것(작업 완료·새 급한 행·쪽 추가)까지 되돌리면 141행이 40행으로 접혀 스크롤 위치가 눌린다.
   const key = useDeferredValue(resetKey)
   const [limit, setLimit] = useResetOnChange(key, INITIAL_ROWS)
+  // 행이 많으면(100 초과) 창 렌더링이 화면 근처만 그리므로 나눠 붙이지 않고 한 번에 넘긴다(WP-3574).
+  // 두 「100 초과」의 세는 대상은 다르다 — 나눠 붙이기 생략은 행 수, 창 렌더링(훅)은 머리 줄까지 포함한 항목 수로 판정한다.
+  const manyRows = shown.length > ROW_WINDOW_THRESHOLD
   useEffect(() => {
     if (limit >= shown.length) return
     // useProgressiveRows 는 뒤에서부터 한 번만 붙고 리셋 키가 없어 쓰지 않는다 — 앞에서부터 붙이고 실측한 16ms 간격을 쓴다.
-    const timer = setTimeout(() => setLimit(limit + ROWS_STEP), ROWS_STEP_DELAY_MS)
+    const timer = setTimeout(() => setLimit(manyRows ? shown.length : limit + ROWS_STEP), ROWS_STEP_DELAY_MS)
     return () => clearTimeout(timer)
-  }, [limit, setLimit, shown.length])
+  }, [limit, setLimit, shown.length, manyRows])
+  // 지금 붙일 행 수 — 아래 항목 배열은 limit 이 아니라 이것에 의존해, 전부 넘긴 뒤의 limit 변화로 다시 만들지 않는다.
+  const count = manyRows ? shown.length : Math.min(limit, shown.length)
+  const drawnAll = count === shown.length
   // 건수가 같은 재조회도 알려야 해 위 효과와 나눠 배열 참조에 건다(WP-3344) — boolean 이면 옛 목록의 「다 그림」과 구분되지 않는다.
   useEffect(() => {
-    if (limit >= shown.length) onRowsCommitted?.(shown)
-  }, [limit, shown, onRowsCommitted])
-  const runs = useMemo(
-    () => splitByProject(shown.slice(0, limit)).map((run) => ({ run, entries: groupAiTasks(run.items) })),
-    [shown, limit],
-  )
+    if (drawnAll) onRowsCommitted?.(shown)
+  }, [drawnAll, shown, onRowsCommitted])
+  const { entries, sections } = useMemo(() => buildAiTableEntries(shown.slice(0, count)), [shown, count])
+  const keys = useMemo(() => entries.map((e) => e.key), [entries])
+  const estimate = useMemo(() => entries.map(estimateHeight), [entries])
+  const [tableEl, setTableEl] = useState<HTMLTableElement | null>(null)
+  const { segments, offsets, onFocusCapture, onBlurCapture, pinKey } = useMeasuredRowWindow({
+    keys, scrollEl, bodyEl: tableEl, estimate, resetKey: key, pinNeighbors: PIN_NEIGHBORS,
+  })
+  const windowed = segments !== null
+  useImperativeHandle(pinRowRef, () => (issueKey: string) => {
+    const entry = entries.find((e) => entryOriginKey(e) === issueKey)
+    if (entry) pinKey(entry.key)
+    return entry !== undefined
+  }, [entries, pinKey])
+  /** 항목 하나를 줄로 그린다. */
+  const renderEntry = (index: number) => {
+    const entry = entries[index]
+    if (entry.kind === 'row')
+      return <AiTaskRow key={entry.key} it={entry.issue} inGroup={entry.inGroup} showParent={entry.showParent} depth={entry.depth} index={index} windowed={windowed} />
+    if (entry.kind === 'head') return groupHead(entry.group, entry.key, index, windowed)
+    const tid = `ai-project-${entry.run.key}-head`
+    return (
+      <tr key={entry.key} className="row-divider" data-testid={tid} {...rowPosition(index, windowed)}>
+        {/* 접히는 두 칸(진행률·에이전트 유형)은 colSpan 에 넣지 않고 같은 숨김 클래스의 빈 칸으로 둔다 —
+            colSpan=10 이면 칸이 숨는 폭에서 table-fixed 가 빈 열 2개를 더 만들어 제목 칸 폭을 나눠 가진다(WP-917). */}
+        <td colSpan={8} className={cn('pb-2', entry.first ? 'pt-3' : 'pt-6')}>
+          <ProjectRunHead run={entry.run} tid={tid} />
+        </td>
+        <td className={PROGRESS_COL_CLASS} />
+        <td className={TOOL_COL_CLASS} />
+      </tr>
+    )
+  }
   return (
     <div className="@container/ai overflow-x-auto" data-testid="ai-tasks-table">
       {/* table-fixed — 제목·최근 보고 두 칸이 남는 폭을 나눠 갖고 말줄임한다(긴 글이 표를 밀어내지 않게). */}
       {/* min-w — 두 칸을 접고도 표가 좁으면(앱 레일을 펼친 1024 등) 제목이 8rem 아래로 줄어 옆 칸을 덮지 않게 가로 스크롤로 넘긴다(WP-917).
           40.25rem = 3단계까지 접은 고정 칸 29.25rem + 가장 깊은 행(가족 하위, depth 2 — WP-1800) 제목 최소 몫 11rem
           (들여쓰기 pl-10 2.5 + 유형 아이콘 1 + gap 0.5 + 링크 min-w 6 + pr-4 1) — 이보다 좁으면 링크가 잘리지 않고 말줄임(…)으로 줄어든다. */}
-      <table className="w-full min-w-[40.25rem] table-fixed text-sm">
+      <table
+        ref={setTableEl}
+        className="w-full min-w-[40.25rem] table-fixed text-sm"
+        onFocusCapture={onFocusCapture}
+        onBlurCapture={onBlurCapture}
+        aria-rowcount={windowed ? (hasMore ? -1 : entries.length + 1) : undefined}
+      >
         <thead>
           {/* 열 머리 모양은 공용 LIST_HEAD_CELL_CLASS(작은 회색·보통 굵기) — 다른 이슈 목록과 같게(WP-917). */}
-          <tr className="border-b">
+          <tr className="border-b" aria-rowindex={windowed ? 1 : undefined}>
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-7')}><span className="sr-only">상태</span></th>
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-7')}><span className="sr-only">우선순위</span></th>
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-[72px]')}>ID</th>
@@ -324,39 +397,25 @@ export function AiTasksTable({
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-[6.5rem]')}>{done ? '종료' : '마지막 보고'}</th>
           </tr>
         </thead>
-        {runs.map(({ run, entries }, i) => {
-          const tid = `ai-project-${run.key}-head`
-          return (
-            <tbody key={run.key} data-testid={`ai-project-${run.key}`}>
-              <tr className="row-divider" data-testid={tid}>
-                {/* 접히는 두 칸(진행률·에이전트 유형)은 colSpan 에 넣지 않고 같은 숨김 클래스의 빈 칸으로 둔다 —
-                    colSpan=10 이면 칸이 숨는 폭에서 table-fixed 가 빈 열 2개를 더 만들어 제목 칸 폭을 나눠 가진다(WP-917). */}
-                <td colSpan={8} className={cn('pb-2', i === 0 ? 'pt-3' : 'pt-6')}>
-                  <ProjectRunHead run={run} tid={tid} />
-                </td>
-                <td className={PROGRESS_COL_CLASS} />
-                <td className={TOOL_COL_CLASS} />
-              </tr>
-              {entries.map((e) =>
-                e.kind === 'row' ? (
-                  <AiTaskRow key={e.issue.id} it={e.issue} inGroup={false} />
-                ) : (
-                  <Fragment key={e.key}>
-                    {groupHead(e)}
-                    {/* 진행 중인 하위(WP-1800)는 머리 행 바로 뒤에 한 단계 더 들여써(depth 2) 잇는다. 부모가 머리면 바로 위라 칩을 숨기고,
-                        손자(부모가 머리 아닌 하위)는 같은 들여쓰기라 실제 부모를 칩으로 남긴다. */}
-                    {e.children.map((c) => (
-                      <Fragment key={c.id}>
-                        <AiTaskRow it={c} inGroup showParent={e.kind === 'noEpic'} />
-                        {e.subRows[c.id]?.map((s) => <AiTaskRow key={s.id} it={s} inGroup showParent={s.parent?.number !== c.number} depth={2} />)}
-                      </Fragment>
-                    ))}
-                  </Fragment>
-                ),
-              )}
-            </tbody>
-          )
-        })}
+        {/* 프로젝트마다 tbody 하나(WP-426) — 창 렌더링으로 건너뛴 구간은 같은 높이의 빈 줄로 둔다. */}
+        {sections.map((section) => (
+          <tbody key={section.key} data-testid={`ai-project-${section.key}`}>
+            {clipSegments(segments, section.start, section.end).map((part) =>
+              part.kind === 'entry' ? (
+                renderEntry(part.index)
+              ) : (
+                // 빈 줄은 data-index 를 달지 않는다(행 높이로 재면 안 된다). 칸 구성은 프로젝트 머리와 같아야 숨는 폭에서 빈 열이 생기지 않는다.
+                // row-divider 는 다른 줄과 같아야 한다 — border-collapse 표는 아래 선 1px 를 이웃 줄과 0.5px 씩 나누므로, 빈 줄에 선이 없으면
+                // 그 옆 행이 0.5px 어긋나게 재지고 그만큼은 다시 재도 고쳐지지 않아 전체 높이가 쌓여 틀어진다.
+                <tr key={`spacer-${part.from}`} className="row-divider" aria-hidden="true" style={{ height: offsets[part.to] - offsets[part.from] }}>
+                  <td colSpan={8} className="p-0" />
+                  <td className={cn('p-0', PROGRESS_COL_CLASS)} />
+                  <td className={cn('p-0', TOOL_COL_CLASS)} />
+                </tr>
+              ),
+            )}
+          </tbody>
+        ))}
       </table>
     </div>
   )
