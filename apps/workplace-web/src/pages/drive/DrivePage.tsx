@@ -191,14 +191,6 @@ function useSameMembers(next: Set<number>): Set<number> {
   return next
 }
 
-// breadcrumb 접기 — 4개 초과면 [첫, null(…), 마지막2개]. null 은 생략 표식.
-function collapseCrumbs(
-  crumbs: DriveFolderPathSegment[],
-): (DriveFolderPathSegment | null)[] {
-  if (crumbs.length <= 4) return crumbs
-  return [crumbs[0], null, crumbs[crumbs.length - 2], crumbs[crumbs.length - 1]]
-}
-
 // WP-54: 드라이브 화면 컨텍스트 등록 — React Compiler 메모이제이션 보존을 위해 원시값 deps 로 모듈 훅에 둔다.
 // embedded(채널 서랍 안)는 채널 화면이 주인이므로 등록하지 않는다.
 // 미로드 데이터는 보내지 않는다: 폴더 경로(crumbs)가 현재 폴더와 맞지 않으면 경로 세그먼트만 생략,
@@ -1417,11 +1409,13 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   // 휴지통에서도 숨기지 않고 「공간 › 휴지통」으로 보인다.
   const headerPath = !isMobile && !embedded
   const spaceLabel = space?.name ?? '드라이브'
+  // 본문 경로 줄(모바일·채널 서랍)은 시작점을 공간 이름이 아니라 「드라이브」로 보인다(헤더·서랍 제목이 공간을 이미 알려 준다).
+  const rootLabel = headerPath ? spaceLabel : '드라이브'
   const pathItems: BreadcrumbItem[] =
     trash != null
       ? [{ key: 'root', label: spaceLabel, title: spaceLabel, onSelect: closeTrash, testId: 'drive-root' }, { key: 'mode', label: '휴지통', testId: 'drive-breadcrumb-mode' }]
       : [
-          { key: 'root', label: spaceLabel, title: spaceLabel, onSelect: goRoot, testId: 'drive-root' },
+          { key: 'root', label: rootLabel, title: rootLabel, onSelect: goRoot, testId: 'drive-root' },
           ...crumbs.map((c) => ({ key: `f-${c.id}`, label: c.name, title: c.name, onSelect: () => openFolder(c.id), testId: `drive-crumb-${c.id}` })),
         ]
   // 폴더 단계(공간·상위 폴더)는 끌어 놓을 곳이라 드롭 버튼으로, 현재 폴더는 드래그 중 흐려지는 글자로 그린다(WP-364). 모드 단계는 기본 모양.
@@ -1438,15 +1432,19 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     }
     // 휴지통의 공간 단계는 모드를 나가는 동작이라 놓을 곳이 아니다 — 기본 버튼으로 둔다.
     if (!browsing) return null
+    // 폴더 안인데 경로를 아직 못 받았거나 조회가 실패하면 시작점만 남아 마지막 항목이 된다 — 맨 위에 있는 것처럼 보이지 않게
+    // 상위 단계 모양으로 그린다(WP-3536).
+    const pathMissing = current && folderId != null
     return (
       <DriveCrumbDropButton
         folderId={id}
         name={String(item.title ?? '')}
         onClick={item.onSelect}
-        aria-current={current ? 'page' : undefined}
+        aria-current={current && !pathMissing ? 'page' : undefined}
         data-testid={item.testId}
         title={item.title}
-        className={className}
+        // 현재 자리의 모양은 글자 한 줄 높이라, 단추로 그릴 때는 줄 높이를 채워 누를 자리를 지킨다.
+        className={cn(className, 'self-stretch', pathMissing && 'font-normal text-muted-foreground')}
       >
         {item.label}
       </DriveCrumbDropButton>
@@ -1686,58 +1684,21 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           </>
         }
       />
-      {/* breadcrumb 행 — 브라우즈 모드(휴지통 아님)에서만. 폴더명 경로, 깊으면 … 접기.
-          한 줄 고정(whitespace-nowrap+overflow-hidden) — 긴 폴더명이 줄바꿈되면 h-9 를 넘쳐 위 헤더 밑으로
-          잘린다(좁은 드로워·모바일). 넘치면 세그먼트가 min-w-0·truncate 로 말줄임된다. */}
-      {/* 본문 — 브레드크럼 줄 + 드롭존 스크롤. 행 여백은 페이지 여백(pageGutterClass) 축. */}
+      {/* 본문 — 경로 줄 + 거르기 + 드롭존 스크롤. 행 여백은 페이지 여백(pageGutterClass) 축.
+          경로 줄은 헤더에 경로가 없을 때(모바일·채널 서랍)의 브라우즈 모드에서만 — 항목이 많거나 폭이 모자라면 중간 폴더를
+          「…」 메뉴로 접는다(WP-3536, 규칙은 헤더 경로와 같은 공용 Breadcrumb). */}
       <Page.Body padded={false} className="flex-col">
       {!headerPath && browsing && (
-        <nav
-          aria-label="폴더 경로"
-          className={cn('flex h-11 min-w-0 shrink-0 items-center gap-1 overflow-hidden whitespace-nowrap border-b text-sm lg:h-9', pageGutterClass)}
-          data-testid="drive-breadcrumb"
-        >
-          <DriveCrumbDropButton
-            folderId={null}
-            name="드라이브"
-            onClick={goRoot}
-            data-testid="drive-root"
-            className={cn('shrink-0 self-stretch', folderId == null ? 'font-semibold' : 'text-primary hover:underline')}
-          >
-            드라이브
-          </DriveCrumbDropButton>
-          {collapseCrumbs(crumbs).map((c, i, arr) =>
-            c == null ? (
-              <span key="ellipsis" className="flex shrink-0 items-center gap-1 text-muted-foreground">
-                <span>/</span>
-                <span>…</span>
-              </span>
-            ) : i === arr.length - 1 ? (
-              // 현재 폴더 — 조상(shrink-[4])보다 덜 줄어들어(shrink 1) 이름을 최대한 지킨다. 전체 이름은 title 로.
-              <span key={c.id} className="flex min-w-0 items-center gap-1">
-                <span className="shrink-0 text-muted-foreground">/</span>
-                <DriveCrumbCurrent className="truncate font-semibold" title={c.name} data-testid={`drive-crumb-${c.id}`}>
-                  {c.name}
-                </DriveCrumbCurrent>
-              </span>
-            ) : (
-              // 조상 폴더 — 먼저 줄어들고 모바일에선 최대 폭(max-w-40)도 제한해 현재 폴더에 자리를 양보한다(데스크톱은 넘칠 때만 줄어듦).
-              <span key={c.id} className="flex min-w-0 max-w-40 shrink-[4] items-center gap-1 self-stretch lg:max-w-none">
-                <span className="shrink-0 text-muted-foreground">/</span>
-                <DriveCrumbDropButton
-                  folderId={c.id}
-                  name={c.name}
-                  onClick={() => openFolder(c.id)}
-                  data-testid={`drive-crumb-${c.id}`}
-                  title={c.name}
-                  className="self-stretch truncate text-primary hover:underline"
-                >
-                  {c.name}
-                </DriveCrumbDropButton>
-              </span>
-            ),
-          )}
-        </nav>
+        // 여백·테두리는 바깥 줄에 둔다 — Breadcrumb 는 nav 폭으로 접기를 정한다. 높이도 이 줄이 정한다.
+        <div className={cn('flex h-11 min-w-0 shrink-0 items-center border-b lg:h-9', pageGutterClass)}>
+          <Breadcrumb
+            variant="row"
+            aria-label="폴더 경로"
+            data-testid="drive-breadcrumb"
+            items={pathItems}
+            renderItem={renderPathItem}
+          />
+        </div>
       )}
       {/* WP-1356: 이 폴더 거르기 — 경로 줄 아래·목록 바로 위(데스크톱 풀페이지는 경로가 헤더에 있어 본문 첫 줄). 모바일도 같은 자리에 늘 보인다.
           남은 수는 거르기 글자가 있을 때만 오른쪽 끝에 「N개 중 M개」로, 바뀌면 role=status 로 읽힌다(디자인 시스템 05 「필터 줄」). */}
