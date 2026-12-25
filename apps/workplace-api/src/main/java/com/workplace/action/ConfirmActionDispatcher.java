@@ -8,8 +8,8 @@ import com.workplace.calendar.service.CalendarEventService;
 import com.workplace.contacts.service.ContactService;
 import com.workplace.drive.service.DriveFileService;
 import com.workplace.drive.service.DriveFolderService;
-import com.workplace.global.security.AuthDetails;
 import com.workplace.global.security.PermissionChecker;
+import com.workplace.global.security.WebSessionGuard;
 import com.workplace.global.time.SupportedDates;
 import com.workplace.issue.dto.CreateIssueRequest;
 import com.workplace.issue.service.IssueCommentService;
@@ -76,6 +76,7 @@ public class ConfirmActionDispatcher {
   private final WikiPageService wikiPageService; // #856 노트 페이지 삭제
   private final UserGroupService userGroupService; // #839 사용자 그룹 삭제
   private final PermissionChecker permissionChecker;
+  private final WebSessionGuard webSessionGuard;
   private final Validator validator;
   private final ObjectMapper objectMapper;
 
@@ -137,10 +138,11 @@ public class ConfirmActionDispatcher {
    * 술어를 쓴다는 보장은 도메인 서비스가 validate* 와 실행 메서드에서 한 벌의 check 를 공유하는 데서 나온다.
    */
   public Object confirm(long callerId, String actionType, JsonNode params) {
-    // WP-845: 역할 부여는 REST(PUT /users/{id}/roles)처럼 웹 로그인 세션에서만 실행한다 — PAT 로 확인 카드를 승인해 우회하지 못하게.
+    // WP-845·WP-3543: 역할 부여는 REST(PUT /users/{id}/roles)처럼 살아 있는 웹 로그인 세션에서만 실행한다 — PAT 나 끊긴 로그인으로
+    // 확인 카드를 승인해 우회하지 못하게.
     // 사전검증(validate)은 AI 가 카드를 만들 때 부르므로 막지 않는다.
     if (WEB_SESSION_ONLY_ACTIONS.contains(actionType)) {
-      AuthDetails.requireWebSession(SecurityContextHolder.getContext().getAuthentication());
+      webSessionGuard.require(SecurityContextHolder.getContext().getAuthentication());
     }
     return prepare(callerId, actionType, params).execute().get();
   }

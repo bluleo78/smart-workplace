@@ -139,6 +139,16 @@ class OAuthAuthorizeEndedSessionTest extends IntegrationTestBase {
     assertThat(liveConnections()).isEqualTo(1);
   }
 
+  /** 「거부」도 승인과 같은 API 라 끊긴 로그인이면 함께 막힌다(WP-3543). */
+  @Test
+  void afterLogout_denyIsRejectedToo() {
+    String access = login().accessToken();
+    logout(access);
+
+    assertRejected(decideViaHttp(access, OAuthAuthorizationService.DENY));
+    assertThat(liveConnections()).isZero();
+  }
+
   /** 이미 살아 있는 연결이 있어도, 끊긴 로그인의 다시 승인은 새 code 를 만들지 않는다. */
   @Test
   void afterLogout_existingConnection_getsNoNewCode() {
@@ -236,10 +246,14 @@ class OAuthAuthorizeEndedSessionTest extends IntegrationTestBase {
         OAuthAuthorizationService.ALLOW);
   }
 
-  /** 실제 access 토큰을 실어 승인 API 를 부른다. */
+  /** 실제 access 토큰을 실어 승인한다. */
   private ResponseEntity<String> approveViaHttp(String accessToken) {
-    Map<String, Object> body =
-        OAuthTestSupport.decisionBody(clientId, TENANT_ID, OAuthAuthorizationService.ALLOW);
+    return decideViaHttp(accessToken, OAuthAuthorizationService.ALLOW);
+  }
+
+  /** 실제 access 토큰을 실어 승인 API 에 결정(승인·거부)을 보낸다. */
+  private ResponseEntity<String> decideViaHttp(String accessToken, String decision) {
+    Map<String, Object> body = OAuthTestSupport.decisionBody(clientId, TENANT_ID, decision);
     HttpHeaders headers = new HttpHeaders();
     headers.setBearerAuth(accessToken);
     headers.setContentType(MediaType.APPLICATION_JSON);

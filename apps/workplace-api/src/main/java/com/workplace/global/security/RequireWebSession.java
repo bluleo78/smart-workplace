@@ -9,6 +9,9 @@ import java.lang.annotation.Target;
  * 웹 로그인 세션(브라우저 JWT)에서만 부를 수 있는 API 표시(WP-845). {@link PermissionInterceptor} 가 판정한다 — PAT·AI
  * 키·Internal 인증은 {@link AuthDetails} 가 없어 403.
  *
+ * <p>비밀번호 변경·로그아웃으로 끊긴 로그인의 access 토큰은 401 이다(WP-3543, {@link WebSessionGuard}). 403 이 아닌 것은 웹이 401
+ * 을 받으면 토큰을 갱신한 뒤 다시 보내기 때문이다 — 살아 있는 브라우저는 이어 쓰고, 끊긴 로그인은 다시 로그인하게 된다.
+ *
  * <p>권한이나 PAT 보다 오래 가는 자격 증명(비밀번호 계정·역할·AI 키·LLM 자격 증명)을 새로 만드는 관리 동작에 붙인다. PAT 로 이런 것을 만들 수 있으면,
  * 새어 나간 PAT 를 회수해도 그 PAT 로 만든 계정·키로 계속 접근된다(WP-597 과 같은 기준).
  *

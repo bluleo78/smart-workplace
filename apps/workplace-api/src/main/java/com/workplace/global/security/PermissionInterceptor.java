@@ -23,6 +23,8 @@ public class PermissionInterceptor implements HandlerInterceptor {
   // 막는다.
   private final ObjectProvider<PermissionChecker> permissionChecker;
 
+  private final WebSessionGuard webSessionGuard;
+
   @Override
   public boolean preHandle(
       @NonNull HttpServletRequest request,
@@ -69,9 +71,10 @@ public class PermissionInterceptor implements HandlerInterceptor {
             && checker.userHasRole(userId, "ADMIN"))) {
       throw new AccessDeniedException("관리자만 할 수 있는 작업입니다");
     }
-    // WP-845: 권한·자격 증명을 새로 만드는 관리 동작은 웹 로그인 세션에서만 — 권한 확인 뒤에 판정해 권한 없는 호출은 그대로 권한 오류를 받는다.
+    // WP-845·WP-3543: 권한·자격 증명을 새로 만드는 관리 동작은 살아 있는 웹 로그인 세션에서만 — 권한 확인 뒤에 판정해 권한 없는 호출은 그대로 권한 오류를
+    // 받는다.
     if (webSessionOnly) {
-      AuthDetails.requireWebSession(authentication);
+      webSessionGuard.require(authentication);
     }
 
     return true;

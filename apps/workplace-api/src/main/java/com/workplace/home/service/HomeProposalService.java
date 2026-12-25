@@ -1,6 +1,7 @@
 package com.workplace.home.service;
 
 import com.workplace.action.ConfirmActionDispatcher;
+import com.workplace.auth.exception.InvalidTokenException;
 import com.workplace.global.exception.ApiErrorDescriber;
 import com.workplace.global.exception.ApiErrorDescriber.ApiError;
 import com.workplace.home.dto.HomeMessageResponse;
@@ -117,11 +118,17 @@ public class HomeProposalService {
   /**
    * 승인 — 실행 성공이면 DONE, 도메인 실패면 FAILED 로 기록하고 둘 다 200 결과로 돌려준다. 카드가 없거나(404) 이미 처리됐으면(409) 아무것도 기록하지
    * 않고 예외를 그대로 던진다.
+   *
+   * <p>끊긴 로그인(WP-3543, 401)도 그대로 던진다 — 작업의 실패가 아니라 로그인의 문제라, FAILED 로 굳히지 않고 실행 트랜잭션을 롤백해 카드를
+   * PENDING 으로 남긴다. 웹이 401 을 받아 토큰을 갱신한 뒤 다시 승인할 수 있다. 예외 타입으로 가르므로, 401 로 매핑되는 다른 도메인 오류는 지금처럼
+   * FAILED 로 기록한다.
    */
   public HomeProposalOutcome confirm(long callerId, long proposalId) {
     try {
       return txTemplate.execute(status -> confirmInTx(callerId, proposalId));
-    } catch (HomeProposalNotFoundException | HomeProposalAlreadyResolvedException e) {
+    } catch (HomeProposalNotFoundException
+        | HomeProposalAlreadyResolvedException
+        | InvalidTokenException e) {
       throw e;
     } catch (RuntimeException e) {
       ApiError err = errorDescriber.describe(e);
