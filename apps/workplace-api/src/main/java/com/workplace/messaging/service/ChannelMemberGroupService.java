@@ -75,8 +75,8 @@ public class ChannelMemberGroupService {
     // 존재·종류·공개 범위·보관 여부를 한 번에 읽는다.
     ChannelState state =
         channelRepo.findState(channelId).orElseThrow(() -> new ChannelNotFoundException(channelId));
-    // DM 은 참여자도 관리 역할이 없어(MEMBER) 권한 검사가 먼저면 403 이 된다 — 읽을 수 있는 사람(참여자·시스템 ADMIN)에게는 이유(400)로,
-    // 그 밖의 사람에게는 없는 채널(404)로 답한다(WP-511 존재 은닉).
+    // DM 은 참여자도 관리 역할이 없어(MEMBER) 권한 검사가 먼저면 403 이 된다 — 읽을 수 있는 사람(참여자)에게는 이유(400)로,
+    // 그 밖의 사람(시스템 ADMIN 포함, WP-3526)에게는 없는 채널(404)로 답한다(WP-511 존재 은닉).
     if ("DM".equals(state.kind())) {
       rejectDm(callerId, channelId);
     }
@@ -238,10 +238,11 @@ public class ChannelMemberGroupService {
   }
 
   /**
-   * DM 에는 부서를 둘 수 없다 — 읽을 수 있는 사람(참여자·시스템 ADMIN)에게는 이유(400), 그 밖의 사람에게는 없는 채널(404, WP-511 존재 은닉).
+   * DM 에는 부서를 둘 수 없다 — 읽을 수 있는 사람(참여자)에게는 이유(400), 그 밖의 사람에게는 없는 채널(404, WP-511 존재 은닉). 시스템 ADMIN 도
+   * 참여하지 않았으면 404 다(WP-3526).
    */
   private void rejectDm(long callerId, long channelId) {
-    if (!perms.canRead(channelId, callerId) && !perms.isSystemAdmin(callerId)) {
+    if (!perms.canRead(channelId, callerId)) {
       throw new ChannelNotFoundException(channelId);
     }
     throw new IllegalArgumentException("DM 에는 부서를 멤버로 둘 수 없습니다");

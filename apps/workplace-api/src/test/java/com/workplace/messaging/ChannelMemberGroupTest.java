@@ -549,6 +549,15 @@ class ChannelMemberGroupTest extends IntegrationTestBase {
         .andExpect(status().isBadRequest());
     call(delete("/api/v1/messaging/channels/{id}/member-groups/{g}", dm, devId), backendMemberId)
         .andExpect(status().isNotFound());
+    // 참여하지 않은 시스템 ADMIN 도 다른 비참여자와 같다 — 더하기·빼기 모두 404(WP-3526).
+    call(
+            post("/api/v1/messaging/channels/{id}/member-groups", dm)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(om.writeValueAsString(Map.of("groupId", devId))),
+            ownerId)
+        .andExpect(status().isNotFound());
+    call(delete("/api/v1/messaging/channels/{id}/member-groups/{g}", dm, devId), ownerId)
+        .andExpect(status().isNotFound());
 
     long personal = group("내그룹-" + suffix, "PERSONAL", null, ownerId);
     member(personal, strangerId);
