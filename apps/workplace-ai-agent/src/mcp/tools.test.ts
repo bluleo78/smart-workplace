@@ -863,12 +863,22 @@ describe('프로필 구성', () => {
       const mail = { accountId: 3, to: ['boss@x.com'], subject: '주간 보고', bodyText: '본문' };
       const out = JSON.parse((await find(tools, 'send_mail').handler(mail)) as string);
       expect(out).toMatchObject({ ok: false, paused: true, tool: 'send_mail', message: RECURRING_TEST_PAUSED_MESSAGE });
-      await find(tools, 'create_event').handler({ title: '보고 회의' });
+      const event = { title: '보고 회의', startsAt: '2026-07-01T01:00:00Z', endsAt: '2026-07-01T02:00:00Z' };
+      await find(tools, 'create_event').handler(event);
       expect(c.executeAction).not.toHaveBeenCalled();
       expect(b.onProposal.mock.calls.map(([x]) => [x.actionType, x.params])).toEqual([
         ['send_mail', mail],
-        ['create_event', { title: '보고 회의' }],
+        ['create_event', event],
       ]);
+    });
+
+    // WP-3596: 입력이 틀린 호출까지 질문이 되면, 사람이 허락한 뒤 다음 실행이 빠진 범위를 ALL 로 채워 지울 수 있다.
+    it.each([{}, { scope: null }, { scope: 'EVERYTHING' }])('WP-3596: 범위를 정하지 않은 일정 지우기(%j)는 멈춘 쓰기로 남기지 않고 입력 오류로 돌린다', async (scopeArgs) => {
+      const c = client();
+      const b = bridge();
+      await expect(find(build(c, b), 'delete_event').handler({ eventId: 7, ...scopeArgs })).rejects.toThrow(/scope/);
+      expect(b.onProposal).not.toHaveBeenCalled();
+      expect(c.executeAction).not.toHaveBeenCalled();
     });
 
     it('되돌릴 수 있는 쓰기는 정기 회차처럼 바로 한다', async () => {
@@ -2024,8 +2034,8 @@ describe('propose_update_event / propose_delete_event — eventId → params.id 
 
   // WP-3596: 카드에는 요약만 보인다 — 여러 회차를 지우는 범위는 모델 문구에 맡기지 않고 요약에 적는다.
   it.each([
-    ['ALL', '6/15 주간 회의 삭제 (반복 일정이면 시리즈 전체가 삭제됩니다)'],
-    ['THIS_AND_FOLLOWING', '6/15 주간 회의 삭제 (반복 일정이면 이 회차와 그 뒤 회차가 모두 삭제됩니다)'],
+    ['ALL', '6/15 주간 회의 삭제 (반복 일정이면 시리즈 전체가 삭제됩니다. Outlook 일정은 이 일정 하나만 삭제됩니다)'],
+    ['THIS_AND_FOLLOWING', '6/15 주간 회의 삭제 (반복 일정이면 이 회차와 그 뒤 회차가 모두 삭제됩니다. Outlook 일정은 이 일정 하나만 삭제됩니다)'],
     ['THIS', '6/15 주간 회의 삭제'],
   ])('WP-3596: propose_delete_event scope=%s 의 카드 요약', async (scope, expected) => {
     await withSidecar(async (sidecar) => {

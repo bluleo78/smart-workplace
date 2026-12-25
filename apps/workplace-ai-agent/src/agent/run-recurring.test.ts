@@ -431,7 +431,26 @@ describe('runRecurring — 테스트 실행', () => {
     const body = c2.scoped.reportRecurringRun.mock.calls[0][2];
     expect(body).toMatchObject({ ok: true, question: true, pausedActions: [{ tool: 'delete_event', args: { eventId: 7, scope: 'THIS' } }] });
     expect(body.message).toContain('delete_event');
-    expect(body.message).toMatch(/^지금 실행이라 되돌릴 수 없는 쓰기\(/);
+    expect(body.message).toContain('지금 실행이라 되돌릴 수 없는 쓰기(');
+  });
+
+  // WP-3596: 모델이 질문에 범위를 빠뜨려도 누른 사람이 얼마나 지워지는지 알고 답하게 — 멈춘 쓰기 기록에서 범위를 적는다.
+  it('WP-3596: 일정 지우기를 멈췄으면 질문 앞에 삭제 범위를 적는다', async () => {
+    runWithPaused('[확인 필요] 주간 회의를 지울까요?', [
+      { tool: 'delete_event', args: { eventId: 7, scope: 'ALL' } },
+      { tool: 'delete_event', args: { eventId: 8, scope: 'THIS_AND_FOLLOWING', occurrenceDate: '2026-06-14T23:00:00Z' } },
+      { tool: 'delete_event', args: { eventId: 9, scope: 'THIS', occurrenceDate: '2026-06-15T08:00:00' } },
+      { tool: 'send_mail', args: { subject: '취소 안내' } },
+    ]);
+    const c = client();
+    await runRecurring(testRun, { client: c }, { test: true });
+    expect(c.scoped.reportRecurringRun.mock.calls[0][2].message).toBe(
+      '삭제할 일정의 범위\n' +
+        '- 일정 #7 (반복 일정이면 시리즈 전체가 삭제됩니다. Outlook 일정은 이 일정 하나만 삭제됩니다)\n' +
+        '- 일정 #8 · 2026-06-15(월) 08:00 KST 회차 (반복 일정이면 이 회차와 그 뒤 회차가 모두 삭제됩니다. Outlook 일정은 이 일정 하나만 삭제됩니다)\n' +
+        '- 일정 #9 · 2026-06-15(월) 08:00 KST 회차 (이 일정 하나만 삭제됩니다)\n\n' +
+        '주간 회의를 지울까요?',
+    );
   });
 
   // 멈춘 쓰기가 있는데 실행이 비정상으로 끝나면(최대 턴·시간 초과·오류) 실패로 버리지 않고 질문으로 — 답하면 그 쓰기만 이어 처리한다.
@@ -464,6 +483,7 @@ describe('runRecurring — 테스트 실행', () => {
     expect(body).toMatchObject({ ok: true, question: true, pausedActions: [{ tool: 'delete_event', args: { eventId: 7, scope: 'THIS' } }] });
     expect(body.message).toContain('실행이 중간에 끝났습니다(timeout after 300000ms — 걸린 시간');
     expect(body.message).toContain('일정 지우기 (`delete_event`)');
+    expect(body.message).toContain('- 일정 #7 (이 일정 하나만 삭제됩니다)');
   });
 
   it('멈춘 쓰기 없이 비정상 종료한 테스트 실행은 그대로 실패로 보고한다', async () => {
@@ -1017,6 +1037,20 @@ describe('runRecurring — 표지 없는 질문·결과 글 정리 (WP-1408)', (
         question: true,
         pausedActions: permitted,
       });
+    });
+
+    // WP-3596: 답하면 넘겨받은 일정 지우기도 허락되므로 다시 묻는 글에도 그 범위를 적는다. 인자 없이 온 기록(null)은 적지 않는다.
+    it('WP-3596: 넘겨받은 허락에 일정 지우기가 있으면 다시 묻는 글에도 삭제 범위를 적는다', async () => {
+      vi.mocked(runSdkCollect).mockResolvedValue([resultLine('success', '[확인 필요]\n어느 쪽을 진행할까요?')]);
+      const c = client();
+      const permittedActions = [
+        { tool: 'delete_event', args: { eventId: 7, scope: 'ALL' } },
+        { tool: 'delete_event', args: null },
+      ];
+      await runRecurring({ ...followUpRun, followUp: { ...followUpRun.followUp, permittedActions } }, { client: c }, { test: true });
+      expect(c.scoped.reportRecurringRun.mock.calls[0][2].message).toBe(
+        '삭제할 일정의 범위\n- 일정 #7 (반복 일정이면 시리즈 전체가 삭제됩니다. Outlook 일정은 이 일정 하나만 삭제됩니다)\n\n어느 쪽을 진행할까요?',
+      );
     });
 
     it('표지 없이 다시 물어도 같다', async () => {

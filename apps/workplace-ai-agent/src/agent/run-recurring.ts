@@ -11,9 +11,10 @@
 // 같은 AI 의 회차는 API 가 줄 세워 하나씩 보내므로 여기서는 기다리지 않고 받은 대로 바로 돌린다. 실행 기록(모델 호출·도구 호출·마지막 단계)을
 // 러너 이벤트 스트림에서 모아(run-trace) 끝날 때 로그 한 줄로 남기고, 실패 글에 원인·걸린 시간·줄 대기·요약을 붙인다.
 import axios from 'axios';
+import { normalizeTimezone } from '@smart-workplace/mcp-tools-shared';
 import { RECURRING_QUESTION_MARKER, RECURRING_RUN_SYSTEM_PROMPT, RECURRING_TEST_RUN_SYSTEM_PROMPT } from './system-prompt.js';
 import { hasDecisionSection } from './decision-section.js';
-import { buildRecurringRunMessage, isGatedRecurringRun, TEST_GATED_LABELS } from './user-message.js';
+import { buildRecurringRunMessage, formatKst, isGatedRecurringRun, TEST_GATED_LABELS } from './user-message.js';
 import { defaultSleep } from './sleep.js';
 import { withSharedMemory } from './shared-memory-block.js';
 import { fetchAgentInstructions, withAgentInstructions } from './agent-instructions.js';
@@ -25,7 +26,7 @@ import { RunTraceRecorder, formatDuration, formatLimit, summaryLine, type TraceS
 import { log } from '../logger.js';
 import type { IssueRecurringRunPayload } from '../types/issue-events.js';
 import type { WorkplaceApiClient } from '../clients/workplace-api.js';
-import type { HostBridge } from '../mcp/tools.js';
+import { DELETE_SCOPE_NOTICE, type HostBridge } from '../mcp/tools.js';
 
 // WP-1407: 반복 실행 상한 — 대화형 실행(WORKPLACE_AI_TIMEOUT_MS 5분·WORKPLACE_AI_MAX_TURNS 30)과 따로 둔다. 정기 회차·이어 처리·테스트
 // 실행 모두 이 값이다. 시간 상한을 바꾸면 API 의 결과 대기(WORKPLACE_RECURRENCE_PENDING_TIMEOUT, 기본 40분)를 (이 값 + 약 5분) 이상으로 맞춘다.
@@ -115,12 +116,14 @@ export async function runRecurring(
   const sleep = deps.sleep ?? defaultSleep;
   const random = deps.random ?? Math.random;
   const report = async (ok: boolean, message: string, question = false, pausedActions: PausedAction[] = []) => {
+    const kept = pausedActions.slice(0, PAUSED_ACTIONS_MAX);
     const body = {
       runId: p.runId,
       ok,
-      message: message.slice(0, REPORT_MAX_CHARS),
+      // WP-3596: 답하면 허락되는 쓰기(넘겨받은 허락 포함)에 일정 지우기가 있으면 그 범위를 앞에 적는다.
+      message: (deleteScopeNote(kept) + message).slice(0, REPORT_MAX_CHARS),
       ...(question ? { question } : {}),
-      ...(pausedActions.length ? { pausedActions: pausedActions.slice(0, PAUSED_ACTIONS_MAX) } : {}),
+      ...(kept.length ? { pausedActions: kept } : {}),
     };
     for (let attempt = 0; ; attempt++) {
       try {
@@ -487,6 +490,21 @@ export function looksLikeUnmarkedQuestion(text: string): boolean {
 function pausedFallback(paused: PausedAction[]): string {
   const names = [...new Set(paused.map((a) => a.tool))].join(', ');
   return `지금 실행이라 되돌릴 수 없는 쓰기(${names})를 하기 전에 멈췄습니다. 진행해도 될까요?`;
+}
+
+// WP-3596: 멈춘 일정 지우기의 범위 — 모델이 쓴 질문에 범위가 빠져도 누른 사람이 얼마나 지워지는지 알고 답하게 멈춘 쓰기 기록에서 적는다.
+// 긴 질문은 API 가 뒤를 자르므로 앞에 붙인다. 멈춘 일정 지우기가 없으면 빈 글.
+function deleteScopeNote(paused: PausedAction[]): string {
+  const lines = paused
+    .filter((a) => a.tool === 'delete_event' && a.args?.scope != null) // 인자 없이 온 옛 기록은 범위를 지어내지 않는다
+    .map(({ args }) => {
+      const at = args?.occurrenceDate;
+      // 회차 시작시각은 UTC 로 올 수 있어 한국 시각으로 적는다. 시간대가 없으면 실제로 지울 때와 같게 한국 시각으로 읽는다.
+      const occurrence = typeof at === 'string' ? ` · ${formatKst(normalizeTimezone(at))} 회차` : '';
+      const notice = DELETE_SCOPE_NOTICE[args?.scope as keyof typeof DELETE_SCOPE_NOTICE] || ' (이 일정 하나만 삭제됩니다)';
+      return `- 일정 #${args?.eventId}${occurrence}${notice}`;
+    });
+  return lines.length ? `삭제할 일정의 범위\n${lines.join('\n')}\n\n` : '';
 }
 
 // 멈춘 쓰기 인자를 질문 글에 보일 때의 길이 상한 — 무엇을 하려 했는지 알아볼 만큼만.

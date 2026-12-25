@@ -269,11 +269,12 @@ const proposeDeleteEventInput = z.object({
 });
 
 /** WP-3596: 확인 카드는 요약만 보여 준다 — 한 회차보다 넓게 지우는 범위를 요약 뒤에 적어 승인 전에 알게 한다. 한 회차·단일 일정(THIS)은 덧붙이지 않는다.
- * 외부(M365) 일정·따로 고친 회차는 서버가 scope 와 상관없이 그 일정 하나만 지우므로 둘 다 「반복 일정이면」으로 적는다. */
-const DELETE_SCOPE_NOTICE = {
+ * 따로 고친 회차는 서버가 scope 와 상관없이 그 일정 하나만 지우므로 둘 다 「반복 일정이면」으로 적는다. 외부(M365) 일정도 하나만 지우는데,
+ * 여기서는 어느 쪽 일정인지 모르므로 Outlook 일정의 결과를 함께 적는다. 「지금 실행」이 멈춘 일정 지우기의 질문(run-recurring)도 이 문구를 쓴다. */
+export const DELETE_SCOPE_NOTICE = {
   THIS: '',
-  THIS_AND_FOLLOWING: ' (반복 일정이면 이 회차와 그 뒤 회차가 모두 삭제됩니다)',
-  ALL: ' (반복 일정이면 시리즈 전체가 삭제됩니다)',
+  THIS_AND_FOLLOWING: ' (반복 일정이면 이 회차와 그 뒤 회차가 모두 삭제됩니다. Outlook 일정은 이 일정 하나만 삭제됩니다)',
+  ALL: ' (반복 일정이면 시리즈 전체가 삭제됩니다. Outlook 일정은 이 일정 하나만 삭제됩니다)',
 } as const;
 
 // #333 M2: 일정 생성 제안 입력 — CalendarEventRequest 와 1:1(서버 매핑 단순화) + summary(카드 본문).
@@ -1715,6 +1716,8 @@ export function buildTools(
  *
  * permits 에 있는 도구는 하나당 한 번만 실제로 실행한다(같은 이름이 두 번 있으면 두 번) — 사람이 확인한 쓰기만 하고, 같은 쓰기를 되풀이하거나 다른
  * 되돌릴 수 없는 쓰기로 번지지 않게. 브리지가 없으면(호스트가 기록을 받을 수 없음) 실행하지 않고 멈추기만 한다(fail-closed).
+ *
+ * WP-3596: 멈추기 전에 입력을 검사한다 — 삭제 범위가 빠진 호출이 질문이 되면, 사람은 범위를 모른 채 허락하고 다음 실행이 범위를 마음대로 채운다.
  */
 export function gateRecurringTestTools(
   tools: McpTool[],
@@ -1743,6 +1746,8 @@ export function gateRecurringTestTools(
             throw e;
           }
         }
+        // 틀린 입력은 정기 회차의 핸들러처럼 던져 모델이 고쳐 다시 부르게 한다. 기록에는 모델이 낸 인자를 그대로 남긴다.
+        t.inputSchema.parse(args);
         const params = args && typeof args === 'object' ? (args as Record<string, unknown>) : {};
         // opencode 는 HTTP 브리지라 기록이 호스트에 닿을 때까지 기다린다 — 실행이 끝난 뒤 닿으면 멈춘 쓰기가 보고에서 빠진다.
         await hostBridge?.onProposal({ actionType: t.name, summary: '', params });
