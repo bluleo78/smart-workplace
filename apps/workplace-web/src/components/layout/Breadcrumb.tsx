@@ -84,32 +84,48 @@ function Separator() {
  */
 export type BreadcrumbRenderItem = (item: BreadcrumbItem, ctx: { current: boolean; className: string }) => ReactNode | null
 
-/** 조상 항목 하나 — onSelect 가 있으면 버튼, to 가 있으면 링크(이력에 쌓이는 이동), 둘 다 없으면 글자만. */
-function AncestorItem({
+/**
+ * 경로 항목 하나 — 현재면 글자(aria-current), 조상이면 onSelect 는 버튼·to 는 링크(이력에 쌓이는 이동)·둘 다 없으면 글자만.
+ * 현재와 조상을 한 컴포넌트로 그려, 같은 항목이 둘 사이를 오갈 때 renderItem 이 같은 요소를 돌려주면 다시 만들지 않는다 —
+ * 드라이브 시작점처럼 양쪽 다 단추면 누른 뒤에도 초점이 남는다(WP-3589).
+ */
+function PathItem({
   item,
   variant,
   renderItem,
+  current,
+  shrink = false,
 }: {
   item: BreadcrumbItem
   variant: BreadcrumbVariant
   renderItem?: BreadcrumbRenderItem
+  /** 지금 위치인 항목. */
+  current: boolean
+  /** 마지막 자리의 조상(currentMissing) — 최대 폭 없이 남는 폭을 쓰고, 모자라면 줄어들어 말줄임된다(WP-3589). */
+  shrink?: boolean
 }) {
   const style = VARIANTS[variant]
-  const custom = renderItem?.(item, { current: false, className: style.link })
+  const link = cn(style.link, shrink && 'max-w-none')
+  // 직접 그리는 현재 항목은 aria-current 도 그쪽이 단다(드라이브 DriveCrumbCurrent).
+  const custom = renderItem?.(item, { current, className: current ? style.current : link })
   return (
-    <li className={cn('flex min-w-0 shrink-0 items-center', style.stretch)}>
+    <li className={cn('flex min-w-0 items-center', !current && !shrink && 'shrink-0', style.stretch)}>
       {custom != null ? (
         custom
+      ) : current ? (
+        <span aria-current="page" title={item.title} data-testid={item.testId} className={style.current}>
+          {item.label}
+        </span>
       ) : item.onSelect != null ? (
-        <button type="button" onClick={item.onSelect} title={item.title} data-testid={item.testId} className={cn(style.link, 'text-left')}>
+        <button type="button" onClick={item.onSelect} title={item.title} data-testid={item.testId} className={cn(link, 'text-left')}>
           {item.label}
         </button>
       ) : item.to != null ? (
-        <Link to={item.to} title={item.title} data-testid={item.testId} className={style.link}>
+        <Link to={item.to} title={item.title} data-testid={item.testId} className={link}>
           {item.label}
         </Link>
       ) : (
-        <span title={item.title} data-testid={item.testId} className={style.plain}>
+        <span title={item.title} data-testid={item.testId} className={cn(style.plain, shrink && 'max-w-none')}>
           {item.label}
         </span>
       )}
@@ -158,13 +174,14 @@ function BreadcrumbRow({
   hidden,
   variant,
   renderItem,
+  currentMissing,
 }: {
   items: BreadcrumbItem[]
   hidden: BreadcrumbItem[] | null
   variant: BreadcrumbVariant
   renderItem?: BreadcrumbRenderItem
+  currentMissing: boolean
 }) {
-  const style = VARIANTS[variant]
   const last = items.length - 1
   const out: ReactNode[] = []
   items.forEach((item, i) => {
@@ -174,25 +191,14 @@ function BreadcrumbRow({
       out.push(<CollapsedItems key="collapsed" items={hidden} variant={variant} />, <Separator key="sep-collapsed" />)
     }
     out.push(
-      i === last ? (
-        <li key={item.key} className={cn('flex min-w-0 items-center', style.stretch)}>
-          {/* 직접 그리는 현재 항목은 aria-current 도 그쪽이 단다(드라이브 DriveCrumbCurrent). */}
-          {renderItem?.(item, { current: true, className: style.current }) ?? (
-            <span aria-current="page" title={item.title} data-testid={item.testId} className={style.current}>
-              {item.label}
-            </span>
-          )}
-        </li>
-      ) : (
-        <AncestorItem key={item.key} item={item} variant={variant} renderItem={renderItem} />
-      ),
+      <PathItem key={item.key} item={item} variant={variant} renderItem={renderItem} current={i === last && !currentMissing} shrink={i === last && currentMissing} />,
     )
   })
   return <Fragment>{out}</Fragment>
 }
 
 /**
- * 공용 브레드크럼. items 는 시작점(앱 안 최상위 단위)부터 현재까지 순서이고, 마지막 항목이 현재 위치다.
+ * 공용 브레드크럼. items 는 시작점(앱 안 최상위 단위)부터 현재까지 순서이고, 마지막 항목이 현재 위치다(currentMissing 이면 상위 단계).
  * - 구분자는 ChevronRight 14px muted 하나(`›`·`/` 글자 금지).
  * - 마지막 항목만 제목 무게의 글자, 나머지는 to 가 있으면 링크(Link — 이력에 쌓인다).
  * - maxItems 를 넘거나 폭이 모자라면 시작·마지막만 남기고 가운데를 「…」 메뉴로 접는다. 그래도 현재 항목이 몇 글자도 못 받을 만큼
@@ -210,8 +216,14 @@ export function Breadcrumb({
   renderItem,
   trailing,
   variant = 'title',
+  currentMissing = false,
 }: {
   items: BreadcrumbItem[]
+  /**
+   * 지금 위치를 아직(또는 끝내) 모를 때 true — items 의 마지막도 상위 단계이므로 조상 모양으로 그리고 aria-current 를 달지 않는다
+   * (폴더를 옮긴 직후·경로 조회 실패, WP-3589).
+   */
+  currentMissing?: boolean
   /** 모양 — 기본은 제목 자리용 'title'. */
   variant?: BreadcrumbVariant
   /** 항목을 직접 그릴 때(끌어다 놓기 대상 등) — 측정 사본은 늘 기본 모양으로 그린다(폭만 재면 된다). */
@@ -264,7 +276,7 @@ export function Breadcrumb({
   return (
     <nav ref={navRef} aria-label={ariaLabel} data-testid={testId} className={cn('relative flex min-w-0 flex-1 items-center gap-2', VARIANTS[variant].stretch, className)}>
       <ol className={cn('flex min-w-0 items-center gap-1.5 whitespace-nowrap', VARIANTS[variant].stretch)}>
-        <BreadcrumbRow items={visible} hidden={hidden} variant={variant} renderItem={renderItem} />
+        <BreadcrumbRow items={visible} hidden={hidden} variant={variant} renderItem={renderItem} currentMissing={currentMissing} />
       </ol>
       {hasTrailing && (
         <div ref={trailingRef} className="flex shrink-0 items-center">
@@ -275,7 +287,7 @@ export function Breadcrumb({
       {/* 사본은 0 폭 상자 안에 가둔다 — 그대로 두면 다 펼친 폭만큼 nav·조상 스크롤 폭이 늘어 가로 넘침이 생긴다. */}
       <div aria-hidden inert className="pointer-events-none invisible absolute inset-0 overflow-hidden">
         <ol ref={measureRef} className="flex w-max items-center gap-1.5 whitespace-nowrap">
-          <BreadcrumbRow items={items.map((it) => ({ ...it, testId: undefined }))} hidden={null} variant={variant} />
+          <BreadcrumbRow items={items.map((it) => ({ ...it, testId: undefined }))} hidden={null} variant={variant} currentMissing={currentMissing} />
         </ol>
       </div>
     </nav>

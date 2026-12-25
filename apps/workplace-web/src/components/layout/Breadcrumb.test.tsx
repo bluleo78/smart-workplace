@@ -105,3 +105,12 @@ test('「…」 메뉴 항목도 전체 이름을 title 로 보인다', async ()
   await userEvent.click(screen.getByTestId('breadcrumb-more'))
   expect(screen.getByRole('menuitem', { name: 'B' })).toHaveAttribute('title', 'B 전체 이름')
 })
+
+test('currentMissing 이면 마지막 항목도 조상 모양이고 지금 위치 표시가 없다', () => {
+  renderWithProviders(<Breadcrumb currentMissing items={[{ key: 'a', label: '공간', onSelect: vi.fn() }, { key: 'b', label: '문서', onSelect: vi.fn() }]} />)
+  const [first, last] = visibleRow().getAllByRole('button')
+  expect(last).toHaveTextContent('문서')
+  expect(first).toHaveClass('max-w-48', 'hover:text-foreground', 'focus-visible:ring-2')
+  expect(last).toHaveClass('max-w-none', 'text-muted-foreground', 'hover:text-foreground', 'focus-visible:ring-2')
+  expect(screen.getByTestId('breadcrumb').querySelector('[aria-current]')).toBeNull()
+})
