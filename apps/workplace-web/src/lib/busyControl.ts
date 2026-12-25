@@ -15,6 +15,9 @@ export const BUSY_OUTLINE_CLASS =
 /** 바탕·테두리 없는 아이콘 단추(글자색 muted) — 아이콘 색만 옅게 하고 호버 바탕도 멈춘다(WP-3561). */
 export const BUSY_ICON_CLASS = 'text-muted-foreground/50 hover:bg-transparent hover:text-muted-foreground/50'
 
+/** 바탕 없이 테두리만 있는 단추(글자색 foreground) — 글자·테두리만 옅게 하고 호버 바탕도 멈춘다(WP-3561). */
+export const BUSY_BORDERED_CLASS = 'border-border/50 text-foreground/50 hover:bg-transparent'
+
 /** 빨간 link 단추 — 바탕·테두리 없이 글자만. */
 export const BUSY_DESTRUCTIVE_LINK_CLASS = 'text-destructive/50 hover:text-destructive/50'
 

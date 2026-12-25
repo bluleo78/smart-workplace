@@ -677,32 +677,54 @@ export function useGenerateMailSummary() {
   });
 }
 
-/** 동기화 진행 상태 폴링 — running 동안 1초 간격, 그 외 정지. */
+/**
+ * 동기화 진행 상태 폴링 — running 동안 1초 간격, 그 외 정지.
+ * 마지막으로 받은 값이 「진행 중」이면 active 가 꺼져도 끝날 때까지 묻는다(WP-3561) — 요청이 실패하거나 화면을 떠났다 와도
+ * 캐시에 남은 「진행 중」 때문에 새로고침 단추가 계속 바쁘게 멈추지 않게.
+ */
 export function useSyncStatus(accountId: number | undefined, active: boolean) {
   return useQuery({
     queryKey: mailMessageKeys.syncStatus(accountId ?? 0),
     queryFn: () => getSyncStatus(accountId as number),
-    enabled: !!accountId && active,
+    enabled: (q) => !!accountId && (active || q.state.data?.running === true),
     refetchInterval: (q) => (q.state.data?.running ? 1000 : false),
   });
 }
 
-/** INBOX 수동 동기화 — 성공 시 해당 계정의 목록 캐시 + 홈 메일 요약 무효화. */
-export function useSyncMailbox(accountId: number | undefined) {
+/** 계정 동기화 mutation 의 키 — 동기화 훅과 요청 상태 훅(useMailboxSyncState)이 같은 값을 쓰게 한 곳에 둔다(WP-3561). */
+const SYNC_MAILBOX_KEY = ['mail', 'syncMailbox'] as const;
+
+/**
+ * 이 계정의 동기화 요청 상태(WP-3561) — pending 은 진행 중인 요청이, succeeded 는 성공한 요청이 있는지다.
+ * 훅 하나의 isPending·isSuccess 는 마지막 호출만 말해 다른 계정의 요청과 섞이므로, 호출마다의 variables(계정 id)를 본다.
+ */
+export function useMailboxSyncState(accountId: number | undefined): { pending: boolean; succeeded: boolean } {
+  const statuses = useMutationState({
+    filters: { mutationKey: SYNC_MAILBOX_KEY, predicate: (m) => accountId != null && m.state.variables === accountId },
+    select: (m) => m.state.status,
+  });
+  return { pending: statuses.includes('pending'), succeeded: statuses.includes('success') };
+}
+
+/**
+ * INBOX 수동 동기화 — 성공 시 해당 계정의 목록 캐시 + 홈 메일 요약 무효화.
+ * 계정 id 를 변수로 받는다(WP-3561) — 동기화 중에 다른 계정으로 옮겨도 요청한 계정의 캐시를 무효화하게(클로저 캡처 금지).
+ */
+export function useSyncMailbox() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: () => syncMailbox(accountId as number),
-    onSuccess: (result) => {
+    mutationKey: SYNC_MAILBOX_KEY,
+    mutationFn: (accountId: number) => syncMailbox(accountId),
+    onSuccess: (result, accountId) => {
       qc.invalidateQueries({ queryKey: ['mail-messages', accountId] });
-      qc.invalidateQueries({ queryKey: mailMessageKeys.syncStatus(accountId ?? 0) });
       // 계정 목록(['mail-accounts'])도 무효화 — 받은편지함 헤더의 "N분 전 동기화됨"
       // 표시가 이 쿼리의 lastSyncedAt 에서 오므로, 무효화하지 않으면 동기화 후에도
       // "동기화 안 됨"이 갱신되지 않는다.
       qc.invalidateQueries({ queryKey: ['mail-accounts'] });
       // WP-961: 계정 동기화가 서버 메일함 목록(보관·내 메일함)도 새로 저장한다 — 사이드바 트리를 다시 받는다.
-      qc.invalidateQueries({ queryKey: mailMessageKeys.folders(accountId ?? 0) });
+      qc.invalidateQueries({ queryKey: mailMessageKeys.folders(accountId) });
       // WP-1708 동기화가 휴지통 메일도 바꿀 수 있어 실시간 휴지통 수를 다시 받는다.
-      qc.invalidateQueries({ queryKey: mailMessageKeys.trashCount(accountId ?? 0) });
+      qc.invalidateQueries({ queryKey: mailMessageKeys.trashCount(accountId) });
       // 홈 대시보드 안읽은 메일 위젯(useMailSummary, queryKey ['mail-summary'])도 갱신.
       // exact: true — 메시지별 AI 요약 ['mail-summary', messageId]까지 무효화해
       // 불필요한 AI 재생성이 일어나지 않도록 홈 요약 단건만 정확히 무효화한다.
@@ -714,6 +736,10 @@ export function useSyncMailbox(accountId: number | undefined) {
       );
     },
     onError: (e) => handleApiError(e, '동기화에 실패했습니다'),
+    // 실패해도 상태를 다시 받는다(WP-3561) — 요청 중에 받은 「진행 중」을 폴링 주기를 기다리지 않고 바로 고쳐 다시 누를 수 있게.
+    onSettled: (_result, _error, accountId) => {
+      qc.invalidateQueries({ queryKey: mailMessageKeys.syncStatus(accountId) });
+    },
   });
 }
 

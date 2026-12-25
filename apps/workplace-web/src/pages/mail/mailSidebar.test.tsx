@@ -11,6 +11,7 @@ import { useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
+import { expectBusyButton, expectReadyButton } from '@/test/dialogSubmit'
 import { record, renderMail, unreadCounts } from '@/test/kits/mail/testkit-b4'
 import { gate } from '@/test/loadErrorRetry'
 import { pausedStatuses } from '@/test/offline'
@@ -773,6 +774,38 @@ test('동기화가 500으로 실패하면 빈 목록에서도 실패를 알리�
     expect(await expectBoxState(/^최근 90일 · .+에 가져옴$/, '이 메일함에 메일이 없습니다')).toBe(loading)
   } finally {
     sync.release()
+  }
+})
+
+// 초점 유지는 jsdom 이 흉내 내지 않아 E2E(mail-sync-tooltip)가 본다.
+test('메일함을 가져오는 중에는 새로 고침·더 가져오기를 끄지 않고 aria 로 알리며 누르기를 무시한다(WP-3561)', async () => {
+  const reply = gate()
+  const sync = record('post', BOX_SYNC, async () => {
+    await reply.promise
+    return HttpResponse.json(syncResult())
+  })
+  const { user } = renderMail('/mail/1?box=5', {
+    handlers: [
+      http.get(FOLDERS, () => HttpResponse.json(folderList({ 5: { folderSyncedAt: syncedAt(), syncedSince: since(90) } }))),
+      sync.handler,
+    ],
+  })
+  try {
+    await waitFor(() => expect(sync.calls).toHaveLength(1))
+    const buttons = [screen.getByTestId('mail-box-refresh'), screen.getByTestId('mail-box-older')]
+    for (const button of buttons) {
+      await waitFor(() => expect(button).toHaveAttribute('aria-busy', 'true'))
+      expectBusyButton(button)
+      await user.click(button)
+    }
+    reply.release()
+    for (const button of buttons) {
+      await waitFor(() => expect(button).not.toHaveAttribute('aria-busy'))
+      expectReadyButton(button)
+    }
+    expect(sync.calls).toHaveLength(1)
+  } finally {
+    reply.release()
   }
 })
 

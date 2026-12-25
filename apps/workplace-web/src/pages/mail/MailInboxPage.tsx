@@ -52,6 +52,7 @@ import { appUrl, mailMessagePath } from '@/lib/appUrl'
 import { backoffDelay } from '@/lib/backoff'
 import { BODY_TEXT_CLASS } from '@/lib/bodyFontSize'
 import { bulkSelectionAnnouncement } from '@/lib/bulkSelectionAnnouncement'
+import { BUSY_BORDERED_CLASS, BUSY_ICON_CLASS, preventHeldEnter } from '@/lib/busyControl'
 import { UNDO_DELETE_DELAY_MS } from '@/lib/deleteWithUndo'
 import { isEscapeForInnerOverlay, isPlainEscape, isTextEntryTarget } from '@/lib/escapeOverlay'
 import { formatDateTime, formatRelativeTime } from '@/lib/formatters'
@@ -113,6 +114,7 @@ import {
   useInlineMailHtml,
   useIssueDraft,
   useLinkedIssue,
+  useMailboxSyncState,
   useMailDraftPending,
   useMailFolders,
   useMailMessage,
@@ -207,7 +209,17 @@ function MailFolderStatusRow({
   if (at) text = `${days != null ? `최근 ${days}일 · ` : ''}${formatRelativeTime(at)}에 가져옴`
   else if (state === 'ready') text = '메일함을 가져왔습니다'
   const syncing = state === 'syncing'
-  const disabled = syncing || state === 'paused' || !folder?.selectable
+  const disabled = state === 'paused' || !folder?.selectable
+  // WP-3561 가져오는 중에는 끄지 않는다 — disabled 가 되면 키보드 초점이 본문으로 떨어진다. 알리기만 하고 누르기는 무시한다.
+  const busy = syncing && !disabled
+  const busyProps = (run: () => void) => ({
+    'aria-disabled': busy || undefined,
+    'aria-busy': busy || undefined,
+    onClick: () => {
+      if (!busy) run()
+    },
+    onKeyDown: preventHeldEnter,
+  })
   return (
     <div data-testid="mail-box-status" className="flex items-center gap-2 border-b py-1.5 pl-4 pr-3 text-xs text-muted-foreground">
       <span data-testid="mail-box-status-text" title={at ? formatDateTime(at) : undefined} className="min-w-0 flex-1 truncate">
@@ -218,9 +230,12 @@ function MailFolderStatusRow({
         data-testid="mail-box-refresh"
         aria-label="메일함 새로 고침"
         title="메일함 새로 고침"
-        onClick={onRefresh}
         disabled={disabled}
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 max-lg:h-10 max-lg:w-10"
+        {...busyProps(onRefresh)}
+        className={cn(
+          'flex h-7 w-7 shrink-0 items-center justify-center rounded-md outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 max-lg:h-10 max-lg:w-10',
+          busy && `cursor-progress ${BUSY_ICON_CLASS}`,
+        )}
       >
         <RefreshCw className={cn('h-4 w-4', syncing && !olderSyncing && 'animate-spin')} />
       </button>
@@ -228,9 +243,12 @@ function MailFolderStatusRow({
         <button
           type="button"
           data-testid="mail-box-older"
-          onClick={onFetchOlder}
           disabled={disabled}
-          className="relative inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs text-foreground outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 max-lg:h-9 max-lg:px-4 max-lg:text-sm"
+          {...busyProps(onFetchOlder)}
+          className={cn(
+            'relative inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs text-foreground outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 max-lg:h-9 max-lg:px-4 max-lg:text-sm',
+            busy && `cursor-progress ${BUSY_BORDERED_CLASS}`,
+          )}
         >
           {olderSyncing && <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />}
           더 가져오기
@@ -1806,7 +1824,7 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
       handleApiError(e, '안 읽은 메일 수를 불러오지 못했습니다')
     }
   }
-  const sync = useSyncMailbox(accountIdNum)
+  const sync = useSyncMailbox()
   // WP-961 서버 메일함 가져오기 — 메일함을 열 때(또는 다른 메일함으로 옮길 때) 한 번, 새로 고침, 더 가져오기(older).
   const syncFolder = useSyncMailFolder(accountIdNum)
   const { mutate: runFolderSync } = syncFolder
@@ -2047,13 +2065,15 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
   // 이미 받은 다른 메일의 초안을 지우지 않게(한 칸이면 늦게 온 응답이 덮어써 대화상자가 로딩으로 되돌아갔다).
   const [draftsById, setDraftsById] = useState<ReadonlyMap<number, MailIssueDraft>>(() => new Map())
 
+  // 지금 계정의 동기화 요청만 본다 — 다른 계정을 동기화하는 중에 옮겨 와도 이 계정의 단추는 바쁘지 않다(WP-3561).
+  const syncRequest = useMailboxSyncState(accountIdNum)
   // 동기화 진행 상태 구독 — 동기화 트리거(성공/진행 중) 동안만 폴링.
-  const syncStatus = useSyncStatus(accountIdNum, sync.isSuccess || sync.isPending)
+  const syncStatus = useSyncStatus(accountIdNum, syncRequest.pending || syncRequest.succeeded)
   // 본문 보충 진행률 노출 여부 — 진행률 표시와 동기화 시각 숨김이 같은 판정을 쓴다.
   const bodiesProgress = syncStatus.data?.phase === 'BODIES' && syncStatus.data.total > 0
   const syncProgress = bodiesProgress && syncStatus.data ? { done: syncStatus.data.done, total: syncStatus.data.total } : null
   // 동기화 중 — 요청 중이거나 서버가 이미 동기화 중이면 새로고침 버튼은 돌고 눌러도 다시 요청하지 않는다(단추는 끄지 않는다, WP-3561).
-  const syncBusy = sync.isPending || (syncStatus.data?.running ?? false)
+  const syncBusy = syncRequest.pending || (syncStatus.data?.running ?? false)
   // 필터 줄(WP-1355) 슬롯 판정 — 보일 것이 없는 슬롯은 FilterLine 에 넘기지 않아 빈 둘째 줄이 생기지 않게 한다.
   // 동기화 버튼·상태(chips)는 계정 받은편지함만(서버 메일함 보기는 상태 줄이 맡는다), 안 읽은 메일만·모두 읽음(end)은 INBOX 계열만.
   // WP-1742 별표 보기도 숨긴다 — 동기화는 받은편지함만 하므로 모든 메일함을 모은 보기에 두면 그 보기를 새로 받는 단추로 오해한다.
@@ -2845,7 +2865,7 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
               chips={
                 showSyncControls ? (
                   <MailSyncControls
-                    onSync={() => sync.mutate()}
+                    onSync={() => accountIdNum != null && sync.mutate(accountIdNum)}
                     busy={syncBusy}
                     lastSyncedAt={currentAccount?.lastSyncedAt}
                     progress={syncProgress}
