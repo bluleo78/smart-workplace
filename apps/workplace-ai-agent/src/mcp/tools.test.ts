@@ -272,6 +272,7 @@ function sharedMock(): MockedShared {
     listMustReadPosts: vi.fn(),
     getBoardPost: vi.fn(),
     createBoardPostDraft: vi.fn(),
+    createBoardPost: vi.fn(),
     // WP-1510: 제품 매뉴얼(manual) — SharedToolClient 모양을 채운다(WP-1511 부터 assistant 라우터가 직접 쓴다).
     searchManual: vi.fn(),
     getManualSection: vi.fn(),
@@ -1050,6 +1051,13 @@ describe('공유 도구 패리티 (#846)', () => {
     expect(AI_AGENT_EXCLUDED_SHARED_TOOLS.has('claim_issue')).toBe(true);
     const c = client();
     for (const v of variants) expect(v.build(c).map((t) => t.name), v.label).not.toContain('claim_issue');
+  });
+
+  // WP-3447: 다른 게시판의 글을 작성자·작성일까지 정해 게시하는 도구는 외부 AI 전용이다.
+  it('WP-3447: import_board_post 는 서버 AI 제외 목록에 있고 어떤 프로필에도 없다', () => {
+    expect(AI_AGENT_EXCLUDED_SHARED_TOOLS.has('import_board_post')).toBe(true);
+    const c = client();
+    for (const v of variants) expect(v.build(c).map((t) => t.name), v.label).not.toContain('import_board_post');
   });
 
   it('WP-377: 제외 목록의 도구는 실제 공유 도구이고 이 variants 목록의 어떤 프로필에도 없다(WP-1816: 반복 실행은 이슈챗 두 도구 예외라 이 목록에 없다)', () => {

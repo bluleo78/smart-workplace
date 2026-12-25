@@ -1,6 +1,7 @@
 package com.workplace.board.service;
 
 import com.workplace.board.dto.BoardImageResponse;
+import com.workplace.board.dto.SavePostRequest;
 import com.workplace.board.exception.BoardFileNotFoundException;
 import com.workplace.board.exception.BoardForbiddenException;
 import com.workplace.board.exception.BoardImageLimitException;
@@ -8,13 +9,21 @@ import com.workplace.board.exception.BoardNotFoundException;
 import com.workplace.board.repository.BoardFileRepository;
 import com.workplace.board.repository.BoardRepository;
 import com.workplace.file.api.ImageSniffer;
+import com.workplace.file.api.StagedFile;
+import com.workplace.file.api.StagedFileClaimer;
+import com.workplace.file.api.StagedFilePlaceholders;
 import com.workplace.file.api.StorageQuotaGuard;
+import com.workplace.file.exception.FileBlobMissingException;
+import com.workplace.file.exception.StagedFileUnusableException;
 import com.workplace.file.storage.FilePathBuilder;
 import com.workplace.file.storage.FileStore;
 import com.workplace.file.storage.StorageDomain;
 import com.workplace.global.util.SafeFileNames;
 import java.time.OffsetDateTime;
+import java.util.Collections;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -26,8 +35,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 /**
- * 게시글 본문 그림 — 올리기, 글 저장 때의 연결, 보여 주기. 올리면 임시(만료 있음)이고, 본문이 가리키는 채로 저장되면 영구가 되며, 본문에서 빠지면 행을 둔 채 유예
- * 만료를 건다(되돌려 저장하면 풀린다). 같은 게시판의 다른 글이 아직 가리키는 그림은 만료시키지 않고 그 글로 넘긴다. 제한은 이슈 본문 그림과 같다.
+ * 게시글 본문 그림 — 올리기, 새 글 본문의 파일 자리표시 넘겨받기, 글 저장 때의 연결, 보여 주기. 올리면 임시(만료 있음)이고, 본문이 가리키는 채로 저장되면 영구가
+ * 되며, 본문에서 빠지면 행을 둔 채 유예 만료를 건다(되돌려 저장하면 풀린다). 같은 게시판의 다른 글이 아직 가리키는 그림은 만료시키지 않고 그 글로 넘긴다. 제한은 이슈
+ * 본문 그림과 같다.
  */
 @Service
 @RequiredArgsConstructor
@@ -43,6 +53,7 @@ public class BoardImageService {
   private final FilePathBuilder pathBuilder;
   private final FileStore fileStore;
   private final StorageQuotaGuard quotaGuard;
+  private final StagedFileClaimer stagedFileClaimer;
 
   @Value("${workplace.storage.board-image.max-file-size-bytes:10485760}")
   private long maxFileSizeBytes;
@@ -112,6 +123,76 @@ public class BoardImageService {
       throw new BoardForbiddenException();
     }
     return BoardFileContent.of(fileId, image.file(), fileStore);
+  }
+
+  /** 자리표시를 그림 주소로 바꾼 본문. fileIds 는 본문 그림이 된 파일 — 첨부 목록에서 뺀다. */
+  public record AdoptedBody(String body, Set<Long> fileIds) {}
+
+  /**
+   * 새 글 본문의 코드 밖 자리표시(``![설명](file:N)``·``[이름](file:N)``)를 게시판 그림으로 넘겨받고 주소로 바꾼다(WP-3447) — 외부 AI 는
+   * 바이트를 본문에 넣을 수 없다. 파일은 호출한 사람 기준으로 확인한다(지정한 작성자가 아니다). 만료는 이어지는 {@link #sync} 가 푼다. 자리표시가 없으면
+   * 원문과 빈 집합. 인가하지 않는다 — 글 쓰기의 확인을 통과한 같은 트랜잭션에서 부르며, 거절되면 함께 되돌아간다.
+   */
+  @Transactional
+  public AdoptedBody adoptPlaceholders(long boardId, long callerId, String body) {
+    List<StagedFilePlaceholders.Placeholder> found = StagedFilePlaceholders.find(body);
+    if (found.isEmpty()) {
+      return new AdoptedBody(body, Collections.emptySet());
+    }
+    Set<Long> ids = StagedFilePlaceholders.fileIds(found, BoardImageService::unusable);
+    for (StagedFile f : claim(callerId, List.copyOf(ids))) {
+      adopt(boardId, callerId, f);
+    }
+    String resolved =
+        StagedFilePlaceholders.replace(
+            body,
+            found,
+            // 링크 꼴도 그림으로 넣는다 — 그림 주소는 인증 헤더가 있어야 열려 링크로는 쓸 수 없다.
+            p -> "![" + p.alt() + "](" + urlOf(boardId, Long.parseLong(p.rawId())) + ")");
+    // 주소가 자리표시보다 길어 요청 검증을 지난 본문이 상한을 넘을 수 있다.
+    if (resolved.length() > SavePostRequest.BODY_MAX) {
+      throw new IllegalArgumentException(
+          String.format(
+              Locale.ROOT,
+              "파일 자리표시를 그림 주소로 바꾸면 본문이 %,d자를 넘습니다. 본문을 줄여 주세요",
+              SavePostRequest.BODY_MAX));
+    }
+    return new AdoptedBody(resolved, Collections.unmodifiableSet(ids));
+  }
+
+  /** 내가 올린 살아 있는 임시 파일인지 확인한다. 번호는 호출자가 본문에 직접 적은 값이라 알려 주되, 없는·남의·만료·쓴 파일은 가르지 않는다. */
+  private List<StagedFile> claim(long callerId, List<Long> ids) {
+    try {
+      return stagedFileClaimer.claim(callerId, ids, StagedFileClaimer.Retention.KEEP_TEMPORARY);
+    } catch (StagedFileUnusableException e) {
+      throw unusable(String.valueOf(e.fileId()));
+    }
+  }
+
+  private static IllegalArgumentException unusable(String id) {
+    return new IllegalArgumentException(
+        "본문의 file:" + id + " 은 넣을 수 없습니다 — 내가 올렸고 아직 쓰지 않은, 24시간이 지나지 않은 파일만 됩니다. 파일을 다시 올려 주세요");
+  }
+
+  /** 파일 하나를 게시판 그림으로 — 올리기({@link #upload})와 같은 판정(매직바이트)·상한을 쓴다. */
+  private void adopt(long boardId, long callerId, StagedFile f) {
+    String label = "본문의 file:" + f.fileId() + "(" + f.originalName() + ")";
+    if (!fileStore.exists(f.storagePath())) {
+      throw new FileBlobMissingException(f.fileId());
+    }
+    String mime =
+        ImageSniffer.detectFile(fileStore.resolve(f.storagePath()))
+            .orElseThrow(
+                () ->
+                    new IllegalArgumentException(
+                        label
+                            + " 은 그림이 아닙니다 — PNG·JPEG·GIF·WebP 만 본문에 넣을 수 있습니다. 다른 파일은 첨부(fileIds)로"
+                            + " 넣어 주세요"));
+    if (f.sizeBytes() > maxFileSizeBytes) {
+      throw new IllegalArgumentException(
+          label + " 그림은 " + maxFileSizeBytes / (1024 * 1024) + "MB까지 넣을 수 있습니다");
+    }
+    files.adoptStagedImage(boardId, callerId, f.fileId(), mime);
   }
 
   /**

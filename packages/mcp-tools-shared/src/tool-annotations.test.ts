@@ -159,6 +159,7 @@ const EXPECTED: Record<string, readonly [kind: string, destructive: boolean | nu
   get_board_post: ['read', R, R, R],
   list_must_read_posts: ['read', R, R, R],
   create_board_post_draft: ['write', false, false, false],
+  import_board_post: ['write', false, false, false],
   // WP-3197: 결재 — 만들기는 추가만(비멱등), 고치기는 덮어쓰고 상신·회수는 문서 상태를 바꿔 destructive. 버전 잠금이라 재호출은 409(비멱등).
   list_approval_forms: ['read', R, R, R],
   list_approvals: ['read', R, R, R],

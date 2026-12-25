@@ -5,6 +5,7 @@ import com.workplace.drive.service.DriveQuotaService;
 import com.workplace.file.api.ImageSniffer;
 import com.workplace.file.api.StagedFile;
 import com.workplace.file.api.StagedFileClaimer;
+import com.workplace.file.api.StagedFilePlaceholders;
 import com.workplace.file.exception.StagedFileUnusableException;
 import com.workplace.global.util.SafeFileNames;
 import com.workplace.issue.dto.IssueBodyImageResponse;
@@ -21,12 +22,10 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Function;
 import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -130,7 +129,7 @@ public class IssueBodyImageService {
    * file 행을 잠근 채 소유(호출자)·범주(ATTACHMENT)·만료 전·어디에도 묶이지 않음을 검사한다. 남의 파일 번호를 적어도 가져갈 수 없다.
    *
    * <p>같은 번호가 여러 번 나오면 한 번만 옮기고 모두 같은 주소로 바꾼다. 코드 블록·인라인 코드 안은 건드리지 않는다({@link
-   * IssueBodyFilePlaceholders}). 자리표시가 없으면(웹 편집기 저장 등) 쿼리 없이 그대로 돌려준다.
+   * StagedFilePlaceholders}). 자리표시가 없으면(웹 편집기 저장 등) 쿼리 없이 그대로 돌려준다.
    *
    * <p>호출자 계약: 인가하지 않는다 — 이슈 만들기·고치기·댓글 쓰기의 가드를 통과한 뒤, 글을 저장하기 전에 같은 쓰기 트랜잭션에서 부른다. 어느 번호든 못 쓰면 예외로
    * 트랜잭션이 롤백돼 글도 파일 이동도 남지 않는다.
@@ -139,10 +138,10 @@ public class IssueBodyImageService {
    *     상한을 넘음(400)
    */
   public ResolvedBody resolveStagedPlaceholders(ProjectRow project, long callerId, String body) {
-    List<IssueBodyFilePlaceholders.Placeholder> found = IssueBodyFilePlaceholders.find(body);
+    List<StagedFilePlaceholders.Placeholder> found = StagedFilePlaceholders.find(body);
     if (found.isEmpty()) return new ResolvedBody(body, List.of(), Set.of());
 
-    Set<Long> ids = collectIds(found);
+    Set<Long> ids = StagedFilePlaceholders.fileIds(found, IssueBodyImageService::unusable);
     // 클레임 공용 처리기는 번호를 응답에서 숨기지만(남의 id 떠보기 방지), 여기 번호는 호출자가 본문에 직접 적은 값이라 알려 줘도 새는 것이 없다 —
     // 원인은 하나의 문구로 묶어 남의 파일·없는 파일·만료를 가르지 않는다.
     List<StagedFile> staged =
@@ -180,10 +179,9 @@ public class IssueBodyImageService {
     }
 
     String text =
-        splice(
+        StagedFilePlaceholders.replace(
             body,
             found,
-            48,
             p -> {
               long id = Long.parseLong(p.rawId());
               String url = images.get(id);
@@ -213,7 +211,7 @@ public class IssueBodyImageService {
    *
    * <p>왜: 챗 글은 본문 이미지 주소를 쓰지 않고 파일을 글의 첨부로 붙인다. 그래서 자리표시의 파일은 모두(이미지 포함) 챗 첨부 id 로 돌려주고, 그 자리는 깨진
    * 「file:」 링크가 남지 않게 댓글의 이미지 아닌 파일과 같은 굵은 이름 + 「(첨부 파일)」로 바꾼다. 코드 블록·인라인 코드 안은 건드리지 않는다({@link
-   * IssueBodyFilePlaceholders}).
+   * StagedFilePlaceholders}).
    *
    * <p>여기서는 이름을 알려고 잠금 없이 사전 검사만 한다({@link StagedFileClaimer#requireClaimable}) — 실제 클레임은 챗 글이 첨부를
    * 묶을 때 같은 트랜잭션에서 한다. 자리표시가 없으면 쿼리 없이 그대로 돌려준다.
@@ -222,10 +220,10 @@ public class IssueBodyImageService {
    * @throws IssueBodyImageRejectedException 쓸 수 없는 번호(남의·없는·만료·이미 붙인 파일)·바꾼 본문이 상한을 넘음(400)
    */
   public ChatBody resolveStagedPlaceholdersForChat(long callerId, String body, int maxLength) {
-    List<IssueBodyFilePlaceholders.Placeholder> found = IssueBodyFilePlaceholders.find(body);
+    List<StagedFilePlaceholders.Placeholder> found = StagedFilePlaceholders.find(body);
     if (found.isEmpty()) return new ChatBody(body, List.of());
 
-    Set<Long> ids = collectIds(found);
+    Set<Long> ids = StagedFilePlaceholders.fileIds(found, IssueBodyImageService::unusable);
     // 본문에 호출자가 직접 적은 번호라 알려 줘도 새는 것이 없다 — 댓글 자리표시와 같은 문구.
     List<StagedFile> staged =
         lookupStaged(
@@ -237,7 +235,8 @@ public class IssueBodyImageService {
       names.put(f.fileId(), "**" + escapeMarkdown(f.originalName()) + "** (첨부 파일)");
     }
 
-    String text = splice(body, found, 32, p -> names.get(Long.parseLong(p.rawId())));
+    String text =
+        StagedFilePlaceholders.replace(body, found, p -> names.get(Long.parseLong(p.rawId())));
     // 이름이 자리표시보다 길면 판정(상한)을 지난 글이 챗 본문 상한을 넘을 수 있다 — DB 제약(500) 전에 알린다.
     if (text.codePointCount(0, text.length()) > maxLength) {
       throw new IssueBodyImageRejectedException(
@@ -246,47 +245,12 @@ public class IssueBodyImageService {
     return new ChatBody(text, List.copyOf(ids));
   }
 
-  /** 자리표시들의 파일 id 를 본문 순서대로(중복 없이) 모은다 — 해석할 수 없는 번호는 같은 거절 문구로 알린다. */
-  private static Set<Long> collectIds(List<IssueBodyFilePlaceholders.Placeholder> found) {
-    Set<Long> ids = new LinkedHashSet<>();
-    for (var p : found) {
-      ids.add(parseId(p.rawId()));
-    }
-    return ids;
-  }
-
   /** 스테이징 파일 조회(클레임·사전 검사) — 쓸 수 없는 파일은 번호를 적은 하나의 거절 문구(400)로 바꾼다. */
   private static List<StagedFile> lookupStaged(Supplier<List<StagedFile>> lookup) {
     try {
       return lookup.get();
     } catch (StagedFileUnusableException e) {
       throw unusable(String.valueOf(e.fileId()));
-    }
-  }
-
-  /** 본문의 자리표시 구간마다 replacement 가 돌려준 글로 갈아 끼운 본문을 만든다 — sizeHint 는 자리표시당 늘어날 글자 수 추정치. */
-  private static String splice(
-      String body,
-      List<IssueBodyFilePlaceholders.Placeholder> found,
-      int sizeHint,
-      Function<IssueBodyFilePlaceholders.Placeholder, String> replacement) {
-    StringBuilder out = new StringBuilder(body.length() + found.size() * sizeHint);
-    int cursor = 0;
-    for (var p : found) {
-      out.append(body, cursor, p.start());
-      out.append(replacement.apply(p));
-      cursor = p.end();
-    }
-    out.append(body, cursor, body.length());
-    return out.toString();
-  }
-
-  /** 자리표시 번호 해석 — 19자리지만 Long 범위를 넘는 값은 있을 수 없는 파일이라 같은 거절 문구로 알린다. */
-  private static long parseId(String rawId) {
-    try {
-      return Long.parseLong(rawId);
-    } catch (NumberFormatException e) {
-      throw unusable(rawId);
     }
   }
 

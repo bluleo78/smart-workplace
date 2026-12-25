@@ -59,6 +59,7 @@ exports[`buildUserTools > 노출 도구 이름·kind 스냅샷 1`] = `
   "get_workflow:read",
   "hide_dm:write",
   "import_attachment_to_drive:write",
+  "import_board_post:write",
   "join_channel:write",
   "leave_channel:write",
   "link_event_note:write",

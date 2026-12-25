@@ -76,6 +76,7 @@ export const CARD_ONLY_SHARED_TOOLS: Readonly<Record<string, readonly string[]>>
  * WP-2246: recover_issue_workflow 도 같다 — 멈춘 워크플로우 실행의 조치(다시 시도·옮기기·취소)는 사람·외부 AI(work-loop)가 정하는 일이고, 서버 AI 가 자기 노드의 멈춤을 스스로 풀게 하지 않는다.
  * WP-2242: reassign_issue_workflow·list_my_workflow_turns 도 같다 — 노드 담당 바꾸기는 관리 권한 사람의 일이고, 내 차례 조회는 외부 AI(work-loop)가
  * 이슈 담당이 아닌 내 AI 노드를 후보로 찾는 도구다(서버 AI 는 노드 깨우기 시점에 일을 받는다).
+ * WP-3447: import_board_post 도 같다 — 작성자·작성일을 정해 바로 게시하는 것은 관리자가 자기 토큰으로 연결한 외부 AI 의 일이고, 서버 AI 의 게시판 쓰기는 초안까지다.
  * tools.test.ts 의 "공유 도구 전부 노출" 검사도 이 목록만 빼고 본다. CARD_ONLY_SHARED_TOOLS 와 달리 대체 도구(확인 카드)는 없다.
  */
 export const AI_AGENT_EXCLUDED_SHARED_TOOLS: ReadonlySet<string> = new Set([
@@ -88,6 +89,7 @@ export const AI_AGENT_EXCLUDED_SHARED_TOOLS: ReadonlySet<string> = new Set([
   'reassign_issue_workflow',
   'list_my_workflow_turns',
   'update_review_notes',
+  'import_board_post',
   // WP-3197: 결재 도구 7종도 같다 — 외부 MCP 용이고, 홈 AI 가 사람 대신 상신하려면 확인 카드가 먼저 필요하다.
   'list_approval_forms',
   'list_approvals',

@@ -62,9 +62,9 @@ LLM 에 보여줄 형태로 가공하는 일은 **도구 핸들러**가 맡는�
 - 분류는 파일이 아니라 **도구 단위**다. `list_issues` 는 `project-tools.ts` 에 있지만 `issue`, `list_contacts`·`get_external_contact` 는 `member-tools.ts` 에 있지만 `contacts` 다.
 - **한 도구가 여러 앱에 속할 수 있다**(`app: ['issue', 'drive']`). 그 앱 중 하나만 골라도 도구가 보여야 그 앱 안에서 일이 끊기기 때문이다. 꼭 필요한 선행 조회만 겹치고, "있으면 편한" 수준으로는 퍼뜨리지 않는다.
   - `read_file`: 이슈·노트·메시지·메일·게시글 첨부와 드라이브 파일을 모두 읽는다(WP-358, 게시글은 WP-3450) → `issue`, `drive`, `wiki`, `mail`, `messaging`, `board`.
-  - `upload_file`: 이슈·메시지·노트 쓰기 도구의 `fileIds` 에 넘길 파일을 먼저 올려 두는 공통 선행 단계다(WP-421) → `issue`, `messaging`, `wiki`, `project`(WP-2228 — `validate_workflow`·`update_workflow` 의 `fileId` 경로, project 앱만 고른 연결에서도 보이게). 설명은 붙일 도구를 이름 대신 입력(`fileIds`)으로 가리킨다 — 이름을 적으면 아래 교차 참조 규칙에 걸리고 앱 도구를 나열하면 정의만 커진다.
+  - `upload_file`: 이슈·메시지·노트 쓰기 도구의 `fileIds` 에 넘길 파일을 먼저 올려 두는 공통 선행 단계다(WP-421, 옮기는 게시글의 첨부·본문 그림도 — WP-3447) → `issue`, `messaging`, `wiki`, `board`, `project`(WP-2228 — `validate_workflow`·`update_workflow` 의 `fileId` 경로, project 앱만 고른 연결에서도 보이게). 설명은 붙일 도구를 이름 대신 입력(`fileIds`)으로 가리킨다 — 이름을 적으면 아래 교차 참조 규칙에 걸리고 앱 도구를 나열하면 정의만 커진다.
   - `list_projects`·`get_project`: 이슈 작업의 출발점(projectKey·담당자·라벨·마일스톤 목록)이다 → `project`, `issue`.
-  - `search_members`: username 을 받는 도구(일정 참석자·프로젝트/채널 멤버·DM·멘션·그룹 멤버)가 설명에서 이 도구로 확인하라고 한다 → `member`, `calendar`, `project`, `messaging`, `contacts`, `approval`(결재선·사용자 칸을 username 으로 받는 쓰기의 선행 조회 — 결재 도구 설명은 이 도구를 가리키지 않고 선행 조회라서만 싣는다, WP-3197), `board`(초안 저장의 reviewer 가 username, WP-3169). `mail`·`issue` 에는 싣지 않는다 — `create_issue`(`_from_mail`)의 assignees 는 선택 입력이고("me" 가능) 안내가 `get_project` 의 members 를 가리키며, 어느 설명도 `search_members` 를 가리키지 않는다.
+  - `search_members`: username 을 받는 도구(일정 참석자·프로젝트/채널 멤버·DM·멘션·그룹 멤버)가 설명에서 이 도구로 확인하라고 한다 → `member`, `calendar`, `project`, `messaging`, `contacts`, `approval`(결재선·사용자 칸을 username 으로 받는 쓰기의 선행 조회 — 결재 도구 설명은 이 도구를 가리키지 않고 선행 조회라서만 싣는다, WP-3197), `board`(초안 저장의 reviewer 와 옮긴 글의 author 가 username, WP-3169·WP-3447). `mail`·`issue` 에는 싣지 않는다 — `create_issue`(`_from_mail`)의 assignees 는 선택 입력이고("me" 가능) 안내가 `get_project` 의 members 를 가리키며, 어느 설명도 `search_members` 를 가리키지 않는다.
   - 재발 방지: `tool-apps.test.ts` 가 도구 설명·입력 필드 설명에 나온 다른 공유 도구가 같은 앱 범위에도 있는지 대조한다. 대비·대안 언급처럼 선행 조회가 아닌 경우만 그 테스트의 `CROSS_REF_ALLOWED` 에 이유와 함께 올린다.
 
 | 앱 | 도구 |
@@ -76,7 +76,7 @@ LLM 에 보여줄 형태로 가공하는 일은 **도구 핸들러**가 맡는�
 | `messaging` | `list_channels` `list_channel_messages` `list_thread_replies` `add_channel_message` `create_channel` `open_dm` `hide_dm` `leave_channel` `join_channel` `update_channel_message` `mark_channel_read` `add_channel_member` + 겹침: `search_members` `read_file` `upload_file` `react` (16개 — 앱당 상한 19) |
 | `mail` | `list_mail_accounts` `list_mail` `get_mail` `get_mail_conversation` `get_mail_summary` `draft_mail_reply` `draft_issue_from_mail` `create_issue_from_mail` `mark_mail_read` `flag_mail` `list_mail_todos` `accept_mail_todo` `complete_mail_todo` `dismiss_mail_todo` `restore_mail` `update_mail_category` `sync_mail` + 겹침: `read_file` |
 | `calendar` | `list_events` `get_free_busy` `get_event` `rsvp_event` `create_event` `update_event` `link_event_note` `unlink_event_note` + 겹침: `search_members` |
-| `board` | `list_boards` `list_board_posts` `get_board_post` `list_must_read_posts` `create_board_post_draft` + 겹침: `search_members` `read_file`(WP-3169 — 게시·「확인」·조회수는 도구로 두지 않는다. `read_file` 은 WP-3450 게시글 첨부) |
+| `board` | `list_boards` `list_board_posts` `get_board_post` `list_must_read_posts` `create_board_post_draft` `import_board_post` + 겹침: `search_members` `read_file` `upload_file`(WP-3169 — 새 글의 게시(초안 게시)·「확인」·조회수는 도구로 두지 않는다. 바로 게시하는 것은 테넌트 관리자의 토큰으로 다른 게시판의 글을 옮기는 `import_board_post` 뿐이고 AI Chat 에는 싣지 않는다, WP-3447. `read_file` 은 WP-3450 게시글 첨부) |
 | `approval` | `list_approval_forms` `list_approvals` `get_approval` `create_approval_draft` `update_approval_draft` `submit_approval` `withdraw_approval` + 겹침: `search_members`(WP-3197 — 승인·반려는 도구로 두지 않는다. AI Chat 에는 싣지 않는다) |
 | `contacts` | `list_contacts` `get_external_contact` `get_contact_facets` `add_contact_favorite` `remove_contact_favorite` `list_user_groups` `get_user_group` `create_user_group` `update_user_group` `add_user_group_member` `remove_user_group_member` `create_external_contact` `update_external_contact` + 겹침: `search_members` |
 | `notify` | `list_notifications` `mark_notification_read` `mark_all_notifications_read` `archive_read_notifications` `get_home_overview` |
@@ -244,9 +244,10 @@ AI Chat 에는 라벨·마일스톤·사이클 생성·수정 확인 카드가 �
 
 ### 파일 첨부 (WP-421~424)
 
-외부 MCP 클라이언트가 이슈·메시지·노트에 파일을 붙이게 한다. 바이트는 MCP 를 거치지 않는다(JSON 본문 4MB 상한·secretless) — 먼저 `upload_file` 로 **스테이징**하고, 받은 `fileId` 를 쓰기 도구의 `fileIds` 입력(`create_issue`·`update_issue`·`add_channel_message`·`update_wiki_page`, WP-422~424)으로 붙인다. 어느 도메인에 붙일지는 그때(클레임) 그 도메인이 자기 권한으로 정하므로 `upload_file` 은 대상을 받지 않는다.
+외부 MCP 클라이언트가 이슈·메시지·노트·옮기는 게시글에 파일을 붙이게 한다. 바이트는 MCP 를 거치지 않는다(JSON 본문 4MB 상한·secretless) — 먼저 `upload_file` 로 **스테이징**하고, 받은 `fileId` 를 쓰기 도구의 `fileIds` 입력(`create_issue`·`update_issue`·`add_channel_message`·`update_wiki_page`, WP-422~424, `import_board_post`, WP-3447)으로 붙인다. 어느 도메인에 붙일지는 그때(클레임) 그 도메인이 자기 권한으로 정하므로 `upload_file` 은 대상을 받지 않는다.
 
-- **본문 자리표시(WP-1634)**: 이슈 본문·댓글(`create_issue`·`update_issue`·`add_comment`·`update_comment`)에는 `fileIds` 대신 본문 원하는 자리에 `![설명](file:<fileId>)`(또는 `[이름](file:<fileId>)`)을 적을 수 있다. 저장할 때 API 가 호출자 본인의 만료 전 스테이징 파일만 받아, 이미지(PNG·JPEG·GIF·WebP, 10MB)는 본문 이미지(`/api/v1/projects/{KEY}/issue-images/{id}`)로 옮기고 그 밖의 파일은 이슈 첨부로 붙인 뒤 `**이름** (첨부 파일)` 로 바꾼다. 코드 블록·인라인 코드 안은 그대로 두고, 쓸 수 없는 번호면 400 으로 아무것도 저장하지 않는다. 도구 정의 크기 상한 때문에 안내는 `upload_file` 설명·업로드 링크 note 에만 둔다.
+- **본문 자리표시(WP-1634)**: 이슈 본문·댓글(`create_issue`·`update_issue`·`add_comment`·`update_comment`)에는 `fileIds` 대신 본문 원하는 자리에 `![설명](file:<fileId>)`(또는 `[이름](file:<fileId>)`)을 적을 수 있다. 저장할 때 API 가 호출자 본인의 만료 전 스테이징 파일만 받아, 이미지(PNG·JPEG·GIF·WebP, 10MB)는 본문 이미지(`/api/v1/projects/{KEY}/issue-images/{id}`)로 옮기고 그 밖의 파일은 이슈 첨부로 붙인 뒤 `**이름** (첨부 파일)` 로 바꾼다. 코드 블록·인라인 코드 안은 그대로 두고, 쓸 수 없는 번호면 400 으로 아무것도 저장하지 않는다. 도구 정의 크기 상한 때문에 안내는 `upload_file` 설명·업로드 링크 note 에만 둔다(게시글 본문은 아래처럼 `import_board_post` 설명에도 있다).
+- **게시글 본문 자리표시(WP-3447)**: `import_board_post` 처럼 새 글을 바로 등록할 때만 바꾼다(초안 게시·글 수정은 본문을 그대로 저장한다). 그림(PNG·JPEG·GIF·WebP, 10MB)만 게시판 그림이 되고, 그림이 아닌 파일의 자리표시는 400 이다 — 그런 파일은 `fileIds` 첨부로 넣는다. 코드 안은 그대로 두고, 쓸 수 없는 번호면 400 으로 글도 파일 변화도 남지 않는다.
 
 | 도구 | 하는 일 | 서버 |
 |---|---|---|

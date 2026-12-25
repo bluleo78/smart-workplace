@@ -117,12 +117,30 @@ public class BoardFileRepository {
             .returning(FILE.ID)
             .fetchOne()
             .getId();
+    linkPendingImage(boardId, uploaderId, fileId);
+    return fileId;
+  }
+
+  /**
+   * 임시 첨부를 게시판 그림으로 넘겨받는다(WP-3447) — 같은 file 행의 범주를 IMAGE 로, MIME 을 판정한 값으로 바꾸고 미연결 매핑을 단다. 만료는
+   * 그대로라 글에 묶이지 않으면 정리 스윕이 지운다. 호출부가 클레임(내 임시 파일)을 확인한 같은 트랜잭션에서 부른다.
+   */
+  public void adoptStagedImage(long boardId, long uploaderId, long fileId, String mimeType) {
+    dsl.update(FILE)
+        .set(FILE.CATEGORY, "IMAGE")
+        .set(FILE.MIME_TYPE, mimeType)
+        .where(FILE.ID.eq(fileId))
+        .execute();
+    linkPendingImage(boardId, uploaderId, fileId);
+  }
+
+  /** 아직 어느 글에도 묶이지 않은 그림 매핑을 단다. */
+  private void linkPendingImage(long boardId, long uploaderId, long fileId) {
     dsl.insertInto(BOARD_POST_IMAGE)
         .set(BOARD_POST_IMAGE.FILE_ID, fileId)
         .set(BOARD_POST_IMAGE.BOARD_ID, boardId)
         .set(BOARD_POST_IMAGE.UPLOADED_BY, uploaderId)
         .execute();
-    return fileId;
   }
 
   /** 그 사람이 이 게시판에 올려 두고 아직 글에 묶지 않은 그림 수. */

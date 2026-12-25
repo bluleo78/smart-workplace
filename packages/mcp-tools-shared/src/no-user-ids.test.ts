@@ -725,6 +725,8 @@ describe('게시판 (WP-3169)', () => {
     listMustReadPosts: vi.fn().mockResolvedValue(rows),
     getBoardPost: vi.fn().mockResolvedValue(detail),
     createBoardPostDraft: vi.fn().mockResolvedValue(draft),
+    createBoardPost: vi.fn().mockResolvedValue(detail),
+    searchMembers: vi.fn().mockResolvedValue([{ userId: 3, username: 'minsu', name: '김민수', kind: 'HUMAN', active: true }]),
     getMe: vi.fn().mockResolvedValue({ id: 3, username: 'minsu' }),
     getMember: vi.fn().mockResolvedValue({ userId: 3, username: 'minsu', name: '김민수' }),
   };
@@ -734,13 +736,14 @@ describe('게시판 (WP-3169)', () => {
     for (const raw of [row, detail, draft]) expect(userIdLeaks(raw).length).toBeGreaterThan(0);
   });
 
-  it('게시판 도구 다섯 개의 출력에는 숫자 사용자 ID 가 없다', async () => {
+  it('게시판 도구 여섯 개의 출력에는 숫자 사용자 ID 가 없다', async () => {
     for (const [name, args] of [
       ['list_boards', {}],
       ['list_board_posts', {}],
       ['get_board_post', { postId: 31 }],
       ['list_must_read_posts', {}],
       ['create_board_post_draft', { boardId: 4, title: 't', body: 'b', reviewer: 'minsu' }],
+      ['import_board_post', { boardId: 4, title: 't', body: 'b', author: 'minsu', createdAt: '2024-03-05' }],
     ] as const) {
       const body = out(await find(tools, name).handler(args));
       expect(userIdLeaks(body), name).toEqual([]);

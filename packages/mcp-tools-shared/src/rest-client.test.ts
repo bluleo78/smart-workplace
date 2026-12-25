@@ -43,7 +43,7 @@ describe('createSharedToolClient 연락처 부가 기능 경로(#839)', () => {
 });
 
 describe('createSharedToolClient 게시판 경로(WP-3169)', () => {
-  it('읽기는 GET 이고 조회수·확인 경로를 부르지 않으며, 초안만 POST 한다', async () => {
+  it('읽기는 GET 이고 조회수·확인 경로를 부르지 않으며, POST 는 초안 저장과 옮긴 글 게시뿐이다', async () => {
     const { http, client } = mockHttp();
     await client.listBoards();
     expect(http.get).toHaveBeenLastCalledWith('/boards');
@@ -60,6 +60,11 @@ describe('createSharedToolClient 게시판 경로(WP-3169)', () => {
     expect(http.post).not.toHaveBeenCalled();
     await client.createBoardPostDraft(4, { title: 't', body: 'b', reviewer: 'minsu' });
     expect(http.post).toHaveBeenLastCalledWith('/boards/4/post-drafts', { title: 't', body: 'b', reviewer: 'minsu' });
+    // WP-3447: 옮긴 글 게시는 본문을 그대로 게시글 경로로 보낸다.
+    const moved = { title: 't', body: 'b', authorId: 3, createdAt: '2024-03-05T00:00:00+09:00', attachmentFileIds: [8] };
+    await client.createBoardPost(4, moved);
+    expect(http.post).toHaveBeenLastCalledWith('/boards/4/posts', moved);
+    expect(http.post).toHaveBeenCalledTimes(2);
   });
 });
 
