@@ -6,7 +6,9 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
+import { expectBusyButton, expectReadyButton } from '@/test/dialogSubmit'
 import { record } from '@/test/kits/mail/testkit-b4'
+import { gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
 import type { MailSignature, UpdateMailSignatureRequest } from '@/types/mailSignature'
 
@@ -51,7 +53,7 @@ describe('서명 카드', () => {
     expect(screen.getByRole('switch', { name: '답장·전달' })).not.toBeChecked()
     // 빈 서명이면 비울 것도, 저장할 것도 없다.
     expect(screen.getByRole('button', { name: '비우기' })).toBeDisabled()
-    expect(saveButton()).toBeDisabled()
+    expect(saveButton()).toHaveAttribute('aria-disabled', 'true')
   })
 
   test('불러오는 동안은 스켈레톤, 실패하면 다시 시도로 불러온다', async () => {
@@ -80,19 +82,19 @@ describe('서명 카드', () => {
     expect(screen.getByRole('switch', { name: '새 메일' })).not.toBeChecked()
     expect(screen.getByRole('switch', { name: '답장·전달' })).toBeChecked()
     expect(screen.getByRole('button', { name: '비우기' })).toBeEnabled()
-    expect(saveButton()).toBeDisabled()
+    expect(saveButton()).toHaveAttribute('aria-disabled', 'true')
   })
 
   test('스위치를 바꾸고 저장하면 payload 에 실리고, 저장 뒤 다시 꺼진다', async () => {
     const { user, puts } = openCard({ saved: createMailSignature({ html: '<p>홍길동</p>' }) })
     await within(await screen.findByTestId('mail-signature-editor')).findByText('홍길동')
     await user.click(screen.getByRole('switch', { name: '답장·전달' }))
-    expect(saveButton()).toBeEnabled()
+    expect(saveButton()).not.toHaveAttribute('aria-disabled')
     await user.click(saveButton())
     await waitFor(() => expect(puts).toHaveLength(1))
     expect(puts[0].body).toEqual({ html: '<p>홍길동</p>', autoNew: true, autoReply: true, pasted: false })
     expect(await screen.findByText('서명을 저장했습니다')).toBeInTheDocument()
-    await waitFor(() => expect(saveButton()).toBeDisabled())
+    await waitFor(() => expect(saveButton()).toHaveAttribute('aria-disabled', 'true'))
     expect(screen.getByRole('switch', { name: '답장·전달' })).toBeChecked()
   })
 
@@ -100,9 +102,9 @@ describe('서명 카드', () => {
     const { user } = openCard({ saved: createMailSignature({ html: '<p>홍길동</p>' }) })
     await within(await screen.findByTestId('mail-signature-editor')).findByText('홍길동')
     await user.click(screen.getByRole('switch', { name: '새 메일' }))
-    expect(saveButton()).toBeEnabled()
+    expect(saveButton()).not.toHaveAttribute('aria-disabled')
     await user.click(screen.getByRole('switch', { name: '새 메일' }))
-    expect(saveButton()).toBeDisabled()
+    expect(saveButton()).toHaveAttribute('aria-disabled', 'true')
   })
 
   test('저장 응답의 정리된 서명으로 편집기를 갈아 끼운다', async () => {
@@ -114,7 +116,7 @@ describe('서명 카드', () => {
     await user.click(screen.getByRole('switch', { name: '새 메일' }))
     await user.click(saveButton())
     expect(await within(editor()).findByText('홍길동 (정리됨)')).toBeInTheDocument()
-    await waitFor(() => expect(saveButton()).toBeDisabled())
+    await waitFor(() => expect(saveButton()).toHaveAttribute('aria-disabled', 'true'))
   })
 
   test('저장하는 동안 고친 내용은 응답으로 덮지 않고 바뀜으로 남긴다', async () => {
@@ -142,7 +144,7 @@ describe('서명 카드', () => {
     expect(within(editor()).queryByText('홍길동')).not.toBeInTheDocument()
     expect(screen.getByRole('switch', { name: '답장·전달' })).toBeChecked()
     expect(screen.getByRole('switch', { name: '새 메일' })).not.toBeChecked()
-    await waitFor(() => expect(saveButton()).toBeEnabled())
+    await waitFor(() => expect(saveButton()).not.toHaveAttribute('aria-disabled'))
     await user.click(saveButton())
     await waitFor(() => expect(puts).toHaveLength(2))
     expect(puts[1].body).toEqual({ html: '', autoNew: false, autoReply: true, pasted: false })
@@ -183,7 +185,7 @@ describe('서명 카드', () => {
     await user.click(screen.getByRole('switch', { name: '새 메일' }))
     await user.click(saveButton())
     expect(await screen.findByText('서명이 너무 깁니다')).toBeInTheDocument()
-    expect(saveButton()).toBeEnabled()
+    expect(saveButton()).not.toHaveAttribute('aria-disabled')
   })
 
   test('서명 이미지 경로는 인증 요청으로 받아 그린다', async () => {
@@ -271,7 +273,7 @@ describe('붙여넣은 서명 「원본 그대로」', () => {
     expect(body.html).toContain('color:black;text-decoration:none')
     expect(await screen.findByText('서명을 저장했습니다')).toBeInTheDocument()
     // 저장 응답의 서명으로 미리 보기를 다시 그리고, 저장은 다시 꺼진다.
-    await waitFor(() => expect(saveButton()).toBeDisabled())
+    await waitFor(() => expect(saveButton()).toHaveAttribute('aria-disabled', 'true'))
     expect(screen.getByText(PREVIEW_LABEL)).toBeInTheDocument()
   })
 
@@ -287,7 +289,7 @@ describe('붙여넣은 서명 「원본 그대로」', () => {
     expect(scroller.style.overflowX).toBe('auto')
     expect(scroller.querySelector('td')?.textContent).toBe('홍길동')
     expect(previewFrame().getAttribute('srcdoc')).not.toContain('body{overflow-x:auto')
-    expect(saveButton()).toBeDisabled()
+    expect(saveButton()).toHaveAttribute('aria-disabled', 'true')
   })
 
   test('편집기로 바꾸기는 확인을 받고, 그 HTML 로 편집기를 열어 pasted:false 로 저장한다', async () => {
@@ -305,7 +307,7 @@ describe('붙여넣은 서명 「원본 그대로」', () => {
     expect(await within(await screen.findByTestId('mail-signature-editor')).findByText('홍길동')).toBeInTheDocument()
     expect(screen.queryByText(PREVIEW_LABEL)).not.toBeInTheDocument()
     // 모드가 바뀐 것만으로도 저장할 것이 있다.
-    expect(saveButton()).toBeEnabled()
+    expect(saveButton()).not.toHaveAttribute('aria-disabled')
     await user.click(saveButton())
     await waitFor(() => expect(puts).toHaveLength(1))
     expect(puts[0].body.pasted).toBe(false)
@@ -391,10 +393,10 @@ describe('붙여넣은 서명 — 코드 리뷰 반영', () => {
     const { user } = openCard()
     paste(await screen.findByTestId('mail-signature-editor'), { html: '<table><tbody><tr><td>홍길동</td></tr></tbody></table>' })
     await screen.findByText(PREVIEW_LABEL)
-    expect(saveButton()).toBeEnabled()
+    expect(saveButton()).not.toHaveAttribute('aria-disabled')
     await user.click(screen.getByRole('button', { name: '비우기' }))
     await screen.findByTestId('mail-signature-editor')
-    await waitFor(() => expect(saveButton()).toBeDisabled())
+    await waitFor(() => expect(saveButton()).toHaveAttribute('aria-disabled', 'true'))
   })
 
   test('편집기 서명을 그대로 붙여넣은 서명으로 갔다가 같은 내용으로 편집기로 돌아오면 저장이 꺼진다', async () => {
@@ -409,7 +411,7 @@ describe('붙여넣은 서명 — 코드 리뷰 반영', () => {
     await user.click(screen.getByRole('button', { name: '다시 붙여넣기' }))
     paste(screen.getByRole('textbox', { name: '여기에 서명을 붙여 넣으세요' }), { html: '<p>홍길동</p>', text: '홍길동' })
     await within(await screen.findByTestId('mail-signature-editor')).findByText('홍길동')
-    await waitFor(() => expect(saveButton()).toBeDisabled())
+    await waitFor(() => expect(saveButton()).toHaveAttribute('aria-disabled', 'true'))
   })
 
   test('서명 편집기에서 복사한 서명(복사 표지)을 전체 골라 되붙이면 색 글자·표가 있어도 편집기에 남는다', async () => {
@@ -444,5 +446,115 @@ describe('붙여넣은 서명 — 코드 리뷰 반영', () => {
     expect(fireEvent.keyDown(zone, { key: 'Insert', shiftKey: true })).toBe(true)
     expect(fireEvent.keyDown(zone, { key: 'v', ctrlKey: true })).toBe(true)
     expect(fireEvent.keyDown(zone, { key: 'Tab' })).toBe(true)
+  })
+})
+
+describe('저장과 초점(WP-3562)', () => {
+  const SAVED = createMailSignature({ html: '<p>홍길동</p>' })
+  const ok = (body: UpdateMailSignatureRequest) => HttpResponse.json(createMailSignature({ ...body }))
+
+  /** 카드를 띄우고 서명이 보일 때까지 기다린다. */
+  async function openSaved(opts: Opts = {}) {
+    const view = openCard({ saved: SAVED, ...opts })
+    await within(await screen.findByTestId('mail-signature-editor')).findByText('홍길동')
+    return view
+  }
+
+  const toggle = () => screen.getByRole('switch', { name: '답장·전달' })
+
+  test('키보드로 저장해도 초점이 저장 단추에 남는다', async () => {
+    const held = gate()
+    const { user, puts } = await openSaved({ reply: async (body) => { await held.promise; return ok(body) } })
+    await user.click(toggle())
+    // 저장 중에는 이름이 「저장 중…」으로 바뀌므로 요소를 잡아 둔다.
+    const button = saveButton()
+    button.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(puts).toHaveLength(1))
+    await waitFor(() => expect(button).toHaveTextContent('저장 중…'))
+    expect(button).toHaveFocus()
+    // jsdom 은 disabled 가 되어도 초점을 옮기지 않아 toHaveFocus 만으로는 결함을 못 잡는다 — 끄지 않았는지를 함께 본다.
+    expectBusyButton(button)
+
+    held.release()
+    await waitFor(() => expect(button).toHaveAccessibleName('저장'))
+    expect(button).toHaveFocus()
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    expect(button).not.toHaveAttribute('disabled')
+    expect(button).not.toHaveAttribute('aria-busy')
+  })
+
+  test('저장 중에 다시 눌러도 한 번만 저장한다', async () => {
+    const held = gate()
+    const { user, puts } = await openSaved({ reply: async (body) => { await held.promise; return ok(body) } })
+    await user.click(toggle())
+    const button = saveButton()
+    // 같은 틱의 두 번 누름 — 다시 그리기 전이라 화면 상태로는 막지 못한다.
+    act(() => {
+      button.click()
+      button.click()
+    })
+    await waitFor(() => expect(button).toHaveTextContent('저장 중…'))
+    button.focus()
+    await user.keyboard('{Enter}')
+    held.release()
+    await waitFor(() => expect(button).toHaveAccessibleName('저장'))
+    expect(puts).toHaveLength(1)
+  })
+
+  test('고친 것이 없으면 눌러도 저장하지 않는다', async () => {
+    const { user, puts } = await openSaved()
+    saveButton().focus()
+    await user.keyboard('{Enter}')
+    await user.click(saveButton())
+    await user.click(toggle())
+    await user.click(saveButton())
+    expect(await screen.findByText('서명을 저장했습니다')).toBeInTheDocument()
+    expect(puts).toHaveLength(1)
+  })
+
+  test('저장이 실패하면 초점이 남고 다시 저장할 수 있다', async () => {
+    let fail = true
+    const held = gate()
+    const { user, puts } = await openSaved({
+      // 첫 저장은 붙잡았다가 500 으로 실패시킨다.
+      reply: async (body) => {
+        if (!fail) return ok(body)
+        await held.promise
+        return HttpResponse.json({ message: 'server error' }, { status: 500 })
+      },
+    })
+    await user.click(toggle())
+    const button = saveButton()
+    button.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(button).toHaveTextContent('저장 중…'))
+    expect(button).not.toHaveAttribute('disabled')
+    held.release()
+    await waitFor(() => expect(button).not.toHaveAttribute('aria-disabled'))
+    expect(button).toHaveFocus()
+    // 막기가 풀린 뒤에도 누르고 있던 Enter 의 반복은 클릭이 되지 않는다.
+    expectReadyButton(button)
+
+    fail = false
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(puts).toHaveLength(2))
+    expect(await screen.findByText('서명을 저장했습니다')).toBeInTheDocument()
+  })
+
+  test('붙여넣은 서명을 저장해도 초점이 남는다', async () => {
+    const { user, puts } = openCard({
+      saved: createMailSignature({ html: '<table><tbody><tr><td>홍길동</td></tr></tbody></table>', pasted: true }),
+    })
+    await screen.findByText(PREVIEW_LABEL)
+    await user.click(toggle())
+    const button = saveButton()
+    button.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(puts).toHaveLength(1))
+    expect(await screen.findByText('서명을 저장했습니다')).toBeInTheDocument()
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+    expect(button).not.toHaveAttribute('disabled')
+    expect(button).toHaveFocus()
   })
 })

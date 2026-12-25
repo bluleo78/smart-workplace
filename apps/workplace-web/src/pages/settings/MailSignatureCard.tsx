@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { useMailSignature, useUpdateMailSignature } from '@/hooks/queries/useMailSignature';
+import { BUSY_PRIMARY_CLASS, busyPrimaryProps } from '@/lib/busyControl';
 import { plainTextToMailHtml } from '@/lib/mailQuote';
 import { toPastedSignatureHtml } from '@/lib/mailSignaturePaste';
 import type { MailSignature } from '@/types/mailSignature';
@@ -132,9 +133,20 @@ function SignatureForm({ saved }: { saved: MailSignature }) {
     else editorRef.current?.clear();
   };
 
+  // 저장 중의 두 번째 누름을 막는다 — isPending 은 다시 그려야 바뀌어 같은 틱의 누름을 놓친다.
+  const savingRef = useRef(false);
+  const canSave = isDirty && !update.isPending;
+  const busy = busyPrimaryProps(update.isPending);
+
   const save = () => {
+    // 단추를 끄지 않으므로 저장할 수 없는 때의 누름은 여기서 무시한다.
+    if (!isDirty || savingRef.current) return;
     const sent = { html: current, autoNew, autoReply, pasted: isPasted };
+    savingRef.current = true;
     update.mutate(sent, {
+      onSettled: () => {
+        savingRef.current = false;
+      },
       onSuccess: (res) => {
         const now = latest.current;
         if (now.html === sent.html && now.pasted === sent.pasted) {
@@ -202,7 +214,14 @@ function SignatureForm({ saved }: { saved: MailSignature }) {
         <Button variant="outline" disabled={current === ''} onClick={clear}>
           비우기
         </Button>
-        <Button disabled={!isDirty || update.isPending} onClick={save}>
+        {/* disabled 로 끄면 방금 누른 단추의 초점이 본문으로 떨어진다(WP-3562) — aria-disabled 와 옅은 모양으로 알린다. */}
+        <Button
+          {...busy}
+          aria-disabled={!canSave || undefined}
+          // 고친 것이 없을 때(저장 중 아님)도 옅게 — 저장 중 모양은 busyPrimaryProps 의 것 그대로.
+          className={!isDirty && !update.isPending ? `cursor-default ${BUSY_PRIMARY_CLASS}` : busy.className}
+          onClick={save}
+        >
           {update.isPending ? '저장 중…' : '저장'}
         </Button>
       </div>
