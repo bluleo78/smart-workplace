@@ -215,7 +215,8 @@ export function buildQuote(detail: EmailMessageDetail, mode: 'reply' | 'forward'
     // detail.bodyText 가 비어있지 않으면 그것을 우선(빈 문자열이면 HTML 추출로 폴백).
     innerText = detail.bodyText || extractBlockText(doc.body);
   } else if (detail.bodyText) {
-    innerHtml = `<pre>${escapeHtml(detail.bodyText)}</pre>`;
+    // 맨 pre 는 긴 문단이 접히지 않고 한 줄로 잘린다. 인용 HTML 은 메일에 실려 나가 앱 CSS 가 없으므로 인라인으로 싣는다 (WP-3519).
+    innerHtml = `<pre style="white-space:pre-wrap; word-break:break-word; font-family:inherit">${escapeHtml(detail.bodyText)}</pre>`;
     innerText = detail.bodyText;
   }
 

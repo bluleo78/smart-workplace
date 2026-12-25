@@ -4,6 +4,8 @@
 // splitOlderQuotes 가 DOMParser 를 쓰므로 jsdom 환경이 필요하다.
 import { describe, expect, it } from 'vitest';
 
+import { detail } from '../../e2e/factories/mail.factory';
+import { buildQuote } from './mailQuote';
 import { splitOlderQuotes } from './mailQuoteSplit';
 
 /** buildQuote 와 같은 우리 감싸기 — 구분선·머리·원문이 모두 이 안에 있다. */
@@ -180,6 +182,21 @@ describe('splitOlderQuotes', () => {
     expect(result!.older).toContain('Original Message');
     expect(result!.older).toContain('둘째');
     expect(result!.older).not.toContain('본문');
+  });
+
+  // 손으로 쓴 HTML 이 아니라 buildQuote 결과를 넘긴다 — 인용 조립과 접기의 이음매에서 pre 의 style 이
+  // 한쪽이라도 빠지면 작성 화면 미리보기의 긴 문단이 다시 한 줄로 잘리기 때문이다 (WP-3519).
+  it('평문 원문을 접어도 바로 앞 원문·지난 원문 양쪽 pre 에 줄바꿈 스타일이 남는다', () => {
+    const q = buildQuote(detail({ bodyText: '본문\n-----Original Message-----\nFrom: x\n둘째' }), 'reply');
+    const result = splitOlderQuotes(q.html);
+
+    expect(result!.count).toBe(1);
+    for (const part of [result!.recent, result!.older]) {
+      const pre = new DOMParser().parseFromString(part, 'text/html').querySelector('pre');
+      expect(pre?.getAttribute('style')).toContain('white-space:pre-wrap');
+    }
+    expect(result!.recent).toContain('본문');
+    expect(result!.older).toContain('둘째');
   });
 
   it('br 로 이어진 div 안의 Original Message 줄도 표시다', () => {

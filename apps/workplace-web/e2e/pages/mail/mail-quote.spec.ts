@@ -1,4 +1,5 @@
-// 메일 답장·전달 인용문 인라인 이미지 E2E(WP-69) — 인용 미리보기의 cid 이미지가 실제로 디코딩돼 그려지는지(@platform)만 남긴다.
+// 메일 답장·전달 인용문 인라인 이미지 E2E(WP-69) — 인용 미리보기의 cid 이미지가 실제로 디코딩돼 그려지는지(@platform)와
+// 평문 원문의 긴 문단이 폭에 맞춰 줄바꿈되는지(@layout, WP-3519)만 남긴다.
 // 인용문 접힘/펼침·높이 토글·발송 payload(본문+인용문 순서·무손실·누출 차단·inlineImages)·제거·key 중복 경고·
 // 용량 초과 400 안내는 src/pages/mail/mailCompose.test.tsx(vitest, WP-984)가 지킨다.
 import { detail, mailAccount, summary } from '../../factories/mail.factory'
@@ -98,4 +99,25 @@ test.describe('메일 인용문 인라인 이미지', () => {
     expect(sent!.inlineImages).toEqual([{ attachmentId: 21, contentId: '7dc8b642.png' }])
   })
 
+})
+
+// WP-3519 — 평문 메일의 인용은 pre 로 실린다. 줄바꿈 스타일이 듣지 않으면 긴 문단이 한 줄로 늘어나 오른쪽이 잘린다.
+// 넘침은 jsdom 이 재지 못해 실제 브라우저에서 본다(스타일 값 자체는 lib/mailQuote.test.ts 가 지킨다).
+test('평문 원문의 긴 문단·긴 주소가 답장 인용 미리보기에서 가로로 넘치지 않는다', { tag: '@layout' }, async ({
+  authenticatedPage: page,
+}) => {
+  const bodyText = `${'간담회 준비 상황을 정리해 공유드립니다. '.repeat(12)}\n자료: https://example.com/${'a1b2c3d4e5'.repeat(18)}`
+  await mockApi(page, 'GET', '/api/v1/mail/accounts', [mailAccount()])
+  await mockApi(page, 'GET', '/api/v1/mail/accounts/1/messages', [summary({ id: 6, subject: '간담회 준비' })])
+  await mockApi(page, 'GET', '/api/v1/mail/messages/6', detail({ id: 6, subject: '간담회 준비', bodyText, bodyHtml: null }))
+  await page.goto('/mail/1')
+  await page.getByText('간담회 준비').first().click()
+  await page.getByTestId('mail-reply').click()
+
+  const pre = page.frameLocator('[data-testid="mail-compose-quote-frame"]').locator('pre')
+  await expect(pre).toContainText('간담회 준비 상황을')
+  // 인용 미리보기 srcdoc 재작성 순간의 evaluate 예외(문서 교체)는 넘겨 다시 잰다(WP-225).
+  await expect
+    .poll(() => retryOnNavigation(() => pre.evaluate((el) => el.scrollWidth - el.clientWidth)))
+    .toBeLessThanOrEqual(0)
 })
