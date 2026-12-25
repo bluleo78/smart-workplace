@@ -18,6 +18,12 @@ export async function goBack() {
   await settleHistory()
 }
 
+/** history.forward() 판 goBack. */
+export async function goForward() {
+  act(() => window.history.forward())
+  await settleHistory()
+}
+
 /**
  * 브라우저 history key 를 라우터 위치 key 와 어긋나게 둔 채 fn 을 실행한다(WP-2745) — 앞선 전이가 아직 안 닿은 「낡은 위치」를 흉내 낸다
  * (useHistoryParam 의 스냅숏이 null 이 돼 open 이 무동작). 같은 jsdom 창을 뒤 테스트가 쓰므로 fn 이 던져도(단언 실패 포함) finally 에서 원래 state 로 되돌린다.

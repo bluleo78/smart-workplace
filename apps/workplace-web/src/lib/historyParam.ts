@@ -35,6 +35,17 @@ export type HistoryPlan =
 /** 열림 마크 키 — 값은 "열기"로 push 한 항목의 history.state.idx(openIdx). 하위 push 는 state 를 spread 해 이어받는다. */
 export const markKey = (key: string) => `historyParam:${key}`
 
+/** 「제자리 닫기」 표식 키 — 열린 채 아래 화면의 주소(거르기·검색어)가 바뀌었다(WP-3417). */
+const closeInPlaceKey = (key: string) => `historyParamInPlace:${key}`
+
+/**
+ * 화면을 연 채 아래 화면의 주소(거르기·검색어)를 바꿀 때 실을 state — 열림 마크는 이어받고 「제자리 닫기」 표식을 더한다.
+ * 왜: 닫기가 연 시점 직전 항목까지 되돌아가면 그 뒤에 바꾼 거르기도 함께 되돌아간다(WP-3417). 표식이 있으면 planClose 가 키만 지운다.
+ */
+export function withCloseInPlace(state: unknown, key: string): RouterState {
+  return { ...asState(state), [closeInPlaceKey(key)]: true }
+}
+
 export function asState(state: unknown): RouterState {
   return state && typeof state === 'object' ? (state as Record<string, unknown>) : null
 }
@@ -127,6 +138,7 @@ function planPushOpen(snap: HistorySnapshot, key: string, value: string, opts: H
 
 /**
  * 닫기 계획 — ‹·✕·ESC·바깥 클릭 공통. 원칙: ‹ = 시스템 back.
+ * 0. 「제자리 닫기」 표식(withCloseInPlace)이 있으면 3 과 같다 — 연 뒤에 바꾼 거르기를 되돌리지 않는다.
  * 1. 마크(openIdx ≤ 현재 idx)가 있으면 연 시점 직전까지 한 번에 되돌린다(하위 push 가 쌓여도 한 번에).
  * 2. 마크 없고 idx>0 이면 -1 — 다른 화면 링크로 들어온 경우 출발 화면으로(시스템 back 과 같다).
  * 3. 콜드 진입(푸시 알림·주소 붙여넣기)이면 키(+clear 하위 키)만 지우고 replace — 다른 쿼리를 보존해 앱 밖으로 나가지 않는다.
@@ -136,6 +148,7 @@ export function planClose(snap: HistorySnapshot, key: string, opts: HistoryParam
   const mode = opts.mode ?? 'query'
   if (readHistoryParam(snap, key, mode) == null) return { kind: 'none' }
   const prev = asState(snap.state)
+  if (prev?.[closeInPlaceKey(key)]) return planColdClose(snap, key, opts)
   const openIdx = prev?.[markKey(key)]
   if (typeof openIdx === 'number' && snap.idx != null && openIdx >= 1 && openIdx <= snap.idx) {
     return { kind: 'go', delta: openIdx - 1 - snap.idx }
@@ -145,7 +158,7 @@ export function planClose(snap: HistorySnapshot, key: string, opts: HistoryParam
 }
 
 /**
- * 콜드 닫기(planClose 3번) — 키(+clear 하위 키)와 key 의 마크만 지우고 replace. 다른 쿼리·router state 는 보존한다.
+ * 콜드 닫기(planClose 3번) — 키(+clear 하위 키)와 key 의 마크·표식만 지우고 replace. 다른 쿼리·router state 는 보존한다.
  * go 계획으로 돌아가지 못할 때 훅의 대안이기도 하다(WP-3430).
  */
 export function planColdClose(snap: Pick<HistorySnapshot, 'search' | 'state'>, key: string, opts: HistoryParamOptions): NavPlan<'replace'> {
@@ -180,12 +193,13 @@ export function planUnmarkedEntry(snap: HistorySnapshot, key: string, opts: Hist
 }
 
 /**
- * router state 에서 key 의 열림 마크(state 모드면 key 자체도)를 뺀 사본. 남는 게 없으면 null.
+ * router state 에서 key 의 열림 마크와 「제자리 닫기」 표식(state 모드면 key 자체도)를 뺀 사본. 남는 게 없으면 null.
  * 콜드 닫기·새로고침 뒤 남은 표식 정리가 함께 쓴다 — 다른 state 는 보존한다.
  */
 export function stripHistoryKey(state: unknown, key: string, mode: HistoryParamMode = 'query'): RouterState {
   const rest: Record<string, unknown> = { ...asState(state) }
   delete rest[markKey(key)]
+  delete rest[closeInPlaceKey(key)]
   if (mode === 'state') delete rest[key]
   return Object.keys(rest).length > 0 ? rest : null
 }
