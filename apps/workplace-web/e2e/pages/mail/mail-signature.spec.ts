@@ -1,12 +1,14 @@
-// 메일 서명 설정 E2E(WP-1517) — 브라우저가 있어야 판정되는 두 가지만 둔다.
+// 메일 서명 설정 E2E(WP-1517) — 브라우저가 있어야 판정되는 것만 둔다.
 // @input·@layout: 실제 붙여넣기(ClipboardEvent + DataTransfer text/html)로 Outlook 서명이 「붙여넣은 서명 · 원본 그대로」 미리 보기로
 //   바뀌고(WP-1726), 격리 iframe 안에서 클래스 서식·링크 원본 색이 실제로 그려지는가(계산된 스타일은 jsdom 이 잴 수 없다).
+// @input: 키보드로 저장해도 초점이 「저장」에 남는다(WP-3562) — 꺼진 단추의 초점이 body 로 떨어지는 것은 브라우저만 재현한다.
 // @wiring: /settings/mail 진입 → 서명 조회 API → 「서명」 카드에 저장된 서명·스위치가 보인다.
 // 스위치·저장 payload·비우기·오류·이미지 인증 요청은 src/pages/settings/mailSignature.test.tsx(화면 테스트)가 지킨다.
 import { createMailSignature } from '../../factories/mailSignature.factory';
 import { mockApi } from '../../fixtures/api-mock';
 import { expect, test } from '../../fixtures/auth.fixture';
 import { trackRequests } from '../../fixtures/requests';
+import { gate } from '../../fixtures/wait';
 
 /** 1×1 PNG — 붙여 넣은 로고 이미지 대신. */
 const PNG_DATA_URI =
@@ -84,6 +86,34 @@ test.describe('메일 서명 설정', () => {
     await expect(card.getByTestId('mail-signature-editor')).toContainText('홍길동 · 개발팀');
     await expect(card.getByRole('switch', { name: '새 메일' })).not.toBeChecked();
     await expect(card.getByRole('switch', { name: '답장·전달' })).toBeChecked();
-    await expect(card.getByRole('button', { name: '저장' })).toBeDisabled();
+    await expect(card.getByRole('button', { name: '저장' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  test('키보드로 저장해도 저장 중과 저장 뒤에 초점이 「저장」에 남는다', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
+    await mockApi(page, 'GET', '/api/v1/mail/signature', createMailSignature({ html: '<p>홍길동</p>' }));
+    // 저장 응답을 붙잡아 「저장 중…」 동안의 초점도 본다.
+    const held = gate();
+    await page.route((u) => u.pathname === '/api/v1/mail/signature', async (route) => {
+      if (route.request().method() !== 'PUT') return route.fallback();
+      await held.p;
+      return route.fulfill({ json: createMailSignature({ html: '<p>홍길동</p>', autoReply: true }) });
+    });
+    await page.goto('/settings/mail');
+
+    const card = page.getByTestId('mail-signature-card');
+    await expect(card.getByTestId('mail-signature-editor')).toContainText('홍길동');
+    await card.getByRole('switch', { name: '답장·전달' }).press('Space');
+    const save = card.getByRole('button', { name: /^저장/ });
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await expect(save).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(save).toHaveText('저장 중…');
+    await expect(save).toBeFocused();
+
+    held.release();
+    await expect(save).toHaveText('저장');
+    await expect(save).toHaveAttribute('aria-disabled', 'true');
+    await expect(save).toBeFocused();
   });
 });
