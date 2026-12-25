@@ -13,6 +13,7 @@ import com.workplace.drive.repository.DriveFileRepository;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.RowLockWaits;
+import com.workplace.support.RowPlacement;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -32,9 +33,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 삭제 경로(폴더 삭제·일괄 삭제)의 잠금 순서 — 폴더 행 먼저, 그다음 파일 행 id 오름차순(WP-2532).
  *
  * <p>벌크 이동·되돌리기는 파일 행을 id 오름차순으로 잠근다. 삭제가 파일을 스캔 순서대로 잠그면 서로 반대 순서로 기다려 교착한다 — 스레드 A 가 f1 을 쥔 채 멈추고
- * B(삭제)가 잠금 대기에 들어선 뒤 A 가 f2 를 잡을 수 있어야 한다. f1 을 갱신해 새 튜플이 뒤로 가게 해 스캔 순서가 f2 → f1 이 되도록 한다. 또 일반
- * 이동·동명 새 버전 업로드는 「대상 폴더 공유 잠금 → 파일 행」이라, 삭제가 파일을 폴더보다 먼저 잠그면 그 둘과 교착한다 — 폴더를 쥔 A 가 삭제 대기 중 파일을 잡을
- * 수 있어야 한다.
+ * B(삭제)가 잠금 대기에 들어선 뒤 A 가 f2 를 잡을 수 있어야 한다. 저장 위치를 f2 → f1 로 맞춰 스캔 순서가 id 역순이 되도록 한다. 또 일반 이동·동명 새
+ * 버전 업로드는 「대상 폴더 공유 잠금 → 파일 행」이라, 삭제가 파일을 폴더보다 먼저 잠그면 그 둘과 교착한다 — 폴더를 쥔 A 가 삭제 대기 중 파일을 잡을 수 있어야
+ * 한다.
  */
 class DriveDeleteLockOrderTest extends IntegrationTestBase {
 
@@ -161,34 +162,16 @@ class DriveDeleteLockOrderTest extends IntegrationTestBase {
   }
 
   /**
-   * 폴더 b 안에 f1<f2 를 만들고, 힙 물리 순서(ctid)가 f2 → f1 이 될 때까지 f1 행을 갱신한다(갱신된 새 튜플이 뒤로 감). 이름 유니크 인덱스(이름
-   * 순)로 스캔하면 id 순과 겹치므로 f1 이 이름도 뒤(z.txt)이게 한다. 한 번의 갱신으로는 빈 공간 재사용 등으로 순서가 안 바뀔 수 있어 확인하며 반복한다 —
-   * 그래야 id 순 잠금이 없으면 스캔 순서(f2 먼저)대로 잠가 이 테스트가 실패한다.
+   * 폴더 b 안에 f1<f2 를 만들고 저장 위치를 f2 → f1 로 맞춘다({@link RowPlacement#placeInOrder}). 이름 유니크 인덱스(이름 순)로
+   * 스캔하면 id 순과 겹치므로 f1 이 이름도 뒤(z.txt)이게 한다 — 그래야 id 순 잠금이 없으면(표가 작아 순차 스캔일 때) 스캔 순서(f2 먼저)대로 잠가 이
+   * 테스트가 실패한다.
    */
   private long[] prepare(long b) throws Exception {
     long f1 = upload(b, "z.txt");
     long f2 = upload(b, "b.txt");
     assertThat(f1).isLessThan(f2);
-    for (int i = 0; i < 50 && !physicallyAfter(f1, f2); i++) {
-      baseDsl.execute("UPDATE drive_file SET updated_at = now() WHERE id = " + f1);
-    }
-    assertThat(physicallyAfter(f1, f2)).as("f1 튜플이 f2 뒤에 있어야 스캔 순서가 id 역순이다").isTrue();
+    RowPlacement.placeInOrder("drive_file", List.of(f2, f1));
     return new long[] {f1, f2};
-  }
-
-  /** a 행의 힙 위치(ctid)가 b 보다 뒤인지. */
-  private boolean physicallyAfter(long a, long b) {
-    return pos(a) > pos(b);
-  }
-
-  /** ctid "(page,offset)" 를 정렬 가능한 수로 바꾼다. */
-  private long pos(long driveFileId) {
-    String c =
-        baseDsl
-            .fetchOne("SELECT ctid::text FROM drive_file WHERE id = ?", driveFileId)
-            .get(0, String.class);
-    String[] p = c.replaceAll("[()]", "").split(",");
-    return Long.parseLong(p[0]) * 100000L + Long.parseLong(p[1]);
   }
 
   @Test

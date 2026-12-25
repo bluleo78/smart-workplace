@@ -25,6 +25,7 @@ import com.workplace.file.service.UploadSource;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.util.BoundedBody;
 import com.workplace.support.RowLockWaits;
+import com.workplace.support.RowPlacement;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -32,7 +33,6 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -45,7 +45,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
-import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -710,7 +709,7 @@ class DriveSpacePurgeRaceTest extends DriveSpaceTransferTestSupport {
    */
   private Object whileStoppedAtMiddle(
       String table, List<Long> rows, Callable<Object> write, boolean withoutWait) throws Exception {
-    placeInOrder(table, rows);
+    RowPlacement.placeInOrder(table, rows);
     return whilePurging(
         blocker -> assertThat(lockRows(blocker, table, List.of(rows.get(1)))).hasSize(1),
         () -> {
@@ -806,38 +805,6 @@ class DriveSpacePurgeRaceTest extends DriveSpaceTransferTestSupport {
             "select id from " + table + " where id = any(?) for update skip locked")) {
       ps.setArray(1, c.createArrayOf("bigint", ids.toArray()));
       return ids(ps);
-    }
-  }
-
-  /**
-   * 행의 저장 위치를 ids 순서로 맞춘다 — 연쇄 삭제는 저장 위치 순서로 지운다. 배열 속 위치로 만든 임시 색인으로 CLUSTER 해 표를 그 순서로 다시 쓴다(목록
-   * 밖의 행은 뒤로 간다). 행을 되풀이해 고쳐 쓰는 방법은 안 된다 — 그 페이지에 자리가 있으면 새 버전을 같은 페이지에 다시 써서 뒤 페이지로 넘어가지 않는다.
-   * CLUSTER 는 배타 잠금이 필요해 처음부터 잡는다 — 색인 생성의 약한 잠금을 쥔 채 올리면 그 사이 낀 세션과 교착할 수 있다. 남은 세션이 표를 쥐고 있으면 멈추지
-   * 않고 lock_timeout 으로 실패한다.
-   */
-  private static void placeInOrder(String table, List<Long> ids) throws Exception {
-    // DDL 은 bind 값을 받지 않아 id(long)를 글자로 넣는다.
-    String array = ids.stream().map(String::valueOf).collect(Collectors.joining(","));
-    try (Connection c = RowLockWaits.ownerConnection()) {
-      c.setAutoCommit(false);
-      try (Statement s = c.createStatement()) {
-        s.execute("set local lock_timeout = '10s'");
-        s.execute("lock table " + table + " in access exclusive mode");
-        s.execute(
-            "create index tmp_purge_race_order on "
-                + table
-                + " (array_position(array["
-                + array
-                + "]::bigint[], id))");
-        s.execute("cluster " + table + " using tmp_purge_race_order");
-        s.execute("drop index tmp_purge_race_order");
-      }
-      c.commit();
-      try (PreparedStatement placed =
-          c.prepareStatement("select id from " + table + " where id = any(?) order by ctid")) {
-        placed.setArray(1, c.createArrayOf("bigint", ids.toArray()));
-        assertThat(ids(placed)).as("행의 저장 위치").isEqualTo(ids);
-      }
     }
   }
 
