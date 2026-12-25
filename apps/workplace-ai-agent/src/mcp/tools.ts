@@ -1069,7 +1069,7 @@ export function buildTools(
           // 카드에서 충돌을 알 수 있게 하려면 (ack 가 아니라) summary 에 넣어야 한다.
           // 같은 제목(예: 같은 참석자 바쁨 여러 구간)은 한 번만 적고 건수는 그대로 둔다.
           const titles = [...new Set(overlapping.map((e) => e.title))].join(', ');
-          finalSummary = `${summary}\n[충돌] 같은 시간대에 겹침 ${overlapping.length}건이 있습니다: ${titles}`;
+          finalSummary += `\n[충돌] 같은 시간대에 겹침 ${overlapping.length}건이 있습니다: ${titles}`;
         }
       } catch {
         // fail-open: 충돌 조회 실패는 무시하고 충돌 정보 없이 제안을 진행한다.
@@ -1261,7 +1261,7 @@ export function buildTools(
     name: 'propose_add_attendees',
     description:
       '내가 만든 일정에 참석자 추가를 제안합니다. 직접 추가하지 않고 확인 카드용 제안만 만듭니다. attendees 는 초대할 구성원 username 목록입니다' +
-      '(search_members 결과, 추측 금지). 외부 이메일은 초대할 수 없고, Outlook 과 동기화되는 일정은 캘린더 화면에서 직접 바꿔야 합니다. ' +
+      '(search_members 결과, 추측 금지). 외부 이메일은 초대할 수 없습니다. Outlook 과 동기화되는 일정은 서버가 거절하니 그 사유대로 안내합니다. ' +
       'eventId 는 list_events/get_event 결과의 id 입니다. 승인 시 초대 알림이 갑니다.',
     inputSchema: proposeAddAttendeesInput,
     async handler(args) {
@@ -1281,7 +1281,7 @@ export function buildTools(
     name: 'propose_remove_attendee',
     description:
       '내가 만든 일정에서 참석자 한 명의 제거를 제안합니다. 직접 제거하지 않고 확인 카드용 제안만 만듭니다. username 은 get_event 의 참석자 중 한 명이어야 하며 ' +
-      '주최자 본인은 뺄 수 없습니다. Outlook 과 동기화되는 일정은 캘린더 화면에서 직접 바꿔야 합니다.',
+      '주최자 본인은 뺄 수 없습니다. Outlook 과 동기화되는 일정은 서버가 거절하니 그 사유대로 안내합니다.',
     inputSchema: proposeRemoveAttendeeInput,
     async handler(args) {
       const { eventId, username, summary } = proposeRemoveAttendeeInput.parse(args);
@@ -1653,7 +1653,7 @@ export function buildTools(
       {
         name: 'delete_event',
         description:
-          `일정을 바로 지웁니다(되돌릴 수 없음). 반복 일정은 scope 로 범위를 정합니다(THIS=이 회차, THIS_AND_FOLLOWING=이후 전체, ALL=시리즈 전체). ${DELETE_OCCURRENCE_RULE}`,
+          `일정을 바로 지웁니다(되돌릴 수 없음). 반복 일정은 scope 로 범위를 정합니다(THIS=이 회차, THIS_AND_FOLLOWING=이후 전체, ALL=시리즈 전체). ${DELETE_OCCURRENCE_RULE} Outlook 과 동기화되는 일정은 여기서 지울 수 없습니다 — 서버가 거절하면 다시 부르지 말고 지우지 못한 일정과 그 사유를 결과에 적으세요.`,
         inputSchema: deleteEventInput,
         handler: async (args) => run('delete_event', deleteEventParams(args)),
         // WP-3603: Outlook 일정 삭제는 허락해도 늘 실패하므로 「지금 실행」이 묻기 전에 거른다.
