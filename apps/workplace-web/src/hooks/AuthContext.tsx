@@ -22,6 +22,7 @@ import { emitIdentityChange } from '../lib/auth/identityChange';
 import { AUTH_FLAG_KEY } from '../lib/auth/sessionFlag';
 import { markInitialRefreshSettled } from '../lib/authBoot';
 import { clearIssueBodyDrafts } from '../lib/issueBodyDraft';
+import { clearCommentDrafts } from '../lib/issueCommentDraft';
 import { beginPushLogout } from '../lib/push/subscription';
 import type { LoginFormData, SignupFormData } from '../lib/validations/auth';
 import { withTimeout } from '../lib/withTimeout';
@@ -375,6 +376,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       clearStarterStorage();
       // WP-699: 저장 안 한 이슈 본문 초안도 같은 기기의 다음 사용자에게 남지 않게 지운다.
       clearIssueBodyDrafts();
+      // WP-3472: 등록하지 않은 코멘트 초안도 함께 지운다.
+      clearCommentDrafts();
       writeActiveTenant(null);
       setActiveTenant(null);
       setTenantOptions(null);

@@ -143,9 +143,10 @@ interface RichInputProps {
    *  boxed 는 고정 text-sm 대신 body-text(줄 높이는 text-sm 과 같게), bare 는 고정 text-base 대신 16px 기준 배율(body-text-scaled).
    *  끄면(기본 — 팀 채팅·이슈 채팅 입력창) 지금처럼 고정 크기다. */
   bodyText?: boolean;
-  /** 본문 모드 — 내용이 바뀔 때마다 다듬지 않은 원문(serializeToBody). 바깥 draft 를 이것으로 맞춘다. */
+  /** 내용이 바뀔 때마다 다듬지 않은 원문(serializeToBody) — 직전에 알린 것과 같으면 다시 부르지 않는다. 바깥 draft 를 이것으로 맞춘다
+   *  (본문 모드의 편집 초안, 일반 모드의 등록하지 않은 코멘트 WP-3472). 업로드 중 자리표시는 원문에 들지 않는다. */
   onBodyChange?: (body: string) => void;
-  /** 본문 모드 — 업로드 중 이미지(자리표시)가 있는지가 바뀔 때. 바깥이 저장 버튼·단축키·모바일 바를 막는 데 쓴다. */
+  /** 업로드 중 이미지(자리표시)가 있는지가 바뀔 때(두 모드 공통). 본문 모드는 바깥이 저장 버튼·단축키·모바일 바를 막는 데 쓴다. */
   onUploadingChange?: (uploading: boolean) => void;
   /** 편집칸(contenteditable) 접근성 상태 — 바깥이 판단한 상태를 입력칸 자체에 단다(본문 모드 InlineEditableBody: 5만 자 초과·권한 없음).
    *  invalid → aria-invalid="true", describedBy → aria-describedby(안내 문구 id), disabled → aria-disabled="true". 바뀌면 바로 반영된다. */
@@ -377,6 +378,17 @@ export function RichInput({
   const uploadingNotifiedRef = useRef(false);
   // 바깥에 마지막으로 알린 원문 — 같으면 onBodyChange 를 다시 부르지 않는다(자리표시 넣기처럼 원문이 그대로인 변경에 바깥을 다시 그리지 않게).
   const lastBodyRef = useRef<string | null>(null);
+  // 위 두 알림은 본문 모드·일반 모드가 함께 쓴다(WP-3472) — 바뀐 때만 바깥을 부른다.
+  function notifyUploading(uploading: boolean) {
+    if (uploading === uploadingNotifiedRef.current) return;
+    uploadingNotifiedRef.current = uploading;
+    onUploadingChangeRef.current?.(uploading);
+  }
+  function notifyBody(body: string) {
+    if (body === lastBodyRef.current) return;
+    lastBodyRef.current = body;
+    onBodyChangeRef.current?.(body);
+  }
 
   // 본문 모드(WP-1656)도 스키마·키 처리가 에디터 생성 시 정해지므로 마운트 시점 값으로 고정한다. image 는 출처가 받는 경로만 받고
   // 보기 화면 크기로 그리는 이미지 확장 — 렌더마다 새로 만들지 않게 한 번만. 본문 모드 여부는 모두 이것 하나로 가른다.
@@ -719,24 +731,22 @@ export function RichInput({
         // 끝난 업로드의 자리표시는 실행 취소·다시 하기로만 되살아난다 — 그 트랜잭션에서만 다시 채운다.
         // 다시 채웠으면 그 트랜잭션의 onUpdate 가 새 원문·업로드 여부를 이미 알렸다 — 여기서 옛 값을 다시 알리지 않는다.
         if (uploading && isHistoryTransaction(transaction) && resettleRestoredUploads(editor)) return;
-        if (uploading !== uploadingNotifiedRef.current) {
-          uploadingNotifiedRef.current = uploading;
-          onUploadingChangeRef.current?.(uploading);
-        }
+        notifyUploading(uploading);
         // 다듬지 않은 원문 — 끝 줄바꿈·앞 공백도 그대로 바깥 draft 가 된다. 지난번과 같으면 알리지 않는다.
-        const body = serializeToBody(editor.getJSON());
-        if (body !== lastBodyRef.current) {
-          lastBodyRef.current = body;
-          onBodyChangeRef.current?.(body);
-        }
+        notifyBody(serializeToBody(editor.getJSON()));
         onChangeRef.current?.({ isEmpty: nowEmpty });
         return;
       }
       setIsEmpty(nowEmpty);
       if (imagesEnabled) {
-        setImageUploading(hasPendingImage(editor));
+        const uploading = hasPendingImage(editor);
+        setImageUploading(uploading);
+        notifyUploading(uploading);
       }
-      setCharCount(serializeToBody(editor.getJSON()).trim().length);
+      // 직렬화는 한 번만 — 글자 수(다듬은 길이)와 바깥 알림(다듬지 않은 원문)이 함께 쓴다.
+      const body = serializeToBody(editor.getJSON());
+      setCharCount(body.trim().length);
+      notifyBody(body);
       onChangeRef.current?.({ isEmpty: nowEmpty });
     },
     extensions,

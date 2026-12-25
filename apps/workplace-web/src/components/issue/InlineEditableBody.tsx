@@ -2,12 +2,13 @@
 // 왜 공용인가: 개인 작업 메모도 팀 이슈 본문과 같은 렌더(마크다운·멘션 칩·본문 이미지)와 같은 편집(원문 편집칸·저장/취소·초안 자동 저장)을
 // 써야 두 화면이 어긋나지 않는다. 동작은 옮기기 전과 같다.
 // WP-1656: 편집칸은 Textarea 대신 본문 모드 RichInput — 원문(마크다운)을 한 바이트도 바꾸지 않으면서 붙여넣은 이미지를 칸 안에 그림으로 보인다.
-import { type KeyboardEvent, type MouseEvent, type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { uploadIssueImage } from '@/api/issueImages';
 import { MarkdownMessage } from '@/components/ai/MarkdownMessage';
 import { bodySaveBlock } from '@/components/issue/bodySaveBlock';
+import { DraftRestoreBanner } from '@/components/issue/DraftRestoreBanner';
 import { IssueBodyImage } from '@/components/issue/IssueBodyImage';
 import { IssueBodyImageButton } from '@/components/issue/IssueBodyImageButton';
 import { IssueEditNotice } from '@/components/issue/IssueEditConflictBanner';
@@ -88,16 +89,6 @@ function selectionChangedSince(before: SelectionSnapshot): boolean {
     before.focusOffset !== now.focusOffset
   );
 }
-
-/**
- * 더블클릭의 둘째 클릭인가 — 배너 단추는 누를 때마다 다음 초안을 가리켜, 둘째 클릭이 보지 못한 초안까지 처리하므로 무시한다(WP-3480).
- * 키보드로 누르면 detail 이 0 이라 걸리지 않는다.
- */
-const isRepeatClick = (e: MouseEvent) => e.detail > 1;
-/** 같은 까닭으로 Enter 를 누르고 있을 때의 되풀이 누름도 막는다. */
-const ignoreKeyRepeat = (e: KeyboardEvent) => {
-  if (e.repeat) e.preventDefault();
-};
 
 /** 초안 기준 version 을 지금 편집 기준(draftBaseVersion)으로 따른다는 표시 — baseRef 참고. */
 const LIVE = 'live' as const;
@@ -356,9 +347,9 @@ export function InlineEditableBody({
   // 배너 [불러오기] — 맨 앞 초안을 편집칸에 열고 저장소도 바로 맞춘다. 편집칸에 쓴 글이 있으면 버리지 않고 기다리는 초안의
   // 맨 뒤로 보낸다 — 배너가 남아 다시 누르면 돌아온다.
   // 업로드 중에는 막는다(저장·취소와 같다, PR #1413 리뷰) — 편집칸을 새로 만들면 올리던 이미지가 안내 없이 사라지고 올라간 파일은 어디서도 쓰이지 않는다.
-  const restoreDraft = (e: MouseEvent) => {
+  const restoreDraft = () => {
     const [entry, ...rest] = pending;
-    if (isRepeatClick(e) || uploading || !entry) return;
+    if (uploading || !entry) return;
     // 편집칸 글의 기준은 아래에서 기준을 바꾸기 전에 읽는다 — 그 글은 자기 기준을 지닌다.
     const keepMine = isMine(draft) && !pending.some((p) => isSameBody(p.text, draft));
     const mine = keepMine ? entryOf(draft) : null;
@@ -396,9 +387,9 @@ export function InlineEditableBody({
         ? '쓰던 글을 따로 남겨 두었습니다'
         : '작성 중이던 내용이 있습니다';
   // 배너 [버리기] — 맨 앞 초안만 버린다. 편집칸의 글은 저장소에도 그대로 둔다.
-  const discardDraft = (e: MouseEvent) => {
+  const discardDraft = () => {
     const [first, ...rest] = pending;
-    if (isRepeatClick(e) || !first) return;
+    if (!first) return;
     setPending(rest);
     if (!uploading) {
       persist(rest, isMine(draft) ? entryOf(draft) : null);
@@ -595,33 +586,13 @@ export function InlineEditableBody({
       />
       {/* 초안 복구 배너(#824) — 기다리는 초안(서버 본문과 다른 남은 글)이 있을 때만 노출. 둘 이상이면 개수를 알린다(WP-3480). */}
       {pending.length > 0 && (
-        <div
-          data-testid="issue-body-draft-banner"
-          className="flex items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200"
-        >
-          <span>{bannerText}</span>
-          <div className="flex items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={restoreDraft}
-              onKeyDown={ignoreKeyRepeat}
-              disabled={uploading}
-              data-testid="issue-body-draft-restore"
-            >
-              불러오기
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={discardDraft}
-              onKeyDown={ignoreKeyRepeat}
-              data-testid="issue-body-draft-discard"
-            >
-              버리기
-            </Button>
-          </div>
-        </div>
+        <DraftRestoreBanner
+          message={bannerText}
+          onRestore={restoreDraft}
+          onDiscard={discardDraft}
+          restoreDisabled={uploading}
+          testIdPrefix="issue-body-draft"
+        />
       )}
       {/* 편집칸(본문 모드 RichInput, WP-1656) — 원문 줄 = 문단, 이 프로젝트 이미지는 칸 안 그림(보기 화면 크기). 원문은 다듬지 않고 draft 로 받는다.
           권한이 없어지면(disabled) inert 로 입력·포커스를 막고 Textarea 의 비활성 모양(흐리게·금지 커서)으로 보인다 — RichInput 에는 편집 끄기 속성이 없다.
