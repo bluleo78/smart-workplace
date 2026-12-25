@@ -425,11 +425,11 @@ describe('runRecurring — 테스트 실행', () => {
     await runRecurring(testRun, { client: c }, { test: true });
     expect(c.scoped.reportRecurringRun).toHaveBeenLastCalledWith(201, 3, expect.objectContaining({ message: '메일 초안을 준비했습니다', question: true }));
 
-    runWithPaused('', [{ tool: 'delete_event', args: { eventId: 7 } }]);
+    runWithPaused('', [{ tool: 'delete_event', args: { eventId: 7, scope: 'THIS' } }]);
     const c2 = client();
     await runRecurring(testRun, { client: c2 }, { test: true });
     const body = c2.scoped.reportRecurringRun.mock.calls[0][2];
-    expect(body).toMatchObject({ ok: true, question: true, pausedActions: [{ tool: 'delete_event', args: { eventId: 7 } }] });
+    expect(body).toMatchObject({ ok: true, question: true, pausedActions: [{ tool: 'delete_event', args: { eventId: 7, scope: 'THIS' } }] });
     expect(body.message).toContain('delete_event');
     expect(body.message).toMatch(/^지금 실행이라 되돌릴 수 없는 쓰기\(/);
   });
@@ -455,13 +455,13 @@ describe('runRecurring — 테스트 실행', () => {
   it('멈춘 뒤 러너가 던져도(시간 초과) 사유를 적은 질문으로 보고한다', async () => {
     vi.mocked(runSdkCollect).mockImplementation(async () => {
       const bridge = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls.at(-1)?.[0].hostBridge;
-      bridge?.onProposal({ actionType: 'delete_event', summary: '', params: { eventId: 7 } });
+      bridge?.onProposal({ actionType: 'delete_event', summary: '', params: { eventId: 7, scope: 'THIS' } });
       throw new Error('timeout after 300000ms\nstack...');
     });
     const c = client();
     await runRecurring(testRun, { client: c }, { test: true });
     const body = c.scoped.reportRecurringRun.mock.calls[0][2];
-    expect(body).toMatchObject({ ok: true, question: true, pausedActions: [{ tool: 'delete_event', args: { eventId: 7 } }] });
+    expect(body).toMatchObject({ ok: true, question: true, pausedActions: [{ tool: 'delete_event', args: { eventId: 7, scope: 'THIS' } }] });
     expect(body.message).toContain('실행이 중간에 끝났습니다(timeout after 300000ms — 걸린 시간');
     expect(body.message).toContain('일정 지우기 (`delete_event`)');
   });
