@@ -293,6 +293,22 @@ test.describe('AI 패널을 닫은 채 연 미리 보기(WP-3490)', { tag: '@lay
     })
   }
 
+  // 미리 보기 뒤에 가려진 페이지 단추 폭까지 세면 묶음이 왼쪽으로 밀려 파일 이름이 사라진다.
+  test('1024px 에서 페이지 헤더 단추가 넓어도 파일 이름이 남는다', async ({ authenticatedPage: page }) => {
+    await gotoBoardPost(page, { width: 1024, name: `${'아주긴이름'.repeat(40)}.png` })
+    // 단추가 많은 화면을 폭으로 흉내 낸다 — 화면마다 단추 구성이 바뀌어도 판정이 흔들리지 않게.
+    await page.addStyleTag({ content: '[data-ai-actions] { min-width: 700px }' })
+    await settle(page)
+    const before = { width: await actionsWidth(page), stage: await stage(page) }
+    expect(parseFloat(before.width)).toBeGreaterThanOrEqual(700)
+    await openBoardPreview(page)
+    await expectClear(page)
+    // 단추가 적은 화면에서 열었을 때와 같이 이름 자리가 넉넉해야 한다.
+    await expectTitleBeforeChip(page, 200)
+    await closePreview(page)
+    expect({ width: await actionsWidth(page), stage: await stage(page) }).toEqual(before)
+  })
+
   test('1024px 에서 HTML 스크립트 스위치를 덮지 않고 「?」가 눌린다', async ({ authenticatedPage: page }) => {
     await gotoPresentation(page, { width: 1024 })
     await openPresentationPreview(page)
