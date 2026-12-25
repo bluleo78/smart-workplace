@@ -71,11 +71,12 @@ export function useWikiHtmlLock(pageId: number, enabled: boolean, viewer: { user
 
 /**
  * 고치는 중인 소스 — 고치기 시작한 version 을 기준으로 저장한다(그사이 남이 저장했으면 409 로 알린다). edited: 저장된 원본과 달라졌는지(이어 고치기면 처음부터 true).
+ * draftBase: 이 내용이 처음 나온 version — 임시 저장본에 싣는다. 이어 고치거나 충돌 뒤 저장 기준(baseVersion)을 옮겨도 그대로라, 저장하지 않고 끝나면 다음 「편집」이 그사이 남의 저장을 다시 알린다(WP-3501).
  * lost: 고치던 내용을 서버에 남길 수 없게 됐다. 이 화면이 마지막 자리일 수 있어 신호를 멈추고, 「취소」·화면 떠나기 전에는 편집을 저절로 끝내지 않는다.
  * - 'access': 서버가 403·404 로 거절했다(권한 상실·문서 없음, WP-3469) — 다시 보내도 같다.
  * - 'lock': 잠금을 잃었는데 마지막 입력이 서버에 남지 않았다(WP-3476) — 남겼던 임시 저장본이 그사이 지워지거나 바뀐 경우도(WP-3501). 'access' 로는 바뀌지만 거꾸로는 아니다.
  */
-export type HtmlEditing = { html: string; baseVersion: number; edited: boolean; lost?: 'access' | 'lock' }
+export type HtmlEditing = { html: string; baseVersion: number; draftBase: number; edited: boolean; lost?: 'access' | 'lock' }
 
 /** 이어 고칠지 묻는 중 — 남아 있던 내 임시 저장본과 편집을 시작하며 다시 받은 페이지. */
 export type HtmlResumePrompt = { draft: WikiHtmlDraftInfo; fresh: WikiPageDetail }
@@ -94,7 +95,7 @@ type LockSession = { token: string; holderId: number | null; acquiredAt: string 
  * - 입력이 10분 없거나, 잠금이 이 세션 것이 아니게 됐거나(강제 풀기·남·내 다른 창), 화면을 떠나면 편집을 끝내고 내용은 임시 저장본으로 남긴다.
  *   화면을 떠날 때 마지막 입력이 남은 것을 확인하지 못하면 잠금을 풀고 알림으로 넘긴다(WP-3523, notifyHtmlLeftUnsent).
  *   다만 서버가 mine=false 라 답했고 화면의 소스가 서버에 남은 것으로 알 수 없으면 끝내지 않고 lost='lock' 으로 둔다(WP-3476).
- * - answerResume: 이어 고치기면 첫 신호를 간격까지 기다리지 않고 바로 보낸다 — 저장본이 곧바로 이 세션의 것이 된다(WP-3501).
+ * - answerResume: 이어 고치기든 새로 시작이든 첫 신호를 간격까지 기다리지 않고 바로 보낸다 — 앞 저장본이 곧바로 이 세션의 것이 된다(WP-3501).
  * - markAccessLost: 신호·저장이 403·404 로 거절됐다(WP-3469). 감싼 화면이 접근을 잃은 때(WP-3477)도 같다. 그 뒤로는 신호를 보내지 않고, 10분 무입력·잠금 잃음으로도 끝내지 않는다 —
  *   서버에 더 남길 수 없어 화면의 내용을 복사해 둘 수 있게. 화면은 editing.lost 로 알린다.
  * - inputBlocked: 끝내기 전 마지막 신호의 결과를 기다리는 중 — 화면은 그동안 입력을 막는다(잠금을 이미 잃었으면 그사이 입력은 남길 곳이 없다).
@@ -139,7 +140,7 @@ export function useHtmlEditSession(
   const sessionRef = useRef<LockSession | null>(null)
   // 화면 방문 표지(WP-3523) — 떠나면 left 가 된다. 「편집」 요청은 시작할 때 표지를 잡아, 응답을 기다리는 사이 떠났는지 본다.
   const visitRef = useRef<{ left: boolean }>({ left: false })
-  // 마지막 입력 시각·마지막 신호 뒤 입력이 있었는지·마지막으로 서버에 남긴 소스(모르면 null) — 렌더와 무관한 타이머 판정용이라 ref 에 둔다.
+  // 마지막 입력 시각·보낼 신호가 있는지(마지막 신호 뒤 입력, 또는 넘겨받을 앞 저장본)·마지막으로 서버에 남긴 소스(모르면 null) — 렌더와 무관한 타이머 판정용이라 ref 에 둔다.
   const lastInputAt = useRef(0)
   const unsent = useRef(false)
   const lastSentHtml = useRef<string | null>(null)
@@ -227,12 +228,12 @@ export function useHtmlEditSession(
   // 편집 중 신호 — 마지막으로 남긴 소스와 같으면 소스 없이(시각만 미룬다) 보낸다. 소스를 실으면 순번을 함께 싣고, 그 뒤로 더 보낸 소스가 없을 때
   // 남았다는 응답을 받으면 lastSentHtml·keptHtml 을 바꾼다(WP-3482).
   // 403·404 는 다시 보내도 같다 — 아직 이 세션을 편집 중이면 여기서 권한 상실로 표시한다(WP-3469). 부르는 쪽은 그 밖의 실패만 정한다.
-  // probe 면 늘 소스 없이 보낸다 — 권한이 남아 있는지만 본다.
+  // probe 면 늘 소스 없이 보낸다 — 권한이 남아 있는지만 본다. 고치지 않은 원본도 싣지 않는다 — 임시 저장본으로 남길 것이 아니다.
   // mine=false 면 소스 없는 신호라도 저장본 시각(draftSavedAt)을 keptAt 과 견준다 — 지워졌거나 바뀌었으면 남은 것으로 보지 않는다.
   // 필드가 없으면(옛 서버) 견주지 않는다(WP-3501).
   const sendHeartbeat = useCallback(
     (s: LockSession, cur: HtmlEditing, probe = false) => {
-      const html = probe || cur.html === lastSentHtml.current ? undefined : cur.html
+      const html = probe || !cur.edited || cur.html === lastSentHtml.current ? undefined : cur.html
       const seq = html != null ? ++htmlSeq.current : undefined
       if (html != null) {
         // 응답을 받기 전에는 서버에 무엇이 남았는지 모른다 — 앞 내용으로 되돌려도 「이미 남았다」로 보아 소스를 빼지 않게(WP-3482).
@@ -240,7 +241,7 @@ export function useHtmlEditSession(
         if (html !== keptHtml.current) keptHtml.current = null
       }
       const sent = wikiApi
-        .heartbeatHtmlLock(pageId, { token: s.token, ...(html != null ? { html, baseVersion: cur.baseVersion, seq } : {}) })
+        .heartbeatHtmlLock(pageId, { token: s.token, ...(html != null ? { html, baseVersion: cur.draftBase, seq } : {}) })
         .then((r) => {
           const { mine, draftSavedAt } = r.data
           // 끝난 세션의 늦은 응답은 기록을 바꾸지 않는다.
@@ -377,7 +378,8 @@ export function useHtmlEditSession(
         if (text) toast.info(text)
       }
       const cur = editingRef.current
-      let last = s && cur ? flushPending(s, cur) : null
+      // 고치지 않은 편집은 신호의 결과와 상관없이 닫는다 — 남기지 못할 내용이 없다(WP-3501).
+      let last = s && cur?.edited ? flushPending(s, cur) : null
       if (s && cur?.edited && !answered) last ??= sendHeartbeat(s, cur, true)
       if (!s || !last) {
         finish()
@@ -451,7 +453,7 @@ export function useHtmlEditSession(
     [change, flushInputRef, markLockLost, pageId, qc, savingRef, setEnding, settleEnd],
   )
 
-  // 편집 중 신호를 보내고 응답·실패를 처리한다 — 간격 신호와 이어 고치기 직후 신호가 함께 쓴다(WP-3501).
+  // 편집 중 신호를 보내고 응답·실패를 처리한다 — 간격 신호와 편집을 시작한 직후 신호가 함께 쓴다(WP-3501).
   const beat = useCallback(
     (s: LockSession, cur: HtmlEditing) => {
       unsent.current = false
@@ -465,31 +467,38 @@ export function useHtmlEditSession(
         })
         .catch(() => {
           // 신호가 실패하면(연결 끊김·5xx) 다음 간격에 다시 보낸다. 권한을 잃었으면(sendHeartbeat 가 표시) 간격 판정이 돌아가 보내지 않는다.
-          // 이미 끝난 편집의 늦은 실패면 그대로 둔다 — 그사이 시작한 새 편집이 고치지 않은 원본을 보내지 않게(WP-3482).
+          // 이미 끝난 편집의 늦은 실패면 그대로 둔다 — 그사이 시작한 새 편집이 까닭 없이 신호를 보내지 않게(WP-3482).
           if (sessionRef.current === s) unsent.current = true
         })
     },
     [userId, applyBeatLock, endKeepingDraft, sendHeartbeat],
   )
 
-  // draftAt: 이어 고치는 임시 저장본의 시각 — 원본으로 새로 시작하면 null.
+  // draft: 남아 있던 임시 저장본(없으면 null). continueDraft 면 그 내용으로 이어 고치고, 아니면 원본(page)으로 시작한다.
   const begin = useCallback(
-    (html: string, baseVersion: number, draftAt: string | null = null) => {
-      const fromDraft = draftAt != null
+    (page: WikiPageDetail, draft: WikiHtmlDraftInfo | null, continueDraft = false) => {
+      const resumed = continueDraft ? draft : null
+      const html = resumed ? resumed.html : (page.html ?? '')
       lastInputAt.current = Date.now()
-      // 이어 고치면 지금 소스를 신호에 그대로 남긴다(새 base 로, answerResume 이 바로 보낸다). 새로 시작하면 입력 전까지 보낼 것이 없다.
-      unsent.current = fromDraft
-      lastSentHtml.current = null
+      // 남아 있던 저장본은 이 세션의 신호가 닿으면 이 세션의 것이 된다 — 실패하면 다음 간격에 다시 보낸다.
+      unsent.current = draft != null
+      // 이어 고치는 소스는 이미 서버에 있다 — 고치기 전에는 싣지 않는다.
+      lastSentHtml.current = resumed?.html ?? null
       keptHtml.current = html
-      keptAt.current = draftAt
+      keptAt.current = resumed?.updatedAt ?? null
       // 앞 편집을 끝내기를 기다리던 중에 취소하고 다시 시작했어도 새 편집은 막히지 않는다.
       setEnding(null)
       setEndFailed(null)
       setResume(null)
-      setEditing({ html, baseVersion, edited: fromDraft })
+      // 저장 기준은 다시 받은 지금 version 이다.
+      const next = { html, baseVersion: page.version, draftBase: resumed?.baseVersion ?? page.version, edited: resumed != null }
+      setEditing(next)
       onBeginRef.current?.(html)
+      // 저장본이 있었으면 간격을 기다리지 않고 바로 보낸다 — 그 직후 잠금을 잃고 저장·취소해도 저장본이 이 세션의 것이라 다시 묻지 않는다.
+      // 저장·취소 없이 끝나면 그 내용·기준 version 은 그대로 남는다(WP-3501).
+      if (draft && sessionRef.current) beat(sessionRef.current, next)
     },
-    [setEditing, setEnding],
+    [beat, setEditing, setEnding],
   )
 
   const start = useMutation({
@@ -531,7 +540,7 @@ export function useHtmlEditSession(
       qc.setQueryData(wikiKeys.htmlLock(pageId), acquired.lock)
       const draft = acquired.draft
       if (draft && draft.html !== (fresh.html ?? '')) setResume({ draft, fresh })
-      else begin(fresh.html ?? '', fresh.version)
+      else begin(fresh, draft)
     },
     onError: (e, _, visit) => {
       void qc.invalidateQueries({ queryKey: wikiKeys.htmlLock(pageId) })
@@ -550,14 +559,7 @@ export function useHtmlEditSession(
   /** 이어 고칠지 답한다 — true 면 임시 저장본, false 면 지금 원본으로 시작. 기준은 다시 받은 지금 version(알린 뒤라 그사이 저장을 덮어도 된다 — 먼저 저장된 내용은 버전 기록에 남는다). */
   const answerResume = (continueDraft: boolean) => {
     if (!resume) return
-    const { draft, fresh } = resume
-    if (!continueDraft) {
-      begin(fresh.html ?? '', fresh.version)
-      return
-    }
-    begin(draft.html, fresh.version, draft.updatedAt)
-    // 간격을 기다리지 않고 바로 보낸다 — 그 직후 잠금을 잃고 저장·취소해도 저장본이 이 세션의 것이라 다시 묻지 않는다(WP-3501).
-    if (sessionRef.current && editingRef.current) beat(sessionRef.current, editingRef.current)
+    begin(resume.fresh, resume.draft, continueDraft)
   }
 
   /** 묻는 창을 답 없이 닫으면 편집을 시작하지 않는다 — 잠금만 풀고 임시 저장본은 그대로 둔다. */

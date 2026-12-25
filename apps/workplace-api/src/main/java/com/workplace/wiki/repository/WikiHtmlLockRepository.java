@@ -200,6 +200,21 @@ public class WikiHtmlLockRepository {
         .execute();
   }
 
+  /**
+   * 앞 편집이 남긴 내 임시 저장본을 이 편집 세션(token)의 것으로 바꾼다(WP-3501) — 내용·시각은 그대로 둔다. 앞 세션의 순번은 이 세션과 견줄 것이 아니라
+   * 비운다. 이미 이 세션의 것이면 순번을 지우지 않게 건드리지 않는다.
+   */
+  public void claimDraft(long pageId, long userId, UUID token) {
+    var d = WIKI_HTML_DRAFT;
+    dsl.update(d)
+        .set(d.SESSION_TOKEN, token)
+        .setNull(d.SESSION_SEQ)
+        .where(d.PAGE_ID.eq(pageId))
+        .and(d.USER_ID.eq(userId))
+        .and(d.SESSION_TOKEN.isDistinctFrom(token))
+        .execute();
+  }
+
   /** 내 임시 저장본. */
   public Optional<DraftRow> findDraft(long pageId, long userId) {
     return dsl.select(
