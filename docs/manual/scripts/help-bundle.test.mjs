@@ -551,3 +551,85 @@ test('help-bundle CLI: 링크를 거쳐도 허용된 자리면 만든다', async
   await symlink(target, path.join(repo, 'dist'));
   ok('dist/help');
 });
+
+// 다른 체크아웃(원래 저장소·다른 워크트리)을 흉내 낸다 — .git 은 저장소면 폴더, 워크트리면 파일이다.
+async function otherCheckout(dir, { worktree = false } = {}) {
+  await mkdir(path.join(dir, 'docs', 'manual'), { recursive: true });
+  await writeFile(path.join(dir, 'docs', 'manual', '01-a.md'), 'keep');
+  if (worktree) await writeFile(path.join(dir, '.git'), 'gitdir: /nowhere\n');
+  else await mkdir(path.join(dir, '.git'));
+}
+
+test('help-bundle CLI: 다른 저장소·워크트리 안이면 dist/ 아래만 — 원본 폴더는 exit 2 로 지우지 않는다', async (t) => {
+  const { outer, repo, run } = await fakeRepo(t);
+  const links = await linkDir(t);
+  const clone = path.join(outer, 'clone');
+  const worktree = path.join(outer, 'worktree');
+  const inDist = path.join(repo, 'dist', 'clone'); // 내 dist/ 안에 받아 둔 다른 저장소
+  const inRepo = path.join(repo, '.claude', 'worktrees', 'other'); // 원래 저장소에서 돌릴 때 그 안의 워크트리
+  await otherCheckout(clone);
+  await otherCheckout(worktree, { worktree: true });
+  await otherCheckout(inDist);
+  await otherCheckout(inRepo, { worktree: true });
+  await symlink(clone, path.join(links, 'clone'));
+
+  const cases = [
+    clone,
+    worktree,
+    path.join(clone, 'docs', 'manual'),
+    '../worktree/docs/manual',
+    path.join(clone, 'docs', 'new', 'deep'), // 아직 없는 폴더
+    path.join(clone, '.git', 'x'),
+    path.join(links, 'clone'), // 링크를 거쳐도 같다
+    path.join(links, 'clone', 'docs', 'manual'),
+    'dist/clone/docs/manual',
+    '.claude/worktrees/other/docs/manual',
+  ];
+  for (const out of cases) {
+    const r = run(out);
+    assert.equal(r.status, 2, `${out}\n${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, /다른 저장소 안이면 dist\/ 아래여야/, out);
+    for (const dir of [clone, worktree, inDist, inRepo]) {
+      assert.ok(existsSync(path.join(dir, 'docs', 'manual', '01-a.md')), `${out} → ${dir}`);
+      assert.ok(existsSync(path.join(dir, '.git')), `${out} → ${dir}`);
+    }
+  }
+
+  // 다른 저장소라도 dist/ 아래면 만든다.
+  for (const dir of [clone, worktree, inRepo]) {
+    const r = run(path.join(dir, 'dist', 'help'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(existsSync(path.join(dir, 'dist', 'help', 'manual-index.json')));
+  }
+});
+
+test('help-bundle CLI: 워크트리에서 원래 저장소의 원본 폴더를 가리켜도 exit 2 로 지우지 않는다', async (t) => {
+  const { outer, repo, run } = await fakeRepo(t);
+  // outer 가 원래 저장소, repo 가 그 안에 만든 워크트리다(.claude/worktrees/ 와 같은 배치).
+  await otherCheckout(outer);
+  await writeFile(path.join(repo, '.git'), 'gitdir: ../.git/worktrees/repo\n');
+  const r = run('../docs/manual');
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /다른 저장소 안이면 dist\/ 아래여야/);
+  assert.ok(existsSync(path.join(outer, 'docs', 'manual', '01-a.md')));
+  // 내 워크트리의 dist/ 는 원래 저장소 안에 있어도 정상 출력 자리다.
+  const ok = run('dist/help');
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+});
+
+test('help-bundle CLI: 링크를 거쳐 이 저장소의 원본 폴더를 가리키면 「다른 저장소」라고 하지 않는다', async (t) => {
+  const { repo, run } = await fakeRepo(t);
+  const links = await linkDir(t);
+  await mkdir(path.join(repo, '.git'));
+  await symlink(repo, path.join(links, 'repo'));
+  const r = run(path.join(links, 'repo', 'docs', 'manual'));
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /--out 은 저장소 안이면 dist\/ 아래여야/);
+});
+
+test('help-bundle CLI: .git 없이 푼 저장소가 다른 저장소 안에 있어도 내 dist/ 는 받는다', async (t) => {
+  const { outer, run } = await fakeRepo(t);
+  await mkdir(path.join(outer, '.git'));
+  const r = run('dist/help');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+});

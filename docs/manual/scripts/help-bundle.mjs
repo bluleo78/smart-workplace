@@ -3,9 +3,9 @@
 // 사람이 산출물을 눈으로 보거나 서버 이미지 빌드(MCP)가 같은 배치를 만들 때 쓴다.
 // 사용: node docs/manual/scripts/help-bundle.mjs [--out <dir>]  (기본 dist/manual/help, 저장소 루트 기준)
 // 시작 전에 출력 폴더를 비운다. 내용 문제(problems)는 `[종류] 파일:줄 메시지` 로 찍고 하나라도 있으면 exit 1
-// (그래도 산출물은 쓴다 — 생성은 관대·판정은 엄격). 사용법 오류(모르는 인자, 저장소 루트·그 위나 저장소 안 dist/ 밖을 가리키는 --out)는 exit 2.
+// (그래도 산출물은 쓴다 — 생성은 관대·판정은 엄격). 사용법 오류(모르는 인자, 저장소 루트·그 위나 저장소 안 dist/ 밖을 가리키는 --out — 다른 저장소·워크트리 안도 같다)는 exit 2.
 // --out 판정은 글자 경로뿐 아니라 심볼릭 링크를 푼 실제 자리로도 한다(아직 없는 폴더는 있는 부모까지 풀어 본다).
-import { lstatSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { BOOKS, ROOT } from './lib/books.mjs';
@@ -23,6 +23,15 @@ function realPathOf(p) {
   }
 }
 
+// target 이 들어 있는 가장 가까운 저장소의 루트. 이 저장소(root)는 .git 없이 푼 것이어도 저장소로 본다. 어느 저장소 안도 아니면 null.
+// .git 은 있는지만 본다 — 원래 저장소에서는 폴더, 워크트리에서는 파일이다.
+function checkoutOf(target, root) {
+  for (let dir = target; ; dir = path.dirname(dir)) {
+    if (dir === root || existsSync(path.join(dir, '.git'))) return dir;
+    if (dir === path.dirname(dir)) return null;
+  }
+}
+
 // 지워도 되는 자리인지 판정한다. 금지 자리면 오류 문구의 앞부분, 아니면 null.
 function refusal(target, root) {
   // 출력 폴더는 시작 전에 통째로 지운다 — 저장소 루트나 그 위 폴더를 적으면 저장소가 날아가므로 사용법 오류로 막는다.
@@ -31,13 +40,14 @@ function refusal(target, root) {
     return '--out 은 저장소 루트이거나 그 위 폴더일 수 없습니다(시작 전에 지우므로)';
   }
   // 저장소 안이면 dist/ 아래(dist 자체 포함)만 받는다 — `--out docs/manual` 처럼 원본 폴더를 적으면 시작 전 지우기에 원고가 날아가므로.
-  // 저장소 밖 경로(임시 폴더·서버 이미지 빌드 자리)는 사용자가 고른 자리라 그대로 받는다.
-  const inRepo = path.relative(root, target);
-  const outsideRepo = inRepo.split(path.sep)[0] === '..' || path.isAbsolute(inRepo);
-  if (!outsideRepo && inRepo.split(path.sep)[0] !== 'dist') {
-    return '--out 은 저장소 안이면 dist/ 아래여야 합니다(시작 전에 지우므로)';
-  }
-  return null;
+  // 다른 저장소·워크트리도 같다 — 워크트리에서 원래 저장소의 폴더를 적으면 커밋하지 않은 원고까지 날아가므로.
+  // 어느 저장소 안도 아닌 경로(임시 폴더·서버 이미지 빌드 자리)는 사용자가 고른 자리라 그대로 받는다.
+  const checkout = checkoutOf(target, root);
+  if (checkout === null || path.relative(checkout, target).split(path.sep)[0] === 'dist') return null;
+  // 링크를 거친 글자 경로는 이 저장소가 다른 이름으로 보이므로 실제 자리로 견줘 문구를 고른다.
+  return realPathOf(checkout) === realPathOf(root)
+    ? '--out 은 저장소 안이면 dist/ 아래여야 합니다(시작 전에 지우므로)'
+    : `--out 은 다른 저장소 안이면 dist/ 아래여야 합니다(시작 전에 지우므로, 그 저장소 ${checkout})`;
 }
 
 // 명령줄에서 --out 값을 읽는다. 모르는 인자는 사용법 오류로 멈춘다(오타로 엉뚱한 곳에 쓰지 않게).
