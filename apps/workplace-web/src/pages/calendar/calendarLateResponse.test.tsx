@@ -923,6 +923,18 @@ describe('저장 뒤 목록 재조회 전에 다시 연 일정(WP-3511)', () => 
   })
 })
 
+test('범위를 고른 수정이 충돌로 막히면 창을 닫고 초점을 연 칩으로 돌려준다(WP-3558)', async () => {
+  const patch = http.patch(`/api/v1/calendar/events/${MASTER_ID}`, conflict)
+  const { user } = await renderCalendar({ events: EVENTS }, { handlers: [patch] })
+  await openEvent(user, occTestId(OCC_DATES[1]))
+  fireEvent.change(await screen.findByTestId('calendar-form-location'), { target: { value: '3층' } })
+  await user.click(screen.getByTestId('calendar-form-submit'))
+  await user.click(await screen.findByTestId('calendar-recurrence-scope-this'))
+  expect(await screen.findByText('먼저 고침')).toBeInTheDocument()
+  await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.getByTestId(occTestId(OCC_DATES[1]))).toHaveFocus())
+})
+
 describe('반복이 바뀐 일정의 삭제(WP-3558)', () => {
   // 서버가 사유에 맞춰 주는 안내를 그대로 보여 준다.
   const NOTICE = '지금은 반복 일정이 아니어서 고른 회차만 지울 수 없습니다. 최신 내용을 확인한 뒤 다시 삭제해 주세요.'

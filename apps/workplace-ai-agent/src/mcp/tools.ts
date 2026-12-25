@@ -252,6 +252,13 @@ const proposeUpdateEventInput = z.object({
   // WP-2928: 표시 형식 — 생략하면 서버가 현재 값을 유지한다(update). 공유 도구(update_event)와 같은 다섯 값.
   showAs: showAsSchema.optional().describe('표시 형식(free·workingElsewhere·tentative·busy·oof). 바꿀 때만 넣고, 생략하면 현재 값을 유지합니다.'),
 });
+/**
+ * 일정 삭제 도구 둘이 함께 쓰는 scope·occurrenceDate 안내(WP-3558). 서버는 THIS·THIS_AND_FOLLOWING 이 지금 일정의 반복 여부와
+ * 어긋날 때만 409 로 막고 ALL(기본값)은 그대로 지운다 — 단일 일정도 THIS 로 보내야 승인 전에 반복이 켜진 시리즈를 지우지 않는다.
+ */
+const DELETE_OCCURRENCE_RULE =
+  'scope 를 빼면 ALL 이라 시리즈 전체가 지워지므로, 한 회차나 단일 일정을 지울 때는 scope=THIS 를 꼭 넣습니다. occurrenceDate 는 대상 회차 시작시각(ISO-8601)으로, 반복 일정의 THIS·THIS_AND_FOLLOWING 에는 꼭 넣고 단일 일정과 따로 고친 회차에는 넣지 않습니다.';
+
 // #333 M4: 일정 삭제 제안 입력 — id + 반복 scope/occurrenceDate + summary.
 const proposeDeleteEventInput = z.object({
   summary: z.string().min(1),
@@ -1068,12 +1075,12 @@ export function buildTools(
   };
 
   // #333 M4: 일정 삭제 제안 도구 — 실행하지 않고(사전검증만, #842) 사이드카에 삭제 제안을 쓰고 ack 반환.
-  // scope/occurrenceDate 는 수정 제안과 동일 의미. 승인 시 서버가 실제로 삭제합니다.
+  // scope 는 수정 제안과 동일 의미, occurrenceDate 는 DELETE_OCCURRENCE_RULE. 승인 시 서버가 실제로 삭제합니다.
   // #397/#842: 존재 여부 확인은 writeProposal 의 서버 사전검증이 담당(위 수정 제안과 동일).
   const proposeDeleteEventTool: McpTool = {
     name: 'propose_delete_event',
     description:
-      '일정 삭제를 제안합니다. 직접 삭제하지 않고 사용자 확인 카드용 제안만 만듭니다. summary 에 사람이 읽을 한 줄 요약을 넣으세요. 반복 일정은 scope 로 범위를 지정합니다(THIS=이 회차, THIS_AND_FOLLOWING=이후 전체, ALL=시리즈 전체). occurrenceDate 는 대상 회차 시작시각(ISO-8601). 승인 시 서버가 실제로 삭제합니다.',
+      `일정 삭제를 제안합니다. 직접 삭제하지 않고 사용자 확인 카드용 제안만 만듭니다. summary 에 사람이 읽을 한 줄 요약을 넣으세요. 반복 일정은 scope 로 범위를 지정합니다(THIS=이 회차, THIS_AND_FOLLOWING=이후 전체, ALL=시리즈 전체). ${DELETE_OCCURRENCE_RULE} 승인 시 서버가 실제로 삭제합니다.`,
     inputSchema: proposeDeleteEventInput,
     async handler(args) {
       const { summary, eventId, ...params } = proposeDeleteEventInput.parse(args);
@@ -1614,7 +1621,7 @@ export function buildTools(
       {
         name: 'delete_event',
         description:
-          '일정을 바로 지웁니다(되돌릴 수 없음). 반복 일정은 scope 로 범위를 정합니다(THIS=이 회차, THIS_AND_FOLLOWING=이후 전체, ALL=시리즈 전체). occurrenceDate 는 대상 회차 시작시각(ISO-8601).',
+          `일정을 바로 지웁니다(되돌릴 수 없음). 반복 일정은 scope 로 범위를 정합니다(THIS=이 회차, THIS_AND_FOLLOWING=이후 전체, ALL=시리즈 전체). ${DELETE_OCCURRENCE_RULE}`,
         inputSchema: deleteEventInput,
         handler: async (args) => {
           const { eventId, ...rest } = deleteEventInput.parse(args);

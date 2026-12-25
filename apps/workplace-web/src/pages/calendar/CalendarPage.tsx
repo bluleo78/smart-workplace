@@ -341,7 +341,7 @@ export function CalendarPage() {
   // editing 을 바꾸지 않고 따로 둔다 — editing 이 새 객체가 되면 EventDialog 가 폼을 초기화해 쓰던 내용이 사라진다.
   const [savedEdit, setSavedEdit] = useState<{ of: CalendarEvent; saved: CalendarEvent } | null>(null)
   // 지금 열린 대상(WP-3493) — 늦게 온 응답의 처리기는 보낼 때의 렌더 값을 쥐고 있어 ref 로 최신 값을 본다.
-  // close 는 삭제 성공만 쓴다 — 지워진 일정의 창은 다시 연 히스토리 항목이어도 닫아야 한다.
+  // close 는 삭제 성공과 삭제·범위 수정의 충돌이 쓴다 — 지워졌거나 모양이 바뀐 일정의 창은 다시 연 히스토리 항목이어도 닫아야 한다.
   const openTargetRef = useLatestLayout({ eventId: eventIdParam, editing, savedEdit, close: eventParam.close })
   // 일정 창을 몇 번째로 열었는가(WP-3493) — 같은 일정·회차를 다시 열면 주소가 그대로일 수 있어 이 값으로만 가른다.
   const openingSeqRef = useRef(0)
@@ -1175,10 +1175,10 @@ export function CalendarPage() {
     setConfirmDeleteOpen(true)
   }
 
-  // 2단계 성공(삭제 충돌도 — WP-3558) 뒤 처리 — 일정 상세를 일반 닫기 규칙으로 닫고 초점을 돌려줄 자리를 기억한다(WP-2606).
+  // 2단계가 끝난 뒤(성공, 삭제·범위 수정의 충돌 — WP-3558) 닫기 — 일정 상세를 일반 닫기 규칙으로 닫고 초점을 돌려줄 자리를 기억한다(WP-2606).
   // deleted: 삭제 성공이면 연 칩은 곧 사라지므로 칩에 먼저 초점을 주지 않고 바로 칸으로 보낸다. eventId: 저장 성공이면 저장된 일정 id.
-  // close: 일정 창을 닫는 함수 — 삭제 응답은 그때의 최신 것을 넘긴다(WP-3493).
-  const afterSecondStepSuccess = (deleted: boolean, eventId: number | null, close: () => void = closeDialog) => {
+  // close: 일정 창을 닫는 함수 — 삭제 응답과 충돌은 그때의 최신 것을 넘긴다(WP-3493).
+  const closeAfterSecondStep = (deleted: boolean, eventId: number | null, close: () => void = closeDialog) => {
     // 연 칩을 품은 칸들은 성공 순간에 구한다 — 이때 칩은 아직 DOM 에 있다(목록 무효화를 기다리지 않는다). 딥링크로 연 일정은 연 칩이 없어 칸도 없다.
     const opener = openerRef.current
     const areas: HTMLElement[] = []
@@ -1212,12 +1212,12 @@ export function CalendarPage() {
       if (!isOpenDeleted(target, scope)) return
       // 다시 열어 띄운 삭제 확인·범위 선택도 거둔다 — 남으면 지워진 일정에 요청을 또 보낼 수 있다(WP-3493).
       closeSecondStep()
-      afterSecondStepSuccess(true, null, openTargetRef.current.close)
+      closeAfterSecondStep(true, null, openTargetRef.current.close)
     },
     onError: (e: unknown) => {
       if (!stillOpen()) return
       // 일정 창이 이미 숨어 있어 성공 때와 같은 길로 닫는다 — 초점을 연 칩에 돌려주고, 닫기는 응답 때의 최신 것을 쓴다.
-      if (isEventConflict(e)) afterSecondStepSuccess(false, target.id, openTargetRef.current.close)
+      if (isEventConflict(e)) closeAfterSecondStep(false, target.id, openTargetRef.current.close)
       else setSuspendedId(null)
     },
   })
@@ -1247,12 +1247,13 @@ export function CalendarPage() {
   // 범위 선택 뒤 수정 — 충돌(다른 사람이 먼저 고침)이면 옛 내용으로 돌아가지 않고 닫는다. 안내 토스트·목록 갱신은 훅이 한다(WP-1920).
   const updateScopeCallbacks = (stillOpen: () => boolean, sent: Parameters<typeof adoptSavedEdit>[1]) => ({
     onSuccess: (updated: CalendarEvent | undefined) => {
-      if (stillOpen()) afterSecondStepSuccess(false, updated?.id ?? null)
+      if (stillOpen()) closeAfterSecondStep(false, updated?.id ?? null)
       else adoptSavedEdit(updated, sent)
     },
     onError: (e: unknown) => {
       if (!stillOpen()) return
-      if (isEventConflict(e)) closeDialog()
+      // 삭제 충돌과 같은 길로 닫아 초점을 연 칩에 돌려준다(WP-3558).
+      if (isEventConflict(e)) closeAfterSecondStep(false, sent.target.id, openTargetRef.current.close)
       else setSuspendedId(null)
     },
   })
