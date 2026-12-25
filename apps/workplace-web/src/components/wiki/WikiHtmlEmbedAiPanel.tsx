@@ -9,6 +9,7 @@ import { HTML_DOCUMENT_CANVAS_CLASS } from '@/lib/sandboxedHtml'
 import { cn, eulReul } from '@/lib/utils'
 
 import { startWikiAiStream } from '../../hooks/useWikiAiStream'
+import { SandboxedHtmlFrame } from '../SandboxedHtmlFrame'
 import { useEmbedFrame } from './useEmbedFrame'
 import {
   buildFixHtmlRequest,
@@ -21,7 +22,7 @@ import {
   lineDiffStats,
   prefillChip,
 } from './wikiHtmlAiFix'
-import { NoteScriptFrame } from './wikiHtmlBlockSecurity'
+import { ScriptPausedBadge, useHtmlBlockPageRunning, useNoteScriptsRunning } from './wikiHtmlBlockSecurity'
 import type { WikiHtmlEmbedAi } from './WikiHtmlEmbedAiContext'
 import { keepFocus, pinBlock, pinFlex, pinGrid, pinInlineFlex } from './wikiPinVisible'
 
@@ -338,6 +339,11 @@ function AiFixResult({
   // 동료·내 편집으로 「지금」 iframe 이 다시 만들어지지 않는다(바뀌었으면 stale 알림으로만 알린다).
   const parts = useMemo(() => lineDiff(base, result), [base, result])
   const stats = useMemo(() => lineDiffStats(parts), [parts])
+  // 노트 스위치를 따른다(WP-1290) — 「바뀐 뒤」는 아직 노트에 없는 소스라 「지금」을 판정하는 소스를 바탕으로 본다(WP-3504).
+  const beforeRunning = useNoteScriptsRunning(scriptSource)
+  const afterRunning = useNoteScriptsRunning(result, scriptSource)
+  // 노트는 켜져 있는데 요청 때 소스가 허용한 것이 아니다 — 스위치로는 풀리지 않으니 다시 요청하라고 알린다.
+  const outdated = useHtmlBlockPageRunning() === true && stale && !beforeRunning
   return (
     <div ref={pinBlock} className="wiki-html-embed__ai-result" data-testid="wiki-html-embed-ai-result">
       {stale && (
@@ -345,9 +351,14 @@ function AiFixResult({
           {`요청한 뒤 이 ${subject} 소스가 바뀌었습니다 — 적용하면 그 변경을 덮어씁니다.`}
         </p>
       )}
+      {outdated && (
+        <p ref={pinBlock} className="wiki-html-embed__ai-note" data-testid="wiki-html-embed-ai-outdated">
+          미리보기는 바뀌기 전 소스라 스크립트를 멈췄습니다 — 「다시 요청」을 누르면 지금 소스로 다시 비교합니다.
+        </p>
+      )}
       <div ref={pinGrid} className="wiki-html-embed__ai-compare">
-        <ComparePreview label="지금" html={base} scriptSource={scriptSource} testId="wiki-html-embed-ai-before" />
-        <ComparePreview label="바뀐 뒤" html={result} proposalOf={scriptSource} testId="wiki-html-embed-ai-after" />
+        <ComparePreview label="지금" html={base} running={beforeRunning} testId="wiki-html-embed-ai-before" />
+        <ComparePreview label="바뀐 뒤" html={result} running={afterRunning} testId="wiki-html-embed-ai-after" />
       </div>
       <div ref={pinFlex} className="wiki-html-embed__ai-row">
         <button
@@ -408,33 +419,27 @@ function AiFixResult({
 function ComparePreview({
   label,
   html,
-  scriptSource = html,
+  running,
   testId,
-  proposalOf,
 }: {
   label: string
   html: string
-  /** 스크립트 허용을 판정할 소스 — 기본은 그리는 소스. */
-  scriptSource?: string
+  /** 스크립트를 돌릴지 — 멈추면 이름 옆에 「스크립트 멈춤」을 붙인다. */
+  running: boolean
   testId: string
-  /** 그리는 것이 제안이면 그 바탕 소스(NoteScriptFrame 의 proposalOf). */
-  proposalOf?: string
 }) {
   const { doc, height, frameRef } = useEmbedFrame(html)
   return (
     <figure ref={pinBlock} className="wiki-html-embed__ai-preview" data-testid={testId}>
       <figcaption ref={pinBlock} className="wiki-html-embed__ai-caption">
         {label}
+        {!running && <ScriptPausedBadge ref={pinInlineFlex} data-testid={`${testId}-paused`} />}
       </figcaption>
       <div ref={pinBlock} className="wiki-html-embed__ai-frame-box">
-        {/* 노트 스위치를 따른다(WP-1290) — 노트 스크립트가 멈춘 동안은 전후 비교도 스크립트 없이 그린다. */}
-        <NoteScriptFrame
+        <SandboxedHtmlFrame
           ref={frameRef}
-          register={false}
-          // 「바뀐 뒤」는 아직 노트에 없는 소스라 「지금」을 판정하는 소스가 허용됐고 스위치가 켜졌을 때 돌린다(WP-3504).
-          proposalOf={proposalOf}
+          allowScripts={running}
           html={doc}
-          scriptSource={scriptSource}
           title={`HTML 블록 ${label}`}
           // 블록 본체와 같은 흰 종이 바탕(WP-1661) — 배경은 이 클래스가 정한다(블록 CSS 는 배경을 두지 않는다).
           className={cn('wiki-html-embed__frame', HTML_DOCUMENT_CANVAS_CLASS)}
