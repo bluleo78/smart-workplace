@@ -1,7 +1,7 @@
 // 프로젝트 설정 — 커스텀 필드 정의 관리 (Phase 4c).
 // OWNER 만 추가/삭제 UI 노출. type 은 immutable 이라 수정 시에도 name/options 만 PATCH.
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { EmptyState } from '@/components/layout/EmptyState';
 import { settingsFieldClass, SettingsSection } from '@/components/layout/SettingsSection';
@@ -40,6 +40,7 @@ import { FIELD_TYPE_LABEL, FIELD_TYPES, type FieldType, type IssueFieldDef } fro
 import { useRequiredName } from '../hooks/useRequiredName';
 import { CustomFieldEditDialog } from './CustomFieldEditDialog';
 
+/** 프로젝트 설정 「프로젝트 필드」 — 프로젝트마다 새로 띄운다(key). */
 export function CustomFieldManagement({
   projectKey,
   isOwner,
@@ -54,6 +55,7 @@ export function CustomFieldManagement({
   const [name, setName] = useState('');
   const [type, setType] = useState<FieldType>('TEXT');
   const [optionsText, setOptionsText] = useState('');
+  const optionsRef = useRef<HTMLInputElement>(null);
   // 빈 이름으로 「추가」하면 칸 아래 안내·포커스(WP-1561) — 예전엔 아무 반응 없이 끝났다.
   const { error: emptyNameError, inputRef: nameInputRef, check: checkName, clear: clearEmptyNameError } = useRequiredName();
   // 삭제 확인 다이얼로그 — window.confirm 대체 (#148).
@@ -66,8 +68,8 @@ export function CustomFieldManagement({
 
   const needsOptions = type === 'SELECT' || type === 'MULTI_SELECT';
 
-  // 저장 중의 두 번째 추가를 막는다(WP-3590) — 단추를 disabled 로 끄면 초점이 body 로 떨어져 끄지 않는다. 프로젝트를 옮기면 잠금을 푼다.
-  const { saving, begin } = useSaveSession(true, projectKey);
+  // 저장 중의 두 번째 추가를 막는다(WP-3590) — 단추를 disabled 로 끄면 초점이 body 로 떨어져 끄지 않는다.
+  const { saving, begin } = useSaveSession();
 
   // 콤마 구분 옵션을 trim + 빈 제거. 비-SELECT 타입은 null.
   async function onCreate() {
@@ -78,8 +80,8 @@ export function CustomFieldManagement({
     const opts = needsOptions ? parseFieldOptions(optionsText) : null;
     try {
       await create.mutateAsync({ name: trimmed, type, options: opts });
-      // 그사이 다른 프로젝트로 옮겼으면 거기서 쓰던 글을 비우지 않는다.
-      if (!attempt.isCurrent()) return;
+      // 타입이 「텍스트」로 돌아가면 옵션 칸이 사라진다 — 거기서 Enter 로 추가했으면 초점을 「이름」 칸으로 옮긴다(WP-3590).
+      if (document.activeElement === optionsRef.current) nameInputRef.current?.focus();
       setName('');
       setType('TEXT');
       setOptionsText('');
@@ -159,6 +161,7 @@ export function CustomFieldManagement({
                 옵션 (콤마 구분)
               </label>
               <Input
+                ref={optionsRef}
                 id="cf-options"
                 value={optionsText}
                 onChange={(e) => setOptionsText(e.target.value)}

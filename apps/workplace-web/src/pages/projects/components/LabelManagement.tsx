@@ -37,6 +37,7 @@ function labelRowDelete(row: HTMLElement): HTMLElement | null {
   return row.querySelector<HTMLElement>('[data-label-delete]');
 }
 
+/** 프로젝트 설정 「라벨」 — 프로젝트마다 새로 띄운다(key). */
 export function LabelManagement({
   projectKey,
   canCreate,
@@ -70,8 +71,8 @@ export function LabelManagement({
   const focusName = useCallback(() => nameInputRef.current, [nameInputRef]);
   const listRef = useListFocusRescue(labels.data, focusName, LABEL_ROW_SELECTOR, labelRowDelete);
 
-  // 저장 중의 두 번째 추가를 막는다(WP-3590) — 단추를 disabled 로 끄면 초점이 body 로 떨어져 끄지 않는다. 프로젝트를 옮기면 잠금을 푼다.
-  const { saving, begin } = useSaveSession(true, projectKey);
+  // 저장 중의 두 번째 추가를 막는다(WP-3590) — 단추를 disabled 로 끄면 초점이 body 로 떨어져 끄지 않는다.
+  const { saving, begin } = useSaveSession();
 
   // 생성 — trim 후 빈 문자열·쉼표 든 이름은 보내지 않는다. submit 이벤트는 form 의 onSubmit 에서 처리.
   async function onCreate() {
@@ -81,8 +82,6 @@ export function LabelManagement({
     if (!attempt) return;
     try {
       await create.mutateAsync({ name: trimmed, colorToken: color });
-      // 그사이 다른 프로젝트로 옮겼으면 거기서 쓰던 글을 비우지 않는다.
-      if (!attempt.isCurrent()) return;
       setName('');
       setColor(DEFAULT_LABEL_COLOR);
     } catch {
@@ -135,7 +134,7 @@ export function LabelManagement({
             </div>
             <div className="space-y-1">
               <span className="text-sm font-medium">색상</span>
-              <ColorTokenPicker value={color} onChange={setColor} ariaLabel="라벨 색상" testIdPrefix="label-color-" />
+              <ColorTokenPicker value={color} onChange={setColor} ariaLabel="라벨 색상" testIdPrefix="label-color-" locked={saving} />
             </div>
             {/* WP-2599 — 접근 이름에 섹션 이름을 담아 같은 「추가」 단추들과 구분한다(보이는 글자는 그대로). */}
             <Button type="submit" aria-label="라벨 추가" disabled={!!nameError} {...busyPrimaryProps(saving)}>

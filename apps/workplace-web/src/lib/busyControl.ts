@@ -37,6 +37,10 @@ export const LOCKED_FIELD_CLASS =
 export const LOCKED_CHECKBOX_CLASS =
   'cursor-progress border-input/50 data-[state=checked]:border-primary/50 data-[state=checked]:bg-primary/50 dark:data-[state=checked]:bg-primary/50'
 
+/** 잠긴 색상 견본·아이콘 고르개 단추(ColorTokenPicker·IssueTypeIconPicker) — 견본마다 바탕색이 달라, 바탕색 막을 덮어 옅게 한다(막이 닿지 않는 테두리는 색으로). 초점 링은 단추 바깥이라 그대로 보인다(WP-3590). */
+export const LOCKED_SWATCH_CLASS =
+  'relative cursor-progress border-border/50 after:absolute after:inset-0 after:rounded-full after:bg-background/50'
+
 /** 잠긴 체크·라디오의 글자(label). */
 export const LOCKED_LABEL_CLASS = 'cursor-progress text-foreground/50'
 

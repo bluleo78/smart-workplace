@@ -156,7 +156,9 @@ export default function ProjectSettingsPage() {
           {/* 상태(WP-809) — 개인 프로젝트도 그린다(WP-2971). 자리는 AI 어시스턴트 다음이고, 팀 프로젝트는 노트 공간 다음이다(개인은 노트 공간이 없다). 편집은 OWNER(개인 프로젝트는 주인)만, 멤버는 읽기 전용. */}
           <StatusManagement projectKey={key} canEdit={isOwner} />
 
+          {/* 라벨·이슈 유형·프로젝트 필드의 key — 추가하는 동안 다른 프로젝트로 옮기면 새로 띄워, 앞 프로젝트에 보낸 이름이 추가 칸에 남지 않고 앞 프로젝트의 목록도 다시 받게 한다(WP-3590). */}
           <LabelManagement
+            key={`labels-${key}`}
             projectKey={key}
             canCreate={isMember || (isAdmin && !isPersonal)}
             isOwner={isOwner}
@@ -165,11 +167,11 @@ export default function ProjectSettingsPage() {
           {/* 구성요소(WP-933) — 라벨 아래. 개인 프로젝트는 구성요소를 만들 수 없어(서버 400) 그리지 않는다. 관리는 OWNER·ADMIN, 그 밖은 읽기 전용. */}
           {!isPersonal && project.data && <ComponentManagement projectKey={key} canManage={canManage} />}
 
-          <IssueTypeManagement projectKey={key} isOwner={isOwner} />
+          <IssueTypeManagement key={`types-${key}`} projectKey={key} isOwner={isOwner} />
           {/* 이슈 템플릿(WP-2310) — 유형에 딸린 것이라 「이슈 유형」 바로 아래 */}
           <IssueTemplateManagement projectKey={key} isOwner={isOwner} isMember={isMember || isOwner} />
 
-          <CustomFieldManagement projectKey={key} isOwner={isOwner} />
+          <CustomFieldManagement key={`fields-${key}`} projectKey={key} isOwner={isOwner} />
 
           {/* 리포트(WP-1479) — 개요 「프로젝트 상태」 AI 요약 간격. 개인 프로젝트는 요약을 만들지 않아 숨긴다. 고치기는 기본 정보와 같은 권한.
               자주 바꾸는 설정이 아니라 위험 구역 바로 위, 맨 아래쪽에 둔다(위 섹션들의 자리를 밀지 않게).

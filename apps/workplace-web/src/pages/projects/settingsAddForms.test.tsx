@@ -74,10 +74,13 @@ test('프로젝트 필드 추가 — 저장 중에는 타입 선택과 옵션 �
   const name = view.getByLabelText('이름')
   const type = view.getByRole('combobox', { name: '타입' })
   // Radix Select 는 jsdom 에 없는 포인터 캡처를 쓰므로 키보드로 열고 고른다.
-  type.focus()
-  await user.keyboard('{Enter}')
-  ;(await screen.findByTestId('cf-type-option-SELECT')).focus()
-  await user.keyboard('{Enter}')
+  const pickSelectType = async () => {
+    type.focus()
+    await user.keyboard('{Enter}')
+    ;(await screen.findByTestId('cf-type-option-SELECT')).focus()
+    await user.keyboard('{Enter}')
+  }
+  await pickSelectType()
   const options = await view.findByLabelText('옵션 (콤마 구분)')
   fireEvent.change(name, { target: { value: '새 항목' } })
   fireEvent.change(options, { target: { value: 'a, b' } })
@@ -96,6 +99,50 @@ test('프로젝트 필드 추가 — 저장 중에는 타입 선택과 옵션 �
 
   waiting.shift()!(200)
   await waitFor(() => expect(name).toHaveValue(''))
+  // 단추로 추가했으면 초점은 단추에 그대로 있다.
+  expect(view.getByRole('button', { name: '프로젝트 필드 추가' })).toHaveFocus()
+
+  // 옵션 칸에서 Enter 로 추가하면 그 칸이 사라지므로 초점을 「이름」 칸으로 옮긴다.
+  await pickSelectType()
+  fireEvent.change(name, { target: { value: '둘째' } })
+  await user.click(await view.findByLabelText('옵션 (콤마 구분)'))
+  await user.paste('c')
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(waiting).toHaveLength(1))
+  waiting.shift()!(200)
+  await waitFor(() => expect(view.queryByLabelText('옵션 (콤마 구분)')).not.toBeInTheDocument())
+  expect(name).toHaveFocus()
+})
+
+test.each([
+  { ...FORMS[0], picks: [{ group: '라벨 색상', name: '빨강' }] },
+  { ...FORMS[1], picks: [{ group: '유형 색상', name: '빨강' }, { group: '유형 아이콘', name: null }] },
+])('$title 추가 — 저장 중에는 색상·아이콘 고르기도 잠근다(WP-3590)', async ({ title, path, form, ui, picks }) => {
+  const { waiting, handlers } = holdPost(path)
+  const { user } = renderScreen(ui, { path: '/projects/WP/settings', handlers })
+  const view = within(await screen.findByTestId(form))
+  // 고르지 않은 견본 하나씩 — 아이콘은 이름 대신 마지막 것을 쓴다.
+  const buttons = picks.map(({ group, name }) => {
+    const box = within(view.getByRole('group', { name: group }))
+    return name ? box.getByRole('button', { name }) : box.getAllByRole('button').at(-1)!
+  })
+  fireEvent.change(view.getByLabelText('이름'), { target: { value: '새 항목' } })
+  await user.click(view.getByRole('button', { name: `${title} 추가` }))
+  await waitFor(() => expect(waiting).toHaveLength(1))
+  for (const button of buttons) {
+    // 초점을 잃지 않게 끄지 않고 알리기만 한다.
+    expect(button).toBeEnabled()
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    await user.click(button)
+    expect(button).toHaveAttribute('aria-pressed', 'false')
+  }
+
+  waiting.shift()!(500)
+  await waitFor(() => expect(buttons[0]).not.toHaveAttribute('aria-disabled'))
+  for (const button of buttons) {
+    await user.click(button)
+    expect(button).toHaveAttribute('aria-pressed', 'true')
+  }
 })
 
 // 쉼표 든 이름은 애초에 보낼 수 없는 값이라, 저장 중 막기(aria-disabled)와 달리 단추를 끈 채로 둔다.

@@ -54,6 +54,15 @@ function renderProjects(path: string, { handlers = [] }: { handlers?: RequestHan
   )
 }
 
+/** 화면을 새로 띄우지 않고 앱 안에서 주소를 옮긴다 — 설정 화면이 떠 있는 채 프로젝트만 바뀌는 경우를 본다. */
+async function goTo(path: string) {
+  act(() => {
+    window.history.pushState(null, '', path)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
+  await waitFor(() => expect(window.location.pathname).toBe(path))
+}
+
 /** 필수 칸 라벨은 뒤에 표식이 붙는다 — 앞부분으로 찾는다. */
 const KEY_LABEL = /^프로젝트 키 \(예: WP\)/
 const NAME_LABEL = /^이름/
@@ -274,18 +283,11 @@ describe('프로젝트 설정', () => {
   test('이미 본 다른 프로젝트 설정으로 옮기면 저장하지 않은 이름·저장소 입력이 그 프로젝트로 넘어가지 않는다', async () => {
     const a = createProject({ id: 1, key: 'WP', name: '같은 이름', description: '같은 설명' })
     const b = createProject({ id: 2, key: 'HR', name: '같은 이름', description: '같은 설명' })
-    const { user, location } = renderProjects('/projects/HR/settings', {
+    const { user } = renderProjects('/projects/HR/settings', {
       handlers: [...settingsHandlers(a), ...settingsHandlers(b)],
     })
-    const go = async (path: string) => {
-      act(() => {
-        window.history.pushState(null, '', path)
-        window.dispatchEvent(new PopStateEvent('popstate'))
-      })
-      await waitFor(() => expect(location()).toBe(path))
-    }
     await screen.findByDisplayValue('같은 이름')
-    await go('/projects/WP/settings')
+    await goTo('/projects/WP/settings')
     await screen.findByDisplayValue('같은 설명')
 
     const name = await screen.findByDisplayValue('같은 이름')
@@ -293,7 +295,7 @@ describe('프로젝트 설정', () => {
     await user.type(name, 'WP 에서 고치는 중')
     await user.type(within(screen.getByTestId('project-repository')).getByLabelText('저장소 주소'), 'https://github.com/acme/a.git')
 
-    await go('/projects/HR/settings')
+    await goTo('/projects/HR/settings')
     await waitFor(() => expect(screen.getByDisplayValue('같은 이름')).toBeInTheDocument())
     expect(screen.queryByDisplayValue('WP 에서 고치는 중')).not.toBeInTheDocument()
     const repo = screen.getByTestId('project-repository')
@@ -306,7 +308,7 @@ describe('프로젝트 설정', () => {
     const a = createProject({ id: 1, key: 'WP', name: 'A 이름' })
     const b = createProject({ id: 2, key: 'HR', name: 'B 이름' })
     const held = gate()
-    const { user, location } = renderProjects('/projects/WP/settings', {
+    const { user } = renderProjects('/projects/WP/settings', {
       handlers: [
         http.patch(`${API}/projects/WP`, async () => {
           await held.promise
@@ -322,11 +324,7 @@ describe('프로젝트 설정', () => {
     await user.click(within(nameA.closest('form')!).getByRole('button', { name: '저장' }))
     await waitFor(() => expect(nameA).toHaveAttribute('readonly'))
 
-    act(() => {
-      window.history.pushState(null, '', '/projects/HR/settings')
-      window.dispatchEvent(new PopStateEvent('popstate'))
-    })
-    await waitFor(() => expect(location()).toBe('/projects/HR/settings'))
+    await goTo('/projects/HR/settings')
     const nameB = await screen.findByDisplayValue('B 이름')
     await waitFor(() => expect(nameB).toBeEnabled())
     expect(nameB).not.toHaveAttribute('readonly')
@@ -336,6 +334,57 @@ describe('프로젝트 설정', () => {
     held.release()
     expect(await screen.findByText('프로젝트 정보를 저장했습니다')).toBeInTheDocument()
     expect(nameB).toHaveValue('B 고치는 중')
+  })
+
+  // WP-3590: 라벨·이슈 유형·프로젝트 필드를 추가하는 동안 옮기면, 앞 프로젝트에 보낸 이름이 추가 칸에 남지 않고 앞 프로젝트의 목록을 다시 받는다.
+  test.each([
+    { path: 'labels', form: 'label-create-form' },
+    { path: 'types', form: 'issue-type-create-form' },
+    { path: 'fields', form: 'custom-field-create-form' },
+  ])('$path 추가 중 다른 프로젝트 설정으로 옮기면 보낸 이름이 남지 않고 앞 프로젝트의 목록이 갱신된다', async ({ path, form }) => {
+    const a = createProject({ id: 1, key: 'WP', name: 'A 이름' })
+    const b = createProject({ id: 2, key: 'HR', name: 'B 이름' })
+    const held = gate()
+    const lists = { WP: 0, HR: 0 }
+    const { user } = renderProjects('/projects/HR/settings', {
+      handlers: [
+        http.get(`${API}/projects/:key/${path}`, ({ params }) => {
+          lists[params.key as 'WP' | 'HR'] += 1
+          return HttpResponse.json([])
+        }),
+        http.post(`${API}/projects/WP/${path}`, async () => {
+          await held.promise
+          return HttpResponse.json({})
+        }),
+        ...settingsHandlers(a),
+        ...settingsHandlers(b),
+      ],
+    })
+    // 두 프로젝트를 모두 받아 둔다 — 처음 여는 프로젝트는 로딩 화면이 폼을 새로 띄워 문제가 드러나지 않는다.
+    await screen.findByDisplayValue('B 이름')
+    await screen.findByTestId(form)
+    await goTo('/projects/WP/settings')
+    await screen.findByDisplayValue('A 이름')
+    const view = within(await screen.findByTestId(form))
+    fireEvent.change(view.getByLabelText('이름'), { target: { value: 'WP 에 보낸 이름' } })
+    await user.click(view.getByRole('button', { name: /추가$/ }))
+    await waitFor(() => expect(view.getByLabelText('이름')).toHaveAttribute('readonly'))
+
+    await goTo('/projects/HR/settings')
+    await screen.findByDisplayValue('B 이름')
+    const nameB = within(screen.getByTestId(form)).getByLabelText('이름')
+    expect(nameB).toHaveValue('')
+    expect(nameB).not.toHaveAttribute('readonly')
+    fireEvent.change(nameB, { target: { value: 'HR 에서 쓰는 중' } })
+
+    await waitFor(() => expect(lists.WP).toBeGreaterThan(0))
+    held.release()
+    // 화면에 없는 목록은 낡음 표시만 하므로, 돌아갔을 때 다시 받는지로 본다.
+    await screen.findByText(/(생성|추가)했습니다$/)
+    expect(nameB).toHaveValue('HR 에서 쓰는 중')
+    const before = lists.WP
+    await goTo('/projects/WP/settings')
+    await waitFor(() => expect(lists.WP).toBeGreaterThan(before))
   })
 
   // 삭제 확인 → DELETE → 토스트(받침 없는 이름은 「가」, WP-647) → /projects 로 이동해 빈 상태가 보인다.
