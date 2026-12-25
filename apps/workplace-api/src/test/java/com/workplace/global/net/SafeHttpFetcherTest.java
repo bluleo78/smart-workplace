@@ -76,6 +76,13 @@ class SafeHttpFetcherTest {
     server.createContext("/redir-loop", ex -> redirect(ex, "/redir-loop"));
     // 날 공백·| 가 든 Location — 브라우저처럼 인코딩해 따라가야 한다(비-ASCII 는 HttpServer 가 헤더로 못 보내 단위 단언으로 본다).
     server.createContext("/redir-raw", ex -> redirect(ex, "/echo?q=a b|c&ok=%41"));
+    // 쿼리만 온 Location — 경로 /dir/query 를 그대로 두고 쿼리만 바꿔 다시 와야 한다.
+    server.createContext(
+        "/dir/query",
+        ex -> {
+          if ("q=2".equals(ex.getRequestURI().getRawQuery())) send(ex, 200, "text/html", "q2");
+          else redirect(ex, "?q=2");
+        });
     server.createContext(
         "/echo", ex -> send(ex, 200, "text/html", ex.getRequestURI().getRawQuery()));
     server.createContext(
@@ -207,6 +214,36 @@ class SafeHttpFetcherTest {
     assertThat(new String(f.body(), StandardCharsets.UTF_8)).isEqualTo("q=a%20b%7Cc&ok=%41");
     assertThat(SafeHttpFetcher.encodeIllegal("/한 글?x=1")).isEqualTo("/%ED%95%9C%20%EA%B8%80?x=1");
     assertThat(SafeHttpFetcher.encodeIllegal("/a b|c%41%zz%")).isEqualTo("/a%20b%7Cc%41%25zz%25");
+  }
+
+  /** 쿼리만 온 Location 은 지금 경로의 마지막 부분까지 그대로 두고 따라간다. */
+  @Test
+  void redirectLocation_queryOnly_keepsPath() throws Exception {
+    Fetched f = html(local, base + "/dir/query?q=1");
+    assertThat(new String(f.body(), StandardCharsets.UTF_8)).isEqualTo("q2");
+    assertThat(f.finalUri()).hasToString(base + "/dir/query?q=2");
+  }
+
+  /** 경로 없는 상대 Location 의 절대화(RFC 3986 §5.2.2) — 쿼리가 있으면 쿼리만 바꾸고, 비었으면 지금 주소 그대로다. */
+  @Test
+  void resolveRedirect_withoutPath_keepsBasePath() throws Exception {
+    URI from = new URI("https://my_site.test:443/a/%ED%95%9C?q=1#old");
+    assertThat(SafeHttpFetcher.resolveRedirect(from, "?q=2"))
+        .hasToString("https://my_site.test:443/a/%ED%95%9C?q=2");
+    assertThat(SafeHttpFetcher.resolveRedirect(from, "?q=2#top"))
+        .hasToString("https://my_site.test:443/a/%ED%95%9C?q=2#top");
+    // 물음표만 온 것은 「빈 쿼리」라 지금 쿼리를 잇지 않는다.
+    assertThat(SafeHttpFetcher.resolveRedirect(from, "?"))
+        .hasToString("https://my_site.test:443/a/%ED%95%9C?");
+    assertThat(SafeHttpFetcher.resolveRedirect(from, " "))
+        .hasToString("https://my_site.test:443/a/%ED%95%9C?q=1");
+    assertThat(SafeHttpFetcher.resolveRedirect(new URI("https://site.test"), "?q=2"))
+        .hasToString("https://site.test?q=2");
+    // 경로·호스트가 있는 Location 은 전과 같다.
+    assertThat(SafeHttpFetcher.resolveRedirect(from, "b?q=2"))
+        .hasToString("https://my_site.test:443/a/b?q=2");
+    assertThat(SafeHttpFetcher.resolveRedirect(from, "//other.test"))
+        .hasToString("https://other.test");
   }
 
   @Test
