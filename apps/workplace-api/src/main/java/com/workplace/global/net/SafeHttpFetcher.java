@@ -37,14 +37,18 @@ import org.apache.hc.core5.util.Timeout;
  * 중단한다.
  *
  * <p>DNS 재바인딩 방지: 이름 해석·IP 대역 검사는 연결 계층에 끼운 {@link GuardedDnsResolver} 가 한다. 시스템 프록시 설정({@code
- * useSystemProperties})은 쓰지 않는다 — 프록시가 끼면 이름 해석이 프록시로 넘어가 검사를 우회한다.
+ * useSystemProperties})은 쓰지 않는다 — 프록시가 끼면 이름 해석이 프록시로 넘어가 검사를 우회한다. 접속은 첫 주소로만 하고 전체 상한을 넘긴 이름 풀이
+ * 뒤에는 접속하지 않는다({@link DeadlineDnsResolver}) — 주소를 여럿 둔 링크가 미리보기 스레드를 오래 붙잡지 못하게.
  */
 public class SafeHttpFetcher {
 
   /** 연결·읽기(소켓) 타임아웃. */
   static final Timeout HOP_TIMEOUT = Timeout.ofSeconds(3);
 
-  /** 리다이렉트를 포함한 요청 1건의 전체 시간 상한(ms). */
+  /**
+   * 리다이렉트를 포함한 요청 1건의 전체 시간 상한(ms). 진행 중인 요청의 취소는 {@link DeadlineDnsResolver} 가 정한 여유(0.2초)만큼 뒤에
+   * 온다.
+   */
   static final long TOTAL_TIMEOUT_MS = 5_000;
 
   /** 수동으로 따라갈 리다이렉트 최대 횟수. */
@@ -89,6 +93,8 @@ public class SafeHttpFetcher {
 
   // 연결 시점에 이름을 풀며 내부 주소를 거르는 해석기. 신뢰 호스트 판정(포트 검사 생략)도 여기에 묻는다.
   private final GuardedDnsResolver dns;
+  // 연결 계층에 끼우는 해석기 — dns 로 검사한 뒤 첫 주소만 넘기고, 마감이 지났으면 접속을 막는다.
+  private final DeadlineDnsResolver deadlineDns;
   private final CloseableHttpClient client;
   // 전체 5초 상한을 강제하려고 진행 중인 요청을 취소하는 타이머(HttpClient5 에는 전체 타임아웃이 없다).
   private final ScheduledExecutorService canceller;
@@ -106,11 +112,12 @@ public class SafeHttpFetcher {
   public SafeHttpFetcher(
       GuardedDnsResolver.HostResolver resolver, Collection<String> trustedHosts) {
     this.dns = new GuardedDnsResolver(resolver, trustedHosts);
+    this.deadlineDns = new DeadlineDnsResolver(dns);
     this.client =
         HttpClients.custom()
             .setConnectionManager(
                 PoolingHttpClientConnectionManagerBuilder.create()
-                    .setDnsResolver(dns)
+                    .setDnsResolver(deadlineDns)
                     .setDefaultConnectionConfig(
                         ConnectionConfig.custom()
                             .setConnectTimeout(HOP_TIMEOUT)
@@ -160,8 +167,18 @@ public class SafeHttpFetcher {
    */
   public Fetched fetch(String url, String accept, Predicate<String> mimeAllowed, int maxBytes)
       throws FetchException {
-    long deadline = System.currentTimeMillis() + TOTAL_TIMEOUT_MS;
-    URI current = parse(url);
+    deadlineDns.begin(TimeUnit.MILLISECONDS.toNanos(TOTAL_TIMEOUT_MS));
+    try {
+      return fetchWithinDeadline(parse(url), accept, mimeAllowed, maxBytes);
+    } finally {
+      deadlineDns.end();
+    }
+  }
+
+  /** 리다이렉트를 따라가며 가져온다 — 모든 홉이 {@link #fetch} 가 건 마감 하나를 나눠 쓴다. */
+  private Fetched fetchWithinDeadline(
+      URI start, String accept, Predicate<String> mimeAllowed, int maxBytes) throws FetchException {
+    URI current = start;
     for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
       Target target = checkUri(current);
       HttpGet get = new HttpGet(current);
@@ -172,10 +189,10 @@ public class SafeHttpFetcher {
       get.setHeader("User-Agent", USER_AGENT);
       get.setHeader("Accept", accept);
       get.setHeader("Accept-Language", "ko,en;q=0.8");
-      long remaining = deadline - System.currentTimeMillis();
-      if (remaining <= 0) throw new FetchException("시간 초과", true);
+      if (deadlineDns.remainingNanos() <= 0) throw new FetchException("시간 초과", true);
       // 남은 시간이 지나면 요청을 취소해 소켓을 끊는다 — 느리게 흘려보내는 응답이 5초를 넘기지 못하게.
-      ScheduledFuture<?> timer = canceller.schedule(get::cancel, remaining, TimeUnit.MILLISECONDS);
+      ScheduledFuture<?> timer =
+          canceller.schedule(get::cancel, deadlineDns.cancelDelayNanos(), TimeUnit.NANOSECONDS);
       try (ClassicHttpResponse res =
           client.executeOpen(
               new HttpHost(target.scheme(), target.host(), target.port()), get, null)) {
