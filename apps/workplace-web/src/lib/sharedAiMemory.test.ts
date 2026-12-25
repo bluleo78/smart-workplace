@@ -59,6 +59,9 @@ describe('안내 문구', () => {
     expect(spaceHint(space({ canManage: true }))).toContain('모든 항목을 고치고 지울 수 있습니다');
     expect(spaceHint(space({ canManage: false }))).toContain('내가 추가했거나 요청한 항목만');
     expect(spaceHint(space({}))).toContain('팀 모두에게 적용되는 규칙만 적어 주세요');
+    expect(spaceHint(space({ canAdd: false, canManage: true }))).toContain('팀 모두에게 적용되는 규칙만 적어 주세요');
+    // WP-3516: 보기 전용 멤버에게는 적어 달라고 하지 않는다.
+    expect(spaceHint(space({ canAdd: false }))).toBe('이 프로젝트에서 일하는 모든 AI가 읽습니다. 대화에서 나온 팀 규칙은 AI가 기억하고 정리합니다.');
     expect(historyIntro(space({ canManage: true }))).toContain('항목마다 되돌릴 수 있습니다');
     expect(historyIntro(space({ canManage: false }))).toContain('내가 추가했거나 요청한 항목은 되돌릴 수 있습니다');
   });
