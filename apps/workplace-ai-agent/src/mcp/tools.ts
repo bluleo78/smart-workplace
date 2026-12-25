@@ -42,6 +42,7 @@ import { RECURRING_QUESTION_MARKER } from '../agent/system-prompt.js';
 import { hasOccurrence, isReadableOccurrence, takePermit, type RecurringPermit } from './recurring-permits.js';
 import { findThreadAttachmentMeta } from '../agent/attachment-source.js';
 import { fileKind } from '../agent/attachment-presenter.js';
+import { oneLine } from '../agent/memory-block.js';
 import { buildReadChatAttachmentTool } from './home-attachment-tool.js';
 import { buildConversationSearchTool } from './conversation-search-tool.js';
 import { buildMemorySearchTool, buildMemoryTools } from './memory-tools.js';
@@ -1070,8 +1071,10 @@ export function buildTools(
           // summary 에 충돌 경고 한 줄을 덧붙인다 — 사용자 확인 카드에 노출되는 것은 summary 이므로
           // 카드에서 충돌을 알 수 있게 하려면 (ack 가 아니라) summary 에 넣어야 한다.
           // 같은 제목(예: 같은 참석자 바쁨 여러 구간)은 한 번만 적고 건수는 그대로 둔다.
-          const titles = [...new Set(overlapping.map((e) => e.title))].join(', ');
-          finalSummary += `\n[충돌] 같은 시간대에 겹침 ${overlapping.length}건이 있습니다: ${titles}`;
+          // 제목 속 줄바꿈은 공백으로 — 카드가 줄을 살려 그리므로, 밖에서 온 제목이 「참석자:」 같은 가짜 줄을 만들지 못하게 한다(WP-3618).
+          const titles = [...new Set(overlapping.map((e) => oneLine(e.title)))].join(', ');
+          // finalSummary(참석자 줄 포함)에 이어 붙인다 — summary 에서 다시 만들면 참석자 줄이 사라진다(WP-3618).
+          finalSummary = `${finalSummary}\n[충돌] 같은 시간대에 겹침 ${overlapping.length}건이 있습니다: ${titles}`;
         }
       } catch {
         // fail-open: 충돌 조회 실패는 무시하고 충돌 정보 없이 제안을 진행한다.

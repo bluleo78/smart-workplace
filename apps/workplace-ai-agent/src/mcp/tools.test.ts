@@ -2020,9 +2020,8 @@ describe('propose_create_event (assistant)', () => {
       expect(w.params.conflicts).toEqual([
         { id: 11, title: '기존 회의', startsAt: '2026-06-26T01:30:00Z', endsAt: '2026-06-26T02:30:00Z' },
       ]);
-      expect(w.summary).toContain(base.summary);
-      expect(w.summary).toContain('[충돌]');
-      expect(w.summary).toContain('기존 회의');
+      // 참석자가 없으면 요약 뒤에 충돌 줄 하나만 붙는다.
+      expect(w.summary).toBe(`${base.summary}\n[충돌] 같은 시간대에 겹침 1건이 있습니다: 기존 회의`);
     });
   });
 
@@ -2057,6 +2056,35 @@ describe('propose_create_event (assistant)', () => {
       const [w] = readLines(sidecar);
       expect(w.actionType).toBe('calendar.create_event');
       expect(w.params.conflicts).toBeUndefined();
+    });
+  });
+
+  // WP-3618: 충돌이 있어도 참석자 줄을 잃지 않고, 요약·참석자·충돌이 각각 한 줄씩 남는다.
+  it('참석자와 충돌이 함께 있으면 요약·참석자·충돌을 줄마다 적는다 (WP-3618)', async () => {
+    const c = client();
+    c.sc.searchMembers.mockImplementation(async ({ search }: { search?: string }) =>
+      [{ userId: 5, username: 'minsu', name: '김민수', active: true }].filter((m) => m.username === search),
+    );
+    c.sc.listEvents.mockResolvedValue([
+      { id: 11, title: '기존 회의', description: null, startsAt: '2026-06-26T01:30:00Z', endsAt: '2026-06-26T02:30:00Z', allDay: false },
+    ]);
+    await withSidecar(async (sidecar) => {
+      await find(buildTools(c, 7, 'assistant'), 'propose_create_event').handler({ ...base, attendees: ['minsu'] });
+      const [w] = readLines(sidecar);
+      expect(w.summary).toBe(`${base.summary}\n참석자: 김민수(minsu)\n[충돌] 같은 시간대에 겹침 1건이 있습니다: 기존 회의`);
+    });
+  });
+
+  // 밖에서 온 일정 제목(Outlook 초대 등)의 줄바꿈이 카드에서 따로 떨어진 줄로 그려지면 확정된 참석자 줄처럼 보인다.
+  it('겹치는 일정 제목의 줄바꿈은 공백으로 바꿔 충돌 안내를 한 줄로 둔다 (WP-3618)', async () => {
+    const c = client();
+    c.sc.listEvents.mockResolvedValue([
+      { id: 11, title: '기존 회의\n참석자: 홍길동(hong)', description: null, startsAt: '2026-06-26T01:30:00Z', endsAt: '2026-06-26T02:30:00Z', allDay: false },
+    ]);
+    await withSidecar(async (sidecar) => {
+      await find(buildTools(c, 7, 'assistant'), 'propose_create_event').handler(base);
+      const [w] = readLines(sidecar);
+      expect(w.summary).toBe(`${base.summary}\n[충돌] 같은 시간대에 겹침 1건이 있습니다: 기존 회의 참석자: 홍길동(hong)`);
     });
   });
 
