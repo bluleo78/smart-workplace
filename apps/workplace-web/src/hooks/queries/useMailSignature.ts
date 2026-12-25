@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { toast } from 'sonner';
 
 import { getMailSignature, updateMailSignature } from '../../api/mailSignature';
-import { handleApiError } from '../../lib/api-error';
+import { handleApiError, isTimeoutError } from '../../lib/api-error';
 import { withTimeout } from '../../lib/withTimeout';
 import type { MailSignature, UpdateMailSignatureRequest } from '../../types/mailSignature';
 
@@ -64,18 +64,30 @@ async function fetchLatestSignature(qc: QueryClient): Promise<MailSignature> {
 }
 
 /**
- * 보낼 값을 정한다(WP-3619) — 서명을 손대지 않았으면 손대지 않은 칸을 최신 값으로 바꾼다(낡은 폼이 다른 기기에서 바꾼 서명을 덮지 않게).
- * 최신 값을 받는 중이거나 마지막 재조회가 실패했으면 받아 오고, 그 밖에는 추가 조회 없이 캐시를 쓴다 — 폼은 앞 저장의 결과를 아직
- * 모를 수 있다(앞 저장을 기다리는 동안 차례가 밀린 저장).
+ * 최신으로 믿을 수 있는 캐시 값 — 받는 중이거나, 마지막 조회가 실패했거나, 오래됐거나(staleTime) 무효화됐으면 undefined.
+ * 화면을 오래 열어 두면 재조회 없이 낡으므로 시간도 본다(WP-3619).
+ */
+function readFreshSignature(qc: QueryClient): MailSignature | undefined {
+  const query = qc.getQueryCache().find<MailSignature>({ queryKey: mailSignatureKey });
+  // 조회가 실패하면 react-query 가 무효화 표시를 남기므로 isStaleByTime 이 실패도 함께 거른다.
+  if (!query || query.state.fetchStatus !== 'idle' || query.isStaleByTime(mailSignatureQuery.staleTime)) return undefined;
+  return query.state.data;
+}
+
+/**
+ * 보낼 값을 정한다(WP-3619) — 손대지 않은 칸을 최신 값으로 바꾼다(낡은 폼이 다른 기기나 앞 저장이 바꾼 값을 덮지 않게).
+ * - 서명을 손대지 않았으면: 믿을 수 있는 캐시(readFreshSignature)를 쓰고, 없으면 받아 온다.
+ * - 서명을 고쳤으면: 조회를 기다리지 않고 지금 캐시로 손대지 않은 스위치만 맞춘다.
  */
 async function toRequest(qc: QueryClient, { body, untouched }: SaveMailSignatureInput): Promise<UpdateMailSignatureRequest> {
-  if (!untouched.content) return body;
-  const state = qc.getQueryState<MailSignature>(mailSignatureKey);
-  const cached = state?.fetchStatus === 'idle' && state.status !== 'error' ? state.data : undefined;
-  const latest = cached ?? (await fetchLatestSignature(qc));
+  const latest = untouched.content
+    ? (readFreshSignature(qc) ?? (await fetchLatestSignature(qc)))
+    : qc.getQueryData<MailSignature>(mailSignatureKey);
+  if (!latest) return body;
+  const content = untouched.content ? latest : body;
   return {
-    html: latest.html,
-    pasted: latest.pasted,
+    html: content.html,
+    pasted: content.pasted,
     autoNew: untouched.autoNew ? latest.autoNew : body.autoNew,
     autoReply: untouched.autoReply ? latest.autoReply : body.autoReply,
   };
@@ -107,9 +119,17 @@ export function useUpdateMailSignature() {
         toast.error('최신 서명을 확인하지 못해 저장하지 않았습니다', { description: '잠시 뒤 다시 저장하세요' });
         return;
       }
-      handleApiError(e, '서명을 저장하지 못했습니다');
+      const timedOut = isTimeoutError(e);
+      if (timedOut) {
+        // 응답만 못 받았고 서버에는 저장됐을 수 있다 — 실패라고 단정하지 않는다(WP-3619).
+        toast.error('서명이 저장됐는지 확인하지 못했습니다', { description: '잠시 뒤 다시 저장하세요' });
+      } else {
+        handleApiError(e, '서명을 저장하지 못했습니다');
+      }
       // 최신 서명을 받던 조회는 PUT 전에 취소했다 — 다시 조회해 낡은 폼의 손대지 않은 칸을 채운다. 저장 단추가 바로 풀리게 기다리지 않는다(WP-3619).
-      void qc.invalidateQueries({ queryKey: mailSignatureKey });
+      const refetched = qc.invalidateQueries({ queryKey: mailSignatureKey });
+      // 시간이 넘은 저장은 서버에서 아직 처리 중일 수 있어, 방금 받은 값도 저장 전 값일 수 있다 — 믿지 않게 표시해 다음 저장이 다시 받게 한다(WP-3619).
+      if (timedOut) void refetched.then(() => qc.invalidateQueries({ queryKey: mailSignatureKey, refetchType: 'none' }));
     },
   });
 }

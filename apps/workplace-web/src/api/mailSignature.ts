@@ -14,12 +14,21 @@ export async function getMailSignature(): Promise<MailSignature> {
   return data;
 }
 
-/** 서명 저장을 끊는 시간 — 저장은 차례로 하므로 멈춘 저장 하나가 뒤 저장을 모두 막지 않게 한다. 서버가 외부 이미지를 받는 시간보다 넉넉히 둔다(WP-3619). */
+/** 서명 저장을 끊는 기본 시간 — 저장은 차례로 하므로 멈춘 저장 하나가 뒤 저장을 모두 막지 않게 한다. 서버가 외부 이미지를 받는 시간보다 넉넉히 둔다(WP-3619). */
 const SIGNATURE_PUT_TIMEOUT_MS = 120_000;
+/** 올리는 시간을 어림하는 가장 느린 회선 — 1ms 에 16자(약 128kbps). */
+const SIGNATURE_UPLOAD_CHARS_PER_MS = 16;
+
+/** 서명 저장 제한 시간 — 이미지를 넣은 큰 서명은 올리는 데 걸리는 만큼 늘린다. 느린 회선에서 매번 끊기지 않게(WP-3619). */
+export function signaturePutTimeoutMs(html: string): number {
+  return SIGNATURE_PUT_TIMEOUT_MS + Math.ceil(html.length / SIGNATURE_UPLOAD_CHARS_PER_MS);
+}
 
 /** 서명 저장 — 서버가 정리한 html 과 가져오지 못해 뺀 이미지 수(droppedImageCount)를 돌려준다. */
 export async function updateMailSignature(body: UpdateMailSignatureRequest): Promise<MailSignature> {
-  const { data } = await client.put<MailSignature>('/mail/signature', body, { timeout: SIGNATURE_PUT_TIMEOUT_MS });
+  const { data } = await client.put<MailSignature>('/mail/signature', body, {
+    timeout: signaturePutTimeoutMs(body.html),
+  });
   return data;
 }
 
