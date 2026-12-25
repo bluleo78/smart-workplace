@@ -133,14 +133,7 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
         1L,
         () -> {
           baseDsl.deleteFrom(WIKI_SPACE).where(WIKI_SPACE.ID.in(spaces)).execute();
-          // 올린 첨부의 바이너리도 지운다 — 커밋되는 테스트라 디스크에 남는다.
-          baseDsl
-              .select(FILE.STORAGE_PATH)
-              .from(FILE)
-              .where(FILE.UPLOADED_BY.in(users))
-              .fetch(FILE.STORAGE_PATH)
-              .forEach(path -> fileStore.deleteWithDerived(path, null));
-          baseDsl.deleteFrom(FILE).where(FILE.UPLOADED_BY.in(users)).execute();
+          TestFixtures.deleteUploadedFiles(baseDsl, fileStore, users);
           baseDsl.deleteFrom(AUDIT_LOG).where(AUDIT_LOG.USER_ID.in(users)).execute();
         });
     baseDsl.deleteFrom(USER_ROLE).where(USER_ROLE.USER_ID.in(users)).execute();

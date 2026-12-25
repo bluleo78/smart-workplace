@@ -1,5 +1,6 @@
 package com.workplace.support;
 
+import static com.workplace.jooq.Tables.FILE;
 import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
 import static com.workplace.jooq.Tables.MEMBERSHIP;
 import static com.workplace.jooq.Tables.PROJECT_STATUS;
@@ -9,8 +10,10 @@ import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_ROLE;
 
 import com.workplace.auth.service.AiAgentCredentialService;
+import com.workplace.file.storage.FileStore;
 import com.workplace.user.dto.AgentUsernames;
 import com.workplace.user.dto.UserKind;
+import java.util.Collection;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicLong;
@@ -378,5 +381,19 @@ public final class TestFixtures {
         .from(USER)
         .where(USER.ID.eq(userId))
         .fetchOne(USER.AGENT_RUNTIME);
+  }
+
+  /**
+   * 그 사람들이 올린 파일을 디스크의 바이너리(파생 파일 포함)까지 지운다 — 커밋되는 테스트는 파일이 디스크에 남는다. 테넌트 컨텍스트 안에서, 사용자를 지우기 전에
+   * 부른다.
+   */
+  public static void deleteUploadedFiles(
+      DSLContext dsl, FileStore fileStore, Collection<Long> userIds) {
+    dsl.select(FILE.STORAGE_PATH)
+        .from(FILE)
+        .where(FILE.UPLOADED_BY.in(userIds))
+        .fetch(FILE.STORAGE_PATH)
+        .forEach(path -> fileStore.deleteWithDerived(path, null));
+    dsl.deleteFrom(FILE).where(FILE.UPLOADED_BY.in(userIds)).execute();
   }
 }
