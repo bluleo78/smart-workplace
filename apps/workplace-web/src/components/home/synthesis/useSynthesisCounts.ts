@@ -26,7 +26,8 @@ export function useSynthesisCounts(): { loading: boolean; cells: SynthesisCountC
   // 오늘 일정 범위·거르기는 SynthesisLayer 와 같은 기기 날짜 키로 — 같은 쿼리 키로 합쳐지고 자정 직후에도 두 위젯이 같은 날을 본다(WP-2574 리뷰 후속).
   const { from, to } = todayRange(localKey)
   // SynthesisLayer 와 같은 날짜 헬퍼(synthesisDates)로 1년 전~오늘 범위를 만들어 같은 쿼리 키로 합쳐진다.
-  const dues = useMyIssueDues(dueQueryFrom(dateFromKey(localKey)), dueQueryTo(todayKey, to), { enabled: todayReady })
+  // openOnly 도 SynthesisLayer 와 같아야 요청이 합쳐진다. 완료·취소는 서버에서 뺀다(WP-3573).
+  const dues = useMyIssueDues(dueQueryFrom(dateFromKey(localKey)), dueQueryTo(todayKey, to), { enabled: todayReady, openOnly: true })
   const notifs = useNotifications(true)
   const mail = useMailSummary()
   const events = useVisibleCalendarEvents(from, to)

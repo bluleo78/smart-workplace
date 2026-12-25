@@ -136,7 +136,8 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
 
   // 마감 이슈 — 1년 전~오늘로 한 번에 조회해 '오늘 마감' 카운트와 '지남+오늘' 주의 행을 분리 산출.
   // 기준일(서버 오늘)이 확정되기 전에는 조회하지 않는다 — 로컬 날짜로 먼저 세면 서버 날짜가 오며 조회 키·수가 바뀐다.
-  const dues = useMyIssueDues(dueQueryFrom(dateFromKey(localKey)), dueQueryTo(todayKey, to), { enabled: !previewData && todayReady })
+  // 완료·취소는 세지 않으니 서버에서 빼고 받는다 — 쌓인 완료 이슈 때문에 쪽 수가 늘지 않게(WP-3573).
+  const dues = useMyIssueDues(dueQueryFrom(dateFromKey(localKey)), dueQueryTo(todayKey, to), { enabled: !previewData && todayReady, openOnly: true })
 
   // 멘션(코멘트 프록시) — 알림 목록 재사용(위젯과 동일 키 → dedupe).
   const notifs = useNotifications(!previewData)
