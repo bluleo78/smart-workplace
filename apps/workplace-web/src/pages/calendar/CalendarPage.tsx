@@ -141,6 +141,18 @@ function findSameEventChip(eventId: number | null, areas: HTMLElement[]): HTMLEl
 /** 일정 칩이 든 칸 — 월 보기 날짜 칸(gridcell)·주간 보기 날짜 열(data-move-day)·목록(데스크톱 목록 루트·모바일 날짜 묶음의 data-opener-area). 칩이 사라져도 초점을 받을 자리(WP-2606). */
 const OPENER_AREA_SELECTOR = '[role="gridcell"], [data-move-day], [data-opener-area]'
 
+/**
+ * 연 요소를 품은 칸들(안쪽부터) — 칩이 사라져도 초점을 받을 자리(WP-2606). 칩이 아직 DOM 에 있을 때 불러야 한다.
+ * 딥링크로 연 일정은 연 칩이 없어 칸도 없다. 연 요소 자신이 칸일 수 있다(「+N」 단추가 없어 날짜 칸으로 폴백한 경우) — 자신부터 걷는다.
+ */
+function openerAreas(opener: HTMLElement | null): HTMLElement[] {
+  const areas: HTMLElement[] = []
+  for (let a = opener?.closest<HTMLElement>(OPENER_AREA_SELECTOR); a; a = a.parentElement?.closest<HTMLElement>(OPENER_AREA_SELECTOR)) {
+    areas.push(a)
+  }
+  return areas
+}
+
 /** 딥링크 조회가 일시 오류로 실패했을 때의 토스트 id(WP-2764) — 같은 실패가 겹쳐 쌓이지 않게 한다. */
 const DEEPLINK_TRANSIENT_TOAST_ID = 'calendar-deeplink-transient'
 
@@ -816,6 +828,7 @@ export function CalendarPage() {
   // 주소에서 일정이 빠지면(최종 닫힘) 연 요소 기억을 비운다 — 기억은 한 열림 동안만 쓴다. 비워 두지 않으면 뒤로·앞으로 가기로
   // 같은 일정을 다시 열 때(openEdit 을 거치지 않음) 예전 칩으로 초점이 간다. EventDialog 가 닫히는 순간 값을 이미 잡아 둔다.
   // 두 번째 단계(삭제 확인·범위 선택)가 성공해 닫힐 때의 초점 복귀는 여기서 하지 않는다 — 그 경로는 EventDialog 가 이미 숨어 있어 페이지가 직접 돌려준다(restorePending, WP-2606).
+  // 단일→반복 저장도 연 칩이 바뀌어 페이지가 돌려준다(WP-3559).
   useEffect(() => {
     if (eventIdParam == null) openerRef.current = null
   }, [eventIdParam])
@@ -928,7 +941,7 @@ export function CalendarPage() {
       // 초점이 이미 있다 — 방금 우리가 준 곳이면 목록이 갱신돼 그 요소가 사라질 때까지 지켜보고(회차 시각이 바뀌는 수정은 목록이 늦게 와 옛 칩이 먼저 초점을 받는다),
       // 아니면(사용자가 옮김·칩이 남음) 빼앗지 않고 끝낸다. 지켜보는 동안에도 사용자 입력이 오면 forget 이 거둔다.
       // 성공 직후(immediate)에는 아직 일정 창·팝오버가 초점을 쥐고 있을 수 있어 비우지 않는다 — 그 뒤 초점이 빠지면 그때 돌려준다.
-      // 초점이 일정 삭제 확인창 안이면 비우지 않는다 — 재조회가 확인창 퇴장 애니메이션 중에 와도 확인창이 사라진 뒤 돌려줘야 한다(WP-2874).
+      // 초점이 일정 삭제 확인창·일정 창 안이면 비우지 않는다 — 재조회가 퇴장 애니메이션 중에 와도 창이 사라진 뒤 돌려줘야 한다(WP-2874·WP-3559).
       if (!immediate && !keepPendingWhileFocused(document.activeElement, pending.given)) pendingRestore.current = null
       return false
     }
@@ -1153,13 +1166,16 @@ export function CalendarPage() {
     }
     const stillOpen = watchOpen(editing)
     const { updatedAt: version, startsAt: openedStartsAt } = latestOf(editing)
+    // 반복으로 바꾸면 저장 응답이 캐시에서 첫 회차 모양이 돼 성공 시점엔 연 칩이 이미 없다 — 칸은 보낼 때 구해 둔다(WP-3559).
+    const recurringAreas = !editing.recurrenceRule && body.recurrenceRule ? openerAreas(openerRef.current) : null
     update.mutate(
       { id: editing.id, body, expectedUpdatedAt: version, openedStartsAt },
       // 다른 사람이 먼저 고친 충돌이면 옛 내용 폼을 닫는다 — 안내 토스트·목록 갱신은 훅이 한다(WP-1920).
       {
         onSuccess: (updated) => {
-          if (stillOpen()) closeDialog()
-          else adoptSavedEdit(updated, { target: editing, version, body })
+          if (!stillOpen()) adoptSavedEdit(updated, { target: editing, version, body })
+          else if (recurringAreas) closeAndRestoreFocus(false, updated.id, closeDialog, recurringAreas)
+          else closeDialog()
         },
         onError: (e) => {
           if (isEventConflict(e) && stillOpen()) closeDialog()
@@ -1179,17 +1195,17 @@ export function CalendarPage() {
     setConfirmDeleteOpen(true)
   }
 
-  // 2단계가 끝난 뒤(성공, 삭제·범위 수정의 충돌 — WP-3558) 닫기 — 일정 상세를 일반 닫기 규칙으로 닫고 초점을 돌려줄 자리를 기억한다(WP-2606).
+  // 2단계가 끝난 뒤(성공, 삭제·범위 수정의 충돌 — WP-3558)나 단일→반복 저장(WP-3559) 성공 뒤 닫기 — 일정 상세를 일반 닫기 규칙으로 닫고 초점을 돌려줄 자리를 기억한다(WP-2606).
   // deleted: 삭제 성공이면 연 칩은 곧 사라지므로 칩에 먼저 초점을 주지 않고 바로 칸으로 보낸다. eventId: 저장 성공이면 저장된 일정 id.
   // close: 일정 창을 닫는 함수 — 삭제 응답과 충돌은 그때의 최신 것을 넘긴다(WP-3493).
-  const closeAfterSecondStep = (deleted: boolean, eventId: number | null, close: () => void = closeDialog) => {
-    // 연 칩을 품은 칸들은 성공 순간에 구한다 — 이때 칩은 아직 DOM 에 있다(목록 무효화를 기다리지 않는다). 딥링크로 연 일정은 연 칩이 없어 칸도 없다.
+  // areas: 연 칩을 품은 칸들. 2단계는 응답 순간에도 칩이 DOM 에 있어(목록 무효화를 기다리지 않는다) 여기서 구하고, 단일→반복은 보낼 때 구해 넘긴다.
+  const closeAndRestoreFocus = (
+    deleted: boolean,
+    eventId: number | null,
+    close: () => void = closeDialog,
+    areas: HTMLElement[] = openerAreas(openerRef.current),
+  ) => {
     const opener = openerRef.current
-    const areas: HTMLElement[] = []
-    // 연 요소 자신이 칸일 수 있다(「+N」 단추가 없어 날짜 칸으로 폴백한 경우) — parentElement 가 아니라 자신부터 걷는다.
-    for (let a = opener?.closest<HTMLElement>(OPENER_AREA_SELECTOR); a; a = a.parentElement?.closest<HTMLElement>(OPENER_AREA_SELECTOR)) {
-      areas.push(a)
-    }
     const pending = { el: deleted ? null : opener, areas, eventId, given: null as HTMLElement | null }
     pendingRestore.current = pending
     close()
@@ -1216,12 +1232,12 @@ export function CalendarPage() {
       if (!isOpenDeleted(target, scope)) return
       // 다시 열어 띄운 삭제 확인·범위 선택도 거둔다 — 남으면 지워진 일정에 요청을 또 보낼 수 있다(WP-3493).
       closeSecondStep()
-      closeAfterSecondStep(true, null, openTargetRef.current.close)
+      closeAndRestoreFocus(true, null, openTargetRef.current.close)
     },
     onError: (e: unknown) => {
       if (!stillOpen()) return
       // 일정 창이 이미 숨어 있어 성공 때와 같은 길로 닫는다 — 초점을 연 칩에 돌려주고, 닫기는 응답 때의 최신 것을 쓴다.
-      if (isEventConflict(e)) closeAfterSecondStep(false, target.id, openTargetRef.current.close)
+      if (isEventConflict(e)) closeAndRestoreFocus(false, target.id, openTargetRef.current.close)
       else setSuspendedId(null)
     },
   })
@@ -1251,13 +1267,13 @@ export function CalendarPage() {
   // 범위 선택 뒤 수정 — 충돌(다른 사람이 먼저 고침)이면 옛 내용으로 돌아가지 않고 닫는다. 안내 토스트·목록 갱신은 훅이 한다(WP-1920).
   const updateScopeCallbacks = (stillOpen: () => boolean, sent: Parameters<typeof adoptSavedEdit>[1]) => ({
     onSuccess: (updated: CalendarEvent | undefined) => {
-      if (stillOpen()) closeAfterSecondStep(false, updated?.id ?? null)
+      if (stillOpen()) closeAndRestoreFocus(false, updated?.id ?? null)
       else adoptSavedEdit(updated, sent)
     },
     onError: (e: unknown) => {
       if (!stillOpen()) return
       // 삭제 충돌과 같은 길로 닫아 초점을 연 칩에 돌려준다(WP-3558).
-      if (isEventConflict(e)) closeAfterSecondStep(false, sent.target.id, openTargetRef.current.close)
+      if (isEventConflict(e)) closeAndRestoreFocus(false, sent.target.id, openTargetRef.current.close)
       else setSuspendedId(null)
     },
   })
@@ -1663,6 +1679,7 @@ export function CalendarPage() {
         // 끌어 옮기는 중에도 저장을 막는다 — 두 요청이 같은 버전으로 겨루면 하나가 자기 변경과 충돌한다.
         isPending={update.isPending || move.isPending}
         restoreFocusTo={openerRef}
+        restoreFocus={() => restorePending(true)}
         suspended={suspendedId != null && suspendedId === eventIdParam}
         openingRef={openingSeqRef}
         savedEvent={savedEdit?.of === editing ? savedEdit?.saved : undefined}

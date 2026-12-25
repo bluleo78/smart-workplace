@@ -76,6 +76,7 @@ import {
   toEventRequest,
 } from '@/lib/calendarEventForm'
 import { attendeeDisplayName, attendeeKey, reminderLabel, SHOW_AS_OPTIONS, sortAttendeesForView } from '@/lib/calendarEventView'
+import { EVENT_DIALOG_TESTID } from '@/lib/calendarFocusRestore'
 import { resolvePalette } from '@/lib/calendarPalette'
 import { changedTagIds, eventTagHint, newEventTagHint, TAG_HINT_SHARED_OUTLOOK } from '@/lib/calendarTag'
 import { INCOMPLETE_DATE_MESSAGE, isIncompleteDateInput } from '@/lib/dateInput'
@@ -144,6 +145,11 @@ interface EventDialogProps {
    */
   restoreFocusTo?: React.RefObject<HTMLElement | null>
   /**
+   * 최종 닫힘에서 호출부가 초점을 직접 돌려줄 기회 — 돌려줬으면 true (WP-3559).
+   * 단일→반복 저장은 연 칩이 창보다 먼저 사라지거나 뒤의 재조회로 바뀌어, 어느 칩이 받을지는 호출부만 안다.
+   */
+  restoreFocus?: () => boolean
+  /**
    * 삭제 확인·범위 선택 때문에 잠시 숨긴 상태인가(WP-3493 리뷰 후속) — 숨긴 동안 open 은 false 다.
    * 취소·실패로 다시 보이면 새로 연 것이 아니므로 쓰던 내용을 그대로 둔다. 숨긴 동안 같은 일정을 새로 열었는지는 openingRef 로 가른다.
    */
@@ -189,6 +195,7 @@ export function EventDialog({
   onDelete,
   isPending = false,
   restoreFocusTo,
+  restoreFocus,
   suspended = false,
   openingRef,
   savedEvent,
@@ -362,7 +369,14 @@ export function EventDialog({
     if (!noOtherDialogCovers(el)) return
     // 최종 닫힘 — 한 번 쓰면 비운다.
     closingTarget.current = null
-    if (e.defaultPrevented || !el.isConnected) return
+    // 호출부가 돌려줬으면 여기서 끝낸다(WP-3559). 연 칩이 아직 붙어 있는지보다 먼저 묻는다 — 호출부가 「자기가 준 곳」으로
+    // 기억해 둬야 재조회로 칩이 바뀔 때 다시 옮긴다.
+    if (e.defaultPrevented) return
+    if (restoreFocus?.()) {
+      e.preventDefault()
+      return
+    }
+    if (!el.isConnected) return
     // 마우스로 닫아도 스크롤이 튀지 않게 한다(공용 복원 focusNearest 와 같은 이유).
     el.focus({ preventScroll: true })
     // 초점을 받았을 때만 기본 동작을 막는다. 받지 못했으면(숨은·막힌 칩) 막지 않아 이어 도는 공용 복원(useDialogFocusRestore)이
@@ -712,7 +726,7 @@ export function EventDialog({
     <Dialog open={open} onOpenChange={onOpenChange} modal={aiAware.modal}>
       {aiAware.overlay}
       <DialogContent
-        data-testid="calendar-event-dialog"
+        data-testid={EVENT_DIALOG_TESTID}
         // 상세 보기는 본문 스크롤·응답 줄 고정을 위해 세로 flex — 여백은 EventDetailView 안쪽이 맡는다.
         // 폼은 한 단계 넓게(sm:max-w-xl) — 아이콘 줄에서 시작·종료 datetime-local 두 칸이 한 줄에 들어가게(한국어 표기 「2026. 10. 19. 오전 10:00」 기준).
         // 높이는 화면 안(85vh·위아래 1rem)으로 — 휴대폰 하단 탭바가 보이면 index.css 「하단 탭바 위 대화상자」가 탭바 위 영역 가운데로 옮기고
