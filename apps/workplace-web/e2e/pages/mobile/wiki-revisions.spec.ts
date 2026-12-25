@@ -67,6 +67,18 @@ test.describe('모바일 노트 버전 기록', () => {
     await expect(a.getByTestId('wiki-page-header').getByRole('button', { name: '페이지 메뉴' })).toBeFocused()
   })
 
+  // 미리보기 ‹ 는 층과 함께 사라진다(WP-3555) — 덮여 있던 목록(inert)이 풀린 뒤 보던 판의 줄이 초점을 받는지는 실제 브라우저만 안다.
+  test('미리보기의 ‹ 를 키보드로 눌러 목록으로 돌아오면 초점이 보던 판의 줄로 간다', { tag: '@input' }, async ({ authenticatedPage: a }) => {
+    await openNote(a)
+    await openHistory(a)
+    await revItem(a, 4).focus()
+    await a.keyboard.press('Enter')
+    await previewLayer(a).getByTestId('mobile-back').focus()
+    await a.keyboard.press('Enter')
+    await expect(previewLayer(a)).toHaveCount(0)
+    await expect(revItem(a, 4)).toBeFocused()
+  })
+
   test('⋯ → 전체화면 목록 → 판 탭 → 전체화면 미리보기·하단 복원, 뒤로가기는 미리보기 → 목록 → 노트', { tag: '@layout' }, async ({ authenticatedPage: a }) => {
     await openNote(a)
     await openHistory(a)

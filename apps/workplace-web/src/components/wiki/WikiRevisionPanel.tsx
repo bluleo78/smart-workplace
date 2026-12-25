@@ -1,5 +1,5 @@
 import { X } from 'lucide-react'
-import { Fragment, type ReactNode, useId, useMemo } from 'react'
+import { Fragment, type ReactNode, useId, useMemo, useRef } from 'react'
 
 import { AiLabel } from '@/components/ai/AiLabel'
 import { subPaneHeaderClass } from '@/components/layout/Page'
@@ -10,6 +10,7 @@ import { SELECTED_ROW_CLASS } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
 
 import type { WikiRevisionItem, WikiRevisionList as WikiRevisionListData, WikiRevisionPerson } from '../../types/wiki'
+import { useRevisionPreviewFocus } from './useRevisionPreviewFocus'
 import type { WikiRevisionHistory } from './useWikiRevisionHistory'
 import {
   editLockRevisionTail,
@@ -97,6 +98,7 @@ export function WikiRevisionList({ revisions, className }: { revisions: WikiRevi
                 <li key={rowKey} className="relative">
                   <RevisionRow
                     testId={`wiki-revision-item-${e.item.version}`}
+                    version={e.item.version}
                     selected={selectedVersion === e.item.version}
                     onClick={() => revisions.select(e.item.version)}
                     blockedReason={blockedReason}
@@ -205,6 +207,7 @@ function LockLogRow({ item }: { item: WikiRevisionItem }) {
  */
 function RevisionRow({
   testId,
+  version,
   selected,
   onClick,
   primary,
@@ -212,6 +215,8 @@ function RevisionRow({
   blockedReason,
 }: {
   testId: string
+  /** 저장된 판 번호 — 미리보기를 닫은 뒤 초점을 돌릴 줄을 찾는 표식(useRevisionPreviewFocus). 현재 버전 줄은 없다. */
+  version?: number
   selected: boolean
   onClick: () => void
   /** 있으면 비활성(사유는 aria-description 으로 읽힌다). */
@@ -228,11 +233,16 @@ function RevisionRow({
       <button
         type="button"
         data-testid={testId}
+        data-revision-version={version}
         aria-current={selected ? 'true' : undefined}
         disabled={blocked}
         aria-describedby={secondaryId}
         aria-description={blockedReason ?? undefined}
-        onClick={onClick}
+        onClick={(e) => {
+          // Safari 는 마우스로 누른 단추에 초점을 주지 않는다 — 직접 줘야 「현재 버전」을 눌러 닫을 때 보던 판의 줄로 초점·스크롤이 튀지 않는다(WP-3555).
+          e.currentTarget.focus({ preventScroll: true })
+          onClick()
+        }}
         className={cn(
           'absolute inset-0 block w-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
           'disabled:cursor-not-allowed disabled:opacity-50',
@@ -265,8 +275,13 @@ function RevisionRow({
  * 본문을 덮지 않고 옆으로 밀어 공존한다 — 노트는 reading 폭(768px, 왼쪽 정렬)이라 넓은 화면에서도 패널과 겹치지 않는다.
  */
 export function WikiRevisionPanel({ revisions }: { revisions: WikiRevisionHistory }) {
+  // 미리보기 바의 단추로 미리보기만 닫으면 보던 판의 줄(없으면 ✕)로 초점을 돌린다(WP-3555).
+  const panelRef = useRef<HTMLElement>(null)
+  const closeRef = useRef<HTMLButtonElement>(null)
+  useRevisionPreviewFocus(revisions.selectedVersion, panelRef, closeRef)
   return (
     <aside
+      ref={panelRef}
       aria-label="버전 기록"
       data-testid="wiki-revision-panel"
       className="flex min-h-0 w-64 shrink-0 flex-col border-l bg-card"
@@ -274,6 +289,7 @@ export function WikiRevisionPanel({ revisions }: { revisions: WikiRevisionHistor
       <div className={subPaneHeaderClass}>
         <span>버전 기록</span>
         <Button
+          ref={closeRef}
           variant="ghost"
           size="icon"
           aria-label="버전 기록 닫기"

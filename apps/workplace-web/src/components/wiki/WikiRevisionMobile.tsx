@@ -1,8 +1,11 @@
+import { useRef } from 'react'
+
 import { MobileDetailBar } from '@/components/mobile/MobileDetailBar'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 
+import { useRevisionPreviewFocus } from './useRevisionPreviewFocus'
 import type { WikiRevisionHistory } from './useWikiRevisionHistory'
 import { revisionVersionLabel } from './wikiRevisionFormat'
 import { WikiRevisionList } from './WikiRevisionPanel'
@@ -38,10 +41,14 @@ export function WikiRevisionMobile({
   const { selectedItem } = revisions
   // 판을 골랐으면 미리보기 층이 목록 위를 덮는다 — 그동안 아래 목록은 보조기술·포커스 이동에서 뺀다(스크롤 위치 보존용으로 마운트만 둔다).
   const previewing = revisions.selectedVersion != null
+  // 미리보기 ‹ 로 목록에 돌아오면 보던 판의 줄(없으면 목록 ‹)로 초점을 돌린다(WP-3555). inert 는 같은 커밋에서 풀려 효과가 돌 땐 초점을 받을 수 있다.
+  const listRef = useRef<HTMLDivElement>(null)
+  const listBackRef = useRef<HTMLButtonElement>(null)
+  useRevisionPreviewFocus(revisions.selectedVersion, listRef, listBackRef)
   return (
     <div data-testid="wiki-revision-mobile" aria-label="버전 기록" role="region" className={cn(layerClass, 'pt-[env(safe-area-inset-top)]')}>
-      <div inert={previewing} aria-hidden={previewing || undefined} className="flex min-h-0 flex-1 flex-col">
-        <MobileDetailBar title="버전 기록" showAi={false} onBack={revisions.close} />
+      <div ref={listRef} inert={previewing} aria-hidden={previewing || undefined} className="flex min-h-0 flex-1 flex-col">
+        <MobileDetailBar title="버전 기록" showAi={false} onBack={revisions.close} backRef={listBackRef} />
         <WikiRevisionList
           revisions={revisions}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[calc(0.5rem+env(safe-area-inset-bottom))]"
