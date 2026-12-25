@@ -86,9 +86,10 @@ import tools.jackson.databind.ObjectMapper;
  *
  * <p>「지금 실행」(테스트 실행, WP-1313)은 일정과 관계없이 한 번 실행한다 — 자기 실행 id 로 결과를 따로 받아 다음 회차·연속 실패 수·회차 수·AI 작업
  * 기록을 바꾸지 않고, 결과 글에는 테스트 표시를 붙인다. 되돌릴 수 없는 쓰기는 ai-agent 가 멈추고 질문으로 남기며(issue.recurring_test_run),
- * 누른 사람이 답하면 이어 처리가 그 멈춘 쓰기만 실행한다. 다시 눌러 질문 없이 성공하면 앞선 테스트 질문은 비운다(WP-3620). 한 반복에 결과를 기다리는 실행(정기
- * 회차·이어 처리·테스트 실행)이나 정기 회차가 남긴 답을 기다리는 질문이 있으면 누를 수 없고(409), 테스트 실행이 도는 동안 정기 회차가 되면 결과를 기다리는 회차처럼
- * 미룬다(WP-989 규칙 재사용).
+ * 누른 사람이 답하면 이어 처리가 그 멈춘 쓰기만 실행한다. 다시 눌러 질문 없이 성공하면 앞선 테스트 질문은 비운다(WP-3620). 쓰기를 멈추지 않는 뒤 실행(정기 회차,
+ * 맡긴 사람이 누른 직접 실행)을 보낼 때는 앞선 테스트 질문은 남기고 그 허락만 거둔다(WP-3622). 한 반복에 결과를 기다리는 실행(정기 회차·이어 처리·테스트
+ * 실행)이나 정기 회차가 남긴 답을 기다리는 질문이 있으면 누를 수 없고(409), 테스트 실행이 도는 동안 정기 회차가 되면 결과를 기다리는 회차처럼 미룬다(WP-989 규칙
+ * 재사용).
  *
  * <p>같은 AI 의 정기 회차는 줄을 서서 하나씩 나간다(WP-1407). 같은 AI 의 정각 회차 여럿이 같은 분에 함께 나가 한 모델 서버를 나눠 쓰다 시간 상한을 넘기고
  * 연속 실패로 멈췄기 때문이다. 이 테넌트에 그 AI 의 결과를 기다리는 실행(정기 회차·이어 처리·테스트 실행, 묘비 포함)이 있으면 그 AI 의 다른 정기 회차는 보내지
@@ -446,6 +447,12 @@ public class IssueRecurrenceService {
     String runId = issue.id() + "-t" + now.toEpochMilli();
     // 일정 있는 반복의 테스트 실행은 lastRunAt 을 바꾸지 않는다 — 새 글 기준은 마지막 정기 회차를 보낸 시각. row 는 잠글 때 읽은 갱신 전 값이다.
     var chat = recentChat.read(row);
+    // WP-3622: 맡긴 사람이 누른 직접 실행은 쓰기를 멈추지 않는다(ai-agent isGatedRecurringRun 의 「막지 않음」과 같은 식).
+    // 앞선 질문이 물은 일을 이번에 할 수 있으니 허락을 거둔다. 그 밖의 「지금 실행」은 쓰기를 멈추므로 허락을 남긴다.
+    boolean runByOwner = callerId == row.createdBy();
+    if (IssueRecurrenceRules.isManual(row.rrule()) && runByOwner) {
+      revokeTestPermits(row);
+    }
     repository.markTestDispatched(issue.id(), runId, now, callerId);
     // WP-2291: 직접 실행은 이 「지금 실행」이 곧 회차라 정기 회차가 없어 lastRunAt 이 영영 비고, 그러면 매번 모든 사람 글이 새 글로 보인다.
     // 정기 회차(markDispatched)처럼 맥락을 읽은 뒤 보낸 시각으로 옮긴다 — 회차 수·실패 수·다음 회차·켜짐·작업 기록은 그대로(테스트 실행 자리).
@@ -468,7 +475,7 @@ public class IssueRecurrenceService {
             true,
             chat,
             // WP-2293: 누른 사람이 반복을 맡긴 사람인지 — 아니면 ai-agent 가 되돌릴 수 없는 쓰기를 멈춘다.
-            callerId == row.createdBy()));
+            runByOwner));
   }
 
   /**
@@ -722,6 +729,8 @@ public class IssueRecurrenceService {
         runId,
         Math.max(0, Duration.between(waitFrom, now).toMillis()),
         row.queuedAt() != null);
+    // WP-3622: 정기 회차는 쓰기를 멈추지 않으니 앞선 「지금 실행」 질문의 허락을 거둔다. 건너뛰거나 미룬 회차는 여기까지 오지 않는다.
+    revokeTestPermits(row);
     repository.markDispatched(row.issueId(), runId, now, next);
     agentWorkService.startOrUpdateTracked(issue.id(), row.agentUserId(), TOOL, runningPatch());
     publisher.publishEvent(
@@ -743,6 +752,20 @@ public class IssueRecurrenceService {
             // 정기 회차는 맡긴 사람 권한 그대로 도니 runByOwner 를 싣지 않는다.
             null));
     return true;
+  }
+
+  /**
+   * 쓰기를 멈추지 않는 실행을 보내기 전에 앞선 「지금 실행」 질문의 허락을 거둔다(WP-3622) — 남겨 두면 그 실행이 이미 한 일(예: 메일)을 뒤늦은 답이 확인 없이
+   * 또 한다. 질문 자체는 누른 사람이 답을 기다리므로 남긴다(WP-1313).
+   *
+   * <p>목록은 null 로 비우지 않고 허락 없음 표지로 둔다 — ai-agent 는 직접 실행 + 맡긴 사람 + 빈 목록의 이어 처리를 「막지 않음」으로 본다. 결과를
+   * 받을 때가 아니라 보낼 때 거두는 것은, 실패·결과 미수신이어도 이미 썼을 수 있고 도는 중에 일정이 바뀌면 그 실행이 쓰기를 멈췄는지 알 수 없어서다. 도는 동안의 답은
+   * 어차피 409 다.
+   */
+  private void revokeTestPermits(IssueRecurrenceRow row) {
+    if (!row.testQuestion()) return;
+    repository.revokeQuestionPermits(
+        row.issueId(), pausedJson(List.of(RecurringPausedAction.NO_PERMIT)));
   }
 
   /**
@@ -1019,7 +1042,8 @@ public class IssueRecurrenceService {
       // 질문 없이 끝난 뒤 회차가 앞선 질문을 낡게 만든다 — 소유자의 다음 아무 글이 지난 회차의 질문(예: 「메일 보낼까요?」)에 대한 답으로
       // 잡혀 소유자 권한으로 이미 의미 없는 쓰기를 하지 않게 지운다. 실패한 회차는 앞선 질문을 대신하지 못하므로 그대로 둔다 — 다만 끝난
       // 「한 번만」(WP-1315)은 이어 갈 일정이 없고, 남은 질문은 끝난 작업을 답으로 되살리므로 실패여도 지운다.
-      // 「지금 실행」이 남긴 테스트 질문(WP-1313)은 정기 회차와 따로라 남긴다 — 누른 사람이 답을 기다리는 질문이 정기 회차에 사라지지 않게.
+      // 「지금 실행」이 남긴 테스트 질문(WP-1313)은 정기 회차와 따로라 남긴다 — 누른 사람이 답을 기다리는 질문이 정기 회차에 사라지지 않게. 그 질문의
+      // 쓰기 허락은 회차를 보낼 때 거뒀다(WP-3622).
       repository.clearPendingQuestion(issueId);
     }
     if (onceDone) {
@@ -1083,8 +1107,8 @@ public class IssueRecurrenceService {
   /**
    * 테스트 실행(WP-1313) 하나의 결과를 반영한다 — 테스트 대기를 비우고 그 AI 이름으로 테스트 표시를 붙인 결과 글을 남긴다. 질문이면(되돌릴 수 없는 쓰기를
    * 멈췄거나 본문이 확인을 받으라고 함) 누른 사람이 답하는 테스트 질문으로 두고 멈춘 쓰기 목록을 함께 남긴다 — 답을 받은 이어 처리가 그 쓰기만 실행한다. 다음
-   * 회차·연속 실패 수·켜짐·AI 작업 기록은 바꾸지 않는다(실패도 글만). 질문 없이 성공하면 앞선 테스트 질문과 멈춘 쓰기 목록을 비운다(WP-3620 — 실패면
-   * 남긴다). 묘비면 글만 남긴다.
+   * 회차·연속 실패 수·켜짐·AI 작업 기록은 바꾸지 않는다(실패도 글만). 질문 없이 성공하면 앞선 테스트 질문과 멈춘 쓰기 목록을 비운다(WP-3620 — 실패면 남긴다.
+   * 다만 쓰기를 멈추지 않는 실행이었으면 허락은 보낼 때 이미 거뒀다, WP-3622). 묘비면 글만 남긴다.
    */
   private void applyTestResult(
       IssueRecurrenceRow row,
