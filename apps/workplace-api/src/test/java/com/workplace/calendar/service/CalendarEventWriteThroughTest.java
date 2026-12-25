@@ -1488,6 +1488,26 @@ class CalendarEventWriteThroughTest extends ExternalClientMockedTestBase {
     assertThat(cnt).isZero();
   }
 
+  /** 외부 일정은 회차마다 따로 저장된 단일 행이라 「이 일정만」에 회차 날짜가 함께 와도 충돌(WP-3558)로 막지 않고 지운다. */
+  @Test
+  void delete_external_event_with_this_scope_and_occurrence_date_is_deleted() {
+    when(calendarTransport.createEvent(eq(ownerId), any(), eq("gcal-write"), any()))
+        .thenReturn("graph-evt-this");
+    CalendarEventResponse created = eventService.create(ownerId, req(extCalId, null));
+
+    eventService.delete(
+        ownerId, created.id(), com.workplace.calendar.dto.EditScope.THIS, created.startsAt());
+
+    verify(calendarTransport).deleteEvent(eq(ownerId), any(), eq("graph-evt-this"));
+    Integer cnt =
+        new TransactionTemplate(txManager)
+            .execute(
+                s ->
+                    dsl.fetchCount(
+                        dsl.selectFrom(CALENDAR_EVENT).where(CALENDAR_EVENT.ID.eq(created.id()))));
+    assertThat(cnt).isZero();
+  }
+
   /**
    * Graph DELETE 404(이미 없음) → 성공. transport.deleteEvent 가 정상 반환(GraphApiClient 가 404 를 성공 처리)하면 예외
    * 없이 로컬 삭제까지 진행한다. 502(아래 테스트)와의 분기: 404 는 transport 가 throw 하지 않으므로 502 로 둔갑하지 않고 로컬 삭제를 막지 않는다.

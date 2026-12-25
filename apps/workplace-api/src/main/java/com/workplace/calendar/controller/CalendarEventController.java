@@ -191,7 +191,10 @@ public class CalendarEventController {
     return ResponseEntity.noContent().build();
   }
 
-  /** 일정 삭제. 반복 일정은 scope/occurrenceDate 로 적용 범위 지정. scope 미지정 시 ALL(시리즈 전체 삭제). */
+  /**
+   * 일정 삭제. 반복 일정은 scope/occurrenceDate 로 적용 범위 지정. scope 미지정 시 ALL(시리즈 전체 삭제). 고른 범위가 지금 일정의 반복 여부와
+   * 어긋나면 409 EVENT_CONFLICT(WP-3558).
+   */
   @DeleteMapping("/{id}")
   @RequirePermission("calendar:write")
   public ResponseEntity<Void> delete(

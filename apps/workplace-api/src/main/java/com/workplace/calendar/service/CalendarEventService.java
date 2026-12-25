@@ -1721,8 +1721,10 @@ public class CalendarEventService {
    */
   private void doDeleteLocal(
       long callerId, long id, EditScope scope, OffsetDateTime occurrenceDate) {
-    LockedTarget locked = lockAndRecheckOccurrence(callerId, id, scope, occurrenceDate, false);
+    LockedTarget locked = lockAndReread(callerId, id);
     CalendarEventResponse target = locked.target();
+    // 사전검증 뒤 반복이 켜지거나 꺼졌을 수 있어 잠근 행으로 다시 본다(WP-3558).
+    requireDeletableScope(target, scope, occurrenceDate);
 
     // override 별도 일정 자신의 id 를 occurrenceDate 없이(=scope 인지 못하고 "독립 삭제"로) 요청받은 경우(#816).
     // override 이벤트 행 자체는 recurrenceRule=null 이라 바로 아래 분기로 빠지면 repo.delete(id) 가 실행되는데,
@@ -2520,7 +2522,9 @@ public class CalendarEventService {
    *
    * @throws CalendarEventNotFoundException 미존재 또는 비-owner(존재 은닉)
    * @throws ReadOnlyCalendarException 읽기전용 캘린더 소속 일정
-   * @throws IllegalArgumentException THIS·THIS_AND_FOLLOWING 인데 occurrenceDate 누락
+   * @throws CalendarEventConflictException 고른 삭제 범위가 지금 일정의 반복 여부와 어긋남({@link
+   *     #requireSameRecurrence})
+   * @throws IllegalArgumentException THIS_AND_FOLLOWING 인데 occurrenceDate 누락, 반복 일정에 없는 회차
    */
   @Transactional(readOnly = true)
   public void validateDeletable(
@@ -2528,10 +2532,9 @@ public class CalendarEventService {
     requireOwner(callerId, id);
     requireOrganizer(callerId, id);
     requireWritableEvent(id);
-    requireOccurrenceDateIfRecurring(
-        repo.findById(callerId, id).orElseThrow(() -> new CalendarEventNotFoundException(id)),
-        scope,
-        occurrenceDate);
+    CalendarEventResponse target =
+        repo.findById(callerId, id).orElseThrow(() -> new CalendarEventNotFoundException(id));
+    requireDeletableScope(target, scope, occurrenceDate);
   }
 
   /**
@@ -2579,13 +2582,11 @@ public class CalendarEventService {
   }
 
   /**
-   * 원본 행을 잠그고 다시 읽어 회차 식별자를 재검증한 뒤 돌려준다 — 로컬 수정·삭제의 쓰기 tx 첫 단계(WP-761).
+   * 원본 행을 잠그고 다시 읽어 회차 식별자를 재검증한 뒤 돌려준다 — 로컬 수정의 쓰기 tx 첫 단계(WP-761). 삭제는 {@link #lockAndReread} 뒤에
+   * 반복 어긋남부터 보고 같은 재검증을 한다(WP-3558).
    *
    * <p>사전검증(checkUpdatable/validateDeletable)은 잠금 없이 별도 tx 에서 돌아, 같은 회차를 동시에 나누거나 지우는 요청이 모두 통과했다.
    * 잠금으로 차례를 세우면 늦은 쪽은 앞선 쪽이 잘라 둔 RRULE 을 읽고, 차례로 보냈을 때처럼 「반복 일정에 없는 회차」 400 을 받는다.
-   *
-   * <p>잠금은 {@link #lockSeriesFor} 가 시리즈 순서 규칙(마스터 → override)대로 건다. 잠근 마스터 회차를 함께 돌려줘, 호출자(#816 삭제
-   * 갈래)가 같은 역조회를 잠금 밖에서 다시 하지 않게 한다.
    */
   private LockedTarget lockAndRecheckOccurrence(
       long callerId,
@@ -2593,10 +2594,19 @@ public class CalendarEventService {
       EditScope scope,
       OffsetDateTime occurrenceDate,
       boolean shiftRequest) {
+    LockedTarget locked = lockAndReread(callerId, id);
+    requireOccurrenceDateIfRecurring(locked.target(), scope, occurrenceDate, shiftRequest);
+    return locked;
+  }
+
+  /**
+   * 원본 행을 잠그고 다시 읽는다. 잠금은 {@link #lockSeriesFor} 가 시리즈 순서 규칙(마스터 → override)대로 건다. 잠근 마스터 회차를 함께
+   * 돌려줘, 호출자(#816 삭제 갈래)가 같은 역조회를 잠금 밖에서 다시 하지 않게 한다.
+   */
+  private LockedTarget lockAndReread(long callerId, long id) {
     Optional<MasterOccurrence> master = lockSeriesFor(id, true);
     CalendarEventResponse target =
         repo.findById(callerId, id).orElseThrow(() -> new CalendarEventNotFoundException(id));
-    requireOccurrenceDateIfRecurring(target, scope, occurrenceDate, shiftRequest);
     return new LockedTarget(target, master);
   }
 
@@ -2644,6 +2654,35 @@ public class CalendarEventService {
       throw new IllegalStateException("다른 요청과 동시에 일정이 바뀌어 처리하지 못했습니다. 다시 시도해 주세요");
     }
     return master;
+  }
+
+  /**
+   * 삭제 범위 검증 — 사전검증과 잠금 뒤 삭제가 함께 쓴다. 반복 어긋남(409)을 회차 식별자 검증(400)보다 먼저 본다: 반복이 된 일정의 「이 일정만」은 충돌로
+   * 알려야 한다(WP-3558).
+   */
+  private void requireDeletableScope(
+      CalendarEventResponse target, EditScope scope, OffsetDateTime occurrenceDate) {
+    requireSameRecurrence(target, scope, occurrenceDate);
+    requireOccurrenceDateIfRecurring(target, scope, occurrenceDate);
+  }
+
+  /**
+   * 삭제 범위를 고른 화면이 본 일정과 지금 일정이 「반복인가」에서 어긋나면 409 로 막는다(WP-3558). 반복이 꺼진 일정의 회차 삭제를 그대로 두면 남은 단일 일정이
+   * 통째로 사라진다. 범위 없음·ALL 은 사용자가 전체를 고른 것이라 통과하고, 떼어 낸 회차(override)의 삭제는 회차 날짜 없이 오므로 통과한다. 외부 동기화
+   * 일정은 회차마다 따로 저장된 단일 행이라 회차 날짜가 함께 와도 고른 그 회차만 지워지므로 보지 않는다.
+   */
+  private static void requireSameRecurrence(
+      CalendarEventResponse target, EditScope scope, OffsetDateTime occurrenceDate) {
+    if (scope == null || scope == EditScope.ALL || target.external()) return;
+    boolean recurring = isRecurring(target);
+    if (!recurring && occurrenceDate != null) {
+      throw new CalendarEventConflictException(
+          "지금은 반복 일정이 아니어서 고른 회차만 지울 수 없습니다. 최신 내용을 확인한 뒤 다시 삭제해 주세요.");
+    }
+    if (recurring && scope == EditScope.THIS && occurrenceDate == null) {
+      throw new CalendarEventConflictException(
+          "지금은 반복 일정이어서 지울 회차나 범위를 골라야 합니다. 최신 내용을 확인한 뒤 다시 삭제해 주세요.");
+    }
   }
 
   /** 삭제·범위 없는 전체 교체처럼 이동이 아닌 호출이 쓰는 형태 — 이동이 아닐 때만 취소 회차를 그대로 통과시킨다. */

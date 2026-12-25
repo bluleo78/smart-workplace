@@ -11,6 +11,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.workplace.calendar.dto.CalendarEventRequest;
 import com.workplace.calendar.dto.CalendarEventResponse;
 import com.workplace.calendar.dto.EditScope;
+import com.workplace.calendar.exception.CalendarEventConflictException;
 import com.workplace.calendar.service.CalendarEventService;
 import com.workplace.calendar.service.CalendarService;
 import com.workplace.support.IntegrationTestBase;
@@ -1124,5 +1125,86 @@ class CalendarRecurrenceServiceTest extends IntegrationTestBase {
         .where(EVENT_ATTENDEE.EVENT_ID.eq(eventId))
         .and(EVENT_ATTENDEE.USER_ID.eq(userId))
         .fetchOne(EVENT_ATTENDEE.RSVP_STATUS);
+  }
+
+  /** WP-3558: 반복을 끈 뒤 남은 화면에서 고른 회차 삭제 — 남은 단일 일정을 통째로 지우지 않고 409 로 막는다. */
+  @Test
+  void delete_scopedOccurrence_afterRecurrenceTurnedOff_isConflict() {
+    long u = user();
+    long id = turnedOffSeries(u);
+
+    for (EditScope scope : List.of(EditScope.THIS, EditScope.THIS_AND_FOLLOWING)) {
+      for (OffsetDateTime occ : List.of(BASE.plusDays(1), BASE)) {
+        assertThatThrownBy(() -> service.validateDeletable(u, id, scope, occ))
+            .isInstanceOf(CalendarEventConflictException.class);
+        assertThatThrownBy(() -> service.delete(u, id, scope, occ))
+            .isInstanceOf(CalendarEventConflictException.class);
+        assertThat(service.get(u, id, null).id()).isEqualTo(id);
+      }
+    }
+  }
+
+  /** WP-3558: 「전체 일정」은 사용자가 전체를 고른 것이라 반복이 꺼졌어도 지운다. */
+  @Test
+  void delete_all_afterRecurrenceTurnedOff_deletesEvent() {
+    long u = user();
+    long id = turnedOffSeries(u);
+
+    service.delete(u, id, EditScope.ALL, BASE.plusDays(1));
+
+    assertThat(service.list(u, BASE.minusDays(1), BASE.plusWeeks(1))).isEmpty();
+  }
+
+  /** WP-3558: 단일로 본 뒤 반복이 된 일정을 「이 일정만」(회차 날짜 없음)으로 지우면 409 — 시리즈는 그대로다. */
+  @Test
+  void delete_thisWithoutOccurrence_onRecurring_isConflict() {
+    long u = user();
+    long id = service.create(u, recurringReq(null, BASE, BASE.plusHours(1))).id();
+    service.update(u, id, recurringReq("FREQ=DAILY", BASE, BASE.plusHours(1)), EditScope.ALL, null);
+
+    assertThatThrownBy(() -> service.validateDeletable(u, id, EditScope.THIS, null))
+        .isInstanceOf(CalendarEventConflictException.class);
+    assertThatThrownBy(() -> service.delete(u, id, EditScope.THIS, null))
+        .isInstanceOf(CalendarEventConflictException.class);
+    assertThat(service.list(u, BASE.minusDays(1), BASE.plusDays(3))).hasSize(3);
+  }
+
+  /** WP-3558: 여전히 단일인 일정의 「이 일정만」(회차 날짜 없음) 삭제는 지운다. */
+  @Test
+  void delete_thisWithoutOccurrence_onSingle_deletesEvent() {
+    long u = user();
+    long id = service.create(u, recurringReq(null, BASE, BASE.plusHours(1))).id();
+
+    service.delete(u, id, EditScope.THIS, null);
+
+    assertThat(service.list(u, BASE.minusDays(1), BASE.plusWeeks(1))).isEmpty();
+  }
+
+  /** WP-3558: 떼어 낸 회차(override)를 THIS·회차 날짜 없이 지우면 그 회차가 취소되고 되살아나지 않는다. */
+  @Test
+  void delete_thisWithoutOccurrence_onOverride_cancelsOccurrence() {
+    long u = user();
+    CalendarEventResponse master =
+        service.create(u, recurringReq("FREQ=WEEKLY;COUNT=3", BASE, BASE.plusHours(1)));
+    OffsetDateTime second = BASE.plusWeeks(1);
+    service.update(
+        u, master.id(), editReq("이 회차만", "FREQ=WEEKLY;COUNT=3", second), EditScope.THIS, second);
+    Long overrideId = overrideEventId(master.id());
+
+    service.delete(u, overrideId, EditScope.THIS, null);
+
+    assertThat(service.list(u, BASE.minusDays(1), BASE.plusWeeks(4)))
+        .extracting(e -> e.startsAt().toInstant())
+        .containsExactlyInAnyOrder(BASE.toInstant(), BASE.plusWeeks(2).toInstant());
+    assertThat(dsl.fetchExists(CALENDAR_EVENT, CALENDAR_EVENT.ID.eq(overrideId))).isFalse();
+  }
+
+  /** 매일 반복으로 만든 뒤 반복을 끈 일정 — 옛 회차를 보고 있는 화면을 흉내 낼 때 쓴다(WP-3558). */
+  private long turnedOffSeries(long owner) {
+    long id = service.create(owner, recurringReq("FREQ=DAILY", BASE, BASE.plusHours(1))).id();
+    // 빈 문자열이 「반복 끄기」다(WP-3351) — null 은 「안 보냄」이라 규칙이 남는다.
+    service.update(owner, id, recurringReq("", BASE, BASE.plusHours(1)), EditScope.ALL, null);
+    assertThat(service.get(owner, id, null).recurrenceRule()).isNull();
+    return id;
   }
 }

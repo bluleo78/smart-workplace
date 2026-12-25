@@ -1175,9 +1175,9 @@ export function CalendarPage() {
     setConfirmDeleteOpen(true)
   }
 
-  // 2단계 성공 뒤 처리 — 일정 상세를 일반 닫기 규칙으로 닫고 초점을 돌려줄 자리를 기억한다(WP-2606).
+  // 2단계 성공(삭제 충돌도 — WP-3558) 뒤 처리 — 일정 상세를 일반 닫기 규칙으로 닫고 초점을 돌려줄 자리를 기억한다(WP-2606).
   // deleted: 삭제 성공이면 연 칩은 곧 사라지므로 칩에 먼저 초점을 주지 않고 바로 칸으로 보낸다. eventId: 저장 성공이면 저장된 일정 id.
-  // close: 일정 창을 닫는 함수 — 삭제 성공은 응답 때의 최신 것을 넘긴다(WP-3493).
+  // close: 일정 창을 닫는 함수 — 삭제 응답은 그때의 최신 것을 넘긴다(WP-3493).
   const afterSecondStepSuccess = (deleted: boolean, eventId: number | null, close: () => void = closeDialog) => {
     // 연 칩을 품은 칸들은 성공 순간에 구한다 — 이때 칩은 아직 DOM 에 있다(목록 무효화를 기다리지 않는다). 딥링크로 연 일정은 연 칩이 없어 칸도 없다.
     const opener = openerRef.current
@@ -1205,6 +1205,7 @@ export function CalendarPage() {
     forgetPending.current = forget
   }
   // 2단계 결과 — 성공이면 일반 닫기 규칙으로 일정 상세를 닫고, 실패면 EventDialog 로 돌아간다.
+  // 다만 충돌(그사이 반복 설정이 바뀜, WP-3558)은 옛 모양의 창으로 돌아가지 않고 닫는다.
   // 열린 창이 보낸 대상과 무관하면 아무것도 하지 않는다(WP-3493). 아래 범위 수정도 같다.
   const deleteCallbacks = (target: CalendarEvent, stillOpen: () => boolean, scope?: EditScope) => ({
     onSuccess: () => {
@@ -1213,8 +1214,11 @@ export function CalendarPage() {
       closeSecondStep()
       afterSecondStepSuccess(true, null, openTargetRef.current.close)
     },
-    onError: () => {
-      if (stillOpen()) setSuspendedId(null)
+    onError: (e: unknown) => {
+      if (!stillOpen()) return
+      // 일정 창이 이미 숨어 있어 성공 때와 같은 길로 닫는다 — 초점을 연 칩에 돌려주고, 닫기는 응답 때의 최신 것을 쓴다.
+      if (isEventConflict(e)) afterSecondStepSuccess(false, target.id, openTargetRef.current.close)
+      else setSuspendedId(null)
     },
   })
 
@@ -1234,8 +1238,8 @@ export function CalendarPage() {
       () => {
         if (!running && mountedRef.current) onSuccess()
       },
-      () => {
-        if (mountedRef.current) onError()
+      (e: unknown) => {
+        if (mountedRef.current) onError(e)
       },
     )
   }
@@ -1259,7 +1263,10 @@ export function CalendarPage() {
     // 취소한 뒤 닫히는 창의 「삭제」는 아무것도 하지 않는다(WP-3479) — editing 은 일정 창이 남아 있어 그대로다.
     if (!confirmDeleteOpen || !editing) return
     setConfirmDeleteOpen(false)
-    sendDelete({ id: editing.id }, deleteCallbacks(editing, watchOpen(editing)))
+    // 반복이 아닌 것으로 본 일정은 「이 일정만」으로 보낸다(WP-3558) — 범위가 없으면 서버는 시리즈 전체를 지우므로,
+    // 그사이 반복이 된 일정인지 서버가 가려 막을 수 있게 한다. 규칙이 있는 일정(주소로 연 시리즈)은 범위 없이 지운다.
+    const vars = editing.recurrenceRule ? { id: editing.id } : { id: editing.id, scope: 'THIS' as const }
+    sendDelete(vars, deleteCallbacks(editing, watchOpen(editing)))
   }
 
   // 삭제 확인창이 완전히 닫힌 뒤 초점(WP-2874) — 재조회가 확인창 퇴장 애니메이션보다 먼저 와 목록 effect 가 이미 돈 뒤라,

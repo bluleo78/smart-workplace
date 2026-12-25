@@ -922,3 +922,89 @@ describe('저장 뒤 목록 재조회 전에 다시 연 일정(WP-3511)', () => 
     await server.release()
   })
 })
+
+describe('반복이 바뀐 일정의 삭제(WP-3558)', () => {
+  // 서버가 사유에 맞춰 주는 안내를 그대로 보여 준다.
+  const NOTICE = '지금은 반복 일정이 아니어서 고른 회차만 지울 수 없습니다. 최신 내용을 확인한 뒤 다시 삭제해 주세요.'
+  const conflict = () => HttpResponse.json({ message: NOTICE, errors: { code: 'EVENT_CONFLICT' } }, { status: 409 })
+  const closed = () =>
+    waitFor(() => {
+      expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('calendar-confirm-delete-dialog')).not.toBeInTheDocument()
+    })
+  /** 삭제 요청의 주소를 모으고 respond 를 돌려주는 핸들러. */
+  function recordedDelete(id: number, respond: () => Response) {
+    const urls: URL[] = []
+    const handler = http.delete(`/api/v1/calendar/events/${id}`, ({ request }) => {
+      urls.push(new URL(request.url))
+      return respond()
+    })
+    return { handler, urls }
+  }
+
+  test('반복을 켠 저장의 응답 전에 다시 연 창에서 지우면 막고 알린다', async () => {
+    const patch = heldWrite('patch', '/calendar/events/1', () => HttpResponse.json({ ...A, recurrenceRule: 'FREQ=DAILY' }))
+    const del = recordedDelete(1, conflict)
+    const { user } = await renderCalendar({ events: EVENTS }, { handlers: [patch.handler, del.handler] })
+    await openEvent(user, 'calendar-event-1')
+    await typeTitle(user, '매일 회의')
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await patch.sent()
+    await goBack()
+    await openEvent(user, 'calendar-event-1')
+    await patch.release()
+    await confirmDelete(user)
+    expect(await screen.findByText(NOTICE)).toBeInTheDocument()
+    expect(del.urls[0].searchParams.get('scope')).toBe('THIS')
+    expect(del.urls[0].searchParams.has('occurrenceDate')).toBe(false)
+    await closed()
+    // 숨어 있던 창이 닫혀도 초점이 문서 처음으로 가지 않는다 — 연 칩으로 돌아온다.
+    await waitFor(() => expect(screen.getByTestId('calendar-event-1')).toHaveFocus())
+  })
+
+  test('반복을 끈 뒤 남은 회차를 「이 일정만」으로 지우면 막고 알린다', async () => {
+    const del = recordedDelete(MASTER_ID, conflict)
+    const { user, requests } = await renderCalendar({ events: EVENTS }, { handlers: [del.handler] })
+    await openEvent(user, occTestId(OCC_DATES[0]))
+    await user.click(screen.getByTestId('calendar-form-delete'))
+    const lists = requests.eventLists
+    await user.click(await screen.findByTestId('calendar-recurrence-scope-this'))
+    expect(await screen.findByText(NOTICE)).toBeInTheDocument()
+    // 서버는 이 두 값으로 어긋남을 가린다 — 회차 날짜가 빠지면 남은 단일 일정이 지워진다.
+    expect(del.urls[0].searchParams.get('scope')).toBe('THIS')
+    expect(new Date(del.urls[0].searchParams.get('occurrenceDate') ?? '').getTime()).toBe(new Date(OCC_DATES[0]).getTime())
+    await closed()
+    await waitFor(() => expect(requests.eventLists).toBeGreaterThan(lists))
+  })
+
+  test('충돌이 늦게 와도 그사이 연 다른 일정 창은 남는다', async () => {
+    const del = heldWrite('delete', '/calendar/events/1', conflict)
+    const { user } = await renderCalendar({ events: EVENTS }, { handlers: [del.handler] })
+    await openEvent(user, 'calendar-event-1')
+    await confirmDelete(user)
+    await del.sent()
+    await openEvent(user, 'calendar-event-2')
+    await typeTitle(user, '쓰던 B')
+    await del.release()
+    expect(await screen.findByText(NOTICE)).toBeInTheDocument()
+    expect(openTitle()).toBe('쓰던 B')
+  })
+
+  test('반복이 아닌 일정의 삭제는 그대로 지운다', async () => {
+    const { user, requests } = await renderCalendar({ events: EVENTS })
+    await openEvent(user, 'calendar-event-1')
+    await confirmDelete(user)
+    expect(await screen.findByText('일정을 삭제했습니다')).toBeInTheDocument()
+    await closed()
+    expect(requests.deletes).toHaveLength(1)
+  })
+
+  test('주소로 연 반복 일정(회차 없음)은 범위 없이 지운다', async () => {
+    const master = calendarEvent({ id: MASTER_ID, title: '주간 회의', recurrenceRule: 'FREQ=WEEKLY' })
+    const { user, requests } = await renderCalendar({ detail: () => master }, { path: `/calendar?eventId=${MASTER_ID}` })
+    await screen.findByTestId('calendar-event-dialog')
+    await confirmDelete(user)
+    await waitFor(() => expect(requests.deletes).toHaveLength(1))
+    expect(requests.deletes[0].searchParams.has('scope')).toBe(false)
+  })
+})
