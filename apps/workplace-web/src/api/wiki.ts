@@ -39,6 +39,9 @@ import { client } from './client'
  */
 export const shareHeaders = (token?: string) => (token ? { [WIKI_SHARE_TOKEN_HEADER]: token } : undefined)
 
+/** 제목 저장을 기다리는 한도 — 응답 없이 멈춘 요청 하나가 뒤에 기다리는 제목을 계속 막지 않게 한다(WP-3575). */
+const TITLE_SAVE_TIMEOUT_MS = 30_000
+
 export const wikiApi = {
   // 노트 「최근」(WP-1764) — 페이지를 열었음을 기록한다(204). 공유 토큰 요청은 서버가 기록하지 않는다.
   recordOpen: (pageId: number): Promise<void> => client.post(`/wiki/pages/${pageId}/open`).then(() => undefined),
@@ -124,7 +127,11 @@ export const wikiApi = {
   seedPageBody: (pageId: number, body: string, version: number) =>
     client.put<WikiPageDetail>(`/wiki/pages/${pageId}`, { title: null, body, version }),
   savePageTitle: (pageId: number, title: string, shareToken?: string) =>
-    client.put<WikiPageDetail>(`/wiki/pages/${pageId}`, { title, body: null }, { headers: shareHeaders(shareToken) }),
+    client.put<WikiPageDetail>(
+      `/wiki/pages/${pageId}`,
+      { title, body: null },
+      { headers: shareHeaders(shareToken), timeout: TITLE_SAVE_TIMEOUT_MS },
+    ),
   // 「전체 폭」만 저장(WP-793) — title·body:null 은 서버 계약상 "유지". 공유 화면(편집 링크)도 제목처럼 바꿀 수 있다.
   savePageFullWidth: (pageId: number, fullWidth: boolean, shareToken?: string) =>
     client.put<WikiPageDetail>(`/wiki/pages/${pageId}`, { title: null, body: null, fullWidth }, { headers: shareHeaders(shareToken) }),

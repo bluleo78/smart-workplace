@@ -318,6 +318,35 @@ test('네트워크가 끊겨 실패해도 친 제목이 남는다(WP-3575)', asy
   expect(input).toHaveValue('새 대시보드')
 })
 
+test('제목을 빠르게 두 번 바꿔도 앞 저장이 늦게 닿아 새 제목을 덮지 않는다(WP-3575)', async () => {
+  // 앞 요청은 release 때 서버에 닿는다 — 함께 보내면 뒤 제목이 먼저 저장되고 앞 제목이 그 위를 덮는다.
+  const { opened, release } = createGate()
+  const received: string[] = []
+  const applied: string[] = []
+  const { user } = open({
+    detail: () => wikiHtmlPageDetail({ id: PAGE_ID, version: 3, title: applied.at(-1) ?? '분기 대시보드' }),
+    handlers: [
+      http.put(`/api/v1/wiki/pages/${PAGE_ID}`, async ({ request }) => {
+        const { title } = (await request.json()) as { title: string }
+        received.push(title)
+        if (received.length === 1) await opened
+        applied.push(title)
+        return HttpResponse.json(wikiHtmlPageDetail({ id: PAGE_ID, version: 3, title }))
+      }),
+    ],
+  })
+  const input = await saveNewTitle(user)
+  await waitFor(() => expect(received).toEqual(['새 대시보드']))
+  await user.clear(input)
+  await user.paste('더 새 대시보드')
+  await user.keyboard('{Enter}')
+  await settleAbsence()
+  release()
+  await waitFor(() => expect(applied).toHaveLength(2))
+  expect(applied).toEqual(['새 대시보드', '더 새 대시보드'])
+  expect(input).toHaveValue('더 새 대시보드')
+})
+
 test('제목 저장이 성공하면 안내 없이 새 제목이 보인다(WP-3575)', async () => {
   let current = '분기 대시보드'
   const { bodies, handler } = recordTitleSaves((_, title) => {
