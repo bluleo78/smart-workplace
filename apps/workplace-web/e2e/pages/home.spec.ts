@@ -1391,11 +1391,11 @@ test('알림 위젯 — 가운데 행 「읽음」을 키보드로 누르면 포
 // ── 알림 창 초점 복귀 (WP-3550) ──────────────────────────────────────────────
 // 실제 브라우저의 키보드 열기·Esc 닫기 뒤 초점 위치를 본다. 다른 여는 곳·닫는 방식은 src/pages/home/dashboardView.test.tsx 가 지킨다.
 /** 멘션 1건이 있는 홈을 열고 「멘션」 칸과 알림 창 로케이터를 돌려준다. */
-async function gotoHomeWithMention(page: Page) {
+async function gotoHomeWithMention(page: Page, { widgets = ['synthesis'], list = mentionNotifications() } = {}) {
   await page.setViewportSize({ width: 1440, height: 900 })
   await mockWidgets(page)
-  await mockApi(page, 'GET', '/api/v1/notifications', mentionNotifications())
-  await mockApi(page, 'GET', '/api/v1/me/dashboard', layout(['synthesis']))
+  await mockApi(page, 'GET', '/api/v1/notifications', list)
+  await mockApi(page, 'GET', '/api/v1/me/dashboard', layout(widgets))
   await page.goto('/')
 
   const cell = page.getByTestId('dashboard-counts').getByRole('button', { name: '멘션 1건' })
@@ -1432,6 +1432,82 @@ test('합성 — 종으로 연 알림 창을 둔 채 「멘션」 칸을 눌러 
   await expect(panel).toBeHidden()
 
   await expect(cell).toBeFocused()
+})
+
+// 종으로 다시 여는 경우도 본다 — 창이 떠 있는 동안 종을 누르면 Radix 기본 동작이 종으로 돌려주지 않는다.
+for (const [first, second] of [['「멘션」 칸', '알림 위젯 머리말'], ['종', '종']] as const) {
+  test(`합성 — 알림 창을 열고(${first}) 닫히는 도중 다시 열어도(${second}) Esc 뒤 초점이 나중에 누른 단추로 간다 (WP-3550)`, { tag: '@input' }, async ({
+    authenticatedPage: page,
+  }) => {
+    const { cell, panel } = await gotoHomeWithMention(page, { widgets: ['synthesis', 'notifications'] })
+    const bell = page.getByTestId('inbox-trigger')
+    const opener = first === '종' ? bell : cell
+    const reopener = second === '종' ? bell : page.locator('[data-widget="notifications"]').getByRole('button', { name: '알림', exact: true })
+    const box = (await reopener.boundingBox())!
+    await opener.focus()
+    await page.keyboard.press('Enter')
+    await expect(panel.getByTestId('inbox-item')).toHaveCount(1)
+    // 닫힘을 기다리지 않고 바로 누른다 — 창이 사라지지 않은 채 다시 열린다.
+    await page.keyboard.press('Escape')
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await expect(panel).toHaveAttribute('data-state', 'open')
+    // 창 안으로 들어가 초점이 누른 단추를 떠난 뒤 닫는다.
+    await panel.getByTestId('inbox-item').focus()
+    await page.keyboard.press('Escape')
+    await expect(panel).toBeHidden()
+
+    await expect(reopener).toBeFocused()
+  })
+}
+
+/** 「멘션」 칸이나 종으로 알림 창을 열고 읽은 알림을 보관해 「되돌리기」 토스트를 띄운다(WP-3550). */
+async function archiveFromInbox(page: Page, opener: '「멘션」 칸' | '종') {
+  const [mention] = mentionNotifications()
+  await mockApi(page, 'POST', '/api/v1/notifications/archive-read', { archivedIds: [mention.id + 1] })
+  const { cell, panel } = await gotoHomeWithMention(page, { list: [mention, { ...mention, id: mention.id + 1, read: true }] })
+  const button = opener === '종' ? page.getByTestId('inbox-trigger') : cell
+  await button.focus()
+  await page.keyboard.press('Enter')
+  await panel.getByTestId('inbox-archive-read').click()
+  const undo = page.getByRole('button', { name: '되돌리기' })
+  await expect(undo).toBeVisible()
+  return { button, panel, undo }
+}
+
+// 토스트는 스스로 초점을 되돌리는 동작이 있어(Sonner) 실제 브라우저에서 본다.
+for (const opener of ['「멘션」 칸', '종'] as const) {
+  test(`합성 — ${opener}으로 연 알림 창에서 보관한 뒤 토스트에 초점을 두고 Esc 로 닫으면 연 단추로 돌아온다 (WP-3550)`, { tag: '@input' }, async ({
+    authenticatedPage: page,
+  }) => {
+    const { button, panel, undo } = await archiveFromInbox(page, opener)
+    await undo.focus()
+    await expect(undo).toBeFocused()
+    await expect(panel).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(panel).toBeHidden()
+
+    await expect(button).toBeFocused()
+  })
+}
+
+test('합성 — 알림 창을 Esc 로 닫은 뒤 토스트로 옮긴 초점은 빼앗지 않는다 (WP-3550)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  const { panel, undo } = await archiveFromInbox(page, '「멘션」 칸')
+  await panel.getByTestId('inbox-item').first().focus()
+  // 창이 닫히기 시작한 바로 그때 옮긴다 — 명령을 따로 보내는 사이 퇴장 애니메이션이 끝나지 않게 화면 안에서 한다.
+  await page.evaluate(() => {
+    const panelEl = document.querySelector('[data-testid="inbox-panel"]')!
+    new MutationObserver((_, observer) => {
+      if (panelEl.getAttribute('data-state') !== 'closed') return
+      observer.disconnect()
+      document.querySelector<HTMLElement>('[data-sonner-toast] button[data-action]')!.focus()
+    }).observe(panelEl, { attributes: true, attributeFilter: ['data-state'] })
+  })
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+
+  await expect(undo).toBeFocused()
 })
 
 test('합성 — 알림 창을 Esc 로 닫자마자 다른 입력 칸을 누르면 초점을 「멘션」 칸으로 빼앗지 않는다 (WP-3550)', { tag: '@input' }, async ({

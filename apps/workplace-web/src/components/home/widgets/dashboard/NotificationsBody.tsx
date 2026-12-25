@@ -189,7 +189,7 @@ export default function NotificationsBody({
                 <li>
                   <button
                     type="button"
-                    onClick={() => openInbox()}
+                    onClick={(e) => openInbox(e.currentTarget)}
                     className={`px-1 pt-1 text-xs text-muted-foreground hover:text-foreground hover:underline ${HOME_FOCUS_RING}`}
                     data-testid="dash-notif-overflow"
                   >

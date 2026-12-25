@@ -4,7 +4,7 @@
 // 위젯 실패 격리, 항목 수 렌더는 브라우저 없이 판정되므로 e2e/pages/home.spec.ts 에서 옮겼다.
 // 홈 화면 배선(라우트 → 대시보드 → 위젯 API)은 그 spec 의 @wiring 이 지킨다.
 // 대시보드 + 인박스 패널만 renderScreen 으로 띄운다(dashboardKit-b1).
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { RequestHandler } from 'msw'
 import { delay, http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
@@ -222,6 +222,18 @@ test('알림 창 — 멘션 셀에서 키보드로 열고 Esc 로 닫으면 초�
   const { user } = await renderDashboard(layout(['synthesis']), { handlers: [commented] })
   const cell = await mentionCell()
   await openInboxByKeyboard(user, cell)
+  await closeByEscape(user)
+  await waitFor(() => expect(cell).toHaveFocus())
+})
+
+// Safari 는 마우스로 누른 단추에 초점을 주지 않는다 — 열릴 때의 초점으로 짐작하지 않고 누른 단추를 넘겨받아야 한다.
+test('알림 창 — 누른 단추가 초점을 받지 않는 브라우저에서 멘션 셀로 열어도 Esc 뒤 그 셀로 간다 (WP-3550)', async () => {
+  const { user } = await renderDashboard(layout(['synthesis']), { handlers: [commented] })
+  const cell = await mentionCell()
+  // fireEvent.click 은 초점을 옮기지 않아 Safari 의 마우스 누름과 같다.
+  fireEvent.click(cell)
+  expect(cell).not.toHaveFocus()
+  await within(await screen.findByTestId('inbox-panel')).findAllByTestId('inbox-item')
   await closeByEscape(user)
   await waitFor(() => expect(cell).toHaveFocus())
 })

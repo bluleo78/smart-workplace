@@ -64,7 +64,7 @@ function CountCell({
   label: string
   count: number
   to?: string
-  onClick?: () => void
+  onClick?: (e: MouseEvent<HTMLButtonElement>) => void
   loading: boolean
   error: boolean
   ai?: boolean
@@ -248,14 +248,14 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
     label: string
     count: number
     to?: string
-    onClick?: () => void
+    onClick?: (e: MouseEvent<HTMLButtonElement>) => void
     q: { isLoading: boolean; isError: boolean }
     ai?: boolean
     testId?: string
   }[] = [
     { label: '오늘 마감', count: counts.dueToday, to: `/me/tasks/assigned?dueFrom=${todayKey}&dueTo=${todayKey}`, q: previewData ? noQuery : { isLoading: dueLoading, isError: dues.isError } },
     // 멘션: 전용 페이지가 없어 라우팅 대신 알림 인박스 패널을 연다(#273).
-    { label: '멘션', count: counts.mention, onClick: () => openInbox(), q: previewData ? noQuery : notifs },
+    { label: '멘션', count: counts.mention, onClick: (e) => openInbox(e.currentTarget), q: previewData ? noQuery : notifs },
     // 메일 KPI 스왑: 분류 활성 시 "회신 필요 N"(AiIcon), 비활성 시 "안 읽음 N".
     classifyOn
       ? { label: '회신 필요', count: counts.mail, to: '/mail', q: previewData ? noQuery : mail, ai: true }
