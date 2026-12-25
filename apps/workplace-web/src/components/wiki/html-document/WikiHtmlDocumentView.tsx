@@ -41,7 +41,7 @@ import { canManageShare, countDescendants } from '../wikiShare'
 import { WikiShareDialog } from '../WikiShareDialog'
 import { useHtmlEditSession, useWikiHtmlLock } from './useHtmlEditSession'
 import { downloadHtmlSource, rejectOversizedHtmlSource } from './wikiHtmlDocument'
-import { holderLabel, htmlLockBannerText } from './wikiHtmlLock'
+import { holderLabel, htmlLockBannerText, lockLossCause } from './wikiHtmlLock'
 import { WikiHtmlRevisionDialog } from './WikiHtmlRevisionDialog'
 import { WikiHtmlVisualEditor, type WikiHtmlVisualEditorHandle } from './WikiHtmlVisualEditor'
 
@@ -55,9 +55,9 @@ export const HTML_DOCUMENT_PREVIEW_DEBOUNCE_MS = 500
 const COMPACT_LABEL = 'max-2xl:sr-only'
 
 /**
- * 더는 저장되지 않는 편집의 위 띠(권한 상실 WP-3469 · 잠금 상실 WP-3476) — 까닭을 알리고 「소스 복사」를 둔다.
+ * 더는 저장되지 않는 편집의 위 띠(권한 상실 WP-3469 · 잠금 상실 WP-3476) — 까닭을 알리고 「소스 복사」를 둔다. children 은 그 앞에 둘 단추(「잠금 풀기」).
  */
-function UnsavedEditBanner({ testId, text, onCopy }: { testId: string; text: string; onCopy: () => void }) {
+function UnsavedEditBanner({ testId, text, onCopy, children }: { testId: string; text: string; onCopy: () => void; children?: ReactNode }) {
   return (
     <div
       data-testid={testId}
@@ -67,6 +67,7 @@ function UnsavedEditBanner({ testId, text, onCopy }: { testId: string; text: str
       <span role="alert" className="min-w-0 flex-1">
         {text}
       </span>
+      {children}
       <Button type="button" size="sm" variant="outline" onClick={onCopy} data-testid={`${testId}-copy`}>
         소스 복사
       </Button>
@@ -153,7 +154,15 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
     setConflicted(false)
     showVisual(start)
   }
-  const session = useHtmlEditSession(page.id, { lock, saving: saveHtml.isPending, userId: user?.id, onBegin })
+  const visualRef = useRef<WikiHtmlVisualEditorHandle>(null)
+  const session = useHtmlEditSession(page.id, {
+    lock,
+    saving: saveHtml.isPending,
+    userId: user?.id,
+    onBegin,
+    // 보이는 화면일 때만 남은 입력이 있다 — 소스 화면은 입력이 바로 세션에 들어간다.
+    flushInput: () => visualRef.current?.flush(),
+  })
   const draft = session.editing
   const lockedByOther = lock?.locked === true && !lock.mine
   // 띠·막힌 단추가 함께 쓰는 이유 문구 — 한 번만 만든다.
@@ -174,7 +183,6 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
   const uploadRef = useRef<HTMLInputElement>(null)
   const previewSource = useDebounceValue(draft?.html ?? '', HTML_DOCUMENT_PREVIEW_DEBOUNCE_MS)
 
-  const visualRef = useRef<WikiHtmlVisualEditorHandle>(null)
   // flush 를 기다리는 사이 바뀐 편집 세션(version 옮김 등)을 보려고 ref 로도 쥔다.
   const draftRef = useRef(draft)
   useEffect(() => {
@@ -184,9 +192,11 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
   const onVisualChange = (next: string) => {
     if (draftRef.current && next !== draftRef.current.html) session.change(next)
   }
-  /** 지금 고친 소스 — 보이는 화면이면 iframe 에 남은 입력까지 받아 되돌린다. */
+  /** 지금 고친 소스 — 보이는 화면이면 iframe 에 남은 입력까지 받아 되돌린다. 받는 사이 그 편집이 끝났으면(취소 뒤 새 편집 포함) null — 옛 소스를 새 편집에 넣지 않는다. */
   const latestSource = async (): Promise<string | null> => {
+    const token = session.lockToken()
     const next = screen.kind === 'visual' && visualRef.current ? await visualRef.current.flush() : (draftRef.current?.html ?? null)
+    if (session.lockToken() !== token) return null
     if (next != null) onVisualChange(next)
     return next
   }
@@ -197,8 +207,7 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
   }
   /** 편집 중 「소스」 — 보이는 화면에서 고친 것을 소스에 넣고 소스 + 미리보기로. */
   const toSourceView = async () => {
-    await latestSource()
-    setScreen({ kind: 'source' })
+    if ((await latestSource()) != null) setScreen({ kind: 'source' })
   }
   /** 편집 중 「편집」 — 소스에서 고친 것으로 보이는 화면을 다시 띄운다. */
   const toVisualView = () => {
@@ -249,6 +258,8 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
   const saveSource = async () => {
     if (savingRef.current) return
     savingRef.current = true
+    // 이 저장을 보낸 편집 — 응답을 기다리는 사이 「취소」하고 다시 「편집」했으면 늦은 응답이 새 편집을 닫거나 충돌·권한 상실로 표시하지 않게 견준다(WP-3476).
+    const lockToken = session.lockToken()
     try {
       // 보이는 화면이면 iframe 에 남은 입력(쉬기 전 300ms)까지 받아 원본에 되돌린 뒤 저장한다.
       const html = await latestSource()
@@ -256,9 +267,10 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
       if (!cur || html == null || rejectOversizedHtmlSource(html)) return
       // 실패(409·413)는 useSaveHtml 이 알린다 — 고치던 소스는 그대로 둔다. 성공하면 서버가 잠금을 풀었다.
       try {
-        await saveHtml.mutateAsync({ pageId: page.id, html, version: cur.baseVersion, lockToken: session.lockToken() })
-        session.finishSaved()
+        await saveHtml.mutateAsync({ pageId: page.id, html, version: cur.baseVersion, lockToken })
+        if (session.lockToken() === lockToken) session.finishSaved()
       } catch (e) {
+        if (session.lockToken() !== lockToken) return
         // 신호보다 「저장」이 먼저 권한 상실을 알 수 있다(WP-3469) — 같은 띠를 띄운다.
         if (isNotFoundOrForbiddenError(e)) session.markAccessLost()
         setConflicted(isVersionConflictError(e))
@@ -272,6 +284,13 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
     if (next == null || rejectOversizedHtmlSource(next)) return
     saveHtml.mutate({ pageId: page.id, html: next, version: page.version })
   }
+  // 「잠금 풀기」(스페이스 소유자) — 남의 편집 중 띠와 잠금 상실 띠가 같이 쓴다(둘은 함께 뜨지 않는다).
+  const forceUnlockButton = lock?.canForceRelease && (
+    <Button type="button" size="sm" variant="outline" onClick={() => setForceOpen(true)} data-testid="wiki-html-force-unlock">
+      <Unlock aria-hidden="true" />
+      잠금 풀기
+    </Button>
+  )
   const shareLabel = page.shared ? '공유 중' : page.shareExpired ? '공유 만료' : '공유'
 
   // 보기 방식 단추 — 지금 mode·편집 화면에서 눌림·막힘을 가린다. 편집 중엔 보기가 막히고 「편집」·「소스」가 보이는 화면·소스 + 미리보기를 오간다.
@@ -449,17 +468,15 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
             onCopy={() => void copySource()}
           />
         )}
-        {/* 잠금 상실(WP-3476) — 마지막 입력이 남지 않았다. 누가(남·내 다른 창) 쥐고 있으면 「저장」은 서버가 막는다. */}
+        {/* 잠금 상실(WP-3476) — 마지막 입력이 남지 않았다. 누가(남·내 다른 창) 쥐고 있으면 「저장」은 서버가 막으므로 누구인지 알리고, 소유자에겐 「잠금 풀기」를 둔다. */}
         {draft?.lost === 'lock' && (
           <UnsavedEditBanner
             testId="wiki-html-lock-lost"
-            text={
-              lock?.locked
-                ? '다른 곳에서 편집을 시작해 마지막으로 고친 내용이 저장되지 않았습니다. 고치던 내용은 이 화면에 남아 있으니 떠나기 전에 복사해 두세요.'
-                : '편집 잠금이 풀려 마지막으로 고친 내용이 저장되지 않았습니다. 고치던 내용은 이 화면에 남아 있으니 저장하거나 떠나기 전에 복사해 두세요.'
-            }
+            text={`${lockLossCause(lock)} 마지막으로 고친 내용이 저장되지 않았습니다. 고치던 내용은 이 화면에 남아 있으니 ${lock?.locked ? '' : '저장하거나 '}떠나기 전에 복사해 두세요.`}
             onCopy={() => void copySource()}
-          />
+          >
+            {forceUnlockButton}
+          </UnsavedEditBanner>
         )}
         {/* 남이 편집 중(WP-1308) — 저장될 때까지 보기만 한다. 스페이스 소유자에겐 「잠금 풀기」가 붙는다. */}
         {/* 잠금 상실 띠가 떠 있으면 띄우지 않는다 — 「보기만 할 수 있습니다」가 열려 있는 편집과 어긋난다. */}
@@ -471,12 +488,7 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
           >
             <Pencil className="size-4 shrink-0" aria-hidden="true" />
             <span className="min-w-0 flex-1">{lockText}</span>
-            {lock?.canForceRelease && (
-              <Button type="button" size="sm" variant="outline" onClick={() => setForceOpen(true)} data-testid="wiki-html-force-unlock">
-                <Unlock aria-hidden="true" />
-                잠금 풀기
-              </Button>
-            )}
+            {forceUnlockButton}
           </div>
         )}
         {/* 제목 줄 — 편집자는 바로 고친다(Enter·포커스 아웃에 저장). */}

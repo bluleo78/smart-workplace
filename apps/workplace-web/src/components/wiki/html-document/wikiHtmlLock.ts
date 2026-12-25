@@ -29,6 +29,12 @@ export function holderLabel(lock: Pick<WikiHtmlLockStatus, 'holderName'> | null 
   return lock?.holderName ?? '다른 사람'
 }
 
+/** 이 창의 편집이 잠금을 잃은 까닭 — 풀렸는지, 누가(다른 사람·내 다른 창) 가져갔는지. 편집 끝 안내와 잠금 상실 띠가 같이 쓴다. */
+export function lockLossCause(lock: WikiHtmlLockStatus | null | undefined): string {
+  if (!lock?.locked) return '편집 잠금이 풀려'
+  return lock.mine ? '다른 창에서 편집을 시작해' : `${holderLabel(lock)} 님이 편집을 시작해`
+}
+
 /** 위 띠 문구 — 「○○ 님이 편집 중입니다 — 저장될 때까지 보기만 할 수 있습니다」. */
 export function htmlLockBannerText(lock: Pick<WikiHtmlLockStatus, 'holderName'> | null | undefined): string {
   return `${holderLabel(lock)} 님이 편집 중입니다 — 저장될 때까지 보기만 할 수 있습니다`
