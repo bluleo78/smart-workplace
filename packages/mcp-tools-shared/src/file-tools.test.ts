@@ -21,18 +21,20 @@ function mockClient(): FileToolClient {
 const uploadFile = (c: FileToolClient) => buildFileTools(c).find((t) => t.name === 'upload_file')!;
 
 describe('buildFileTools (WP-421)', () => {
-  it('upload_file 하나 — issue·messaging·wiki·project 앱의 쓰기(추가만, 비멱등)', () => {
+  it('upload_file 하나 — issue·messaging·wiki·project·board 앱의 쓰기(추가만, 비멱등)', () => {
     const tools = buildFileTools(mockClient());
     expect(tools.map((t) => t.name)).toEqual(['upload_file']);
     const [t] = tools;
-    expect(t.app).toEqual(['issue', 'messaging', 'wiki', 'project']);
+    expect(t.app).toEqual(['issue', 'messaging', 'wiki', 'project', 'board']);
     expect(t.kind).toBe('write');
     expect(t.kind === 'read' ? undefined : t.hints).toEqual({ destructive: false, idempotent: false });
     // 설명은 content 모드 부분(AI Chat 판이 그대로 쓴다) + 링크 부분이다.
     expect(t.description.startsWith(UPLOAD_FILE_CONTENT_DESCRIPTION)).toBe(true);
     expect(t.description).toContain('curl -T <file> "<uploadUrl>"');
     // WP-1634: 이슈 본문·댓글에는 자리표시로 원하는 자리에 넣을 수 있다고 알린다(AI Chat 판도 같은 content 부분을 쓴다).
-    expect(UPLOAD_FILE_CONTENT_DESCRIPTION).toContain('![alt](file:<fileId>) in issue/comment body');
+    // WP-3447: 옮기는 게시글의 첨부·본문 그림도 같은 파일 번호를 쓴다.
+    expect(UPLOAD_FILE_CONTENT_DESCRIPTION).toContain('fileIds of issue, message, wiki, board tools');
+    expect(UPLOAD_FILE_CONTENT_DESCRIPTION).toContain('![alt](file:<fileId>) in issue/comment/imported board post body');
   });
 
   it('upload_file: content 가 있으면(빈 문자열 포함) 텍스트로 만든다 — 링크는 만들지 않는다', async () => {
@@ -70,7 +72,8 @@ describe('buildFileTools (WP-421)', () => {
     // WP-1634: 이슈 본문·댓글 자리표시 안내.
     expect(out.note).toContain('![설명](file:<fileId>)');
     expect(out.note).toContain('둘 중 하나만 쓰면 됩니다');
-    expect(out.note).toContain('이슈 만들기·고치기에서는 둘 다 써도 본문 처리로 한 번만 붙습니다');
+    expect(out.note).toContain('이슈 만들기·고치기와 게시글 옮기기에서는 둘 다 써도 본문 처리로 한 번만 붙습니다');
+    expect(out.note).toContain('게시글 본문에는 그림만');
   });
 
   it('upload_file: content: null 도 생략으로 본다(링크 모드)', async () => {

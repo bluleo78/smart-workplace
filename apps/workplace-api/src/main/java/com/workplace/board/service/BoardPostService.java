@@ -6,6 +6,7 @@ import com.workplace.board.dto.PostDetail;
 import com.workplace.board.dto.PostNotice;
 import com.workplace.board.dto.PostRow;
 import com.workplace.board.dto.SavePostRequest;
+import com.workplace.board.exception.BoardAuthorshipForbiddenException;
 import com.workplace.board.exception.BoardDraftGoneException;
 import com.workplace.board.exception.BoardForbiddenException;
 import com.workplace.board.exception.BoardNotFoundException;
@@ -186,7 +187,7 @@ public class BoardPostService {
   /**
    * 글쓰기(쓰기 권한) — 번호 뽑기와 INSERT 가 한 트랜잭션이라 번호가 겹치지 않는다. draftId 가 있으면 초안을 게시한다(WP-3169): 초안 삭제와 글
    * 만들기가 한 트랜잭션이고, 글쓴이는 게시한 사람이다. 잠금 순서는 게시판 → 초안. 테넌트 관리자는 작성자·작성일을 정할 수 있고(WP-3446), 작성일을 정한 글은 새
-   * 글 알림을 내지 않는다.
+   * 글 알림을 내지 않는다. 새 글을 바로 등록할 때는 본문의 파일 자리표시를 게시판 그림으로 바꾼다(WP-3447) — 초안 게시는 그대로 둔다.
    */
   @Transactional
   public PostDetail create(long boardId, long callerId, SavePostRequest request) {
@@ -211,13 +212,18 @@ public class BoardPostService {
     if (draftId != null && !drafts.deleteForPublish(draftId, boardId, callerId)) {
       throw new BoardDraftGoneException();
     }
+    // 권한·값 확인을 모두 지난 뒤에 파일을 넘겨받는다 — 거절되는 요청은 파일을 건드리지 않는다.
+    BoardImageService.AdoptedBody adopted =
+        draftId == null
+            ? images.adoptPlaceholders(boardId, callerId, request.body())
+            : new BoardImageService.AdoptedBody(request.body(), Collections.emptySet());
     int postNo = posts.nextPostNo(boardId).orElseThrow(BoardNotFoundException::new);
     long postId =
         posts.insert(
             boardId,
             postNo,
             request.title(),
-            request.body(),
+            adopted.body(),
             authorId,
             createdAt,
             notice.mustReadUntil(),
@@ -228,9 +234,15 @@ public class BoardPostService {
       confirmations.confirm(postId, authorId);
     }
     if (request.attachmentFileIds() != null) {
-      attachments.sync(postId, callerId, request.attachmentFileIds());
+      // 본문 그림이 된 파일은 첨부로 또 붙이지 않는다.
+      attachments.sync(
+          postId,
+          callerId,
+          request.attachmentFileIds().stream()
+              .filter(id -> !adopted.fileIds().contains(id))
+              .toList());
     }
-    images.sync(boardId, postId, callerId, request.body());
+    images.sync(boardId, postId, callerId, adopted.body());
     if (authorId != callerId || createdAt != null) {
       audit.authorshipChanged(
           postId,
@@ -409,7 +421,7 @@ public class BoardPostService {
       return;
     }
     if (!permissionChecker.userHasRole(userId, "ADMIN") || !isHuman(userId)) {
-      throw new BoardForbiddenException("작성자와 작성일은 관리자만 바꿀 수 있습니다");
+      throw new BoardAuthorshipForbiddenException();
     }
   }
 

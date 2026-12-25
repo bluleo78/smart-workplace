@@ -771,8 +771,8 @@ export interface BoardDraftRow {
   url?: string;
 }
 
-/** 게시판 도구(board-tools)가 쓰는 메서드. 게시·「확인」·조회수 메서드는 일부러 두지 않는다. */
-export interface BoardToolClient extends CurrentUserClient, Pick<MemberToolClient, 'getMember'> {
+/** 게시판 도구(board-tools)가 쓰는 메서드. 초안 게시·「확인」·조회수 메서드는 일부러 두지 않는다. */
+export interface BoardToolClient extends CurrentUserClient, Pick<MemberToolClient, 'getMember' | 'searchMembers'> {
   /** GET /boards — 내가 읽을 수 있는 게시판. */
   listBoards(): Promise<BoardSummaryRow[]>;
   listBoardPosts(boardId: number, p: { q?: string; page: number; size: number }): Promise<BoardPage>;
@@ -780,6 +780,11 @@ export interface BoardToolClient extends CurrentUserClient, Pick<MemberToolClien
   listMustReadPosts(p: { page: number; size: number }): Promise<BoardPage>;
   getBoardPost(postId: number): Promise<BoardPostDetailRow>;
   createBoardPostDraft(boardId: number, body: { title: string; body: string; reviewer?: string }): Promise<BoardDraftRow>;
+  /** POST /boards/{boardId}/posts — 옮긴 글 게시(WP-3447). authorId·createdAt 은 테넌트 관리자만 정할 수 있다(아니면 403). */
+  createBoardPost(
+    boardId: number,
+    body: { title: string; body: string; authorId: number; createdAt: string; attachmentFileIds?: number[] },
+  ): Promise<BoardPostDetailRow>;
 }
 
 export interface MemberToolClient {

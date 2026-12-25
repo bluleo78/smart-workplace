@@ -47,10 +47,10 @@ export const uploadFileInput = z
  * 붙인다(CREATE_DRIVE_FILE_CONTENT_DESCRIPTION 과 같은 구조). 붙일 도구는 이름 대신 입력(fileIds)으로 가리킨다 — 도구 이름을 적으면
  * 앱 범위 교차 참조 규칙(tool-apps.test.ts)에 걸리고, 세 앱의 도구를 모두 나열하면 정의 크기만 커진다.
  * WP-1634: 이슈 본문·댓글에는 fileIds 대신 `![설명](file:<fileId>)` 자리표시로 원하는 자리에 넣을 수 있다(서버가 저장 때 이미지는 본문 이미지로,
- * 그 밖은 이슈 첨부로 옮긴다). WP-1755: 같은 번호를 fileIds 와 자리표시에 함께 써도 한 번만 붙는다(생성·수정 모두 자리표시 번호는 fileIds 에서 뺀다). 정의 크기 상한(tool-naming.test.ts) 여유가 10토큰뿐이라 본문 도구 4종 설명에는 싣지 않고 여기 한 곳에만 둔다.
+ * 그 밖은 이슈 첨부로 옮긴다). WP-3447: 옮기는 게시글(새 글을 바로 등록할 때) 본문에도 넣을 수 있고 그림만 된다. WP-1755: 같은 번호를 fileIds 와 자리표시에 함께 써도 한 번만 붙는다(생성·수정 모두 자리표시 번호는 fileIds 에서 뺀다). 정의 크기 상한(tool-naming.test.ts) 여유가 10토큰뿐이라 본문 도구 4종 설명에는 싣지 않고 여기 한 곳에만 둔다.
  */
 export const UPLOAD_FILE_CONTENT_DESCRIPTION =
-  'Stages a file to attach within 24h (fileIds of issue, message, wiki tools; ![alt](file:<fileId>) in issue/comment body). With content: saves ' +
+  'Stages a file to attach within 24h (fileIds of issue, message, wiki, board tools; ![alt](file:<fileId>) in issue/comment/imported board post body). With content: saves ' +
   'that text (md, txt, csv, json; else plain text).';
 /**
  * upload_file 설명의 source 부분(WP-1705) — 두 판 모두 한 번 싣는다. 식별자는 read_file 과 같다고만 말한다(같은 앱 도구라 교차 참조 규칙에
@@ -77,7 +77,7 @@ export function toStagedUploadLinkView({ url, method, expiresAt, maxBytes, name,
     howTo: curlPutHowTo(url),
     note:
       UPLOAD_LINK_NOTE_COMMON +
-      '첨부 목록에 붙이려면 PUT 응답 JSON 의 fileId 를 첨부 입력(fileIds)에, 이슈 본문·댓글의 원하는 자리에 넣으려면 ![설명](file:<fileId>) 자리표시로 넘기세요 — 둘 중 하나만 쓰면 됩니다(이슈 만들기·고치기에서는 둘 다 써도 본문 처리로 한 번만 붙습니다 — 댓글에는 첨부 입력이 없습니다). ' +
+      '첨부 목록에 붙이려면 PUT 응답 JSON 의 fileId 를 첨부 입력(fileIds)에, 이슈 본문·댓글이나 옮기는 게시글 본문의 원하는 자리에 넣으려면 ![설명](file:<fileId>) 자리표시로 넘기세요(게시글 본문에는 그림만) — 둘 중 하나만 쓰면 됩니다(이슈 만들기·고치기와 게시글 옮기기에서는 둘 다 써도 본문 처리로 한 번만 붙습니다 — 댓글에는 첨부 입력이 없습니다). ' +
       '24시간 안에 붙이지 않으면 파일이 사라집니다. ' +
       '전송이 실패하면 이 링크는 다시 쓸 수 없으니 upload_file 로 새 링크를 만드세요.',
   };
@@ -101,8 +101,8 @@ export function buildFileTools(client: FileToolClient, { allowUploadLink = true 
   return [
     {
       name: 'upload_file',
-      // 이슈 첨부·메시지 첨부·노트 첨부(이미지·파일, WP-1545)의 공통 선행 단계라 세 앱 어느 쪽만 골라도 보여야 한다(README 앱 분류).
-      app: ['issue', 'messaging', 'wiki', 'project'], // WP-2228 리뷰 후속: project 앱만 고른 연결에서도 workflow fileId 경로의 upload_file 이 보여야 한다
+      // 이슈 첨부·메시지 첨부·노트 첨부(이미지·파일, WP-1545)·옮기는 게시글(WP-3447)의 공통 선행 단계라 그 앱 어느 쪽만 골라도 보여야 한다(README 앱 분류).
+      app: ['issue', 'messaging', 'wiki', 'project', 'board'], // WP-2228 리뷰 후속: project 앱만 고른 연결에서도 workflow fileId 경로의 upload_file 이 보여야 한다
       kind: 'write',
       // 새 임시 파일이나 링크를 만들기만 한다(덮어쓰지 않음). 부를 때마다 새 파일·링크가 생겨 비멱등.
       hints: { destructive: false, idempotent: false },

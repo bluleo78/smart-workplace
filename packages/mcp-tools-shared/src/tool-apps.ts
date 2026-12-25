@@ -58,6 +58,7 @@ export interface ToolAppGuide {
 // WP-2973 리뷰 후속: mail 쓰기에 「complete」를 더하며 2,048자 상한(instructions 테스트가 지킨다)에 맞춰 다른 앱 안내의 쉼표 나열 5곳을 「/」로 줄였다.
 // WP-2396: mail 읽기에 「to-dos」(할 일 제안), 쓰기에 「accept/dismiss to-dos」를 더하며 2,048자 상한을 지키려고 notify 읽기의 「thread inbox」→「threads」, contacts 읽기의 「and」→「/」, drive 쓰기의 「or text」→「/text」·「restore from trash」→「restore trash」, wiki 읽기의 「revision history」→「history」, project 쓰기의 「labels, milestones, cycles」→「labels/milestones/cycles」로 줄였다(뜻은 그대로).
 // WP-3197: 결재(approval) 한 줄을 더하며(2,151자) 2,048자 상한을 지키려고 앱 이름이 이미 말하는 목적어(issues·projects·pages·files·mail·channels·events·members·「for this app」)를 빼고 「user groups」→「groups」로 줄였다(뜻은 그대로).
+// WP-3447: board 쓰기에 「import posts」(옮긴 글 게시)를 더하며(2,062자) 2,048자 상한을 지키려고 contacts 의 두 번째 시작 도구(list_user_groups)를 뺐다(쓰기 문구의 구분자는 앱별 묶음이 읽히도록 그대로 둔다).
 // WP-3169: 게시판(board) 한 줄을 더하며(2,150자) 2,048자 상한을 지키려고 project·messaging·calendar·approval·member 의 두 번째 시작 도구를 뺐다(그다음에 부르는 도구라 첫 도구만으로 시작할 수 있다).
 export const TOOL_APP_GUIDES: Record<ToolApp, ToolAppGuide> = {
   issue: { label: 'Issues (이슈)', read: 'find/read (incl. watched), attachments', write: 'create/update, comment/link/watch, attach files, report work, workflows', entry: ['list_issues', 'get_issue_detail'] },
@@ -68,11 +69,11 @@ export const TOOL_APP_GUIDES: Record<ToolApp, ToolAppGuide> = {
   mail: { label: 'Mail (메일)', read: 'read/summarize, attachments, draft replies/issues, to-dos', write: 'mark read/unread/star, recategorize, sync, create issues, accept/complete/dismiss to-dos', entry: ['list_mail_accounts', 'list_mail'] },
   messaging: { label: 'Channels and DMs (채널·DM)', read: 'channels/messages/threads', write: 'post/edit own messages, attach files, react, mark read, create/join/leave, invite, open DMs', entry: ['list_channels'] },
   calendar: { label: 'Calendar (캘린더)', read: 'events', write: 'create/update, attendees, RSVP', entry: ['list_events'] },
-  // WP-3169: 게시판 — 게시는 사람이 하므로 쓰기는 초안뿐이다.
-  board: { label: 'Boards (게시판)', read: 'posts, must-read', write: 'save drafts', entry: ['list_board_posts'] },
+  // WP-3169: 게시판 — 새 글의 게시는 사람이 하므로 쓰기는 초안이다. WP-3447: 관리자가 시켜 다른 게시판의 글을 옮길 때만 바로 게시한다.
+  board: { label: 'Boards (게시판)', read: 'posts, must-read', write: 'save drafts, import posts', entry: ['list_board_posts'] },
   // WP-3197: 결재 — 승인·반려는 도구로 두지 않아 쓰기는 기안 쪽만 적는다.
   approval: { label: 'Approvals (결재)', read: 'forms, inbox, documents', write: 'draft/submit/withdraw', entry: ['list_approvals'] },
-  contacts: { label: 'Contacts (연락처)', read: 'contacts/groups', write: 'favorites, groups, external contacts', entry: ['list_contacts', 'list_user_groups'] },
+  contacts: { label: 'Contacts (연락처)', read: 'contacts/groups', write: 'favorites, groups, external contacts', entry: ['list_contacts'] },
   notify: { label: 'Notifications (알림)', read: 'inbox, home overview (priorities, mail/chat summaries, activity, threads)', write: 'mark read/archive', entry: ['list_notifications', 'get_home_overview'] },
   member: { label: 'Members (구성원)', read: 'find, contact cards', write: '', entry: ['search_members'] },
   // WP-1510: 제품 매뉴얼(사용법) — 읽기 전용이라 write 는 비운다.

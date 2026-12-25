@@ -122,6 +122,7 @@ export const TOOL_LABELS: Readonly<Record<string, ToolLabel>> = {
   get_board_post: { label: '게시글 조회', icon: '📄' },
   list_must_read_posts: { label: '확인할 필독 조회', icon: '📌' },
   create_board_post_draft: { label: '게시글 초안 저장', icon: '📝' },
+  import_board_post: { label: '게시글 옮기기', icon: '📥' },
   // 결재(WP-3197)
   list_approval_forms: { label: '결재 양식 조회', icon: '📋' },
   list_approvals: { label: '결재 목록', icon: '📋' },

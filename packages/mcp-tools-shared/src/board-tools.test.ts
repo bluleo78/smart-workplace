@@ -1,6 +1,6 @@
-// 게시판 도구(WP-3169) — 목록·글 읽기와 게시 초안 저장. 목은 서버 record(BoardSummary·PostRow·PostDetail·PostDraftDetail)의 필드를 따른다.
+// 게시판 도구(WP-3169) — 목록·글 읽기, 게시 초안 저장, 옮긴 글 게시(WP-3447). 목은 서버 record(BoardSummary·PostRow·PostDetail·PostDraftDetail)의 필드를 따른다.
 import { describe, expect, it, vi } from 'vitest';
-import { buildBoardTools } from './board-tools.js';
+import { buildBoardTools, parseOriginalDate } from './board-tools.js';
 import { resultText } from './mcp-content.js';
 
 const person = { userId: 7, name: '김민수', kind: 'HUMAN', department: '인사팀', avatarUrl: '/a.png' };
@@ -22,6 +22,12 @@ const draft = {
   body: '@all', mentions: [], canPublish: true, reviewer: person, url: 'https://w.example/board/drafts/5',
 };
 
+// WP-3447: 옮긴 게시글 — 서버 PostDetail 모양의 저장 결과와 작성자 검색 행.
+const minsu = { userId: 7, username: 'minsu', name: '김민수', kind: 'HUMAN', active: true };
+const posted = { ...detail, createdAt: '2024-03-05T09:30:00+09:00' };
+const moved = { boardId: 4, title: '점검 안내', body: '![배치도](file:12)', author: 'minsu', createdAt: '2024-03-05T09:30:00', fileIds: [900, 901] };
+const UNCONFIRMED = /저장 결과를 확인하지 못했습니다/;
+
 function setup(over: Record<string, unknown> = {}) {
   const client = {
     listBoards: vi.fn().mockResolvedValue([]),
@@ -30,12 +36,14 @@ function setup(over: Record<string, unknown> = {}) {
     listMustReadPosts: vi.fn().mockResolvedValue(page([])),
     getBoardPost: vi.fn().mockResolvedValue(detail),
     createBoardPostDraft: vi.fn().mockResolvedValue(draft),
+    createBoardPost: vi.fn().mockResolvedValue(posted),
+    searchMembers: vi.fn().mockResolvedValue([minsu]),
     getMe: vi.fn().mockResolvedValue({ id: 90, username: 'bot', kind: 'AGENT' }),
     getMember: vi.fn(async (id: number) => {
       if (id === 90) return { userId: 90, username: 'bot', name: 'AI', kind: 'AGENT' };
       return { userId: 7, username: 'minsu', name: '김민수', kind: 'HUMAN' };
     }),
-    // 게시·확인·조회수는 클라이언트에 없다 — 있어도 부르지 않는지 함께 본다.
+    // 초안 게시·확인·조회수는 클라이언트에 없다 — 있어도 부르지 않는지 함께 본다.
     viewBoardPost: vi.fn(),
     confirmBoardPost: vi.fn(),
     ...over,
@@ -47,7 +55,7 @@ function setup(over: Record<string, unknown> = {}) {
 }
 
 describe('게시판 도구 (WP-3169)', () => {
-  it('다섯 도구이고 쓰기는 초안 저장 하나뿐이다', () => {
+  it('여섯 도구이고 쓰기는 초안 저장과 옮긴 글 게시다', () => {
     const { tools } = setup();
     expect(tools.map((t) => [t.name, t.kind])).toEqual([
       ['list_boards', 'read'],
@@ -55,9 +63,10 @@ describe('게시판 도구 (WP-3169)', () => {
       ['get_board_post', 'read'],
       ['list_must_read_posts', 'read'],
       ['create_board_post_draft', 'write'],
+      ['import_board_post', 'write'],
     ]);
     expect(tools.every((t) => t.app === 'board')).toBe(true);
-    expect(tools[4].hints).toEqual({ destructive: false, idempotent: false });
+    for (const t of tools.slice(4)) expect(t.hints).toEqual({ destructive: false, idempotent: false });
   });
 
   it('list_boards 는 id·이름·범위·쓰기 가능 여부를 준다', async () => {
@@ -242,5 +251,120 @@ describe('게시판 도구 (WP-3169)', () => {
     expect(description).toContain('NOT published');
     expect(description).toMatch(/person .*publishes.* url/i);
     expect(description).toMatch(/AI .*reviewer.*required/i);
+  });
+});
+
+describe('옮긴 게시글 게시 import_board_post (WP-3447)', () => {
+  it('원래 작성자·작성일·첨부를 그대로 저장 요청에 싣고 게시 결과를 돌려준다', async () => {
+    const { client, run } = setup();
+    const out = await run('import_board_post', moved);
+    expect(client.createBoardPost).toHaveBeenCalledWith(4, {
+      title: '점검 안내', body: '![배치도](file:12)', authorId: 7, createdAt: '2024-03-05T09:30:00+09:00', attachmentFileIds: [900, 901],
+    });
+    expect(out).toEqual({
+      postId: 31, url: 'https://w.example/board/posts/31', boardName: '공지', title: '점검 안내',
+      author: { username: 'minsu', name: '김민수' }, createdAt: '2024-03-05T09:30:00+09:00', attachments: ['일정.pdf'],
+    });
+  });
+
+  it('첨부가 없으면 요청과 결과에서 뺀다', async () => {
+    const { client, run } = setup({ createBoardPost: vi.fn().mockResolvedValue({ ...posted, attachments: [] }) });
+    const out = await run('import_board_post', { ...moved, fileIds: null });
+    expect(client.createBoardPost.mock.calls[0][1]).not.toHaveProperty('attachmentFileIds');
+    expect(out).not.toHaveProperty('attachments');
+  });
+
+  it('author·createdAt 이 없으면 거절하고 아무것도 부르지 않는다', async () => {
+    const { client, tool } = setup();
+    const { author: _a, ...noAuthor } = moved;
+    const { createdAt: _c, ...noDate } = moved;
+    for (const args of [noAuthor, noDate, { ...moved, author: '' }, { ...moved, createdAt: null }]) {
+      await expect(tool('import_board_post').handler(args)).rejects.toThrow();
+    }
+    for (const fn of Object.values(client)) expect(fn).not.toHaveBeenCalled();
+  });
+
+  it('제목 200자·첨부 20개가 상한이다', async () => {
+    const { client, tool } = setup();
+    await expect(tool('import_board_post').handler({ ...moved, title: '가'.repeat(201) })).rejects.toThrow();
+    await expect(tool('import_board_post').handler({ ...moved, fileIds: Array.from({ length: 21 }, (_, i) => i + 1) })).rejects.toThrow();
+    expect(client.createBoardPost).not.toHaveBeenCalled();
+  });
+
+  it('정지된 구성원도 작성자로 저장한다', async () => {
+    const { client, run } = setup({ searchMembers: vi.fn().mockResolvedValue([{ ...minsu, active: false }]) });
+    await run('import_board_post', moved);
+    expect(client.searchMembers).toHaveBeenCalledWith(expect.objectContaining({ includeInactive: true }));
+    expect(client.createBoardPost.mock.calls[0][1]).toMatchObject({ authorId: 7 });
+  });
+
+  it('없는 username·조회되지 않은 사람 표시는 저장 요청 없이 거절하고 찾는 법을 알린다', async () => {
+    const { client, tool } = setup();
+    for (const author of ['nobody', '(알 수 없는 사용자)', '(지금 조회하지 못한 사용자)']) {
+      const run = tool('import_board_post').handler({ ...moved, author });
+      await expect(run).rejects.toThrow(/search_members/);
+      await expect(run).rejects.toThrow(/정지된 구성원은 includeInactive 로 찾습니다\./);
+    }
+    expect(client.createBoardPost).not.toHaveBeenCalled();
+  });
+
+  it('작성일은 +09:00 을 붙이거나 그대로 둔다', () => {
+    expect(parseOriginalDate('2024-03-05T09:30:00')).toBe('2024-03-05T09:30:00+09:00');
+    expect(parseOriginalDate('2024-03-05T09:30')).toBe('2024-03-05T09:30+09:00');
+    expect(parseOriginalDate('2024-03-05')).toBe('2024-03-05T00:00:00+09:00');
+    expect(parseOriginalDate('2024-02-29')).toBe('2024-02-29T00:00:00+09:00');
+    for (const v of ['2024-03-05T09:30:00Z', '2024-03-05T09:30:00+09:00', '2024-03-05T09:30:00.123-05:00']) {
+      expect(parseOriginalDate(v)).toBe(v);
+    }
+  });
+
+  it('모양이 다르거나 달력에 없는 작성일은 요청 없이 모양을 알려 거절한다', async () => {
+    const { client, tool } = setup();
+    for (const v of ['2024-02-30', '2024/03/05', '2024-03-05 09:30', '2024-03-05T25:00', '2024-13-01', '2024-03-05T09:60']) {
+      const message = `createdAt 을 읽을 수 없습니다: ${v}. 2024-03-05T09:30:00+09:00 이나 2024-03-05 처럼 적으세요.`;
+      expect(() => parseOriginalDate(v), v).toThrow(message);
+      await expect(tool('import_board_post').handler({ ...moved, createdAt: v })).rejects.toThrow(message);
+    }
+    for (const fn of Object.values(client)) expect(fn).not.toHaveBeenCalled();
+  });
+
+  const failing = (error: unknown) => setup({ createBoardPost: vi.fn().mockRejectedValue(error) });
+
+  it('작성자·작성일 권한 403 은 관리자 토큰이 필요하다고 알린다', async () => {
+    const { tool } = failing({ response: { status: 403, data: { message: 'x', errors: { code: 'BOARD_AUTHORSHIP_ADMIN_ONLY' } } } });
+    await expect(tool('import_board_post').handler(moved)).rejects.toThrow(
+      '작성자와 작성일을 정해 글을 옮기려면 테넌트 관리자 본인의 토큰으로 연결해야 합니다. 일반 구성원과 AI 계정의 토큰으로는 할 수 없습니다.',
+    );
+  });
+
+  it('그 밖의 4xx 는 받은 오류를 그대로 던진다(서버 문구 유지)', async () => {
+    for (const response of [{ status: 403, data: { message: '쓸 수 없는 게시판' } }, { status: 400, data: {} }, { status: 401 }]) {
+      const error = Object.assign(new Error('API 오류'), { response });
+      await expect(failing(error).tool('import_board_post').handler(moved)).rejects.toBe(error);
+    }
+  });
+
+  it('응답이 없거나 5xx 면 저장 결과를 모른다고 하고 다시 보내지 않는다', async () => {
+    for (const error of [{ response: undefined }, { response: { status: 502, data: '<html>' } }]) {
+      const { client, tool } = failing(error);
+      const run = tool('import_board_post').handler(moved);
+      await expect(run).rejects.toThrow(UNCONFIRMED);
+      await expect(run).rejects.toThrow(/list_board_posts/);
+      expect(client.createBoardPost).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('저장 뒤 사람 조회가 실패해도 성공이고, 숫자 user id 를 싣지 않는다', async () => {
+    const { run } = setup({ getMember: vi.fn().mockRejectedValue({ response: { status: 503 } }) });
+    const out = await run('import_board_post', moved);
+    expect(out).toMatchObject({ postId: 31, author: { username: '(지금 조회하지 못한 사용자)', name: '김민수' } });
+    expect(JSON.stringify(out)).not.toMatch(/userId|authorId|<@\d/);
+  });
+
+  it('설명은 바로 게시·옮길 때만·관리자 토큰·중복 확인·파일 넣는 법을 알린다', () => {
+    const { description } = setup().tool('import_board_post');
+    for (const part of ['not a draft', 'create_board_post_draft', 'admin', 'list_board_posts', '![alt](file:<fileId>)', 'fileIds']) {
+      expect(description).toContain(part);
+    }
   });
 });

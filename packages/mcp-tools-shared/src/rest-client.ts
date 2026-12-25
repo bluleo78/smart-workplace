@@ -715,6 +715,9 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
     async createBoardPostDraft(boardId, body) {
       return (await http.post(`/boards/${boardId}/post-drafts`, body)).data;
     },
+    async createBoardPost(boardId, body) {
+      return (await http.post(`/boards/${boardId}/posts`, body)).data;
+    },
 
     // ── 구성원·연락처 ──
     async searchMembers(params) {

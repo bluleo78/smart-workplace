@@ -1,9 +1,12 @@
-// src/board-tools.ts — 게시판 도구(WP-3169). 두 앱 공유. 읽기 4종(게시판·글 목록·글·확인할 필독)과 게시 초안 저장 1종.
-// 게시·필독 「확인」·조회수 올리기는 사람의 몫이라 도구도 클라이언트 메서드도 두지 않는다. 서버의 숫자 user id 는 출력에 싣지 않는다(WP-353).
+// src/board-tools.ts — 게시판 도구(WP-3169). 두 앱 공유. 읽기 4종(게시판·글 목록·글·확인할 필독)과 게시 초안 저장,
+// 옮긴 글 게시(WP-3447) 1종. 새 글의 게시(초안 게시)·필독 「확인」·조회수 올리기는 사람의 몫이라 도구도 클라이언트 메서드도 두지 않는다.
+// 바로 게시하는 것은 테넌트 관리자가 시켜 다른 게시판의 글을 옮길 때뿐이다. 서버의 숫자 user id 는 출력에 싣지 않는다(WP-353).
 import { z } from 'zod';
 import { readRangeShape, resolveRange } from './attachment-read.js';
 import { dropEmpty, numberedPageView } from './compact.js';
+import { normalizeTimezone } from './calendar-tools.js';
 import type { SharedTool } from './mcp-tool.js';
+import { requireMember } from './member-tools.js';
 import { resolveMentionTokens } from './messaging-tools.js';
 import { bodyRange, people, UNAVAILABLE_PERSON, UNKNOWN_PERSON } from './people-view.js';
 import type { BoardPage, BoardPersonRow, BoardPostListRow, BoardToolClient } from './tool-client.js';
@@ -65,7 +68,56 @@ export const createBoardPostDraftInput = z.object({
   reviewer: nullAsOmitted(z.string()),
 });
 
-/** 게시판 도구 — 게시판·글 목록·글·확인할 필독 읽기와 게시 초안 저장. */
+// WP-3447: 다른 게시판에서 옮기는 글 — 작성자·작성일이 반드시 있어야 원래 글 그대로가 된다.
+export const importBoardPostInput = z.object({
+  boardId: id,
+  title: z.string().min(1).max(200),
+  body: z.string(),
+  author: z.string().min(1),
+  createdAt: z.string().min(1),
+  fileIds: nullAsOmitted(z.array(id).max(20)),
+});
+
+// 날짜만, 또는 T 로 이은 시각(초·소수 초·시간대는 선택).
+const ORIGINAL_DATE = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
+
+/**
+ * 원래 작성일 → 서버에 보낼 OffsetDateTime 문자열. 날짜만이면 그날 0시, 시간대가 없으면 +09:00 이다.
+ * 달력에 없는 날(2024-02-30)은 다른 날로 저장되지 않게 여기서 거절한다.
+ */
+export function parseOriginalDate(value: string): string {
+  const m = ORIGINAL_DATE.exec(value);
+  if (m) {
+    const [year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0] = m.slice(1).map((v) => Number(v ?? 0));
+    const date = new Date(Date.UTC(year, month - 1, day));
+    const onCalendar = date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+    if (onCalendar && hour < 24 && minute < 60 && second < 60) {
+      return normalizeTimezone(m[4] === undefined ? `${value}T00:00:00` : value);
+    }
+  }
+  throw new Error(`createdAt 을 읽을 수 없습니다: ${value}. 2024-03-05T09:30:00+09:00 이나 2024-03-05 처럼 적으세요.`);
+}
+
+/**
+ * 저장 실패 → 도구 오류. 권한 코드는 서버가 작성자·작성일 거절에만 싣는다. 응답이 없거나 5xx 면 저장됐을 수도 있어
+ * 실패로 단정하지 않는다(다시 보내면 같은 글이 둘이 된다). 그 밖에는 서버 문구가 전해지게 원래 오류를 그대로 돌려준다.
+ */
+function importError(e: unknown): unknown {
+  const res = (e as { response?: { status?: number; data?: { errors?: { code?: unknown } } } }).response;
+  if (res?.status === 403 && res.data?.errors?.code === 'BOARD_AUTHORSHIP_ADMIN_ONLY') {
+    return new Error(
+      '작성자와 작성일을 정해 글을 옮기려면 테넌트 관리자 본인의 토큰으로 연결해야 합니다. 일반 구성원과 AI 계정의 토큰으로는 할 수 없습니다.',
+    );
+  }
+  if (res?.status === undefined || res.status >= 500) {
+    return new Error(
+      '저장 결과를 확인하지 못했습니다. 글이 이미 올라갔을 수 있으니 다시 보내기 전에 list_board_posts 로 제목·작성자·작성일이 같은 글이 있는지 확인하세요.',
+    );
+  }
+  return e;
+}
+
+/** 게시판 도구 — 게시판·글 목록·글·확인할 필독 읽기, 게시 초안 저장, 옮긴 글 게시. */
 export function buildBoardTools(client: BoardToolClient): SharedTool[] {
   return [
     {
@@ -180,6 +232,48 @@ export function buildBoardTools(client: BoardToolClient): SharedTool[] {
           reviewer: await onePersonView(client, draft.reviewer),
           url: draft.url,
           published: false,
+        });
+      },
+    },
+    {
+      name: 'import_board_post',
+      app: 'board',
+      kind: 'write',
+      hints: { destructive: false, idempotent: false },
+      description:
+        'Publishes one post moved from another board at once (not a draft), keeping author and date. ' +
+        'author: username. createdAt: +09:00 if no zone; date only ok. ' +
+        'Only if the user asked to move posts; new notices: create_board_post_draft. Needs a workspace admin\'s own token. ' +
+        'First and after interruptions, check list_board_posts for same title/author/date. ' +
+        'Images: ![alt](file:<fileId>) in body; other files: fileIds.',
+      inputSchema: importBoardPostInput,
+      async handler(args) {
+        const { boardId, title, body, author, createdAt, fileIds } = importBoardPostInput.parse(args);
+        const originalDate = parseOriginalDate(createdAt);
+        // 정지된(퇴사한) 사람의 글도 옮기므로 비활성 계정까지 찾는다.
+        const found = await requireMember(client, author);
+        if ('error' in found) throw new Error(`${found.error} 정지된 구성원은 includeInactive 로 찾습니다.`);
+        let post;
+        try {
+          post = await client.createBoardPost(boardId, {
+            title,
+            body,
+            authorId: found.member.userId,
+            createdAt: originalDate,
+            ...(fileIds?.length && { attachmentFileIds: fileIds }),
+          });
+        } catch (e) {
+          throw importError(e);
+        }
+        // 이미 게시됐으므로 사람 조회가 실패해도 오류로 만들지 않는다(strict 아님).
+        return JSON.stringify({
+          postId: post.id,
+          url: post.url,
+          boardName: post.boardName,
+          title: post.title,
+          author: await onePersonView(client, post.author),
+          createdAt: post.createdAt,
+          ...(post.attachments.length > 0 && { attachments: post.attachments.map((a) => a.name) }),
         });
       },
     },

@@ -542,6 +542,7 @@ public class GlobalExceptionHandler {
     com.workplace.drive.m365.exception.SharePointEditException.class,
     com.workplace.mail.exception.SharePointConsentRequiredException.class,
     com.workplace.mail.exception.SharePointWriteConsentRequiredException.class,
+    com.workplace.board.exception.BoardAuthorshipForbiddenException.class,
     com.workplace.board.exception.BoardConflictException.class,
     com.workplace.board.exception.BoardPostConflictException.class,
     com.workplace.board.exception.BoardDraftGoneException.class,
