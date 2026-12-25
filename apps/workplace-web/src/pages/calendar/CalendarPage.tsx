@@ -90,6 +90,7 @@ import { RECURRING_TAGS_NOTE } from '@/lib/calendarTag'
 import { isEventConflict } from '@/lib/eventConflict'
 import { hasAnyOpenMark, parseId, readOpenMark } from '@/lib/historyParam'
 import { failedWithoutData } from '@/lib/queryFailure'
+import { isSameRRule } from '@/lib/recurrence'
 import { cn } from '@/lib/utils'
 import type {
   Calendar,
@@ -239,7 +240,7 @@ function withSavedEdit(
   if (scope === 'THIS' ? !sameEvent : updated.id !== open.id) return null
   const time = (iso: string) => new Date(iso).getTime()
   if (scope !== 'THIS') {
-    if ((updated.recurrenceRule ?? null) !== (target.recurrenceRule ?? null)) return null
+    if (!isSameRRule(updated.recurrenceRule, target.recurrenceRule, target.startsAt)) return null
     if (open.occurrenceDate != null && time(body.startsAt) !== time(target.startsAt)) return null
   }
   return {
