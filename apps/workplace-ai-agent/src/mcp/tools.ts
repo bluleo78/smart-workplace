@@ -145,6 +145,11 @@ const readChatThreadAttachmentBase = z.object({
   ...readRangeShape,
 });
 
+// WP-3624: 확인 카드에 보이는 워크스페이스 역할 표기 — 화면 이름과 실행기에 넘기는 역할 값을 함께 보인다.
+const WORKSPACE_ROLE_LABEL: Record<'ADMIN' | 'USER', string> = { ADMIN: '관리자(ADMIN)', USER: '일반(USER)' };
+// WP-3624: 확인 카드에 보이는 프로젝트 역할 표기 — 웹 화면과 같은 이름을 쓴다.
+const PROJECT_ROLE_LABEL: Record<'OWNER' | 'MEMBER' | 'VIEWER', string> = { OWNER: '소유자', MEMBER: '멤버', VIEWER: '보기 전용' };
+
 // #833: 구성원 쓰기 제안 입력. roleId 대신 역할명을 받는다 — 실행기가 서버에서 이름→id 를 해석하므로
 // 에이전트에 role:read 권한을 추가로 줄 필요가 없다.
 const proposeSetMemberRoleInput = z.object({
@@ -1144,6 +1149,8 @@ export function buildTools(
   /** username → 활성 구성원. 없거나 비활성이면 에이전트가 고칠 수 있는 오류 문구. */
   const requireActiveMember = async (username: string): Promise<{ member?: MemberRow; error?: string }> =>
     requireActiveMemberShared(sc, username);
+  /** WP-3624: 확인 카드의 대상 줄 — AI 문구가 아니라 서버에서 확인한 구성원의 이름·username 을 보여, 승인자가 누구인지 대조하게 한다. */
+  const targetLine = (member: MemberRow): string => `대상: ${member.name}(${member.username})`;
 
   // #333 M3: 외부 연락처 삭제는 제안(생성·수정은 공유 도구 create_external_contact·update_external_contact 로 직접 실행) — assistant 프로파일 전용.
   const proposeDeleteContactTool: McpTool = {
@@ -1200,7 +1207,11 @@ export function buildTools(
       if (member!.kind === 'AGENT') {
         return `오류: ${member!.name} 은 AI 에이전트 계정이라 여기서 역할을 바꿀 수 없습니다. 설정 > 구성원 화면에서 변경하세요.`;
       }
-      return await writeProposal('user.set_roles', summary, { userId: member!.userId, roles });
+      // WP-3624: 역할 줄은 summary 가 아니라 실행기에 넘기는 roles 로 만든다. 겹치는 값은 표시에서만 한 번으로 줄인다.
+      return await writeProposal('user.set_roles', summary, { userId: member!.userId, roles }, [
+        targetLine(member!),
+        `적용할 역할: ${[...new Set(roles)].map((r) => WORKSPACE_ROLE_LABEL[r]).join(', ')}`,
+      ]);
     },
   };
   const proposeSetMemberActiveTool: McpTool = {
@@ -1214,7 +1225,11 @@ export function buildTools(
       const { summary, username, active } = proposeSetMemberActiveInput.parse(args);
       const { member, error } = await requireMemberFor(username);
       if (error) return error;
-      return await writeProposal('user.set_active', summary, { userId: member!.userId, active });
+      // WP-3624: 상태 줄도 실행기에 넘기는 active 값으로 만든다.
+      return await writeProposal('user.set_active', summary, { userId: member!.userId, active }, [
+        targetLine(member!),
+        `적용할 상태: ${active ? '재활성화' : '비활성화'}`,
+      ]);
     },
   };
 
@@ -1250,11 +1265,12 @@ export function buildTools(
       // 밀려, 잘못된 대상은 승인 후 실패하거나(최악) 엉뚱한 사람이 조용히 추가된다.
       const { member, error } = await requireActiveMember(username);
       if (error) return error;
+      // WP-3624: 역할 줄은 summary 가 아니라 실행기에 넘기는 role 로 만든다.
       return await writeProposal('project.add_member', summary, {
         key: projectKey,
         userId: member!.userId,
         role,
-      });
+      }, [targetLine(member!), `적용할 역할: ${PROJECT_ROLE_LABEL[role]}`]);
     },
   };
 
@@ -1310,11 +1326,12 @@ export function buildTools(
       const { projectKey, username, role, summary } = proposeUpdateProjectMemberRoleInput.parse(args);
       const { member, error } = await requireMemberFor(username);
       if (error) return error;
+      // WP-3624: 역할 줄은 summary 가 아니라 실행기에 넘기는 role 로 만든다.
       return await writeProposal('project.update_member_role', summary, {
         key: projectKey,
         userId: member!.userId,
         role,
-      });
+      }, [targetLine(member!), `적용할 역할: ${PROJECT_ROLE_LABEL[role]}`]);
     },
   };
 
@@ -1347,7 +1364,8 @@ export function buildTools(
       const { channelId, username, summary } = proposeAddChannelMemberInput.parse(args);
       const { member, error } = await requireActiveMember(username);
       if (error) return error;
-      return await writeProposal('messaging.add_channel_member', summary, { id: channelId, userId: member!.userId });
+      // WP-3624: 초대 대상도 AI 문구와 다른 줄로 보인다(채널 초대는 역할을 정하지 않아 대상 줄만).
+      return await writeProposal('messaging.add_channel_member', summary, { id: channelId, userId: member!.userId }, [targetLine(member!)]);
     },
   };
 
