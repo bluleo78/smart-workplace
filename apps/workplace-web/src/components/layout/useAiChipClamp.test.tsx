@@ -42,7 +42,7 @@ describe('useAiChipClamp 셸 관찰(WP-2934)', () => {
     const flush = () => act(() => { for (const cb of frames.splice(0)) cb(0) })
     const rect = mockRects()
     const view = render(<Harness />)
-    return { rect, flush, notifyRo, observed, shell: view.getByTestId('shell'), group: view.getByTestId('group') }
+    return { rect, flush, notifyRo, observed, unmount: view.unmount, shell: view.getByTestId('shell'), group: view.getByTestId('group') }
   }
 
   /** 상단 가운데 틀 요소를 만든다. */
@@ -72,6 +72,44 @@ describe('useAiChipClamp 셸 관찰(WP-2934)', () => {
     notifyRo()
     flush()
     expect(group.style.maxWidth).toBe('384px')
+  })
+
+  // WP-3518: 첨부 미리 보기를 닫으면 전환을 끄고 위치 변수만 바꾼다 — 틀·헤더 크기도 그대로라 다른 알림이 없다.
+  it('틀이 전환 없이 옮겨지면(style 변화) 다시 재고, 떼어 낸 옛 틀의 변화는 보지 않는다', async () => {
+    const { rect, shell, group, flush } = setup()
+    const chip = frameEl()
+    await act(async () => { shell.append(chip); await Promise.resolve() })
+    flush()
+    expect(group.style.maxWidth).toBe('484px')
+    mockRects(500)
+    await act(async () => { chip.style.setProperty('--ai-actions-width', '300px'); await Promise.resolve() })
+    flush()
+    expect(group.style.maxWidth).toBe('384px')
+    await act(async () => { chip.replaceWith(frameEl()); await Promise.resolve() })
+    flush()
+    const calls = rect.mock.calls.length
+    await act(async () => { chip.style.setProperty('--ai-actions-width', '0px'); await Promise.resolve() })
+    flush()
+    expect(rect.mock.calls.length).toBe(calls)
+  })
+
+  // WP-3518: 훅이 떨어진 화면에서 묶음이 계속 옮겨져도 관찰이 남아 있으면 안 된다.
+  it('훅이 떨어진 뒤에는 틀의 style 이 바뀌어도 다시 재지 않는다', async () => {
+    const { rect, shell, flush, unmount } = setup()
+    const chip = frameEl()
+    await act(async () => { shell.append(chip); await Promise.resolve() })
+    flush()
+    // 떼어 낸 뒤에도 틀은 문서에 남긴다 — 틀이 문서에 없으면 관찰이 남아 있어도 rect 를 읽지 않아 판정이 비어 버린다.
+    document.body.append(chip)
+    try {
+      unmount()
+      const calls = rect.mock.calls.length
+      await act(async () => { chip.style.setProperty('--ai-actions-width', '300px'); await Promise.resolve() })
+      flush()
+      expect(rect.mock.calls.length).toBe(calls)
+    } finally {
+      chip.remove()
+    }
   })
 
   it('틀이 교체되면 크기 관찰을 새 틀로 옮긴다', async () => {

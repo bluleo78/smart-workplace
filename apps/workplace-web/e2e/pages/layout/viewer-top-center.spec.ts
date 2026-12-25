@@ -3,6 +3,7 @@
 import type { Page } from '@playwright/test'
 
 import { createBoardPostDetail } from '../../../src/test/kits/board/factories'
+import { createSpace, personalSpace } from '../../factories/drive.factory'
 import { m365Libraries, sharePointFolder, sharePointItem } from '../../factories/m365Drive.factory'
 import { restoreAnimations } from '../../fixtures/animations'
 import { mockApi } from '../../fixtures/api-mock'
@@ -120,11 +121,11 @@ async function expectDocked(page: Page) {
 }
 
 /** 스크립트가 든 발표.html 하나만 있는 드라이브 공간을 연다(미리 보기는 아직 닫힘). */
-async function gotoPresentation(page: Page, { width = 1440, name = '발표.html' } = {}) {
+async function gotoPresentation(page: Page, { width = 1440, name = '발표.html', spaceName = createSpace().name } = {}) {
   await page.setViewportSize({ width, height: 900 })
   await stubDriveFiles(page, [
     { id: 110, name, mimeType: 'text/html', body: '<!doctype html><html><body><p>x</p><script>1</script></body></html>' },
-  ])
+  ], { spaces: [personalSpace(), createSpace({ name: spaceName })] })
   await page.route(
     (u) => u.pathname === '/api/v1/drive/files/110/security-check',
     (r) =>
@@ -293,6 +294,23 @@ test.describe('AI 패널을 닫은 채 연 미리 보기(WP-3490)', { tag: '@lay
     })
   }
 
+  // 미리 보기 뒤에 가려진 페이지 단추 폭까지 세면 묶음이 왼쪽으로 밀려 파일 이름이 사라진다.
+  test('1024px 에서 페이지 헤더 단추가 넓어도 파일 이름이 남는다', async ({ authenticatedPage: page }) => {
+    await gotoBoardPost(page, { width: 1024, name: `${'아주긴이름'.repeat(40)}.png` })
+    // 단추가 많은 화면을 폭으로 흉내 낸다 — 화면마다 단추 구성이 바뀌어도 판정이 흔들리지 않게.
+    // 요소에 직접 준다 — head 에 넣은 스타일은 문서를 이어 쓰는 다음 테스트에 남는다(reuse-app).
+    await page.locator('[data-ai-actions]').evaluate((el: HTMLElement) => { el.style.minWidth = '700px' })
+    await settle(page)
+    const before = { width: await actionsWidth(page), stage: await stage(page) }
+    expect(parseFloat(before.width)).toBeGreaterThanOrEqual(700)
+    await openBoardPreview(page)
+    await expectClear(page)
+    // 단추가 적은 화면에서 열었을 때와 같이 이름 자리가 넉넉해야 한다.
+    await expectTitleBeforeChip(page, 200)
+    await closePreview(page)
+    expect({ width: await actionsWidth(page), stage: await stage(page) }).toEqual(before)
+  })
+
   test('1024px 에서 HTML 스크립트 스위치를 덮지 않고 「?」가 눌린다', async ({ authenticatedPage: page }) => {
     await gotoPresentation(page, { width: 1024 })
     await openPresentationPreview(page)
@@ -346,6 +364,30 @@ test.describe('AI 패널을 닫은 채 연 미리 보기(WP-3490)', { tag: '@lay
       expect(await stage(page)).toEqual(stageBefore)
     })
   }
+
+  // WP-3518: 닫을 때 묶음은 전환 없이 제자리로 간다 — 전환 끝 알림이 없어도 페이지 제목 폭을 다시 재야 한다.
+  test('도움말 패널을 연 채 열었다 닫아도 긴 페이지 제목이 묶음 앞에서 끝난다', async ({ authenticatedPage: page }) => {
+    await gotoPresentation(page, { spaceName: '아주긴공간이름'.repeat(40) })
+    await page.getByTestId('help-toggle').click()
+    await expect(page.getByTestId('help-panel')).toBeVisible()
+    // 전환을 되살린다 — 전환이 한 프레임에 끝나면 끝 알림이 늘 와서 놓친 재측정이 드러나지 않는다.
+    await restoreAnimations(page)
+    await settle(page)
+    /** 페이지 제목 묶음의 오른쪽 끝에서 AI·검색·「?」 묶음 왼쪽 끝까지의 거리 — 음수면 제목이 묶음 밑으로 들어갔다. */
+    const gap = async () => {
+      const title = await stableBox(page.locator('[data-ai-left-group]'))
+      return (await stableBox(page.locator('[data-ai-chip]'))).x - (title.x + title.width)
+    }
+    const before = await gap()
+    // 제목이 폭 제한에 걸려 있어야 판정이 뜻이 있다(간격 16).
+    expect(Math.abs(before - 16)).toBeLessThanOrEqual(1)
+    const chipX = (await stableBox(page.locator('[data-ai-chip]'))).x
+    await openPresentationPreview(page)
+    // 묶음이 실제로 움직여야 「돌아왔다」가 뜻이 있다.
+    expect((await stableBox(page.locator('[data-ai-chip]'))).x - chipX).toBeGreaterThan(50)
+    await closePreview(page)
+    expect(Math.abs((await gap()) - before)).toBeLessThanOrEqual(1)
+  })
 
   // 패널을 열고 닫으면 대화상자가 non-modal ↔ modal 로 다시 붙는다 — 밀도 판정이 그때 제목 표식의 값을 다시 읽어야 한다.
   test('패널을 열어 헤더로 들어간 묶음이 패널을 닫으면 다시 위에 뜬다', async ({ authenticatedPage: page }) => {
