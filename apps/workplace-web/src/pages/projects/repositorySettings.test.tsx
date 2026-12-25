@@ -1,9 +1,12 @@
 // 프로젝트 설정 「연결된 저장소」(WP-1011) — 화면 테스트. 섹션 컴포넌트(RepositorySettings)만 띄워 저장 payload·형식 검증·지우기·읽기 전용을 본다.
-import { screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
 import { RepositorySettings } from '@/pages/projects/components/RepositorySettings'
+import { gate } from '@/test/loadErrorRetry'
+import { server } from '@/test/msw/server'
+import { settleAbsence } from '@/test/nextFrames'
 import { renderScreen } from '@/test/renderScreen'
 import type { ProjectResponse } from '@/types/project'
 
@@ -124,7 +127,80 @@ test('앞뒤 공백만 덧붙여 저장하면 다듬은 값으로 돌아오고 �
   expect(await screen.findByText('연결된 저장소를 저장했습니다')).toBeInTheDocument()
   expect(bodies).toEqual([{ repositoryUrl: 'https://github.com/acme/app.git', repositoryBranch: '' }])
   expect(url).toHaveValue('https://github.com/acme/app.git')
-  expect(screen.getByRole('button', { name: '저장' })).toBeDisabled()
+  // 끄지 않고 알리기만 한다 — 방금 누른 단추가 꺼지면 초점이 문서 처음으로 떨어진다(WP-3590).
+  const save = screen.getByRole('button', { name: '저장' })
+  expect(save).toBeEnabled()
+  expect(save).toHaveAttribute('aria-disabled', 'true')
+  expect(save).not.toHaveAttribute('aria-busy')
+  await user.click(save)
+  await user.type(url, '{Enter}')
+  // 보냈다면 MSW 에 닿았을 시간을 준 뒤에 센다 — 바로 세면 막기가 없어도 통과한다.
+  await settleAbsence(50)
+  expect(bodies).toHaveLength(1)
+})
+
+test('저장 중에는 단추를 끄지 않고 칸을 잠그며 두 번째 저장을 보내지 않는다', async () => {
+  const project = createProject()
+  const { user } = open(project)
+  const bodies: unknown[] = []
+  const held = gate()
+  server.use(
+    http.patch(`/api/v1/projects/${KEY}`, async ({ request }) => {
+      const body = (await request.json()) as Record<string, unknown>
+      bodies.push(body)
+      await held.promise
+      return HttpResponse.json({ ...project, ...body })
+    }),
+  )
+  const url = screen.getByLabelText('저장소 주소')
+  fireEvent.change(url, { target: { value: 'https://github.com/acme/app.git' } })
+  const save = screen.getByRole('button', { name: '저장' })
+  await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'))
+  // 같은 틱의 두 번 — 다시 그리기 전의 두 번째 제출.
+  act(() => {
+    save.click()
+    save.click()
+  })
+  await waitFor(() => expect(save).toHaveTextContent('저장 중…'))
+  expect(save).toBeEnabled()
+  expect(save).toHaveAttribute('aria-busy', 'true')
+  expect(url).toHaveAttribute('readonly')
+  await user.click(save)
+
+  held.release()
+  expect(await screen.findByText('연결된 저장소를 저장했습니다')).toBeInTheDocument()
+  expect(bodies).toHaveLength(1)
+  expect(url).not.toHaveAttribute('readonly')
+})
+
+test('저장이 실패하면 쓰던 주소가 남고 다시 저장할 수 있다(WP-3590)', async () => {
+  const project = createProject()
+  const { user } = open(project)
+  const bodies: unknown[] = []
+  server.use(
+    // 첫 저장만 실패하고 두 번째는 성공한다.
+    http.patch(`/api/v1/projects/${KEY}`, async ({ request }) => {
+      const body = (await request.json()) as Record<string, unknown>
+      bodies.push(body)
+      return bodies.length === 1
+        ? HttpResponse.json({ status: 500, message: '서버가 저장하지 못했습니다' }, { status: 500 })
+        : HttpResponse.json({ ...project, ...body })
+    }),
+  )
+  const url = screen.getByLabelText('저장소 주소')
+  fireEvent.change(url, { target: { value: 'https://github.com/acme/app.git' } })
+  const save = screen.getByRole('button', { name: '저장' })
+  await user.click(save)
+
+  expect(await screen.findByText('서버가 저장하지 못했습니다')).toBeInTheDocument()
+  // 잠금이 풀리고 쓰던 글이 「바뀜」으로 남는다.
+  await waitFor(() => expect(url).not.toHaveAttribute('readonly'))
+  expect(url).toHaveValue('https://github.com/acme/app.git')
+  expect(save).not.toHaveAttribute('aria-disabled')
+
+  await user.click(save)
+  expect(await screen.findByText('연결된 저장소를 저장했습니다')).toBeInTheDocument()
+  expect(bodies).toHaveLength(2)
 })
 
 test('저장 권한이 없으면 값만 보이고 칸은 막히며 저장 버튼이 없다', async () => {

@@ -1,13 +1,11 @@
-import { zodResolver } from '@hookform/resolvers/zod';
 import { ArrowLeft } from 'lucide-react';
-import { type FormEvent, useEffect, useRef, useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 
 import { SharedMemoryLink } from '@/components/ai/SharedMemoryLink';
 import { SettingsPage } from '@/components/layout/SettingsPage';
-import { settingsFieldClass, SettingsSection } from '@/components/layout/SettingsSection';
+import { SettingsSection } from '@/components/layout/SettingsSection';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -19,20 +17,17 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
-import { busyPrimaryProps } from '@/lib/busyControl';
 import { PROJECT_TYPE_LABEL } from '@/lib/projectType';
 import { showsUnavailable } from '@/lib/queryFailure';
-import { cn, subjectParticle } from '@/lib/utils';
+import { subjectParticle } from '@/lib/utils';
 
 import { useProjectMembers } from '../../hooks/queries/useProjectMembers';
-import { useDeleteProject, useProject, useUpdateProject } from '../../hooks/queries/useProjects';
+import { useDeleteProject, useProject } from '../../hooks/queries/useProjects';
 import { useAuth } from '../../hooks/useAuth';
 import { handleApiError } from '../../lib/api-error';
 import { canManageProject, isProjectOwner } from '../../lib/projectPermissions';
-import { type UpdateProjectFormData,updateProjectSchema } from '../../lib/validations/project';
+import { BasicInfoSettings } from './components/BasicInfoSettings';
 import { CommentPermissionSettings } from './components/CommentPermissionSettings';
 import { ComponentManagement } from './components/ComponentManagement';
 import { CustomFieldManagement } from './components/CustomFieldManagement';
@@ -56,7 +51,6 @@ export default function ProjectSettingsPage() {
   const { key = '' } = useParams();
   const navigate = useNavigate();
   const project = useProject(key);
-  const update = useUpdateProject(key);
   // 탭 제목 — 「설정 · {프로젝트}」(WP-814).
   useDocumentTitle(['설정', project.data?.name]);
   const remove = useDeleteProject();
@@ -72,46 +66,6 @@ export default function ProjectSettingsPage() {
   const canManage = canManageProject(isOwner, isAdmin, isPersonal);
   // 기본 개인 프로젝트(사용자마다 하나 보장)는 서버가 삭제를 거절한다 — 삭제 버튼을 미리 막는 데 쓴다(WP-857).
   const isDefaultProject = project.data?.isDefault ?? false;
-
-  const { register, handleSubmit, reset, formState: { errors } } = useForm<UpdateProjectFormData>({
-    resolver: zodResolver(updateProjectSchema),
-  });
-
-  // 이름·설명을 받으면(저장 뒤 포함) 폼 초기값 세팅 — 객체가 아니라 두 값에 묶는다. 다른 섹션(연결된 저장소, WP-1011)을
-  // 저장해 프로젝트를 다시 받아도 이름·설명이 그대로면 쓰던 입력을 지우지 않게.
-  const savedKey = project.data?.key;
-  const savedName = project.data?.name;
-  const savedDescription = project.data?.description;
-  useEffect(() => {
-    if (savedName !== undefined) {
-      reset({ name: savedName, description: savedDescription ?? '' });
-    }
-    // 키도 묶는다 — 이름·설명이 같은 다른 프로젝트로 옮겨 가도 쓰던 입력이 그 프로젝트로 넘어가지 않게.
-  }, [savedKey, savedName, savedDescription, reset]);
-
-  const onSubmit = async (data: UpdateProjectFormData) => {
-    try {
-      await update.mutateAsync(data);
-      toast.success('프로젝트 정보를 저장했습니다');
-    } catch (e) {
-      handleApiError(e, '저장에 실패했습니다');
-    }
-  };
-
-  // 저장 중의 두 번째 제출을 막는다(WP-3552) — 저장 단추를 disabled 로 끄면 초점이 body 로 떨어져 끄지 않는다.
-  // ref 인 이유: 같은 틱의 두 번째 제출은 다시 그리기 전이라 update.isPending 이 아직 false 다.
-  const savingRef = useRef(false);
-  const onFormSubmit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (savingRef.current) return;
-    savingRef.current = true;
-    try {
-      await handleSubmit(onSubmit)(e);
-    } finally {
-      // 저장 뒤에도 남는 폼이라 성공·실패·검증 실패 모두 막기를 푼다.
-      savingRef.current = false;
-    }
-  };
 
   // 삭제 토스트에 사용할 프로젝트 이름 — data 미로드 시 key로 fallback.
   const projectName = project.data?.name ?? key;
@@ -176,51 +130,8 @@ export default function ProjectSettingsPage() {
         <p className="py-6 text-muted-foreground">로딩 중…</p>
       ) : (
         <>
-          <SettingsSection data-help="project-settings.basic" title="기본 정보" description="프로젝트 목록과 상단에 보이는 이름과 설명입니다.">
-            <form onSubmit={onFormSubmit} className="space-y-4">
-              {/* OWNER 가 아니면 읽기 전용(WP-479) — 저장을 눌러야 403 이 나던 것을 미리 알린다. */}
-              {!canManage && (
-                <p className="text-sm text-muted-foreground" data-testid="project-settings-readonly">
-                  기본 정보·멤버·삭제는 프로젝트 소유자만 바꿀 수 있습니다.
-                </p>
-              )}
-              <div className={cn('space-y-1', settingsFieldClass)}>
-                <label className="text-sm font-medium" htmlFor="settings-name">이름</label>
-                <Input
-                  id="settings-name"
-                  aria-invalid={!!errors.name || undefined}
-                  aria-describedby={errors.name ? 'settings-name-error' : undefined}
-                  {...register('name')}
-                  disabled={!canManage}
-                />
-                {errors.name && (
-                  <p id="settings-name-error" role="alert" className="text-sm text-destructive">
-                    {errors.name.message}
-                  </p>
-                )}
-              </div>
-              <div className="space-y-1">
-                <label className="text-sm font-medium" htmlFor="settings-desc">설명</label>
-                <Textarea
-                  id="settings-desc"
-                  aria-invalid={!!errors.description || undefined}
-                  aria-describedby={errors.description ? 'settings-desc-error' : undefined}
-                  {...register('description')}
-                  rows={4}
-                  disabled={!canManage}
-                />
-                {/* 2000자 초과 등 검증 실패를 그리지 않으면 저장을 눌러도 요청도 안내도 없어 저장된 줄 안다(WP-929). */}
-                {errors.description && (
-                  <p id="settings-desc-error" role="alert" className="text-sm text-destructive">
-                    {errors.description.message}
-                  </p>
-                )}
-              </div>
-              {canManage && (
-                <Button type="submit" {...busyPrimaryProps(update.isPending)}>{update.isPending ? '저장 중…' : '저장'}</Button>
-              )}
-            </form>
-          </SettingsSection>
+          {/* key — 다른 프로젝트로 옮기면 새로 띄워, 쓰던 입력도 끝나지 않은 저장의 잠금도 그 프로젝트로 넘어가지 않게 한다(WP-3590). */}
+          {project.data && <BasicInfoSettings key={`basic-${project.data.key}`} project={project.data} canManage={canManage} />}
 
           {/* 연결된 저장소(WP-1011) — AI 가 이슈를 처리할 코드 저장소. 기본 정보와 같은 권한으로 고친다. */}
           {/* key — 다른 프로젝트로 옮기면 새로 띄워, 저장하지 않은 입력이 그 프로젝트로 넘어가지 않게(둘 다 빈 저장소면 값이 같아 맞추지 않는다). */}

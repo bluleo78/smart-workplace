@@ -9,6 +9,8 @@ import { EmptyState } from '@/components/layout/EmptyState';
 import { settingsFieldClass, SettingsSection } from '@/components/layout/SettingsSection';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useSaveSession } from '@/hooks/useSaveSession';
+import { busyPrimaryProps, lockedFieldProps, preventHeldEnter } from '@/lib/busyControl';
 import { cn } from '@/lib/utils';
 
 import { getLabelIssueCount } from '../../../api/labels';
@@ -55,16 +57,25 @@ export function LabelManagement({
   const { error: emptyNameError, inputRef: nameInputRef, check: checkName, clear: clearEmptyNameError } = useRequiredName();
   const shownNameError = nameError ?? emptyNameError;
 
+  // 저장 중의 두 번째 추가를 막는다(WP-3590) — 단추를 disabled 로 끄면 초점이 body 로 떨어져 끄지 않는다. 프로젝트를 옮기면 잠금을 푼다.
+  const { saving, begin } = useSaveSession(true, projectKey);
+
   // 생성 — trim 후 빈 문자열·쉼표 든 이름은 보내지 않는다. submit 이벤트는 form 의 onSubmit 에서 처리.
   async function onCreate() {
     const trimmed = name.trim();
     if (nameError || !checkName(trimmed)) return;
+    const attempt = begin();
+    if (!attempt) return;
     try {
       await create.mutateAsync({ name: trimmed, colorToken: color });
+      // 그사이 다른 프로젝트로 옮겼으면 거기서 쓰던 글을 비우지 않는다.
+      if (!attempt.isCurrent()) return;
       setName('');
       setColor(DEFAULT_LABEL_COLOR);
     } catch {
       // 에러 토스트는 mutation 의 onError 가 담당.
+    } finally {
+      attempt.release();
     }
   }
 
@@ -93,6 +104,8 @@ export function LabelManagement({
                 clearEmptyNameError();
               }}
               maxLength={40}
+              {...lockedFieldProps(saving)}
+              onKeyDown={preventHeldEnter}
               placeholder="예: 버그"
               aria-invalid={!!shownNameError}
               aria-describedby={shownNameError ? 'new-label-name-error' : undefined}
@@ -108,7 +121,7 @@ export function LabelManagement({
             <ColorTokenPicker value={color} onChange={setColor} ariaLabel="라벨 색상" testIdPrefix="label-color-" />
           </div>
           {/* WP-2599 — 접근 이름에 섹션 이름을 담아 같은 「추가」 단추들과 구분한다(보이는 글자는 그대로). */}
-          <Button type="submit" aria-label="라벨 추가" disabled={create.isPending || !!nameError}>
+          <Button type="submit" aria-label="라벨 추가" disabled={!!nameError} {...busyPrimaryProps(saving)}>
             추가
           </Button>
         </form>

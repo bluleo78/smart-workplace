@@ -26,6 +26,8 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useSaveSession } from '@/hooks/useSaveSession';
+import { busyPrimaryProps, lockedFieldProps, preventHeldEnter } from '@/lib/busyControl';
 import { parseFieldOptions } from '@/lib/customFieldOptions';
 import { cn } from '@/lib/utils';
 
@@ -64,18 +66,27 @@ export function CustomFieldManagement({
 
   const needsOptions = type === 'SELECT' || type === 'MULTI_SELECT';
 
+  // 저장 중의 두 번째 추가를 막는다(WP-3590) — 단추를 disabled 로 끄면 초점이 body 로 떨어져 끄지 않는다. 프로젝트를 옮기면 잠금을 푼다.
+  const { saving, begin } = useSaveSession(true, projectKey);
+
   // 콤마 구분 옵션을 trim + 빈 제거. 비-SELECT 타입은 null.
   async function onCreate() {
     const trimmed = name.trim();
     if (!checkName(trimmed)) return;
+    const attempt = begin();
+    if (!attempt) return;
     const opts = needsOptions ? parseFieldOptions(optionsText) : null;
     try {
       await create.mutateAsync({ name: trimmed, type, options: opts });
+      // 그사이 다른 프로젝트로 옮겼으면 거기서 쓰던 글을 비우지 않는다.
+      if (!attempt.isCurrent()) return;
       setName('');
       setType('TEXT');
       setOptionsText('');
     } catch {
       /* toast 는 hook 이 처리 */
+    } finally {
+      attempt.release();
     }
   }
 
@@ -103,6 +114,8 @@ export function CustomFieldManagement({
                 clearEmptyNameError();
               }}
               maxLength={40}
+              {...lockedFieldProps(saving)}
+              onKeyDown={preventHeldEnter}
               aria-invalid={!!emptyNameError}
               aria-describedby={emptyNameError ? 'cf-name-error' : undefined}
             />
@@ -121,6 +134,7 @@ export function CustomFieldManagement({
             <Select
               value={type}
               onValueChange={(v) => setType(v as FieldType)}
+              locked={saving}
             >
               <SelectTrigger
                 id="cf-type"
@@ -149,11 +163,13 @@ export function CustomFieldManagement({
                 value={optionsText}
                 onChange={(e) => setOptionsText(e.target.value)}
                 placeholder="a, b, c"
+                {...lockedFieldProps(saving)}
+                onKeyDown={preventHeldEnter}
               />
             </div>
           )}
           {/* WP-2599 — 접근 이름에 섹션 이름을 담아 같은 「추가」 단추들과 구분한다(보이는 글자는 그대로). */}
-          <Button type="submit" aria-label="프로젝트 필드 추가" disabled={create.isPending}>
+          <Button type="submit" aria-label="프로젝트 필드 추가" {...busyPrimaryProps(saving)}>
             추가
           </Button>
         </form>
