@@ -15,6 +15,7 @@ import { expectOnTop } from '../../fixtures/mobile.fixture'
 import { solidPng } from '../../fixtures/png'
 import { stableBox } from '../../fixtures/wait'
 import { stubBoard } from '../board/board-mocks'
+import { settleTopCenter } from './settle-top-center'
 
 const IMAGE_NAME = '연말정산_안내_화면.png'
 
@@ -42,37 +43,13 @@ async function gotoBoardPost(page: Page, { width = 1440, name = IMAGE_NAME } = {
 async function openBoardPreview(page: Page) {
   await page.getByRole('list', { name: '첨부 파일' }).getByRole('button').click()
   await expect(page.getByTestId('preview-download')).toBeVisible()
-  await settle(page)
+  await settleTopCenter(page)
 }
 
 async function openAiPanel(page: Page) {
   await page.keyboard.press('ControlOrMeta+k')
   await expect(page.getByTestId('ai-side-panel')).toBeVisible()
-  await settle(page)
-}
-
-/** 묶음의 위치·액션 자리가 500ms 동안 그대로일 때까지 기다린다 — 밀도 단계(~250ms)와 left 전환(200ms)이 끝난 뒤에 판정하려고. */
-async function settle(page: Page) {
-  let previous = ''
-  let since = Date.now()
-  await expect
-    .poll(
-      async () => {
-        const now = await page.evaluate(() => {
-          const chip = document.querySelector<HTMLElement>('[data-ai-chip]')
-          if (!chip) return ''
-          const r = chip.getBoundingClientRect()
-          return [r.left, r.width, chip.style.getPropertyValue('--ai-actions-width'), chip.hasAttribute('data-ai-docked')].join('|')
-        })
-        if (now !== previous) {
-          previous = now
-          since = Date.now()
-        }
-        return now !== '' && Date.now() - since >= 500
-      },
-      { intervals: [50] },
-    )
-    .toBe(true)
+  await settleTopCenter(page)
 }
 
 /** 틀의 --ai-actions-width 값. */
@@ -143,20 +120,20 @@ async function openPresentationPreview(page: Page, name = '발표.html') {
   // 키보드로 연다 — 도움말 패널을 연 1024px 처럼 좁으면 목록의 이름 칸 위에 다른 칸이 겹쳐 마우스로는 눌리지 않는다.
   await page.getByRole('button', { name, exact: true }).press('Enter')
   await expect(page.getByRole('switch', { name: '스크립트 실행' })).toBeVisible()
-  await settle(page)
+  await settleTopCenter(page)
 }
 
 /** 미리 보기를 닫고 묶음이 가라앉기를 기다린다. */
 async function closePreview(page: Page) {
   await page.getByTestId('attachment-viewer').getByRole('button', { name: '닫기', exact: true }).click()
   await expect(page.getByTestId('attachment-viewer')).toBeHidden()
-  await settle(page)
+  await settleTopCenter(page)
 }
 
 async function closeAiPanel(page: Page) {
   await page.getByTestId('ai-side-panel').getByRole('button', { name: '닫기', exact: true }).click()
   await expect(page.getByTestId('ai-side-panel')).toBeHidden()
-  await settle(page)
+  await settleTopCenter(page)
 }
 
 /**
@@ -258,7 +235,7 @@ test.describe('첨부 미리 보기와 상단 가운데 묶음(WP-3483)', { tag:
     await page.getByTestId('chat-session-select').first().click()
     await page.getByTestId('attachment-image-open-77').click()
     await expect(page.getByTestId('preview-download')).toBeVisible()
-    await settle(page)
+    await settleTopCenter(page)
     await expectClear(page)
     // 묶음이 가장 많이 밀리는 배치라 제목이 남아 있는지만 본다.
     await expectTitleBeforeChip(page, 0)
@@ -300,7 +277,7 @@ test.describe('AI 패널을 닫은 채 연 미리 보기(WP-3490)', { tag: '@lay
     // 단추가 많은 화면을 폭으로 흉내 낸다 — 화면마다 단추 구성이 바뀌어도 판정이 흔들리지 않게.
     // 요소에 직접 준다 — head 에 넣은 스타일은 문서를 이어 쓰는 다음 테스트에 남는다(reuse-app).
     await page.locator('[data-ai-actions]').evaluate((el: HTMLElement) => { el.style.minWidth = '700px' })
-    await settle(page)
+    await settleTopCenter(page)
     const before = { width: await actionsWidth(page), stage: await stage(page) }
     expect(parseFloat(before.width)).toBeGreaterThanOrEqual(700)
     await openBoardPreview(page)
@@ -330,14 +307,14 @@ test.describe('AI 패널을 닫은 채 연 미리 보기(WP-3490)', { tag: '@lay
     await page.goto('/drive/m365/drives/b!t1')
     await page.getByRole('button', { name: sharePointItem().name, exact: true }).click()
     await expect(page.getByTestId('viewer-office-edit')).toBeVisible()
-    await settle(page)
+    await settleTopCenter(page)
     await expectClear(page)
     await expectOnTop(page, page.getByTestId('viewer-office-edit'), '[data-testid="viewer-office-edit"]')
   })
 
   test('미리 보기를 닫으면 묶음이 열기 전 자리와 단계로 돌아온다', async ({ authenticatedPage: page }) => {
     await gotoPresentation(page, { width: 1024 })
-    await settle(page)
+    await settleTopCenter(page)
     const helpX = async () => (await stableBox(page.getByTestId('help-toggle'))).x
     const before = { x: await helpX(), stage: await stage(page) }
     await openPresentationPreview(page)
@@ -353,7 +330,7 @@ test.describe('AI 패널을 닫은 채 연 미리 보기(WP-3490)', { tag: '@lay
       await gotoPresentation(page, { width, name })
       await page.getByTestId('help-toggle').click()
       await expect(page.getByTestId('help-panel')).toBeVisible()
-      await settle(page)
+      await settleTopCenter(page)
       const stageBefore = await stage(page)
       await openPresentationPreview(page, name)
       await expectClear(page)
@@ -372,7 +349,7 @@ test.describe('AI 패널을 닫은 채 연 미리 보기(WP-3490)', { tag: '@lay
     await expect(page.getByTestId('help-panel')).toBeVisible()
     // 전환을 되살린다 — 전환이 한 프레임에 끝나면 끝 알림이 늘 와서 놓친 재측정이 드러나지 않는다.
     await restoreAnimations(page)
-    await settle(page)
+    await settleTopCenter(page)
     /** 페이지 제목 묶음의 오른쪽 끝에서 AI·검색·「?」 묶음 왼쪽 끝까지의 거리 — 음수면 제목이 묶음 밑으로 들어갔다. */
     const gap = async () => {
       const title = await stableBox(page.locator('[data-ai-left-group]'))
