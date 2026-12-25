@@ -105,6 +105,11 @@ import type {
   IssueDueMarker,
 } from '@/types/calendar'
 
+/** 주·작업주·일 보기의 그 날 종일 칸 — gridcell 이 아니라 role=group(data-move-kind="day")이다(WP-2669). 「+N」 팝오버와 여러 날 막대(WP-3611)가 함께 쓴다. */
+function allDayCell(day: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`[data-move-kind="day"][data-move-day="${day}"]`)
+}
+
 /**
  * 「+N」 팝오버 안 칩으로 일정 창을 열었으면 그 날의 「+N」 단추를 연 요소로 삼는다(WP-2606 리뷰 후속).
  * 팝오버는 포털이라 일정 창이 열리며 닫히면 칩이 DOM 에서 사라지고 칸(gridcell)에도 속하지 않아 초점이 갈 곳이 없다 — 단추는 칸 안에 있다.
@@ -116,8 +121,8 @@ function openerOutsidePopover(el: HTMLElement | null): HTMLElement | null {
   return (
     document.querySelector<HTMLElement>(`[data-more-trigger="${day}"]`) ??
     document.querySelector<HTMLElement>(`[role="gridcell"][data-move-day="${day}"]`) ??
-    // 주·작업주·일 보기 종일 칸은 gridcell 이 아니라 role=group(data-move-kind="day")이라 따로 찾는다(WP-2669).
-    document.querySelector<HTMLElement>(`[data-move-kind="day"][data-move-day="${day}"]`) ??
+    // 주·작업주·일 보기 종일 칸은 gridcell 이 아니라 따로 찾는다(WP-2669).
+    allDayCell(day) ??
     el
   )
 }
@@ -144,10 +149,13 @@ const OPENER_AREA_SELECTOR = '[role="gridcell"], [data-move-day], [data-opener-a
 /**
  * 연 요소를 품은 칸들(안쪽부터) — 칩이 사라져도 초점을 받을 자리(WP-2606). 칩이 아직 DOM 에 있을 때 불러야 한다.
  * 딥링크로 연 일정은 연 칩이 없어 칸도 없다. 연 요소 자신이 칸일 수 있다(「+N」 단추가 없어 날짜 칸으로 폴백한 경우) — 자신부터 걷는다.
+ * 여러 날 종일 막대는 날짜 칸 밖 겹층에 있어 조상에 칸이 없다 — 막대가 적어 둔 날(data-opener-day)의 종일 칸부터 걷는다(WP-3611).
  */
 function openerAreas(opener: HTMLElement | null): HTMLElement[] {
   const areas: HTMLElement[] = []
-  for (let a = opener?.closest<HTMLElement>(OPENER_AREA_SELECTOR); a; a = a.parentElement?.closest<HTMLElement>(OPENER_AREA_SELECTOR)) {
+  const day = opener?.dataset.openerDay
+  const start = day ? allDayCell(day) : opener
+  for (let a = start?.closest<HTMLElement>(OPENER_AREA_SELECTOR); a; a = a.parentElement?.closest<HTMLElement>(OPENER_AREA_SELECTOR)) {
     areas.push(a)
   }
   return areas

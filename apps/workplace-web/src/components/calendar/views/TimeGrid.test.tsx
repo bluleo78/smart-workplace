@@ -446,6 +446,17 @@ describe('여러 날 종일 일정 막대 (WP-3024)', () => {
     expect(bar.style.gridColumn).toBe('1 / span 2')
   })
 
+  // 막대는 날짜 칸 밖 겹층이라, 초점을 돌려줄 종일 칸을 페이지가 이 속성으로 찾는다.
+  it('막대는 덮는 첫 보이는 날을 data-opener-day 로 알린다 (WP-3611)', () => {
+    setupBars([multi(1, '출장', '2026-11-17', '2026-11-20')])
+    expect(screen.getByTestId('calendar-event-1')).toHaveAttribute('data-opener-day', '2026-11-17')
+  })
+
+  it('앞 주에서 이어진 막대는 보이는 첫날을 알린다 (WP-3611)', () => {
+    setupBars([multi(1, '장기 출장', '2026-11-12', '2026-11-17')])
+    expect(screen.getByTestId('calendar-event-1')).toHaveAttribute('data-opener-day', '2026-11-15')
+  })
+
   it('막대를 누르면 onSelectEvent 가 그 일정으로 한 번 불린다', async () => {
     const user = userEvent.setup()
     const e = multi(1, '출장', '2026-11-17', '2026-11-20')
