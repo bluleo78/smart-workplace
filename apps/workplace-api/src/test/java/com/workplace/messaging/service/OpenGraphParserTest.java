@@ -80,6 +80,38 @@ class OpenGraphParserTest {
     assertThat(m.siteName()).hasSize(OpenGraphParser.MAX_SITE);
   }
 
+  /**
+   * 읽기 한도를 넘는 페이지(약 0.9MB). 되풀이된 {@code <body>} 태그의 속성은 body 하나에 쌓여 jsoup 이 제곱으로 느려진다(태그 하나는
+   * 512개까지만 읽으므로 나눠 적는다).
+   */
+  static byte[] heavyPage() {
+    StringBuilder html = new StringBuilder("<html><head><title>제목</title></head><body>");
+    for (int i = 0; i < 60_000; i++) html.append("<body a").append(i).append("=x>");
+    return html.append("본문</body></html>").toString().getBytes(StandardCharsets.UTF_8);
+  }
+
+  /** 한도에서 끊고, 먼저 읽은 제목으로도 미리보기를 만들지 않는다(WP-3595). */
+  @Test
+  void tooManyAttributes_stopsInTime_noPreview() {
+    byte[] page = heavyPage();
+
+    long start = System.nanoTime();
+    OgMeta m = OpenGraphParser.parse(page, null, "https://example.com/");
+    long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+
+    assertThat(m.title()).isNull();
+    assertThat(m.description()).isNull();
+    assertThat(m.siteName()).isNull();
+    assertThat(m.imageUrl()).isNull();
+    // 한도 2초 + 느린 CI 여유 — 한도가 없으면 약 30초 넘게 걸린다.
+    assertThat(elapsedMs).isLessThan(10_000);
+  }
+
+  @Test
+  void emptyBody_noTitle() {
+    assertThat(OpenGraphParser.parse(new byte[0], null, "https://example.com/").title()).isNull();
+  }
+
   @Test
   void charset_fromMeta_whenHeaderMissing() {
     byte[] eucKr =

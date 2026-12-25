@@ -1,11 +1,13 @@
 package com.workplace.messaging.service;
 
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
+import com.workplace.global.util.BoundedHtml;
+import java.io.UncheckedIOException;
+import java.time.Duration;
 import java.util.Locale;
-import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * 링크 미리보기용 HTML 메타 추출(WP-874). og:* → twitter:* → {@code <title>}·{@code meta[name=description]}
@@ -13,10 +15,18 @@ import org.jsoup.nodes.Element;
  */
 public final class OpenGraphParser {
 
+  private static final Logger log = LoggerFactory.getLogger(OpenGraphParser.class);
+
   static final int MAX_TITLE = 300;
   static final int MAX_DESCRIPTION = 500;
   static final int MAX_SITE = 100;
   static final int MAX_IMAGE_URL = 2048;
+
+  /**
+   * HTML 읽기 한도(WP-3595) — 바깥 페이지는 속성을 쌓아 jsoup 을 수십 초 붙잡을 수 있다. 정상 1MB 는 약 0.1초라 2초면 넉넉하고, 가져오기 실행기
+   * 스레드도 오래 묶이지 않는다.
+   */
+  private static final Duration PARSE_BUDGET = Duration.ofSeconds(2);
 
   /** 추출 결과. title 이 null 이면 미리보기를 만들지 않는다. */
   public record OgMeta(String title, String description, String siteName, String imageUrl) {}
@@ -24,7 +34,8 @@ public final class OpenGraphParser {
   private OpenGraphParser() {}
 
   /**
-   * HTML 바이트를 파싱한다.
+   * HTML 바이트를 파싱한다. 읽기가 {@link #PARSE_BUDGET} 를 넘으면 빈 결과 — 미리보기를 만들지 않는다. 읽은 뒤 메타를 찾는 일은 묶지 않는다(크기
+   * 상한 1MB 안에서 짧게 끝난다).
    *
    * @param charset 응답 헤더의 charset(없으면 null — jsoup 이 BOM·meta charset 으로 판단, 기본 UTF-8)
    * @param baseUri 리다이렉트 뒤 최종 페이지 주소(상대 경로 절대화 기준)
@@ -32,8 +43,12 @@ public final class OpenGraphParser {
   public static OgMeta parse(byte[] html, String charset, String baseUri) {
     Document doc;
     try {
-      doc = Jsoup.parse(new ByteArrayInputStream(html), safeCharset(charset), baseUri);
-    } catch (IOException | IllegalArgumentException e) {
+      doc =
+          BoundedHtml.parse(
+              html, safeCharset(charset), baseUri, BoundedHtml.deadline(PARSE_BUDGET));
+    } catch (UncheckedIOException | IllegalArgumentException e) {
+      // 제목 없는 페이지와 가릴 수 있게 남긴다.
+      log.debug("[link-preview] HTML 읽기 실패 {}: {}", baseUri, e.getMessage());
       return new OgMeta(null, null, null, null);
     }
     String title = first(doc, "og:title", "twitter:title");
