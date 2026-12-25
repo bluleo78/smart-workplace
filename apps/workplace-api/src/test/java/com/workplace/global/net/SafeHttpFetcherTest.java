@@ -13,12 +13,16 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import java.net.URI;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.hc.client5.http.classic.methods.HttpGet;
+import org.apache.hc.core5.http.protocol.HttpCoreContext;
+import org.apache.hc.core5.http.protocol.RequestTargetHost;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -74,6 +78,8 @@ class SafeHttpFetcherTest {
     server.createContext("/redir-raw", ex -> redirect(ex, "/echo?q=a b|c&ok=%41"));
     server.createContext(
         "/echo", ex -> send(ex, 200, "text/html", ex.getRequestURI().getRawQuery()));
+    server.createContext(
+        "/host", ex -> send(ex, 200, "text/html", ex.getRequestHeaders().getFirst("Host")));
     server.createContext("/unavailable", ex -> send(ex, 503, "text/html", "down"));
     server.createContext("/gone", ex -> send(ex, 404, "text/html", "no"));
     server.createContext(
@@ -157,6 +163,35 @@ class SafeHttpFetcherTest {
     assertThatThrownBy(() -> html(strict, "http://user@93.184.216.34/")).hasMessage("사용자 정보가 든 주소");
     // 밑줄 호스트도 authority 로 읽어 사용자 정보를 거른다.
     assertThatThrownBy(() -> html(strict, "http://u@my_site.test/")).hasMessage("사용자 정보가 든 주소");
+  }
+
+  /** 실제로 나갈 Host 헤더 값 — 기본 포트 80·443 은 테스트 서버로 열 수 없어 HttpClient 의 헤더 생성기를 직접 적용해 읽는다. */
+  private String hostHeader(String url) throws Exception {
+    URI uri = new URI(url);
+    HttpGet get = SafeHttpFetcher.newRequest(uri, strict.checkUri(uri), "text/html");
+    new RequestTargetHost().process(get, null, HttpCoreContext.create());
+    return get.getFirstHeader("Host").getValue();
+  }
+
+  /** scheme 기본 포트는 Host 에서 빠지고, 어긋난 포트는 남는다. */
+  @Test
+  void hostHeader_omitsSchemeDefaultPort() throws Exception {
+    assertThat(hostHeader("https://site.test/")).isEqualTo("site.test");
+    assertThat(hostHeader("https://site.test:443/")).isEqualTo("site.test");
+    assertThat(hostHeader("http://site.test/")).isEqualTo("site.test");
+    assertThat(hostHeader("http://site.test:80/")).isEqualTo("site.test");
+    assertThat(hostHeader("https://my_site.test/")).isEqualTo("my_site.test");
+    assertThat(hostHeader("http://site.test:443/")).isEqualTo("site.test:443");
+    assertThat(hostHeader("https://site.test:80/")).isEqualTo("site.test:80");
+  }
+
+  /** 기본이 아닌 포트는 실제 서버가 받은 Host 에 남는다. */
+  @Test
+  void hostHeader_keepsNonDefaultPort_onWire() throws Exception {
+    // 컨텍스트 "/host" 는 받은 Host 헤더를 text/html 본문으로 돌려준다.
+    Fetched f = html(local, base + "/host");
+    assertThat(new String(f.body(), StandardCharsets.UTF_8))
+        .isEqualTo("127.0.0.1:" + server.getAddress().getPort());
   }
 
   @Test

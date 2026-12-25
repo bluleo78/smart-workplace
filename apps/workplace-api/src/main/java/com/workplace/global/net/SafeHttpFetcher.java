@@ -79,7 +79,7 @@ public class SafeHttpFetcher {
     }
   }
 
-  /** 접속 대상(정규화한 호스트·포트, 포트 생략은 -1). */
+  /** 접속 대상(정규화한 호스트·포트, 포트 생략은 scheme 기본값). */
   record Target(String scheme, String host, int port) {}
 
   /**
@@ -181,14 +181,7 @@ public class SafeHttpFetcher {
     URI current = start;
     for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
       Target target = checkUri(current);
-      HttpGet get = new HttpGet(current);
-      // 밑줄 든 호스트(my_site.example.com)는 URI#getHost 가 null 이라 HttpClient 가 대상을 못 정한다 — 직접 정한 대상으로
-      // 고정한다.
-      get.setScheme(target.scheme());
-      get.setAuthority(new URIAuthority(target.host(), target.port()));
-      get.setHeader("User-Agent", USER_AGENT);
-      get.setHeader("Accept", accept);
-      get.setHeader("Accept-Language", "ko,en;q=0.8");
+      HttpGet get = newRequest(current, target, accept);
       if (deadlineDns.remainingNanos() <= 0) throw new FetchException("시간 초과", true);
       // 남은 시간이 지나면 요청을 취소해 소켓을 끊는다 — 느리게 흘려보내는 응답이 5초를 넘기지 못하게.
       ScheduledFuture<?> timer =
@@ -225,6 +218,22 @@ public class SafeHttpFetcher {
       }
     }
     throw new FetchException("리다이렉트가 너무 많습니다");
+  }
+
+  /** 한 홉의 GET 요청을 만든다 — 요청 대상(scheme·authority)과 공통 헤더. */
+  static HttpGet newRequest(URI uri, Target target, String accept) {
+    HttpGet get = new HttpGet(uri);
+    // 밑줄 든 호스트(my_site.example.com)는 URI#getHost 가 null 이라 HttpClient 가 대상을 못 정한다 — 직접 정한 대상으로
+    // 고정한다.
+    get.setScheme(target.scheme());
+    // authority 는 그대로 Host 헤더가 된다. scheme 기본 포트까지 적으면(Host: 이름:443) 자기 자신으로 301 을 되풀이하는
+    // 사이트가 있어 뺀다(-1) — 브라우저·curl 과 같은 모양(RFC 9110 §7.2). 접속 대상 HttpHost 는 명시 포트 그대로다.
+    int authorityPort = target.port() == defaultPort(target.scheme()) ? -1 : target.port();
+    get.setAuthority(new URIAuthority(target.host(), authorityPort));
+    get.setHeader("User-Agent", USER_AGENT);
+    get.setHeader("Accept", accept);
+    get.setHeader("Accept-Language", "ko,en;q=0.8");
+    return get;
   }
 
   /** URL 문자열을 URI 로. 형식이 틀리면 실패. */
@@ -266,13 +275,18 @@ public class SafeHttpFetcher {
     String host = GuardedDnsResolver.normalizeHost(rawHost);
     if (host == null || host.isEmpty()) throw new FetchException("호스트 없음");
     // 생략된 포트는 scheme 기본값으로 채운다 — 연결 대상을 직접 정하므로 HttpClient 의 기본 포트 해석에 기대지 않는다.
-    int effectivePort = port != -1 ? port : (scheme.equals("https") ? 443 : 80);
+    int effectivePort = port != -1 ? port : defaultPort(scheme);
     if (dns.isTrusted(host)) return new Target(scheme, host, effectivePort);
     if (effectivePort != 80 && effectivePort != 443) throw new FetchException("허용하지 않는 포트");
     if (host.equals("localhost") || host.endsWith(".localhost")) {
       throw new FetchException("내부 주소 차단");
     }
     return new Target(scheme, host, effectivePort);
+  }
+
+  /** scheme(소문자)의 기본 포트 — 생략된 포트 채우기와 Host 헤더에서 빼기가 같은 규칙을 쓴다. */
+  private static int defaultPort(String scheme) {
+    return scheme.equals("https") ? 443 : 80;
   }
 
   private static boolean isRedirect(int status) {
