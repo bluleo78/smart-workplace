@@ -2052,7 +2052,7 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
   // 본문 보충 진행률 노출 여부 — 진행률 표시와 동기화 시각 숨김이 같은 판정을 쓴다.
   const bodiesProgress = syncStatus.data?.phase === 'BODIES' && syncStatus.data.total > 0
   const syncProgress = bodiesProgress && syncStatus.data ? { done: syncStatus.data.done, total: syncStatus.data.total } : null
-  // 동기화 중 — 요청 중이거나 서버가 이미 동기화 중이면 새로고침 버튼은 돌고 눌리지 않는다.
+  // 동기화 중 — 요청 중이거나 서버가 이미 동기화 중이면 새로고침 버튼은 돌고 눌러도 다시 요청하지 않는다(단추는 끄지 않는다, WP-3561).
   const syncBusy = sync.isPending || (syncStatus.data?.running ?? false)
   // 필터 줄(WP-1355) 슬롯 판정 — 보일 것이 없는 슬롯은 FilterLine 에 넘기지 않아 빈 둘째 줄이 생기지 않게 한다.
   // 동기화 버튼·상태(chips)는 계정 받은편지함만(서버 메일함 보기는 상태 줄이 맡는다), 안 읽은 메일만·모두 읽음(end)은 INBOX 계열만.

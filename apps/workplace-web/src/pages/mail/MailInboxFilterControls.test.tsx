@@ -1,7 +1,8 @@
 // MailInboxFilterControls 테스트 (WP-1864) — 아이콘만 있던 동기화 단추가 hover·focus 툴팁으로
-// 「지금 새로고침」임을 알리고, 접근 이름·비활성(busy) 중에도 툴팁이 남는지 확인한다.
+// 「지금 새로고침」임을 알리고, 접근 이름·동기화 중(busy)에도 툴팁이 남는지 확인한다.
+// 동기화 중에는 단추를 끄지 않고 알리기만 한다(WP-3561) — 초점 유지는 jsdom 이 흉내 내지 않아 E2E(mail-sync-tooltip)가 본다.
 // 자체 TooltipProvider 가 컴포넌트 안에 있어 renderWithProviders 는 쓰지 않는다.
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
 
@@ -29,6 +30,32 @@ test('동기화 중(busy)에도 툴팁이 뜬다', async () => {
   const btn = screen.getByRole('button', { name: '지금 새로고침' })
   await user.hover(btn)
   expect(await screen.findByRole('tooltip')).toHaveTextContent('지금 새로고침')
+})
+
+// WP-3561 — 동기화 중에 단추를 disabled 로 끄면 키보드 초점이 본문으로 떨어진다. 알리기만 하고 누르기는 무시한다.
+test('동기화 중(busy)에는 단추를 끄지 않고 aria 로 알리며 누르기를 무시한다 (WP-3561)', async () => {
+  const user = userEvent.setup()
+  const onSync = vi.fn()
+  const { rerender } = render(<MailSyncControls onSync={onSync} busy={true} lastSyncedAt={null} progress={null} />)
+  const btn = screen.getByRole('button', { name: '지금 새로고침' })
+  expect(btn).toBeEnabled()
+  expect(btn).toHaveAttribute('aria-disabled', 'true')
+  expect(btn).toHaveAttribute('aria-busy', 'true')
+  // 옅은 모양은 아이콘 색으로만 준다 — opacity 는 초점 링까지 흐린다.
+  expect(btn).toHaveClass('cursor-progress', 'text-muted-foreground/50', 'hover:bg-transparent')
+  expect(btn.className).not.toMatch(/opacity-/)
+  await user.click(btn)
+  btn.focus()
+  await user.keyboard('{Enter}')
+  expect(onSync).not.toHaveBeenCalled()
+  // 누르고 있는 Enter 의 반복 입력은 기본 동작(클릭)을 막는다 — 실패로 busy 가 풀려도 요청이 되풀이되지 않는다.
+  expect(fireEvent.keyDown(btn, { key: 'Enter', repeat: true })).toBe(false)
+
+  rerender(<MailSyncControls onSync={onSync} busy={false} lastSyncedAt={null} progress={null} />)
+  expect(btn).not.toHaveAttribute('aria-disabled')
+  expect(btn).not.toHaveAttribute('aria-busy')
+  await user.click(btn)
+  expect(onSync).toHaveBeenCalledTimes(1)
 })
 
 // WP-3102 — 툴바 단추(새로고침·안 읽은 메일만·모두 읽음)가 필터 입력(h-9)과 같은 36px 한 높이다.

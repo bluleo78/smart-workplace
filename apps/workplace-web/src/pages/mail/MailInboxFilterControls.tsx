@@ -6,6 +6,7 @@
 import { CheckCheck, RefreshCw } from 'lucide-react'
 
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { BUSY_ICON_CLASS, preventHeldEnter } from '@/lib/busyControl'
 import { formatDateTime, formatRelativeTime } from '@/lib/formatters'
 import { HIT_AREA_TOOLBAR_TOUCH } from '@/lib/hitArea'
 import { TOGGLE_ON_CLASS } from '@/lib/selectionStyles'
@@ -19,7 +20,7 @@ export function MailSyncControls({
   progress,
 }: {
   onSync: () => void
-  /** 동기화 요청 중이거나 서버가 이미 동기화 중 — 아이콘이 돌고 버튼은 눌리지 않는다 */
+  /** 동기화 요청 중이거나 서버가 이미 동기화 중 — 아이콘이 돌고 눌러도 onSync 를 부르지 않는다(단추는 끄지 않는다) */
   busy: boolean
   /** 마지막 성공 동기화 시각(ISO). 없으면 「동기화 안 됨」 */
   lastSyncedAt: string | null | undefined
@@ -36,9 +37,8 @@ export function MailSyncControls({
   return (
     <>
       {/* 아이콘만 있는 단추라 눌러야 무엇인지 알 수 있었다(WP-1864) — hover·focus 툴팁으로 이름을 보인다.
-          트리거를 버튼이 아닌 바깥 span 에 둔다 — disabled 단추는 Safari 등 일부 브라우저에서 이벤트가 불안정해,
-          호버·초점·이탈이 항상 잡히도록(검토자 지적, WP-1864). 꺼진 단추는 pointer-events 를 끊어
-          포인터가 그대로 span 에 닿게 한다 — 같은 파일의 「모두 읽음」 단추와 같은 방식이다(검토자 지적, WP-1864). */}
+          트리거를 버튼이 아닌 바깥 span 에 둔다 — 단추에 두면 Radix 가 단추에 aria-describedby 를 걸어
+          이름과 같은 말을 두 번 읽는다(WP-1864). 단추의 호버·초점·이탈은 span 까지 올라가 잡힌다. */}
       <TooltipProvider delayDuration={300}>
         <Tooltip>
           <TooltipTrigger asChild>
@@ -47,13 +47,19 @@ export function MailSyncControls({
                 type="button"
                 data-testid="mail-sync"
                 aria-label={label}
-                onClick={onSync}
-                disabled={busy}
+                // WP-3561 동기화 중에도 끄지 않는다 — disabled 가 되면 키보드 초점이 본문으로 떨어진다. 알리기만 하고 누르기는 무시한다.
+                aria-disabled={busy || undefined}
+                aria-busy={busy || undefined}
+                onClick={() => {
+                  if (!busy) onSync()
+                }}
+                onKeyDown={preventHeldEnter}
                 // WP-3102 36px(size-9) — 옆 필터 입력(h-9)·토글·모두 읽음과 한 높이. 예전 28px + 좁은 칸 @max-2xl:40px 는 줄마다 높이가 달랐다.
                 // 모바일·터치 포인터(태블릿 가로 등 lg 이상 포함)는 HIT_AREA_TOOLBAR_TOUCH 로 사방 5px 넓혀 터치 44px 를 지킨다.
                 className={cn(
-                  'flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50',
+                  'flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
                   HIT_AREA_TOOLBAR_TOUCH,
+                  busy && `cursor-progress ${BUSY_ICON_CLASS}`,
                 )}
               >
                 <RefreshCw className={cn('h-4 w-4', busy && 'animate-spin')} />

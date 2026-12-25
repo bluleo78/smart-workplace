@@ -116,7 +116,8 @@ export async function openMail(page) {
 
 /**
  * 동기화가 끝날 때까지 기다린다. 화면은 동기화가 도는 동안에만 sync-status 를 부르고(running 이면 1초마다), 그동안
- * 「본문 n/m」 진행률을 보이고 새로고침 단추를 잠근다 — 진행률이 없고 「… 동기화됨」 이 보이며 단추가 풀리면 running=false 다.
+ * 「본문 n/m」 진행률을 보이고 새로고침 단추에 aria-busy 를 단다(끄지 않는다, WP-3561) — 진행률이 없고 「… 동기화됨」 이 보이며
+ * aria-busy 가 없으면 running=false 다.
  */
 async function waitMailSynced(page) {
   await page.waitForFunction(
@@ -124,7 +125,7 @@ async function waitMailSynced(page) {
       const sync = document.querySelector('[data-testid="mail-sync"]');
       const at = document.querySelector('[data-testid="mail-synced-at"]');
       return (
-        sync && !sync.disabled && at && at.offsetParent !== null && !document.querySelector('[data-testid="mail-sync-progress"]')
+        sync && !sync.hasAttribute('aria-busy') && at && at.offsetParent !== null && !document.querySelector('[data-testid="mail-sync-progress"]')
       );
     },
     null,
