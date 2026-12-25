@@ -21,7 +21,7 @@ import type { SettingsAiContextInput } from '@/lib/aiScreenContext/builders/sett
 import type { FactValue } from '@/lib/aiScreenContext/common';
 import { isNotFoundError } from '@/lib/api-error';
 import { parseId } from '@/lib/historyParam';
-import { usernameHandle } from '@/lib/utils';
+import { cn, usernameHandle } from '@/lib/utils';
 
 import { useAgentRuntimeSetting, useAgentTemplates } from '../../hooks/queries/useAgentRuntime';
 import { useAgent } from '../../hooks/queries/useAgents';
@@ -198,8 +198,15 @@ function AgentDetailView({
         // 좁은 창에서는 이름보다 먼저 줄어든다(WP-3548) — shrink 를 제목보다 훨씬 크게 두고, 들어가지 않는 항목은 통째로 다음 줄로 밀려
         // h-6 한 줄 밖에서 가려진다(반쯤 잘린 조각이 없다). 폭 0 의 before 가 첫 줄을 차지해 배지 하나도 안 들어가면 배지까지 밀린다.
         // row-reverse 라 DOM 앞 항목이 마지막까지 남는다: 아이디 → 실행 방식 → 「사용 중지」 순으로 숨고, 보이는 순서는 아이디·방식·사용 중지다.
+        // 꺼진 에이전트면 「사용 중지」 한 칸 5rem(배지 65px + 간격 8px, 글꼴 폭 차이 여유)은 줄이지 않아 긴 이름이 대신 말줄임된다. 다만 왼쪽 묶음(100%)에서
+        // 이름 몫 --name-share(← 단추·이름·에이전트 배지, 앱 메뉴를 숨겼으면 여는 단추까지)를 빼고 그 칸이 안 남으면 자리를 0 으로 풀어 이름을 먼저 보인다.
+        // *999 는 자리를 0 아니면 5rem 으로 만든다.
         <span
-          className="flex h-6 shrink-[99999] flex-row-reverse flex-wrap content-start items-center justify-end gap-x-2 overflow-hidden text-sm text-muted-foreground before:h-6 before:w-0 before:content-['']"
+          className={cn(
+            !agent.isActive &&
+              'min-w-[clamp(0px,(100%-var(--name-share)-5rem)*999,5rem)] [--name-share:12.5rem] [[data-ai-left-group]:has([data-sidebar-open])_&]:[--name-share:15rem]',
+            "flex h-6 shrink-[99999] flex-row-reverse flex-wrap content-start items-center justify-end gap-x-2 overflow-hidden text-sm text-muted-foreground before:h-6 before:w-0 before:content-['']",
+          )}
         >
           {!agent.isActive && <Badge variant="outline">사용 중지</Badge>}
           {/* 작업 공간 방식의 이름은 「실행 · 방식」 제목이 보이니 여기선 빼고(WP-2823), 그 밖(기본·외부)은 이 배지가 유일한 표기다. */}
