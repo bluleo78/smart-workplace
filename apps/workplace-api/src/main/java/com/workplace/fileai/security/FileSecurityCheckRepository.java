@@ -36,9 +36,9 @@ public class FileSecurityCheckRepository {
   /**
    * 판정 기준 판(WP-1283). 프롬프트·요지의 판정 기준을 바꿀 때 올린다 — 이보다 낮은(또는 NULL) 판으로 낸 DONE 결과는 낡은 결과로 보고 「다시 점검」
    * 요청을 받는다. 1판 = WP-1262 첫 기준(칸 없음 = NULL), 2판 = 실제 위협 중심 기준, 3판 = 가린 스크립트 주소·data: 문서도 요지에
-   * 싣는다(WP-3510).
+   * 싣는다(WP-3510), 4판 = 속성이 많거나 읽기가 오래 걸리는 문서의 코드도 요지에 빠짐없이 알맞은 갈래로 싣는다(WP-3584).
    */
-  public static final short CRITERIA_VERSION = 3;
+  public static final short CRITERIA_VERSION = 4;
 
   private static final int ERROR_MAX = 500;
   private static final int HEADLINE_MAX = 300;

@@ -8,22 +8,29 @@ import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.IntPredicate;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.jsoup.nodes.Attribute;
+import org.jsoup.nodes.Attributes;
 import org.jsoup.nodes.CDataNode;
 import org.jsoup.nodes.DataNode;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
+import org.jsoup.nodes.LeafNode;
 import org.jsoup.nodes.Node;
+import org.jsoup.nodes.Range;
 import org.jsoup.nodes.TextNode;
 import org.jsoup.parser.Parser;
 import org.jsoup.parser.Tag;
@@ -87,6 +94,10 @@ public final class ScriptDigest {
   private static final Pattern FRAMED_SVG =
       Pattern.compile("data:[\\x00-\\x20]*image/svg\\+xml", Pattern.CASE_INSENSITIVE);
 
+  private static final String CDATA_START = "<![CDATA[";
+
+  private static final String CDATA_END = "]]>";
+
   /** 브라우저가 태그 이름을 끝내는 글자. */
   private static final String TAG_NAME_END = "[\\t\\n\\f\\r />]";
 
@@ -99,7 +110,12 @@ public final class ScriptDigest {
 
   private static final Pattern FRAMESET_TAG = maskedTag("frameset");
 
-  /** 두 번째부터는 요소로 남지 않고 속성만 앞의 요소에 합쳐지는 태그({@link Collector#dropsAttributes}). */
+  private static final Pattern SVG_TAG = maskedTag("svg");
+
+  /** 브라우저가 글자가 아니라 태그·주석으로 읽기 시작하는 {@code <}({@link Collector#textBeforeMarkup}). */
+  private static final Pattern MARKUP_START = Pattern.compile("<[a-zA-Z/!?]");
+
+  /** 두 번째부터는 요소로 남지 않고 속성만 앞의 요소에 합쳐지는 태그({@link Collector#restoreAttributes}). */
   private static final Pattern MERGED_TAG = maskedTag("html|body");
 
   /**
@@ -126,18 +142,30 @@ public final class ScriptDigest {
   /** 스크립트 태그의 시작 자리({@link Collector#scanLightly}). */
   private static final Pattern SCRIPT_EDGE = maskedTag("script");
 
+  /** {@code <script>} 가 코드를 불러오는 속성 — HTML 은 src, SVG 는 href·xlink:href 를 쓴다. */
+  private static final List<String> SCRIPT_ADDRESS_ATTRS = List.of("src", "href", "xlink:href");
+
   /**
-   * 여는 태그의 이름(1) 또는 속성 이름(2)과 값(3)({@link Collector#scanLightly}) — 이름은 그 첫 글자에서만 맞춰 보고 되돌아가지 않아,
-   * 어떤 글자가 와도 걸리는 시간이 길이에 비례한다. 따옴표 없는 값은 {@code <} 앞에서 멈춘다 — 태그 밖의 {@code x=<svg onload=…>} 를 값으로
-   * 삼키지 않게.
+   * {@link Collector#addLightly} 가 이름으로 알아보는 속성({@code values} 는 뒤 항목의 주소 때문에) — 나머지는 코드 주소일 때만
+   * 싣는다.
    */
-  private static final Pattern TAG_OR_ATTRIBUTE =
-      Pattern.compile(
-          "<([a-z][^\\s/>]{0,"
-              + (TAG_NAME_KEEP - 1)
-              + "}+)"
-              + "|(?<![^\\s\"'<>/=])([^\\s\"'<>/=]++)\\s*+=\\s*+(\"[^\"]*+\"?|'[^']*+'?|[^\\s<>]*+)",
-          Pattern.CASE_INSENSITIVE);
+  private static final Set<String> LIGHT_ATTRS =
+      Set.of("action", "formaction", "src", "data", "type", "content", "href", "values");
+
+  /**
+   * {@link Collector#collect} 가 이름으로 읽는 속성(이벤트는 {@link #isEvent}) — jsoup 이 버린 속성 가운데 이것과 코드 주소만
+   * 되돌린다. 위의 두 묶음에 collect·classifyUrls 만 읽는 이름을 더한 것이라, 새 이름을 읽게 되면 어느 한 곳에 더한다.
+   */
+  private static final Set<String> READ_ATTRS =
+      Stream.of(
+              LIGHT_ATTRS,
+              SCRIPT_ADDRESS_ATTRS,
+              Set.of("srcdoc", "method", "name", "http-equiv", "poster", "rel", "target"))
+          .flatMap(Collection::stream)
+          .collect(Collectors.toUnmodifiableSet());
+
+  /** 겹친 따옴표 없는 값에서 꺼낼 글자의 한도 — 원문의 몇 배({@link Collector.AttributeSink}). */
+  private static final int OVERLAP_LIMIT = 4;
 
   /**
    * 자동 이동으로 읽히는 {@code <meta content>} — 「숫자, 구분 글자, 주소」. {@code url=} 은 없어도 된다(Chromium 148 확인).
@@ -292,9 +320,6 @@ public final class ScriptDigest {
     /** 실행될 수 있는 코드의 일부를 싣지 못했는지 — 잘린 문서(data:·srcdoc·자동 이동)나 다르게 읽힐 수 있는 태그. */
     private boolean executableCut;
 
-    /** 마지막으로 읽은 문서({@link #parse})에서 jsoup 이 속성을 버렸는지. */
-    private boolean attributesDropped;
-
     /** {@code <noscript>} 안을 읽는 중인지 — 돌지 않는 내용이라 빠진 코드가 있어도 알리지 않는다. */
     private boolean inert;
 
@@ -359,20 +384,25 @@ public final class ScriptDigest {
 
     /** {@code <noscript>} 를 가린 HTML 을 select 의 옛 규칙과 최신 규칙으로 읽어 담는다. */
     private void read(String masked, int depth) {
-      collectParsed(parse(masked), masked, depth);
+      parse(masked, depth, this::unmask, doc -> collect(doc, depth));
       if (!SELECT_TAG.matcher(masked).find()) return;
 
       String alias = freeSelectAlias(masked);
-      Document modern;
       if (alias != null) {
-        modern = parse(renameTag(SELECT_TAG, alias, masked));
-        restoreSelect(modern, alias);
+        UnaryOperator<String> restore = selectRestorer(alias);
+        parse(
+            renameTag(SELECT_TAG, alias, masked),
+            depth,
+            v -> unmask(restore.apply(v)),
+            doc -> {
+              restoreSelect(doc, alias, restore);
+              collect(doc, depth);
+            });
       } else {
         // 닫는 자리는 틀릴 수 있어도 안의 코드는 싣는다.
-        modern = parse(mask(SELECT_TAG, masked));
+        parse(mask(SELECT_TAG, masked), depth, this::unmask, doc -> collect(doc, depth));
         markCut();
       }
-      collectParsed(modern, masked, depth);
     }
 
     /**
@@ -381,52 +411,136 @@ public final class ScriptDigest {
      */
     private void scanLightly(String html, int depth) {
       addScriptPieces(html, place(depth));
-      scanAttributes(html, depth);
+      scanAttributes(html, depth, UnaryOperator.identity(), i -> true);
     }
 
-    /** {@link #scanLightly} 가운데 속성만 — 스크립트 본문은 싣지 않는다. */
-    private void scanAttributes(String html, int depth) {
-      String at = place(depth);
-      Matcher m = TAG_OR_ATTRIBUTE.matcher(html);
-      String tag = "";
-      int from = 0;
-      int listedTo = 0; // 여기까지는 바깥 값에 이미 통째로 실었다
-      while (m.find(from)) {
-        from = m.end();
-        if (m.group(1) != null) {
-          tag = m.group(1);
-          continue;
+    /**
+     * {@link #scanLightly} 가운데 속성만 — 스크립트 본문은 싣지 않는다.
+     *
+     * @param undo 값에서 바꿔 둔 태그 이름을 되돌리는 일
+     * @param tagStart 태그의 시작으로 볼 {@code <} 자리
+     */
+    private void scanAttributes(
+        String html, int depth, UnaryOperator<String> undo, IntPredicate tagStart) {
+      HtmlAttrScanner.scan(html, tagStart, new AttributeSink(html, depth, undo));
+    }
+
+    /**
+     * 원문에서 찾은 속성을 섹션에 싣는다. 코드(이벤트·srcdoc·코드 주소)는 값 전체를 싣는다. 따옴표 없는 값은 수없이 겹칠 수 있어, 같은 종류의 값에 이미 통째로
+     * 든 것은 되풀이해 싣지 않는다 — 그러지 않으면 길이의 제곱이 된다.
+     */
+    private final class AttributeSink implements Consumer<HtmlAttrScanner.Attr> {
+      private final String html;
+      private final int depth;
+      private final String at;
+      private final UnaryOperator<String> undo;
+
+      /** 값 전체를 싣는 코드의 종류. */
+      private enum Kind {
+        EVENT,
+        SRCDOC,
+        SCRIPT_ADDRESS,
+        SCRIPT_URL,
+        DATA_DOCUMENT
+      }
+
+      /** 종류마다 통째로 실은 따옴표 없는 값의 끝 — 따로 두어 가짜 srcdoc 이 onerror 를 가리지 못하게 한다. */
+      private final int[] listedTo = new int[Kind.values().length];
+
+      /** 코드가 아닌 겹친 값에서 꺼낸 글자 수. */
+      private long overlapped;
+
+      AttributeSink(String html, int depth, UnaryOperator<String> undo) {
+        this.html = html;
+        this.undo = undo;
+        this.depth = depth;
+        this.at = place(depth);
+      }
+
+      @Override
+      public void accept(HtmlAttrScanner.Attr a) {
+        String key = html.substring(a.nameStart(), a.nameEnd()).toLowerCase(Locale.ROOT);
+        if ((a.tags() & HtmlAttrScanner.SCRIPT) != 0
+            && SCRIPT_ADDRESS_ATTRS.contains(key)
+            && isNew(Kind.SCRIPT_ADDRESS, a)) {
+          String url = asBrowserUrl(value(a, a.valueEnd()));
+          if (!url.isEmpty()) scripts.add(at + "외부: " + url);
         }
-        String key = m.group(2).toLowerCase(Locale.ROOT);
-        String raw = m.group(3);
-        boolean quoted = raw.startsWith("\"") || raw.startsWith("'");
-        if (quoted) {
-          boolean closed = raw.length() > 1 && raw.charAt(raw.length() - 1) == raw.charAt(0);
-          raw = raw.substring(1, raw.length() - (closed ? 1 : 0));
-        } else if (m.start() >= listedTo
-            && (isEvent(key) || key.equals("srcdoc") || isCodeAddress(raw))) {
-          // 코드는 < 를 넘어 값이 끝나는 데까지 싣는다 — 다음 자리는 옮기지 않아 값 안의 태그도 본다
-          listedTo = from;
-          while (listedTo < html.length()
-              && html.charAt(listedTo) != '>'
-              && !HtmlEventAttrScanner.isSpace(html.charAt(listedTo))) listedTo++;
-          raw = html.substring(m.start(3), listedTo);
+        String label = at + "<" + tagName(a.tagStart()) + "> " + key + "=";
+        if (isEvent(key)) {
+          if (isNew(Kind.EVENT, a)) events.add(label + oneLineCode(value(a, a.valueEnd())));
+        } else if (key.equals("srcdoc")) {
+          // 이미 든 것도 < 앞까지는 따로 읽는다 — 바깥 값의 앞부분이 이것을 주석·글자로 만들 수 있다
+          scanSrcdoc(value(a, isNew(Kind.SRCDOC, a) ? a.valueEnd() : beforeTag(a)), depth + 1);
+        } else {
+          addAddress(a, key, label);
         }
-        String value = Parser.unescapeEntities(raw, true);
-        String label = at + "<" + tag + "> " + key + "=";
-        if (isEvent(key)) events.add(label + oneLineCode(value));
-        else if (key.equals("srcdoc")) scanSrcdoc(value, depth + 1);
-        else addLightly(tag.toLowerCase(Locale.ROOT), key, label, value);
-        // 실은 값이라도 안을 다시 본다 — 태그 밖의 따옴표가 뒤의 코드를 값으로 삼켰을 수 있다.
-        if (quoted) from = m.start(3) + 1;
+      }
+
+      /** 이벤트·srcdoc 이 아닌 속성 — 코드 주소인지는 {@code <} 앞만 보아도 알 수 있어, 겹친 값을 저마다 끝까지 읽지 않는다. */
+      private void addAddress(HtmlAttrScanner.Attr a, String key, String label) {
+        int end = a.valueEnd();
+        if (!a.quoted()) {
+          int head = beforeTag(a);
+          String url = asBrowserUrl(value(a, head));
+          if (HtmlScriptRules.isScriptUrl(url)) {
+            if (!isNew(Kind.SCRIPT_URL, a)) return;
+          } else if (HtmlScriptRules.isDataDocument(url)) {
+            // 긴 data: 문서는 가운데를 빼고 싣는다(keepExecutable) — 이미 든 것도 < 앞까지는 따로 싣는다
+            if (!isNew(Kind.DATA_DOCUMENT, a)) end = head;
+          } else if (!LIGHT_ATTRS.contains(key)) {
+            return;
+          } else if (head < end) {
+            if (overlapped + end - a.valueStart() > (long) OVERLAP_LIMIT * html.length()) {
+              markCut();
+              end = head;
+            } else {
+              overlapped += end - a.valueStart();
+            }
+          }
+        }
+        addLightly(a.tags(), key, label, value(a, end));
+      }
+
+      /** 아직 싣지 않은 값인지 — 따옴표 없는 값이면 실은 것으로 적어 둔다. 따옴표 값은 거의 겹치지 않아 늘 싣는다. */
+      private boolean isNew(Kind kind, HtmlAttrScanner.Attr a) {
+        if (a.quoted()) return true;
+        if (a.valueStart() < listedTo[kind.ordinal()]) return false;
+        listedTo[kind.ordinal()] = a.valueEnd();
+        return true;
+      }
+
+      private String value(HtmlAttrScanner.Attr a, int end) {
+        return attributeValue(html.substring(a.valueStart(), end), undo);
+      }
+
+      /** 값에서 첫 {@code <} 의 자리(없으면 값의 끝) — 여기까지만 읽으면 겹친 값이 아무리 많아도 길이에 비례한다. */
+      private int beforeTag(HtmlAttrScanner.Attr a) {
+        int i = a.valueStart();
+        while (i < a.valueEnd() && html.charAt(i) != '<') i++;
+        return i;
+      }
+
+      /** 이름표에 적을 태그 이름 — 앞 {@value #TAG_NAME_KEEP}자까지. */
+      private String tagName(int tagStart) {
+        int start = tagStart + 1;
+        int limit = Math.min(html.length(), start + TAG_NAME_KEEP);
+        int end = start;
+        while (end < limit
+            && html.charAt(end) != '/'
+            && html.charAt(end) != '>'
+            && !HtmlEventAttrScanner.isSpace(html.charAt(end))) end++;
+        return html.substring(start, end);
       }
     }
 
     /**
-     * 속성 하나를 하는 일에 맞는 섹션에 싣는다. 값 안까지 훑느라 태그 이름을 잘못 알 수 있어 되도록 속성 이름만 보고 싣는다 — 프레임에 넣은 그림 문서가 빠지지
+     * 속성 하나를 하는 일에 맞는 섹션에 싣는다. 값 안까지 훑느라 어느 태그의 속성인지 확실하지 않아 되도록 속성 이름만 보고 싣는다 — 프레임에 넣은 그림 문서가 빠지지
      * 않게.
+     *
+     * @param tags 태그 후보({@link HtmlAttrScanner.Attr#tags})
      */
-    private void addLightly(String tag, String key, String label, String value) {
+    private void addLightly(int tags, String key, String label, String value) {
       String url = asBrowserUrl(value);
       addActiveAddress(key.equals("src") || key.equals("data"), key, label, url);
       switch (key) {
@@ -442,9 +556,9 @@ public final class ScriptDigest {
         }
         case "href" -> {
           // base 가 아닌 것도 바깥이면 싣는다 — 기준 주소와 미리 읽는 모듈이 다른 태그의 주소로 보일 수 있다.
-          // 흔한 a 링크만 제 섹션으로 보내 이동 섹션을 채우지 않게 한다.
-          if (tag.equals("base") || isOutside(url)) {
-            (tag.equals("a") || tag.equals("area") ? links : bases).add(label + trimDataUri(url));
+          // a 링크가 확실한 것만 제 섹션으로 보내 이동 섹션을 채우지 않게 한다.
+          if ((tags & HtmlAttrScanner.BASE) != 0 || isOutside(url)) {
+            (tags == HtmlAttrScanner.LINK ? links : bases).add(label + trimDataUri(url));
           }
         }
         default -> {}
@@ -487,51 +601,318 @@ public final class ScriptDigest {
       return null;
     }
 
-    /** 이름을 바꾼 HTML 을 읽고 원문으로 되돌린다. 읽은 직후에 되돌려야 값의 길이를 바르게 재고, 두 규칙으로 읽은 같은 신호가 한 번만 실린다. */
-    private Document parse(String masked) {
+    /**
+     * 이름을 바꾼 HTML 을 읽고, jsoup 이 버린 속성과 원문의 이름을 되돌린다. 읽은 직후에 되돌려야 값의 길이를 바르게 재고, 두 규칙으로 읽은 같은 신호가 한
+     * 번만 실린다.
+     *
+     * <p>jsoup 이 svg 의 script 에서 브라우저가 태그로 읽을 것을 글자로 묻었으면 브라우저처럼 태그로 읽는 규칙으로 한 번 더 읽어 합친다(WP-3584)
+     * — 묻힌 자리만 훑으면 svg 가 거기서 닫힌 것을 몰라 그 뒤의 코드까지 다르게 읽는다. 다시 읽기를 마치면 빠진 코드가 없어 알리지 않는다. 마치지
+     * 못하면(시간·오류) 아래의 되풀이 읽기나 {@link #scan} 이 알린다.
+     *
+     * @param undo 속성 값에서 바꿔 둔 태그 이름을 되돌리는 일
+     * @param reader 읽은 문서를 받는 일 — 두 문서를 함께 들고 있지 않게 하나를 다 쓴 뒤 다음을 읽는다
+     */
+    private void parse(
+        String masked, int depth, UnaryOperator<String> undo, Consumer<Document> reader) {
+      Traits traits = Traits.of(masked);
+      Buried buried = parse(masked, traits, depth, undo, null, reader);
+      if (buried != null) parse(masked, traits, depth, undo, buried, reader);
+    }
+
+    /**
+     * 읽기 전에 원문에서 알아 두는 것 — 있으면 요소의 자리가 필요하다. 원문마다 한 번만 센다. 글자 안의 가짜 태그도 세므로 없는 것만 확실하다.
+     *
+     * @param manyAttributes jsoup 이 속성을 버릴 만큼 속성이 많은 태그
+     * @param alteredName jsoup 이 브라우저와 다른 이름으로 읽는 속성(앞뒤의 제어 문자를 떼거나 켈빈 기호를 k 로 바꾼 것)
+     * @param svgScript svg 와 script(svg 안의 것인지는 모른다) — 자리는 필요 없다
+     * @param selfClosedSvgScript svg 의 스스로 닫는 {@code <script/>}
+     */
+    private record Traits(
+        boolean manyAttributes,
+        boolean alteredName,
+        boolean svgScript,
+        boolean selfClosedSvgScript) {
+      static Traits of(String html) {
+        boolean svgScript = SVG_TAG.matcher(html).find() && SCRIPT_EDGE.matcher(html).find();
+        return new Traits(
+            HtmlAttrCounter.mayReachLimit(html),
+            HtmlAttrCounter.mayAlterName(html, i -> true),
+            svgScript,
+            svgScript && HtmlAttrCounter.maySelfClose(html, "script"));
+      }
+
+      /** 요소가 원문의 어디에서 왔는지 알아야 하는지. */
+      boolean needsPosition() {
+        return manyAttributes || alteredName || selfClosedSvgScript;
+      }
+    }
+
+    /**
+     * 첫 읽기가 svg 의 script 에서 글자로 읽은 것 — 다시 읽을 때 같은 것을 되풀이해 싣거나 알리지 않게 한다.
+     *
+     * @param heads script 본문에서 첫 태그 앞까지의 글자. 다시 읽은 script 에는 이것만 남는다
+     * @param listed 이미 통째로 실은 script 본문의 자리(자리를 남긴 문서에서만)
+     */
+    private record Buried(Set<String> heads, BitSet listed) {}
+
+    /**
+     * @param traits {@code masked} 의 것
+     * @param first 다시 읽는 것이면 첫 읽기에서 묻힌 것, 첫 읽기면 null
+     * @return 첫 읽기에서 묻힌 것이 있어 다시 읽어야 하면 그것, 아니면 null
+     */
+    private Buried parse(
+        String masked,
+        Traits traits,
+        int depth,
+        UnaryOperator<String> undo,
+        Buried first,
+        Consumer<Document> reader) {
+      boolean rawSvgScript = first == null;
       long now = System.nanoTime();
       long left = deadline - now;
+      String source = masked;
       Document doc;
       try {
         // 브라우저처럼 깊이를 제한하지 않는다 — jsoup 은 512 겹에서 안쪽 요소를 마음대로 닫아 그 뒤의 코드를 주석으로 읽기도 한다
-        doc = parse(masked, Integer.MAX_VALUE, now + left / 2);
+        doc = parse(source, traits, Integer.MAX_VALUE, now + left / 2, rawSvgScript);
       } catch (RuntimeException e) {
         // 시간을 다 썼거나 jsoup 이 읽다가 오류를 냈다 — 닫는 자리는 틀릴 수 있어도 안의 코드는 싣는다. 읽은 것을 훑을 시간은 남겨 둔다
         markCut();
+        source = mask(SCOPED_TAG, masked);
+        traits = Traits.of(source); // 이름을 바꿔 원문이 달라졌다
         doc =
-            parse(mask(SCOPED_TAG, masked), Parser.htmlParser().getMaxDepth(), now + left / 4 * 3);
+            parse(
+                source,
+                traits,
+                Parser.htmlParser().getMaxDepth(),
+                now + left / 4 * 3,
+                rawSvgScript);
       }
+      // 속성을 되돌리면 요소의 자리가 지워지므로 먼저 본다
+      Buried buried = rawSvgScript && traits.svgScript() ? findBuried(doc) : null;
+      if (first != null && !first.heads().isEmpty()) dropListedScripts(doc, first.heads());
+      if (traits.manyAttributes() || traits.alteredName())
+        restoreAttributes(doc, source, depth, undo, first == null ? new BitSet() : first.listed());
       rewrite(doc, this::unmask);
       if (mayMisread(doc)) markCut();
-      return doc;
+      reader.accept(doc);
+      return buried;
     }
 
     /**
-     * jsoup 이 속성이 너무 많은 태그의 뒷부분을 버렸는지({@link HtmlAttrCounter}) — 진짜 태그로 읽힌 자리에서만 센다. 글자 안의 가짜 태그까지
-     * 세면 정상 문서에도 알리게 된다. {@code <html>}·{@code <body>} 는 두 번째부터 요소로 남지 않고 속성만 합쳐져 원문에서 찾는다.
+     * 브라우저가 태그로 읽을 것을 jsoup(1.23.2)이 글자로 묻은 svg 의 script 가 있는지. 두 꼴이 있다(math 와 다른 글자 전용 요소는 그러지
+     * 않는다).
+     *
+     * <ul>
+     *   <li>본문의 태그 — 브라우저는 svg 의 script 안도 태그로 읽는다. 본문에서 연 태그가 {@code </script>} 를 삼키면 그 뒤까지 달라진다.
+     *   <li>스스로 닫는 {@code <script/>} 의 뒤 — 브라우저는 거기서 script 를 닫는데, jsoup 은 요소만 닫고 다음 {@code
+     *       </script>} 까지를 옆 글자로 둔다. 닫는 태그만 묻혀도 그 뒤를 다르게 읽는다.
+     * </ul>
+     *
+     * @return 없으면 null
      */
-    private boolean dropsAttributes(Document doc, String html) {
-      BitSet starts = new BitSet();
-      for (Element el : doc.getAllElements()) {
-        checkTime();
-        int start = el.sourceRange().startPos();
-        if (start >= 0 && el.attributesSize() > 0) starts.set(start);
+    private Buried findBuried(Document doc) {
+      Buried buried = new Buried(new HashSet<>(), new BitSet());
+      boolean[] found = {false};
+      doc.forEachNode(
+          node -> {
+            checkTime();
+            if (!(node instanceof LeafNode)) return;
+            if (isSvgScript(node.parent())) {
+              // 문자 참조를 풀지 않은 원문이다
+              String head = textBeforeMarkup(scriptText(node));
+              if (head == null) return;
+              found[0] = true;
+              buried.heads().add(head);
+              Range range = node.sourceRange();
+              if (range.isTracked()) buried.listed().set(range.startPos(), range.endPos());
+            } else if (node instanceof TextNode text && followsSelfClosedSvgScript(text)) {
+              found[0] |= text.getWholeText().indexOf('<') >= 0;
+            }
+          });
+      return found[0] ? buried : null;
+    }
+
+    private static boolean isSvgScript(Node node) {
+      return node instanceof Element el
+          && el.normalName().equals("script")
+          && Parser.NamespaceSvg.equals(el.tag().namespace());
+    }
+
+    /** 자리를 남기지 않은 문서에는 스스로 닫는 script 도 없다. */
+    private static boolean followsSelfClosedSvgScript(TextNode text) {
+      return text.previousSibling() instanceof Element script
+          && isSvgScript(script)
+          && script.childNodeSize() == 0
+          // 닫는 태그가 따로 있으면 그 뒤의 글자는 진짜 글자다
+          && script.endSourceRange().isTracked()
+          && script.endSourceRange().isImplicit()
+          && script.sourceRange().endPos() == text.sourceRange().startPos();
+    }
+
+    /** script 바로 안의 글자 노드 하나의 글자. */
+    private static String scriptText(Node node) {
+      if (node instanceof DataNode data) return data.getWholeData();
+      return node instanceof TextNode text ? text.getWholeText() : "";
+    }
+
+    /**
+     * svg script 의 본문에서 브라우저도 글자로 읽는 앞부분 — 닫힌 CDATA 는 글자라 속만 남기고 지나간다.
+     *
+     * @return 본문이 모두 글자면 null(다시 읽을 까닭이 없다)
+     */
+    private static String textBeforeMarkup(String body) {
+      StringBuilder head = new StringBuilder();
+      Matcher markup = MARKUP_START.matcher(body);
+      int from = 0;
+      while (markup.find(from)) {
+        int at = markup.start();
+        head.append(body, from, at);
+        int end = body.startsWith(CDATA_START, at) ? body.indexOf(CDATA_END, at) : -1;
+        if (end < 0) return head.toString();
+        head.append(body, at + CDATA_START.length(), end);
+        from = end + CDATA_END.length();
       }
-      Matcher merged = MERGED_TAG.matcher(html);
-      while (merged.find()) starts.set(merged.start());
-      return HtmlAttrCounter.reachesLimit(html, starts::get);
+      return null;
+    }
+
+    /** 다시 읽은 svg script 가운데 첫 읽기가 실은 본문의 앞부분일 뿐인 것을 비운다 — 같은 코드를 토막으로 또 싣지 않게. */
+    private void dropListedScripts(Document doc, Set<String> heads) {
+      doc.forEachNode(
+          node -> {
+            checkTime();
+            if (!(node instanceof Element script)
+                || !isSvgScript(script)
+                || !heads.contains(ownText(script))) return;
+            for (Node child : script.childNodes()) {
+              if (child instanceof DataNode data) data.setWholeData("");
+              else if (child instanceof TextNode text) text.text("");
+            }
+          });
     }
 
     /**
-     * 방금 읽은 문서를 담는다. 버려진 속성이 있으면 알리고 원문({@code masked})의 속성도 가볍게 훑어 싣는다 — 스크립트 본문은 읽은 문서에 그대로 있어 두
-     * 번 싣지 않는다.
+     * jsoup 이 태그마다 512개까지만 읽고 버린 속성({@link HtmlAttrCounter})을 원문에서 읽어 그 요소에 되돌리고 알린다. 이름을 다르게
+     * 읽어(앞뒤의 제어 문자·켈빈 기호) 가짜 속성이 진짜를 가린 태그도 되돌린다 — 이쪽은 빠진 것 없이 되돌리므로 알리지 않는다. 문서 전체를 훑으면 다른 태그의
+     * 주소까지 어느 태그 것인지 모른 채 실행 쪽에 실린다(WP-3584). 진짜 태그로 읽힌 자리에서만 센다. 글자 안의 가짜 태그까지 세면 정상 문서에도 알리게 된다.
+     *
+     * <p>{@code <html>}·{@code <body>} 는 두 번째부터 요소로 남지 않고 속성만 합쳐진다. 요소의 여는 태그나 글자·주석이 차지하지 않은 자리에
+     * 적힌 것이 그것이라, 그 태그들의 속성만 훑어 싣는다. 요소의 자리를 믿을 수 없으면 빠뜨리지 않도록 문서 전체를 훑는다.
+     *
+     * @param html jsoup 이 읽은 그대로의 글자 — 요소의 자리가 여기의 것이다
+     * @param listed 이미 스크립트 본문으로 통째로 실은 자리 — 여기서 시작한 태그는 속성이 많아도(긴 정상 스크립트의 {@code i<n;…}) 알리지 않는다
      */
-    private void collectParsed(Document doc, String masked, int depth) {
-      if (attributesDropped) {
+    private void restoreAttributes(
+        Document doc, String html, int depth, UnaryOperator<String> undo, BitSet listed) {
+      BitSet taken = new BitSet(html.length()); // 요소의 여는 태그와 글자·주석이 차지한 자리
+      boolean[] unsure = {false};
+      boolean[] rootAltered = {false}; // html·body 의 가짜 속성이 겹친 태그의 진짜를 막았을 수 있는지
+      doc.forEachNode(
+          node -> {
+            checkTime();
+            if (node == doc) return;
+            Element el = node instanceof Element e && e.attributesSize() > 0 ? e : null;
+            Range range = node.sourceRange();
+            if (range.isImplicit() || !range.isTracked()) {
+              // 태그 없이 생긴 html·body 의 속성은 겹친 태그에서 온 것이다
+              unsure[0] |= el != null && !el.nameIs("html") && !el.nameIs("body");
+              return;
+            }
+            int start = range.startPos();
+            int end = range.endPos();
+            // 되풀이해 만든 요소(닫히지 않은 <b> 등)는 자리가 같다 — 첫 요소에만 되돌려, 복제된 수만큼 늘지 않게 한다
+            if (node instanceof Element && taken.get(start)) return;
+            taken.set(start, end);
+            if (el == null) return;
+            if (html.charAt(start) != '<') {
+              unsure[0] = true;
+              return;
+            }
+            boolean dropped = HtmlAttrCounter.reachesLimit(html, start, end);
+            boolean altered = HtmlAttrCounter.altersName(html, start, end);
+            if (dropped && !listed.get(start)) markCut();
+            if (dropped || altered) unsure[0] |= !restoreAttributes(el, html, start, end, undo);
+            rootAltered[0] |= altered && (el.nameIs("html") || el.nameIs("body"));
+          });
+
+      BitSet merged = new BitSet();
+      Matcher tag = MERGED_TAG.matcher(html);
+      while (tag.find()) if (!taken.get(tag.start())) merged.set(tag.start());
+      IntPredicate starts = unsure[0] ? i -> true : merged::get;
+      boolean cut = unsure[0] || HtmlAttrCounter.reachesLimit(html, starts);
+      // 요소와 같이, 이미 통째로 실은 스크립트 본문에서 시작한 태그로는 알리지 않는다
+      if (unsure[0]
+          || cut
+              && (listed.isEmpty()
+                  || HtmlAttrCounter.reachesLimit(html, i -> starts.test(i) && !listed.get(i))))
         markCut();
-        scanAttributes(unmask(masked), depth);
+      if (cut || rootAltered[0] || HtmlAttrCounter.mayAlterName(html, starts))
+        scanAttributes(html, depth, undo, starts);
+    }
+
+    /**
+     * 요소 하나의 속성을 원문의 여는 태그대로 다시 채운다. 먼저 나온 이름이 이기고, 원문에 없는 것(뒤의 body 가 합쳐 놓은 속성 등)은 뒤에 남긴다. 이름은
+     * 원문끼리만 견준다 — jsoup 은 이름의 제어 문자를 떼어 {@code \u0001src} 를 진짜 src 로 만든다. 하나씩 찾아 넣으면 제곱이 되므로 모아서
+     * 넣는다. 속성이 수백만 개일 수 있어 요지가 읽는 것({@link #READ_ATTRS}·이벤트·코드 주소)만 담는다.
+     *
+     * @return 여는 태그가 {@code end} 에서 끝났는지 — 아니면 다 되돌렸는지 알 수 없다
+     */
+    private boolean restoreAttributes(
+        Element el, String html, int start, int end, UnaryOperator<String> undo) {
+      // 모르는 이름도 값이 코드 주소면 싣는다. 앞에 같은 이름이 있으면 브라우저는 뒤의 것을 쓰지 않으므로, 이름부터 모으고 첫 값을 찾는다.
+      Set<String> codeNames = new HashSet<>();
+      HtmlAttrScanner.scanTag(
+          html,
+          start,
+          end,
+          (name, value) -> {
+            checkTime();
+            String key = attributeKey(name);
+            if (!isRead(key) && !value.isEmpty() && isCodeAddress(attributeValue(value, undo)))
+              codeNames.add(key);
+          });
+
+      Map<String, String> values = new LinkedHashMap<>();
+      boolean ends =
+          HtmlAttrScanner.scanTag(
+              html,
+              start,
+              end,
+              (name, value) -> {
+                checkTime();
+                String key = attributeKey(name);
+                // 제어 문자뿐인 이름은 jsoup 이 받지 않는다(Attribute 가 오류를 낸다)
+                if (key.trim().isEmpty() || values.containsKey(key)) return;
+                if (isRead(key) || codeNames.contains(key))
+                  values.put(key, attributeValue(value, undo));
+              });
+      for (Attribute a : el.attributes()) {
+        values.putIfAbsent(a.getKey().toLowerCase(Locale.ROOT), a.getValue());
       }
-      collect(doc, depth);
+      el.clearAttributes();
+      Attributes attributes = el.attributes();
+      values.forEach(attributes::add); // put 은 넣을 때마다 처음부터 찾는다
+      return ends;
+    }
+
+    /** 원문의 속성 이름을 브라우저가 읽는 꼴로 — 널 문자를 바꾸고 영문자만 소문자로. 다른 글자까지 바꾸면 켈빈 기호가 k 가 되어 가짜가 진짜를 가린다. */
+    private static String attributeKey(String name) {
+      StringBuilder key = new StringBuilder(name.length());
+      for (int i = 0; i < name.length(); i++) {
+        char c = name.charAt(i);
+        key.append(c >= 'A' && c <= 'Z' ? (char) (c + 32) : c == '\0' ? '\uFFFD' : c);
+      }
+      return key.toString();
+    }
+
+    /** 원문의 속성 값을 브라우저·jsoup 이 읽는 꼴로 — 문자 참조를 풀고 널 문자를 바꾸며, 바꿔 둔 태그 이름을 되돌린다. */
+    private static String attributeValue(String value, UnaryOperator<String> undo) {
+      return undo.apply(Parser.unescapeEntities(value, true)).replace('\0', '\uFFFD');
+    }
+
+    /** 요지가 이름으로 읽는 속성인지. */
+    private static boolean isRead(String key) {
+      return isEvent(key) || READ_ATTRS.contains(key);
     }
 
     /** 신호 앞에 붙이는 자리 표시 — srcdoc 안이면 표시한다. */
@@ -539,19 +920,24 @@ public final class ScriptDigest {
       return depth == 0 ? "" : SRCDOC_MARK;
     }
 
-    /** 한 번에 열어 둘 요소 수와 끝낼 시각을 정해 읽는다. */
-    private Document parse(String html, int maxDepth, long deadline) {
+    /**
+     * 한 번에 열어 둘 요소 수와 끝낼 시각을 정해 읽는다.
+     *
+     * @param traits {@code html} 의 것
+     * @param rawSvgScript 참이면 jsoup 의 규칙대로 svg 의 script 안을 글자로, 거짓이면 브라우저처럼 태그로 읽는다
+     */
+    private Document parse(
+        String html, Traits traits, int maxDepth, long deadline, boolean rawSvgScript) {
       Parser parser = Parser.htmlParser().setMaxDepth(maxDepth);
-      boolean manyAttributes = HtmlAttrCounter.mayReachLimit(html);
-      // 위치는 닫는 태그가 있었는지(math 만, mayMisread)와 속성을 버린 태그를 볼 때만 쓴다 — 큰 문서의 모든 요소에 남기지 않는다
-      parser.setTrackPosition(manyAttributes || MATH_TAG.matcher(html).find());
+      // 위치는 닫는 태그가 있었는지(math 만, mayMisread)와 버리거나 가려진 속성을 되돌릴 때, svg 의 <script/> 를 찾을 때만 쓴다 — 큰 문서의
+      // 모든 요소에 남기지 않는다
+      parser.setTrackPosition(traits.needsPosition() || MATH_TAG.matcher(html).find());
+      if (!rawSvgScript) parser.tagSet().valueOf("script", Parser.NamespaceSvg).clear(Tag.Data);
       parser
           .tagSet()
           .valueOf("noscript" + maskSuffix, Parser.NamespaceHtml)
           .set(Tag.Data); // 안쪽을 글자로 읽는다
-      Document doc = parser.parseInput(BoundedHtml.reader(html, deadline), "");
-      attributesDropped = manyAttributes && dropsAttributes(doc, html);
-      return doc;
+      return parser.parseInput(BoundedHtml.reader(html, deadline), "");
     }
 
     /**
@@ -608,10 +994,15 @@ public final class ScriptDigest {
       return commentEnd >= 0 && text.indexOf('<', commentEnd) >= 0;
     }
 
-    /** 대신 이름을 {@code select} 로 되돌리고, 닫는 자리를 잘못 읽었을 수 있으면 알린다. */
-    private void restoreSelect(Document doc, String alias) {
+    /** 글자에서 대신 이름을 {@code select} 로 되돌리는 일. */
+    private static UnaryOperator<String> selectRestorer(String alias) {
       Pattern tag = maskedTag(alias);
-      rewrite(doc, value -> renameTag(tag, "select", value));
+      return value -> renameTag(tag, "select", value);
+    }
+
+    /** 대신 이름을 {@code select} 로 되돌리고, 닫는 자리를 잘못 읽었을 수 있으면 알린다. */
+    private void restoreSelect(Document doc, String alias, UnaryOperator<String> restore) {
+      rewrite(doc, restore);
       for (Element el : doc.getElementsByTag(alias)) rename(doc, el, "select");
       if (straddlesForeign(doc)) markCut();
     }
@@ -773,7 +1164,7 @@ public final class ScriptDigest {
       if (html.isBlank()) return;
       inert = true;
       try {
-        collectParsed(parse(html), html, depth);
+        parse(html, depth, this::unmask, doc -> collect(doc, depth));
       } catch (RuntimeException e) {
         scanLightly(html, depth);
       } finally {
@@ -788,8 +1179,7 @@ public final class ScriptDigest {
     private static String ownText(Element el) {
       StringBuilder sb = new StringBuilder();
       for (Node child : el.childNodes()) {
-        if (child instanceof DataNode data) sb.append(data.getWholeData());
-        else if (child instanceof TextNode text) sb.append(text.getWholeText());
+        sb.append(scriptText(child));
       }
       return sb.toString();
     }
@@ -907,15 +1297,15 @@ public final class ScriptDigest {
     }
   }
 
-  /** 원문에 적힌 값이 코드가 도는 주소(javascript:·data: 문서)인지 — 문자 참조로 적은 것도 본다. */
-  private static boolean isCodeAddress(String raw) {
-    String url = asBrowserUrl(Parser.unescapeEntities(raw, true));
-    return HtmlScriptRules.isScriptUrl(url) || HtmlScriptRules.isDataDocument(url);
-  }
-
   /** 이벤트 속성의 이름인지(소문자). */
   private static boolean isEvent(String key) {
     return key.startsWith("on") && key.length() > 2;
+  }
+
+  /** 값이 스크립트 주소나 스크립트가 도는 data: 문서인지 — 이름과 상관없이 싣는 값이다({@link Collector#addActiveAddress}). */
+  private static boolean isCodeAddress(String value) {
+    String url = asBrowserUrl(value);
+    return HtmlScriptRules.isScriptUrl(url) || HtmlScriptRules.isDataDocument(url);
   }
 
   /** 바깥 주소든 data: 든 한 곳({@code sink})에 담는다 — 실행·전송 요소는 data: 도 같은 무게라서. */
@@ -965,7 +1355,7 @@ public final class ScriptDigest {
 
   /** 스크립트 요소에 적힌 코드 주소들 — HTML 은 src, SVG 는 href·xlink:href 를 쓴다. 어느 쪽이 도는지 가리지 않고 모두 싣는다. */
   private static List<String> scriptAddresses(Element el) {
-    return Stream.of("src", "href", "xlink:href").map(el::attr).filter(v -> !v.isBlank()).toList();
+    return SCRIPT_ADDRESS_ATTRS.stream().map(el::attr).filter(v -> !v.isBlank()).toList();
   }
 
   private static boolean isData(String url) {
