@@ -4,8 +4,8 @@
 // Radix 기본 복귀(트리거로 초점)를 쓸 수 없다 — 앵커로 초점을 보내면 행 자리로 화면이 튄다. 그래서
 // onCloseAutoFocus 를 막아 왔고, 그 결과 Esc·바깥 클릭으로 닫으면 초점이 body 로 사라졌다(WCAG 2.4.3).
 // 또 메뉴 항목이 연 입력기·대화상자의 초점을 빼앗아서도 안 되므로, "닫힌 뒤 아무도 초점을 가져가지 않았을 때만" 돌려준다
-// (초점이 연 요소 자체에 있으면 다른 메뉴 훅이 돌려준 것으로 보고 이어서 돌려준다 — WP-3475).
-// 우클릭(초점을 받는 행이면 행으로 옮기고, 아니면 안 움직임)·Safari(단추 클릭이 초점을 안 줌)에서는 열 때의 activeElement 가 검색 입력 같은 엉뚱한 요소일 수 있어,
+// (다른 메뉴 훅이 돌려준 자리에 초점이 그대로 있으면 이어서 돌려준다 — returnedTo, WP-3475).
+// 우클릭(누른 자리의 초점 받는 요소로 옮긴다 — 행 안 링크면 링크, 아니면 행. 그런 요소가 없으면 안 움직임)·Safari(단추 클릭이 초점을 안 줌)에서는 열 때의 activeElement 가 검색 입력 같은 엉뚱한 요소일 수 있어,
 // 메뉴를 연 행·단추(origin) 안의 요소일 때만 그대로 돌려주고 아니면 origin 의 ⋯ 단추(없으면 origin)로 보낸다.
 // 진짜 트리거가 있는 메뉴(보드 컬럼 ⋯ 등)는 이 훅이 필요 없다 — onCloseAutoFocus 를 막지 않으면 Radix 가 트리거로 돌려준다.
 import { useState } from 'react'
@@ -22,6 +22,24 @@ export const MENU_ORIGIN_ATTR = 'data-menu-origin'
 /** 끊긴 origin 을 같은 키로 다시 찾는 최대 시도 횟수(닫힘 뒤 첫 프레임 + 다음 프레임 한 번). */
 const MAX_RELOCATE_ATTEMPTS = 2
 
+/**
+ * 메뉴 훅이 「열 때 기억한 요소」로 초점을 돌려준 뒤 그 초점이 아직 그대로인 요소(WP-3475). 초점이 떠나면 비운다.
+ * 메뉴와 그 메뉴가 연 창은 서로 다른 훅이라 모듈에 둔다 — 창이 메뉴의 복귀보다 먼저 닫혔을 때, 창의 훅이
+ * 「메뉴 훅이 둔 초점」(이어서 ⋯ 로 보낸다)과 「사용자가 옮긴 초점」(그대로 둔다)을 이것으로 가른다.
+ */
+let returnedTo: HTMLElement | null = null
+
+/** 돌려준 요소를 적어 두고, 초점이 떠나면 지운다 — 사용자가 나중에 스스로 돌아온 초점을 훅이 둔 것으로 보지 않게. */
+function markReturned(el: HTMLElement) {
+  returnedTo = el
+  el.addEventListener('blur', clearReturned, { once: true })
+}
+
+/** 고정 함수라 같은 요소에 여러 번 적어도 리스너가 쌓이지 않는다. */
+function clearReturned() {
+  returnedTo = null
+}
+
 /** 메뉴를 열 때 붙잡아 두는 값 — 닫힘 재렌더에서는 호출부 상태(예: 메뉴 대상)가 비어 origin prop 이 사라질 수 있다. */
 interface OpenedAt {
   /** 열 때 초점이 있던 요소 */
@@ -33,7 +51,7 @@ interface OpenedAt {
 }
 
 /**
- * 메뉴가 열릴 때 초점이 있던 요소를 기억했다가, 닫힌 뒤 초점이 비어 있거나 origin 자체에 있으면 돌려준다(후보 순서는 focusCandidates).
+ * 메뉴가 열릴 때 초점이 있던 요소를 기억했다가, 닫힌 뒤 초점이 비어 있거나 다른 메뉴 훅이 origin 안에 돌려준 그대로면 돌려준다(후보 순서는 focusCandidates).
  * DropdownMenuContent 의 onCloseAutoFocus 에 반환값을 그대로 넘긴다.
  *
  * @param open 메뉴가 열려 있는지(열린 동안만 그리는 메뉴는 true)
@@ -66,10 +84,10 @@ export function useMenuFocusReturn(open: boolean, origin?: HTMLElement | null): 
       requestAnimationFrame(() => {
         const { remembered, origin, originKey } = openedAt
         // 끊긴 요소가 아직 activeElement 로 남는 프레임도 「잃음」으로 본다(WP-2055 와 같은 판정).
-        // 초점이 연 요소(origin) 자체에 있어도 「잃음」처럼 다룬다(WP-3475). 우클릭은 행에 초점을 주므로 메뉴 훅은 행으로,
-        // 그 메뉴가 연 창의 훅은 ⋯ 로 돌려준다. 창이 메뉴의 복귀보다 먼저 닫히면 행에 초점이 있는데,
-        // 이는 사용자가 옮긴 것이 아니라 다른 훅이 대신 돌려준 것이라 이어서 ⋯ 로 보낸다.
-        if (!focusLostOrDetached() && document.activeElement !== origin) return
+        // 다른 훅이 돌려준 초점도 「잃음」처럼 다룬다(WP-3475). 우클릭은 누른 행이나 그 안의 링크에 초점을 주므로 메뉴 훅은 그리로,
+        // 그 메뉴가 연 창의 훅은 ⋯ 로 돌려준다. 창이 메뉴의 복귀보다 먼저 닫히면 메뉴 훅이 둔 초점이 행·링크에 있어, 이어서 ⋯ 로 보낸다.
+        const handedOver = document.activeElement === returnedTo && origin?.contains(returnedTo)
+        if (!focusLostOrDetached() && !handedOver) return
         // 상태 변경으로 카드가 리마운트되면 열 때의 origin 이 끊긴다 — 같은 키의 새 요소를 먼저 찾는다.
         // 먼저 찾는 까닭: 우클릭으로 열었으면 기억한 요소가 카드 밖(검색 칸 등)일 수 있어, 예전 후보 순서대로면 그리로 간다.
         if (originKey !== null && (origin === null || !origin.isConnected)) {
@@ -81,6 +99,8 @@ export function useMenuFocusReturn(open: boolean, origin?: HTMLElement | null): 
           }
         }
         tryFocus(focusCandidates(remembered, origin))
+        // 기억한 요소로 돌려줬을 때만 적는다 — ⋯ 로 보낸 창 훅의 복귀까지 적으면, 늦게 도는 메뉴 훅이 ⋯ 에서 행·링크로 도로 가져간다.
+        if (remembered !== null && document.activeElement === remembered) markReturned(remembered)
       })
     }
     attempt(1)
