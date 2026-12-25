@@ -148,6 +148,11 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
   // 글자 고치기를 끈 직후 보일 소스 — 늦춘 미리보기(동료 편집 박자 2초)가 따라올 때까지 고친 소스를 바로 보인다(고치기 전 모습이 잠깐 돌아오지 않게).
   const [afterTextEdit, setAfterTextEdit] = useState<string | null>(null)
   if (afterTextEdit != null && previewSource === source) setAfterTextEdit(null)
+  // 편집할 수 없게 되면 글자 고치기를 끝낸다(WP-3488) — 켠 채 두면 권한이 돌아왔을 때 켤 때의 옛 기준(base)으로 다시 떠, 이어 고친 것이 앞 고침을 덮는다.
+  if (!editable && textEdit != null) {
+    setTextEdit(null)
+    setAfterTextEdit(source)
+  }
   // 블록 화면 요소 — 노트가 문서에서 떨어진(언마운트되지 않고 남은) 블록을 세지 않게 넘긴다(WP-1290).
   // 노트에 알리는 소스는 화면에 보이는 것 — 글자 고치기를 끈 직후엔 고친 소스(afterTextEdit)를 알린다. 늦춘 미리보기를 알리면 그것이 따라올 때
   // 노트 지문이 한 번 더 바뀌어, 그 사이 켠 스위치가 다시 꺼진다.
@@ -199,8 +204,8 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
   }
   // WP-3488: 창 폭이 바뀌어 새 창이 켤 때의 옛 기준 문서를 다시 로드하면(알아채기는 useHtmlFrameReload) 지금 소스(고친 것까지)를 새 기준으로
   // iframe 만 다시 띄운다. 동료가 고쳤으면 다시 띄우지 않고 끝낸다 — 켤 때 굳힌 pageScripts 가 동료가 더한 스크립트에 번지면 안 된다.
-  const track = useHtmlFrameReload(textEditor.token, () => {
-    if (!textEditOn) return
+  // 글자 고치기를 켠 동안만 듣는다 — 고르기만 켠 블록은 아래 onAttach 가 잇는다.
+  const onFrameReload = () => {
     const current = ownSource()
     if (current == null) return
     // 고친 것은 이미 소스에 들어 있다 — 새 기준에서 다시 모은다.
@@ -208,15 +213,21 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
     // 바로 그린다 — 새 기준이 자리 잡기 전에 새 창(옛 기준 문서)의 고침을 옛 prepared 로 받으면, 비운 목록으로 되돌려 앞 고침이 지워진다.
     // generation 을 올려 iframe 을 새로 만든다 — 한 자도 고치지 않아 문서가 그대로여도.
     flushSync(() => setTextEdit((prev) => prev && { ...prev, base: current, generation: prev.generation + 1 }))
-  })
+  }
+  const track = useHtmlFrameReload(textEditor.token, onFrameReload, textEditOn)
+  const resumePicker = picker.resume
   const onAttach = useCallback(
     (win: Window, el: HTMLIFrameElement) => {
       // 글자 고치기 중 다시 로드된 창은 곧 버릴 옛 기준 문서다 — WebKit 은 load 가 먼저 와 여기서 통로를 붙이면 그 창의 고르기 ready 가
       // prepareReload 보다 먼저 처리돼 고른 요소를 비운다(WP-3488). 붙이지 않고 ready 를 따로 듣는 useHtmlFrameReload 가 새 iframe 을 만든다.
-      if (track(el, win) && textEditOn) return () => {}
-      return attachFrame(win)
+      const reloaded = track(el, win)
+      if (reloaded && textEditOn) return () => {}
+      const detach = attachFrame(win)
+      // 글자 고치기가 꺼진 블록은 문서가 그대로라 다시 띄울 것이 없다 — 새 창에서 풀린 고르기만 되살린다.
+      if (reloaded) resumePicker()
+      return detach
     },
-    [attachFrame, textEditOn, track],
+    [attachFrame, resumePicker, textEditOn, track],
   )
   // 문서·높이 보고·고르기 — iframe 이 붙으면 그 창을 높이 보고와 고르기(·글자 고치기)에 등록하고, 떨어지면(문서가 바뀌어 새 iframe·블록 사라짐) 해제한다.
   // 고르기 스크립트는 편집할 수 있는 화면에만 넣는다 — 보기 전용 화면(판 미리보기·공개 공유)은 고를 일이 없다.

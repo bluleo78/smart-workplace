@@ -11,9 +11,10 @@ import { htmlTextEditEventFromMessage } from '@/lib/htmlTextEdit'
  * 새 창에 다시 붙여도 다시 로드한 것을 놓치지 않게.
  * 실측: 옮긴 iframe 의 load 는 Chromium·Firefox 에선 ready 뒤에 오지만 WebKit 은 load → ready 순서라, load 때 붙이는 화면은 ready 보다 먼저 새 창을 알린다.
  * track 은 그때(같은 요소에 기준과 다른 창) true 를 돌려준다 — 부르는 화면이 옛 기준 문서의 새 창에 통로를 붙이지 않을 수 있게.
+ * enabled=false 면 message 를 듣지 않는다 — 글자 고치기를 켜지 않은 노트 블록마다 리스너가 붙지 않게. track 은 그동안에도 창을 견준다.
  * 전제: onReload 는 iframe 요소를 새로 만들어야 한다(key 바꾸기) — 안 그러면 기준 창이 그대로라 그 요소의 뒤 ready 마다 다시 불린다.
  */
-export function useHtmlFrameReload(token: string, onReload: () => void) {
+export function useHtmlFrameReload(token: string, onReload: () => void, enabled = true) {
   // 붙인 iframe 과 그때의 창 — 창이 달라졌는지(다시 로드됐는지) 견준다.
   const attachedRef = useRef<{ el: HTMLIFrameElement; win: Window } | null>(null)
   const onReloadRef = useLatest(onReload)
@@ -25,6 +26,7 @@ export function useHtmlFrameReload(token: string, onReload: () => void) {
   }, [])
 
   useEffect(() => {
+    if (!enabled) return
     const onMessage = (event: MessageEvent) => {
       const attached = attachedRef.current
       const win = attached?.el.contentWindow
@@ -34,7 +36,7 @@ export function useHtmlFrameReload(token: string, onReload: () => void) {
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [onReloadRef, token])
+  }, [enabled, onReloadRef, token])
 
   return track
 }
