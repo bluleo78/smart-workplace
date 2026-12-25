@@ -1,10 +1,10 @@
 // 노트 트리의 「N개 더 보기」 행(WP-2526) — 한 부모의 자식이 많아 잘린 뒤쪽을 20개씩 펼치는 단추.
 
-import { treeIndentPx } from '@/lib/wikiTree'
+import { wikiTreeIndentPx } from '@/lib/wikiTree'
 
 /**
  * 잘린 형제 뒤에 놓이는 「N개 더 보기」 행.
- * 들여쓰기는 WikiTreeRow 와 같은 규칙(treeIndentPx(depth)) + 접기 단추 자리(size-8, 32px)만큼 밀어 제목 열에 맞춘다.
+ * 들여쓰기는 WikiTreeRow 와 같은 규칙(wikiTreeIndentPx(depth)) + 접기 단추 자리(size-8, 32px)만큼 밀어 제목 열에 맞춘다.
  * 드래그 대상이 아니라 SortableContext 밖의 평범한 button 이다(기본 포커스·키보드 동작).
  */
 export function WikiMoreRow({
@@ -24,7 +24,7 @@ export function WikiMoreRow({
 }) {
   return (
     // WP-2601: 스크린리더가 목록 항목·화면 단계(aria-level)로 읽도록 바깥 div 에 role 을 단다.
-    <div role="listitem" aria-level={depth + 1} className="flex items-center" style={{ paddingLeft: treeIndentPx(depth) }}>
+    <div role="listitem" aria-level={depth + 1} className="flex items-center" style={{ paddingLeft: wikiTreeIndentPx(depth) }}>
       <span className="size-8 shrink-0" />
       <button
         type="button"

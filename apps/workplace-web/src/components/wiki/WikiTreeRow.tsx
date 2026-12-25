@@ -19,7 +19,7 @@ import { RENDER_PROBE_ENABLED } from '@/lib/renderProbe'
 import { revealInScrollY } from '@/lib/revealInScrollY'
 import { SELECTED_ROW_CLASS } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
-import { treeIndentPx } from '@/lib/wikiTree'
+import { wikiTreeIndentPx } from '@/lib/wikiTree'
 
 import { WikiHtmlBadge } from './html-document/WikiHtmlBadge'
 import type { TreeShareMark } from './wikiShare'
@@ -191,7 +191,7 @@ const WikiTreeRowBody = memo(function WikiTreeRowBody({
   const { toggle: toggleStar } = useToggleWikiStar()
   const starLabel = starred ? '즐겨찾기 빼기' : '즐겨찾기'
   return (
-    <div ref={innerRef} className="flex w-full items-center" style={{ paddingLeft: treeIndentPx(depth) }}>
+    <div ref={innerRef} className="flex w-full items-center" style={{ paddingLeft: wikiTreeIndentPx(depth) }}>
       {/* 본문이 다시 그려질 때만 알린다(memo 로 건너뛰면 알리지 않는다) — 다시 그리기 범위 테스트가 센다, 테스트 빌드에만 있다(WP-2882). */}
       {RENDER_PROBE_ENABLED && <RenderProbe id={`wiki-tree-row-body-${id}`} />}
       {hasChildren ? (

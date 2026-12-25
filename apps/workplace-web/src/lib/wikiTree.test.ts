@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 
 import { wikiPageSummary } from '../../e2e/factories/wiki.factory'
+import { MAX_INDENT_DEPTH } from './treeIndent'
 import {
   DATE_GROUP_MIN_CHILDREN,
   DATE_GROUP_MIN_RATIO,
@@ -10,12 +11,13 @@ import {
   parseDateTitle,
   SHOW_MORE_STEP,
   topLevelPages,
-  treeIndentPx,
+  TREE_INDENT,
   visibleChildLimit,
+  wikiTreeIndentPx,
 } from './wikiTree'
 
 // WP-3534: 깊은 단계에서 들여쓰기가 제목 자리를 다 먹지 않게 depth 4(64px)에서 멈춘다.
-describe('treeIndentPx', () => {
+describe('wikiTreeIndentPx', () => {
   test.each([
     [0, 0],
     [1, 16],
@@ -23,14 +25,19 @@ describe('treeIndentPx', () => {
     [5, 64],
     [20, 64],
   ])('depth %i 는 %ipx', (depth, px) => {
-    expect(treeIndentPx(depth)).toBe(px)
+    expect(wikiTreeIndentPx(depth)).toBe(px)
+  })
+
+  // WP-3591: 상한은 다른 사이드바 트리와 한 곳(lib/treeIndent)에서 정한다 — 따로 두면 바꿔도 노트만 따라오지 않는다.
+  test('상한은 공용 값을 따른다', () => {
+    expect(wikiTreeIndentPx(MAX_INDENT_DEPTH + 1)).toBe(MAX_INDENT_DEPTH * TREE_INDENT)
   })
 })
 
 // WP-3534 리뷰 후속: 들여쓰기가 다른 단계와 같아 보이는 depth 부터만 놓일 부모 안내를 띄운다.
 test.each([
-  [3, false],
-  [4, true],
+  [MAX_INDENT_DEPTH - 1, false],
+  [MAX_INDENT_DEPTH, true],
 ])('isTreeIndentCapped — depth %i 는 %s', (depth, capped) => {
   expect(isTreeIndentCapped(depth)).toBe(capped)
 })

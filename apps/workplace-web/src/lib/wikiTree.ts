@@ -1,22 +1,23 @@
 // 노트 페이지 트리의 순수 helper — 사이드바(WikiSidebar.flattenTree)와 프로젝트 노트 탭(첫 페이지 이동)이 같은 루트·정렬 규칙을 쓰게 한다.
 import type { WikiPageSummary } from '@/types/wiki'
 
+import { MAX_INDENT_DEPTH, treeIndentPx } from './treeIndent'
+
 /** 노트 트리 들여쓰기 1단계 폭(px) — 행 표시와 끌어 옮기기의 단계 계산(getProjection)이 같이 쓴다. */
 export const TREE_INDENT = 16
-/**
- * 화면 들여쓰기를 늘리는 마지막 depth(WP-3534). 더 깊은 단계까지 밀면 좁은 사이드바에서 제목 폭이 0 이 되므로
- * 여기(64px)서 멈춘다. 실제 단계는 행의 aria-level(depth + 1)이 그대로 알린다.
- */
-const TREE_MAX_INDENT_DEPTH = 4
 
-/** 트리 행의 왼쪽 들여쓰기(px) — 페이지 행·날짜 묶음 행·「더 보기」 행이 같은 상한으로 줄을 맞춘다(WP-3534). */
-export function treeIndentPx(depth: number): number {
-  return Math.min(depth, TREE_MAX_INDENT_DEPTH) * TREE_INDENT
+/**
+ * 노트 트리 행의 왼쪽 들여쓰기(px) — 페이지 행·날짜 묶음 행·「더 보기」 행이 같은 상한으로 줄을 맞춘다(WP-3534).
+ * 상한은 다른 사이드바 트리와 함께 쓰는 lib/treeIndent 가 정한다(WP-3591). 더 깊은 단계까지 밀면 좁은 사이드바에서
+ * 제목 폭이 0 이 되므로 거기서 멈추고, 실제 단계는 행의 aria-level(depth + 1)이 그대로 알린다.
+ */
+export function wikiTreeIndentPx(depth: number): number {
+  return treeIndentPx(depth, 0, TREE_INDENT)
 }
 
 /** 들여쓰기가 상한에 닿아 화면만으로는 단계를 알 수 없는 depth 인지(상한 자신도 더 깊은 행과 같은 자리라 넣는다) — 끄는 행에 놓일 부모 안내를 띄울지 정한다(WP-3534 리뷰 후속). */
 export function isTreeIndentCapped(depth: number): boolean {
-  return depth >= TREE_MAX_INDENT_DEPTH
+  return depth >= MAX_INDENT_DEPTH
 }
 
 /**

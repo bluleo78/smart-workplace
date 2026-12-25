@@ -2,7 +2,7 @@
 
 import { ChevronDown, ChevronRight } from 'lucide-react'
 
-import { treeIndentPx } from '@/lib/wikiTree'
+import { wikiTreeIndentPx } from '@/lib/wikiTree'
 
 /**
  * 연·월 묶음 행. 화면에서만 있는 가상 묶음이라 드래그 대상이 아니고 ＋·⋯ 도 없다 —
@@ -26,7 +26,7 @@ export function WikiGroupRow({
 }) {
   return (
     // WP-2601: 스크린리더가 목록 항목·화면 단계(aria-level)로 읽도록 바깥 div 에 role 을 단다.
-    <div role="listitem" aria-level={depth + 1} className="flex items-center" style={{ paddingLeft: treeIndentPx(depth) }}>
+    <div role="listitem" aria-level={depth + 1} className="flex items-center" style={{ paddingLeft: wikiTreeIndentPx(depth) }}>
       <button
         type="button"
         aria-expanded={open}
