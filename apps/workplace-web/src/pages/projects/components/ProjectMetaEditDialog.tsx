@@ -17,6 +17,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter';
 import { extractApiError } from '@/lib/api-error';
+import { LOCKED_SWATCH_CLASS } from '@/lib/busyControl';
 import { cn } from '@/lib/utils';
 
 import { ISSUE_TYPE_ICONS } from '../../../lib/issueTypeIcons';
@@ -32,6 +33,7 @@ export function ColorTokenPicker({
   testIdPrefix,
   className,
   swatchClassName,
+  locked = false,
 }: {
   value: ColorToken;
   onChange: (tok: ColorToken) => void;
@@ -41,6 +43,8 @@ export function ColorTokenPicker({
   className?: string;
   /** 견본 크기를 바꿀 때(예: 터치 기기에서 크게, WP-1017). */
   swatchClassName?: string;
+  /** 저장하는 동안 잠근다(WP-3590) — 초점을 잃지 않게 disabled 대신 aria-disabled 로 알리고 고르기를 무시한다. */
+  locked?: boolean;
 }) {
   return (
     // 견본 줄을 입력(h-9) 높이에 맞춰야 items-end 정렬에서 '색상' 라벨이 '이름' 라벨과 같은 줄에 선다(WP-397).
@@ -49,12 +53,13 @@ export function ColorTokenPicker({
         <button
           key={tok}
           type="button"
-          onClick={() => onChange(tok)}
+          onClick={() => { if (!locked) onChange(tok); }}
+          aria-disabled={locked || undefined}
           // 코드값(GRAY) 대신 한국어 색 이름 — 스크린리더가 읽고, 마우스엔 툴팁으로 보인다(WP-849).
           aria-label={COLOR_TOKEN_LABELS[tok]}
           title={COLOR_TOKEN_LABELS[tok]}
           aria-pressed={value === tok}
-          className={cn('h-6 w-6 rounded-full', LABEL_COLORS[tok].dot, value === tok && 'ring-2 ring-foreground', swatchClassName)}
+          className={cn('h-6 w-6 rounded-full', LABEL_COLORS[tok].dot, value === tok && 'ring-2 ring-foreground', swatchClassName, locked && LOCKED_SWATCH_CLASS)}
           data-testid={testIdPrefix && `${testIdPrefix}${tok}`}
         />
       ))}
@@ -67,10 +72,13 @@ export function IssueTypeIconPicker({
   value,
   onChange,
   testIdPrefix,
+  locked = false,
 }: {
   value: IconName;
   onChange: (icon: IconName) => void;
   testIdPrefix: string;
+  /** 저장하는 동안 잠근다(WP-3590) — ColorTokenPicker 의 locked 와 같다. */
+  locked?: boolean;
 }) {
   return (
     <div role="group" aria-label="유형 아이콘" className="flex min-h-9 items-center gap-1 flex-wrap">
@@ -80,7 +88,8 @@ export function IssueTypeIconPicker({
           <button
             key={n}
             type="button"
-            onClick={() => onChange(n)}
+            onClick={() => { if (!locked) onChange(n); }}
+            aria-disabled={locked || undefined}
             aria-label={ICON_LABELS[n]}
             title={ICON_LABELS[n]}
             aria-pressed={value === n}
@@ -88,6 +97,7 @@ export function IssueTypeIconPicker({
             className={cn(
               'h-6 w-6 inline-flex items-center justify-center rounded-full border',
               value === n && 'ring-2 ring-foreground',
+              locked && LOCKED_SWATCH_CLASS,
             )}
           >
             <I className="h-3 w-3" />

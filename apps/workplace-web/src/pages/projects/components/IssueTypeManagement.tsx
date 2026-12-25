@@ -23,6 +23,7 @@ import { type ColorToken } from '../../../types/label';
 import { useRequiredName } from '../hooks/useRequiredName';
 import { ColorTokenPicker, IssueTypeIconPicker, ProjectMetaEditDialog } from './ProjectMetaEditDialog';
 
+/** 프로젝트 설정 「이슈 유형」 — 프로젝트마다 새로 띄운다(key). */
 export function IssueTypeManagement({
   projectKey,
   isOwner,
@@ -48,8 +49,8 @@ export function IssueTypeManagement({
     icon: IconName;
   } | null>(null);
 
-  // 저장 중의 두 번째 추가를 막는다(WP-3590) — 단추를 disabled 로 끄면 초점이 body 로 떨어져 끄지 않는다. 프로젝트를 옮기면 잠금을 푼다.
-  const { saving, begin } = useSaveSession(true, projectKey);
+  // 저장 중의 두 번째 추가를 막는다(WP-3590) — 단추를 disabled 로 끄면 초점이 body 로 떨어져 끄지 않는다.
+  const { saving, begin } = useSaveSession();
 
   async function onCreate() {
     const trimmed = name.trim();
@@ -58,8 +59,6 @@ export function IssueTypeManagement({
     if (!attempt) return;
     try {
       await create.mutateAsync({ name: trimmed, colorToken: color, icon });
-      // 그사이 다른 프로젝트로 옮겼으면 거기서 쓰던 글을 비우지 않는다.
-      if (!attempt.isCurrent()) return;
       setName('');
       setColor('BLUE');
       setIcon('Circle');
@@ -109,11 +108,11 @@ export function IssueTypeManagement({
           </div>
           <div className="space-y-1">
             <span className="text-sm font-medium block">색상</span>
-            <ColorTokenPicker value={color} onChange={setColor} ariaLabel="유형 색상" />
+            <ColorTokenPicker value={color} onChange={setColor} ariaLabel="유형 색상" locked={saving} />
           </div>
           <div className="space-y-1">
             <span className="text-sm font-medium block">아이콘</span>
-            <IssueTypeIconPicker value={icon} onChange={setIcon} testIdPrefix="issue-type-icon-" />
+            <IssueTypeIconPicker value={icon} onChange={setIcon} testIdPrefix="issue-type-icon-" locked={saving} />
           </div>
           {/* WP-2599 — 접근 이름에 섹션 이름을 담아 같은 「추가」 단추들과 구분한다(보이는 글자는 그대로). */}
           <Button type="submit" aria-label="이슈 유형 추가" {...busyPrimaryProps(saving)}>
