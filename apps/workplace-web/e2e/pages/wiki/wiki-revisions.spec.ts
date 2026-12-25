@@ -59,6 +59,45 @@ test.describe('노트 버전 기록 — 사람 카드', { tag: '@wiring' }, () =
   })
 })
 
+// 닫으면 누른 ✕ 가 패널과 함께 사라진다(WP-3555) — 초점이 ⋯ 로 돌아오고, 마우스로 닫았을 땐 링이 뜨지 않는지(:focus-visible)는 실제 브라우저만 안다.
+test.describe('노트 버전 기록 — 닫힘 초점', { tag: '@input' }, () => {
+  test('키보드로 열고 ✕ 로 닫으면 초점이 페이지 메뉴로 돌아오고, 마우스로 닫으면 초점 링이 뜨지 않는다', async ({ authenticatedPage: a }) => {
+    await mockWikiPageEditor(a, { spaceId: SPACE_ID, pageId: PAGE_ID, title: TITLE, body: LIVE })
+    await mockWikiRevisions(a, { pageId: PAGE_ID, list: LIST, details: DETAILS })
+    await a.clock.install({ time: NOW })
+    await a.goto(pagePath)
+    await expect(a.locator('.ProseMirror')).toContainText('Yjs 로 간다')
+    const menu = a.getByTestId('wiki-page-header').getByRole('button', { name: '페이지 메뉴' })
+    const history = a.getByTestId('wiki-menu-history')
+    const close = a.getByTestId('wiki-revision-panel-close')
+
+    await menu.focus()
+    await a.keyboard.press('Enter')
+    // 메뉴가 첫 항목에 초점을 준 뒤에 옮긴다 — 끝(페이지 삭제)에서 한 칸 위가 「버전 기록」.
+    await expect(a.getByRole('menu').locator(':focus')).toHaveCount(1)
+    await a.keyboard.press('End')
+    // Radix 는 화살표·End 의 초점 이동을 타이머로 미룬다 — 옮겨진 뒤에 다음 키를 누른다.
+    await expect(a.getByTestId('wiki-menu-delete')).toBeFocused()
+    await a.keyboard.press('ArrowUp')
+    await expect(history).toBeFocused()
+    await a.keyboard.press('Enter')
+    await expect(panel(a)).toBeVisible()
+    await close.focus()
+    await a.keyboard.press('Enter')
+    await expect(panel(a)).toHaveCount(0)
+    await expect(menu).toBeFocused()
+    // 다음 Tab 이 화면 처음(「본문 바로가기」)으로 돌아가지 않고 ⋯ 다음 칸으로 이어진다.
+    await a.keyboard.press('Tab')
+    await expect(a.getByRole('textbox', { name: '페이지 제목' })).toBeFocused()
+
+    await openHistory(a)
+    await close.click()
+    await expect(panel(a)).toHaveCount(0)
+    await expect(menu).toBeFocused()
+    expect(await menu.evaluate((el) => el.matches(':focus-visible'))).toBe(false)
+  })
+})
+
 test.describe('노트 버전 기록', { tag: '@platform' }, () => {
 
   test('판을 고르면 읽기 전용 미리보기가 에디터를 가리고 헤더 AI 작성을 막으며, 좁은 폭에서도 바 문구가 잘리지 않고, 현재 버전으로 돌아간다', async ({ authenticatedPage: a }) => {

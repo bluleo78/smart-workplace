@@ -57,6 +57,16 @@ async function openNote(p: Page, role: 'OWNER' | 'VIEWER' = 'OWNER') {
 test.afterEach(() => leaveAllCollabPeers())
 
 test.describe('모바일 노트 버전 기록', () => {
+  // 닫으면 누른 ‹ 가 전체화면 층과 함께 사라진다(WP-3555) — 노트 헤더의 ⋯ 로 초점이 돌아온다.
+  test('목록의 ‹ 를 키보드로 눌러 닫으면 초점이 페이지 메뉴로 돌아온다', { tag: '@input' }, async ({ authenticatedPage: a }) => {
+    await openNote(a)
+    await openHistory(a)
+    await listBack(a).focus()
+    await a.keyboard.press('Enter')
+    await expect(layer(a)).toHaveCount(0)
+    await expect(a.getByTestId('wiki-page-header').getByRole('button', { name: '페이지 메뉴' })).toBeFocused()
+  })
+
   test('⋯ → 전체화면 목록 → 판 탭 → 전체화면 미리보기·하단 복원, 뒤로가기는 미리보기 → 목록 → 노트', { tag: '@layout' }, async ({ authenticatedPage: a }) => {
     await openNote(a)
     await openHistory(a)

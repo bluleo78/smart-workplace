@@ -19,6 +19,7 @@ import { useAutoGrowTextarea } from '@/hooks/useAutoGrowTextarea'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useIsTouchShell } from '@/hooks/useIsTouchShell'
 import { usePersistentToggle } from '@/hooks/usePersistentToggle'
+import { useRestoreFocusOnExit } from '@/hooks/useRestoreFocusOnExit'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { appUrl, wikiPagePath } from '@/lib/appUrl'
 import { parseId } from '@/lib/historyParam'
@@ -916,6 +917,9 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
     selectionBlocked: aiBusy,
     accessLost: isAccessLost(syncStatus),
   })
+  // 버전 기록을 닫으면 누른 ✕·‹ 가 패널과 함께 사라져 초점이 body 로 빠진다(WP-3555) — 여는 자리인 ⋯ 「페이지 메뉴」로 돌린다.
+  const pageMenuRef = useRef<HTMLButtonElement>(null)
+  useRestoreFocusOnExit(revisions.isOpen, pageMenuRef)
   // 미리보기 중인지(데스크톱 덮개·모바일 전체화면 공통) — 헤더 AI 작성을 막는 기준.
   const previewing = revisions.selectedVersion != null
   // 에디터가 가려졌는지 — 미리보기 중, 또는 모바일에서 버전 기록 전체화면(목록)이 노트를 덮은 동안.
@@ -1265,6 +1269,7 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
   return (
     <Page>
       <WikiPageHeader
+        pageMenuRef={pageMenuRef}
         crumbs={crumbs}
         syncStatus={syncStatus}
         // 미리보기 중엔 AI 작성을 막는다 — 결과가 가려진 라이브 노트에 보이지 않게 들어간다.
