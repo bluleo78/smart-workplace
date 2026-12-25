@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { EmptyState } from '@/components/layout/EmptyState'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useContacts } from '@/hooks/queries/useContacts'
+import { contactRowKey } from '@/lib/contactRows'
 import { parseContactTypeFilter } from '@/lib/contactTypeFilter'
 import { showsLoadError } from '@/lib/queryFailure'
 import type { ContactSummary } from '@/types/contact'
@@ -59,32 +60,45 @@ export default function ContactsWidget({
     <WidgetFrame title="연락처">
       {items.length > 0 ? (
         <ul className="divide-y" data-testid="contacts-items">
-          {items.map((c) => (
-            <li key={`${c.type}-${c.id}`}>
-              {/* 연락처 목록 → /contacts 딥링크 */}
-              <Link
-                to="/contacts"
-                aria-label={`연락처: ${c.name}`}
-                className="flex items-center gap-2 py-2 text-sm hover:text-ai-accent"
-              >
-                <Contact className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                {/* 이름 */}
-                <span className="w-24 shrink-0 truncate font-medium" title={c.name}>{c.name}</span>
-                {/* 조직·직책 — 둘 다 없으면 공백 */}
-                {/* 잘린 값은 title 로 읽게 하되, 값이 없으면 빈 title 을 달지 않는다(WP-2754). */}
-                <span
-                  className="w-28 shrink-0 truncate text-xs text-muted-foreground"
-                  title={[c.organization, c.title].filter(Boolean).join(' / ') || undefined}
+          {items.map((c) => {
+            // 조직·직책 문자열 — 둘 다 없으면 빈 문자열이라 칸을 그리지 않는다.
+            const orgTitle = [c.organization, c.title].filter(Boolean).join(' / ')
+            return (
+              <li key={contactRowKey(c)}>
+                {/* 연락처 목록 → /contacts 딥링크 */}
+                <Link
+                  to="/contacts"
+                  aria-label={`연락처: ${c.name}`}
+                  className="flex items-center gap-2 py-2 text-sm hover:text-ai-accent"
                 >
-                  {[c.organization, c.title].filter(Boolean).join(' / ')}
-                </span>
-                {/* 이메일 */}
-                <span className="flex-1 truncate text-xs text-muted-foreground" title={c.email || undefined}>
-                  {c.email ?? ''}
-                </span>
-              </Link>
-            </li>
-          ))}
+                  <Contact className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                  {/* 세 칸은 9:7:10 비율로 폭을 나눠 좁은 위젯에서도 이메일 자리가 남는다. 이메일이 가장 길어 몫도 가장 크다. 빈 칸은 그리지 않아 남은 칸이 폭을 쓴다(WP-3528). */}
+                  {/* 잘린 값은 title 로 읽게 한다(WP-2754). */}
+                  <span className="min-w-0 flex-9 truncate font-medium" title={c.name} data-testid="contacts-item-name">
+                    {c.name}
+                  </span>
+                  {orgTitle && (
+                    <span
+                      className="min-w-0 flex-7 truncate text-xs text-muted-foreground"
+                      title={orgTitle}
+                      data-testid="contacts-item-org"
+                    >
+                      {orgTitle}
+                    </span>
+                  )}
+                  {c.email && (
+                    <span
+                      className="min-w-0 flex-10 truncate text-xs text-muted-foreground"
+                      title={c.email}
+                      data-testid="contacts-item-email"
+                    >
+                      {c.email}
+                    </span>
+                  )}
+                </Link>
+              </li>
+            )
+          })}
         </ul>
       ) : (
         <EmptyState
