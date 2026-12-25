@@ -1,9 +1,8 @@
 package com.workplace.fileai.security;
 
+import com.workplace.global.util.BoundedHtml;
 import com.workplace.global.util.CapabilityTokens;
 import com.workplace.global.util.Texts;
-import java.io.IOException;
-import java.io.StringReader;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.BitSet;
@@ -120,9 +119,6 @@ public final class ScriptDigest {
   /** 요지 하나(안의 srcdoc 까지)를 만드는 데 쓰는 시간 — 정상 문서는 20MB 라도 몇 초면 읽는다. 다 쓰면 가볍게 훑는다. */
   private static final Duration BUDGET = Duration.ofSeconds(20);
 
-  /** 요청을 받는 길에서 쓰는 시간({@link #buildForRequest}) — 노트 상한인 5MB 정상 문서가 넉넉히 끝난다. */
-  private static final Duration REQUEST_BUDGET = Duration.ofSeconds(5);
-
   /** 바깥 주소의 앞부분 — 브라우저는 {@code \} 를 {@code /} 로 읽고, {@code http:/주소} 처럼 빗금이 모자라도 연다. */
   private static final Pattern OUTSIDE_URL =
       Pattern.compile("https?:|[/\\\\]{2}", Pattern.CASE_INSENSITIVE);
@@ -220,7 +216,7 @@ public final class ScriptDigest {
    * 시간을 짧게 준다(WP-3510 리뷰).
    */
   public static Result buildForRequest(List<String> htmls) {
-    return build(htmls, REQUEST_BUDGET);
+    return build(htmls, BoundedHtml.REQUEST_BUDGET);
   }
 
   /** {@link #build(List)} — 쓰는 시간을 정해서. */
@@ -245,22 +241,6 @@ public final class ScriptDigest {
   private static final class TimeUpException extends RuntimeException {
     TimeUpException() {
       super("시간을 넘김", null, false, false);
-    }
-  }
-
-  /** 시각이 지나면 더 읽지 않고 오류를 내는 Reader — jsoup 은 읽기를 멈추는 방법을 따로 주지 않는다. */
-  private static final class DeadlineReader extends StringReader {
-    private final long deadline;
-
-    DeadlineReader(String s, long deadline) {
-      super(s);
-      this.deadline = deadline;
-    }
-
-    @Override
-    public int read(char[] buf, int off, int len) throws IOException {
-      if (System.nanoTime() - deadline > 0) throw new IOException("읽는 시간을 넘김");
-      return super.read(buf, off, len);
     }
   }
 
@@ -345,7 +325,7 @@ public final class ScriptDigest {
     }
 
     private void checkTime() {
-      if (System.nanoTime() - deadline > 0) throw new TimeUpException();
+      if (BoundedHtml.isPast(deadline)) throw new TimeUpException();
     }
 
     /**
@@ -569,7 +549,7 @@ public final class ScriptDigest {
           .tagSet()
           .valueOf("noscript" + maskSuffix, Parser.NamespaceHtml)
           .set(Tag.Data); // 안쪽을 글자로 읽는다
-      Document doc = parser.parseInput(new DeadlineReader(html, deadline), "");
+      Document doc = parser.parseInput(BoundedHtml.reader(html, deadline), "");
       attributesDropped = manyAttributes && dropsAttributes(doc, html);
       return doc;
     }

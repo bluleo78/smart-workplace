@@ -1,7 +1,9 @@
 package com.workplace.wiki.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
+import java.time.Duration;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -704,5 +706,24 @@ class WikiPlainTextTest {
     String md = "- 항목\n\n> ```html-embed\n> <p>표</p>\n> ```\n";
     assertThat(WikiPlainText.fromMarkdownKeepingLines(md))
         .isEqualTo("- 항목\n[HTML 블록 시작]\n표\n[HTML 블록 끝]");
+  }
+
+  /** WP-3585 — 느린 HTML 블록이 여러 개여도 시간은 합쳐 한 번만 쓰고, 모든 글자가 남는다. */
+  @Test
+  void slowHtmlEmbeds_shareOneDeadline() {
+    StringBuilder slow = new StringBuilder();
+    for (int i = 0; i < 60_000; i++) slow.append("<body a").append(i).append("=x>");
+    StringBuilder md = new StringBuilder("펜스 밖\n");
+    for (int block = 1; block <= 3; block++) {
+      md.append("\n```html-embed\n")
+          .append(slow)
+          .append("<p>블록")
+          .append(block)
+          .append("</p>\n```\n");
+    }
+    assertThat(
+            assertTimeoutPreemptively(
+                Duration.ofSeconds(12), () -> WikiPlainText.fromMarkdown(md.toString())))
+        .isEqualTo("펜스 밖 블록1 블록2 블록3");
   }
 }

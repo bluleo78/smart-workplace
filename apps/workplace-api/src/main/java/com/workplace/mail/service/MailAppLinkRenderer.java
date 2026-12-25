@@ -7,8 +7,12 @@ import com.workplace.drive.service.DriveSharePreview;
 import com.workplace.drive.service.DriveSharePreviewMeta;
 import com.workplace.drive.service.DriveShareTarget;
 import com.workplace.global.util.AppLinkUrl;
+import com.workplace.global.util.BoundedHtml;
 import com.workplace.global.util.FileSizeFormatter;
 import com.workplace.global.util.PublicAppHost;
+import com.workplace.mail.exception.MailValidationException;
+import java.io.UncheckedIOException;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -16,7 +20,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
-import org.jsoup.Jsoup;
 import org.jsoup.nodes.Attribute;
 import org.jsoup.nodes.Comment;
 import org.jsoup.nodes.Document;
@@ -44,6 +47,9 @@ public class MailAppLinkRenderer {
   public record Rendered(String bodyHtml, String bodyText) {}
 
   private static final Logger log = LoggerFactory.getLogger(MailAppLinkRenderer.class);
+  private static final String TOO_COMPLEX = "본문의 서식이 너무 복잡해 보낼 수 없습니다. 서식을 줄여 다시 시도해 주세요";
+  // 메일 한 통이 공유 링크 조회에 쓸 시간 — 넘으면 남은 링크는 이름 없는 줄로 보낸다(WP-3585).
+  private static final Duration LOOKUP_BUDGET = Duration.ofSeconds(5);
   private static final String MARK = "data-app-link";
   private static final String SIGNATURE_MARK = "data-mail-signature";
   // 남의 글(인용문) — 표식 없는 링크는 손대지 않는다.
@@ -87,10 +93,41 @@ public class MailAppLinkRenderer {
   /** 한 줄의 문구 — badge 는 종류 표지, name 은 보일 수 있는 이름(없으면 「열기」 줄), meta 는 뒤에 붙는 정보(없으면 null). */
   private record Line(String badge, String name, String meta) {}
 
-  /** 바꿀 것이 없으면 입력 문자열을 그대로 담는다. null 입력은 null 그대로. */
+  /**
+   * 본문을 정해진 시간 안에 읽을 수 있는지만 본다 — 대기열에 올리기 전에 거절해 화면이 바로 오류를 받게 한다(WP-3585). 링크 바꾸기는 공유 링크 조회가 들어 미리
+   * 돌리지 않는다 — 거기서 마감을 넘기는 본문은 발송 때 거절된다.
+   *
+   * @throws MailValidationException 서식이 복잡해 정해진 시간 안에 읽지 못함(400)
+   */
+  public void requireReadable(String bodyHtml) {
+    if (bodyHtml != null) read(bodyHtml, BoundedHtml.deadline());
+  }
+
+  /** 마감 시각을 두고 읽는다 — 읽지 못한 본문은 링크를 가릴 수 없어 보내지 않는다. */
+  private static Document read(String bodyHtml, long deadline) {
+    try {
+      return BoundedHtml.parseBodyFragment(bodyHtml, deadline);
+    } catch (UncheckedIOException e) {
+      throw new MailValidationException(TOO_COMPLEX);
+    }
+  }
+
+  /** 읽은 뒤 트리를 도는 반복에서 부른다 — 링크마다 형제·조상을 훑는 일은 길이의 제곱으로 늘 수 있어 읽기와 같은 마감으로 끊는다(WP-3585). */
+  private static void checkTime(long deadline) {
+    if (BoundedHtml.isPast(deadline)) throw new MailValidationException(TOO_COMPLEX);
+  }
+
+  /**
+   * 바꿀 것이 없으면 입력 문자열을 그대로 담는다. null 입력은 null 그대로.
+   *
+   * @throws MailValidationException 본문을 정해진 시간 안에 읽고 바꾸지 못함(400)
+   */
   public Rendered render(String bodyHtml, String bodyText) {
     if (bodyHtml == null) return new Rendered(null, bodyText);
-    Document doc = Jsoup.parseBodyFragment(bodyHtml);
+    // 읽기와 그 뒤 일이 마감 하나를 함께 쓴다. 공유 링크 조회에 쓴 시간은 따로 센다.
+    long deadline = BoundedHtml.deadline();
+    long lookupNanos = 0;
+    Document doc = read(bodyHtml, deadline);
     doc.outputSettings().prettyPrint(false);
 
     boolean changed = false;
@@ -99,6 +136,7 @@ public class MailAppLinkRenderer {
     // 제목을 보이는 칩이 있었으면 작성창이 준 text 는 믿지 않고 바꾼 HTML 에서 다시 만든다.
     boolean titledChip = false;
     for (Element anchor : doc.body().select("a[href], a[data-app-link]")) {
+      checkTime(deadline);
       // 앞에서 바깥 앵커를 바꾸며 함께 떨어져 나간 겹친 앵커 — HTML 은 손대지 않는다.
       boolean attached = anchor.parents().contains(doc.body());
       if (!anchor.hasAttr("href")) {
@@ -106,7 +144,7 @@ public class MailAppLinkRenderer {
         titledChip = true;
         changed = true;
         if (attached) {
-          stripWrappers(anchor);
+          stripWrappers(anchor, deadline);
           anchor.remove();
         }
         continue;
@@ -126,16 +164,26 @@ public class MailAppLinkRenderer {
       changed = true;
       // 떨어져 나간 칩의 제목도 text 에 있을 수 있어 위에서 기록한 뒤 건너뛴다.
       if (!attached) continue;
-      stripWrappers(anchor);
+      stripWrappers(anchor, deadline);
       if (target.isPresent()) {
-        place(anchor, href, lines.computeIfAbsent(target.get(), this::line));
+        Line line = lines.get(target.get());
+        if (line == null) {
+          long started = System.nanoTime();
+          line = line(target.get(), lookupNanos > LOOKUP_BUDGET.toNanos());
+          long took = System.nanoTime() - started;
+          lookupNanos += took;
+          // 조회가 느린 것은 서식 탓이 아니다 — 걸린 만큼 마감을 늦춰 평범한 메일이 거절되지 않게 한다.
+          deadline += took;
+          lines.put(target.get(), line);
+        }
+        place(anchor, href, line, deadline);
       } else {
         // 앱 링크가 아닌 칩 — 어떤 속성(aria-label 등)에도 제목이 남지 않게 주소만 남긴다.
         anchor.clearAttributes().attr("href", href).text(href);
       }
     }
     if (!changed) return new Rendered(bodyHtml, bodyText);
-    String text = titledChip && bodyText != null ? plainText(doc.body()) : bodyText;
+    String text = titledChip && bodyText != null ? plainText(doc.body(), deadline) : bodyText;
     return new Rendered(doc.body().html(), text);
   }
 
@@ -143,13 +191,15 @@ public class MailAppLinkRenderer {
    * 감싼 요소의 속성에 제목이 실려 나가지 않게 지운다. 설명 속성은 조상 모두에서, data-* 는 앵커만 감싼 요소에서 지운다 — 서명 블록 표시는 작성창이 다시 읽으므로
    * 둔다. style·class 는 모양이라 둔다.
    */
-  private static void stripWrappers(Element anchor) {
+  private static void stripWrappers(Element anchor, long deadline) {
     Element node = anchor;
     boolean only = true;
     while (!node.parent().normalName().equals("body")) {
-      only = only && isOnlyContent(node);
+      checkTime(deadline);
+      only = only && isOnlyContent(node, deadline);
       node = node.parent();
       for (Attribute attribute : node.attributes().asList()) {
+        checkTime(deadline);
         String key = attribute.getKey().toLowerCase(Locale.ROOT);
         if (TITLE_ATTRIBUTES.contains(key)
             || (only && key.startsWith("data-") && !key.equals(SIGNATURE_MARK))) {
@@ -166,8 +216,13 @@ public class MailAppLinkRenderer {
     return shown.equals(address) || shown.equals(address.replaceFirst("(?i)^https?://", ""));
   }
 
-  /** 대상의 문구 — 비공개 대상은 종류만, 공유 링크만 판정해 이름을 보일 수 있다. */
-  private Line line(AppLinkUrl.Target target) {
+  /**
+   * 대상의 문구 — 비공개 대상은 종류만, 공유 링크만 판정해 이름을 보일 수 있다.
+   *
+   * @param skipLookup 이 메일의 조회 시간을 다 썼으면 true — 공유 링크를 조회하지 않고 판정 실패처럼 이름 없는 줄로 둔다. 링크가 수만 개인 본문이
+   *     발송을 오래 붙잡지 않게(WP-3585).
+   */
+  private Line line(AppLinkUrl.Target target, boolean skipLookup) {
     return switch (target.kind()) {
       case ISSUE -> open("이슈");
       case PAGE -> open("노트");
@@ -178,7 +233,7 @@ public class MailAppLinkRenderer {
       case EVENT -> open("일정");
       case MAIL -> open("메일");
       case BOARD_POST -> open("글");
-      case SHARE -> shareLine(target.shareToken());
+      case SHARE -> skipLookup ? open("파일") : shareLine(target.shareToken());
     };
   }
 
@@ -217,20 +272,20 @@ public class MailAppLinkRenderer {
   }
 
   /** 앵커 자리에 새 요소를 놓는다 — 링크만 있는 문단·항목은 표 한 줄, 문장 중간은 인라인. */
-  private static void place(Element anchor, String href, Line line) {
+  private static void place(Element anchor, String href, Line line, long deadline) {
     Element node = anchor;
     Element parent = node.parent();
-    while (!parent.tag().isBlock() && isOnlyContent(node)) {
+    while (!parent.tag().isBlock() && isOnlyContent(node, deadline)) {
       node = parent;
       parent = node.parent();
     }
     String tag = parent.normalName();
-    if (tag.equals("body") && standsAlone(node)) {
+    if (tag.equals("body") && standsAlone(node, deadline)) {
       node.replaceWith(table(href, line));
-    } else if ((tag.equals("li") || tag.equals("div")) && isOnlyContent(node)) {
+    } else if ((tag.equals("li") || tag.equals("div")) && isOnlyContent(node, deadline)) {
       // div 는 남긴다 — 인용문(.wp_quote·.gmail_quote)·서명을 감싼 표시가 사라지지 않게.
       parent.empty().appendChild(table(href, line));
-    } else if (tag.equals("p") && isOnlyContent(node)) {
+    } else if (tag.equals("p") && isOnlyContent(node, deadline)) {
       parent.replaceWith(table(href, line));
     } else {
       Element link = link(href, line, INLINE_LINK_STYLE);
@@ -240,20 +295,33 @@ public class MailAppLinkRenderer {
   }
 
   /** 문서 바로 아래 앵커가 한 줄을 혼자 쓰는지 — 앞뒤에 이어지는 글·인라인 요소가 있으면 문장 중간이다. */
-  private static boolean standsAlone(Node node) {
-    return breaksLine(node, Node::previousSibling) && breaksLine(node, Node::nextSibling);
+  private static boolean standsAlone(Node node, long deadline) {
+    return breaksLine(node, Node::previousSibling, deadline)
+        && breaksLine(node, Node::nextSibling, deadline);
   }
 
   /** 그 방향의 첫 보이는 이웃이 줄을 나누는지. */
-  private static boolean breaksLine(Node node, UnaryOperator<Node> step) {
+  private static boolean breaksLine(Node node, UnaryOperator<Node> step, long deadline) {
     Node n = step.apply(node);
-    while (n != null && !(n instanceof Element) && isBlank(n)) n = step.apply(n);
+    while (n != null && !(n instanceof Element) && isBlank(n)) {
+      checkTime(deadline);
+      n = step.apply(n);
+    }
     return n == null || (n instanceof Element e && breaks(e));
   }
 
-  /** 부모 안에 보이는 내용이 이 노드뿐인지(공백·br·주석은 무시). */
-  private static boolean isOnlyContent(Node node) {
-    return node.parent().childNodes().stream().allMatch(n -> n == node || isBlank(n));
+  /**
+   * 부모 안에 보이는 내용이 이 노드뿐인지(공백·br·주석은 무시). 자식은 번호로 하나씩 본다 — jsoup 의 childNodes() 는 부를 때마다 목록을 통째로 베껴,
+   * 첫 형제에서 답이 나와도 자식이 많은 부모에서는 느리다(WP-3585).
+   */
+  private static boolean isOnlyContent(Node node, long deadline) {
+    Node parent = node.parent();
+    for (int i = 0; i < parent.childNodeSize(); i++) {
+      checkTime(deadline);
+      Node n = parent.childNode(i);
+      if (n != node && !isBlank(n)) return false;
+    }
+    return true;
   }
 
   /** 화면에 보이지 않는 노드인지. */
@@ -300,12 +368,14 @@ public class MailAppLinkRenderer {
    * 바꾼 HTML 에서 text/plain 을 만든다 — 작성창 text 에서 제목 글자를 찾아 바꾸면 같은 낱말이 깨지거나 제목이 남을 수 있다. 블록·br 은 줄을
    * 바꾸고, 글자가 주소와 다른 링크는 뒤에 주소를 붙인다.
    */
-  private static String plainText(Element body) {
+  private static String plainText(Element body, long deadline) {
     StringBuilder out = new StringBuilder();
     NodeTraversor.traverse(
         new NodeVisitor() {
           @Override
           public void head(Node node, int depth) {
+            // 겹친 링크마다 안쪽 글자를 다시 모으므로(tail 의 text()) 여기서도 마감을 본다.
+            checkTime(deadline);
             if (node instanceof TextNode t) out.append(t.getWholeText());
             else if (node instanceof Element e && breaks(e)) out.append('\n');
             // 표지 「이슈」와 링크 글자가 붙지 않게.
@@ -314,6 +384,7 @@ public class MailAppLinkRenderer {
 
           @Override
           public void tail(Node node, int depth) {
+            checkTime(deadline);
             if (!(node instanceof Element e)) return;
             String href = e.normalName().equals("a") ? e.attr("href") : "";
             if (!href.isEmpty() && !e.text().equals(href)) out.append(' ').append(href).append(' ');

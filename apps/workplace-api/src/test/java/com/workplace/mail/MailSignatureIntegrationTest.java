@@ -10,6 +10,7 @@ import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.ExternalClientMockedTestBase;
 import com.workplace.support.TestFixtures;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import org.jooq.DSLContext;
@@ -112,6 +113,32 @@ class MailSignatureIntegrationTest extends ExternalClientMockedTestBase {
     assertThat(again.get("html").asString()).isEqualTo(saved.get("html").asString());
     assertThat(again.get("autoNew").asBoolean()).isFalse();
     assertThat(again.get("autoReply").asBoolean()).isTrue();
+  }
+
+  @Test
+  void 서식이_지나치게_복잡한_서명은_400이고_앞_서명이_남는다() throws Exception {
+    long me = user();
+    putSignature(me, body("<p>처음</p>", true, false)).andExpect(status().isOk());
+
+    putSignature(me, body("<table><b>".repeat(500_000), true, false))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value("서명의 서식이 너무 복잡해 저장할 수 없습니다. 서식을 줄여 다시 시도해 주세요"));
+
+    getSignature(me).andExpect(jsonPath("$.html").value("<p>처음</p>"));
+  }
+
+  /** WP-3585 — 뺄 이미지가 아주 많아도(하나씩 지우면 길이의 제곱) 저장이 서버를 오래 붙잡지 않는다. */
+  @Test
+  void 뺄_이미지가_아주_많아도_정해진_시간_안에_저장한다() throws Exception {
+    long me = user();
+    long started = System.nanoTime();
+
+    putSignature(me, body("<img>".repeat(1_000_000) + "<p>홍길동</p>", true, false))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.droppedImageCount").value(1_000_000))
+        .andExpect(jsonPath("$.html").value("<p>홍길동</p>"));
+
+    assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(20));
   }
 
   @Test

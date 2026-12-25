@@ -1,5 +1,6 @@
 package com.workplace.wiki.service;
 
+import com.workplace.global.util.BoundedHtml;
 import com.workplace.global.util.ChatMarkdownText;
 import java.text.Normalizer;
 import java.util.ArrayList;
@@ -656,11 +657,14 @@ public final class WikiPlainText {
     }
     StringBuilder out = new StringBuilder(md.length());
     int last = 0;
+    // 블록마다 새로 재지 않고 노트 한 편이 읽는 시간을 함께 쓴다 — 느린 블록 수만큼 저장이 늘어나지 않게(WP-3585).
+    long deadline = BoundedHtml.deadline();
     for (var f : fences) {
       out.append(md, last, f.start()).append('\n');
       if (!f.unclosed()) {
         String source = WikiPublicMarkdownMasker.embedSource(md, f);
-        String text = keepMarks ? embedSummaryText(source) : WikiHtmlText.extract(source);
+        String text =
+            keepMarks ? embedSummaryText(source, deadline) : WikiHtmlText.extract(source, deadline);
         // 블록 안 멘션 토큰(<@id>)은 숫자 id 일 뿐이라 펜스 밖처럼 지운다 — 끼운 글자는 뒤 규칙(⑤)을 타지 않으므로 여기서.
         text = WikiPublicMarkdownMasker.MENTION_TOKEN.matcher(text).replaceAll("");
         out.append(" ".repeat(embedIndent(f.prefix()))).append(insert(inserts, text)).append('\n');
@@ -680,8 +684,8 @@ public final class WikiPlainText {
   }
 
   /** 요약 입력에 끼울 HTML 블록 글자 — 시작·끝 표시 사이에 구조 보존 글자(없으면 표시만). NFC 로 맞춘다(요약 결과 전체와 같게). */
-  private static String embedSummaryText(String source) {
-    String body = WikiHtmlText.extractStructured(source);
+  private static String embedSummaryText(String source, long deadline) {
+    String body = WikiHtmlText.extractStructured(source, deadline);
     String text = EMBED_START + "\n" + (body.isEmpty() ? "" : body + "\n") + EMBED_END;
     return Normalizer.normalize(text, Normalizer.Form.NFC);
   }

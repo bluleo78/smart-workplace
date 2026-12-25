@@ -24,6 +24,7 @@ import java.util.concurrent.Executor;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.jsoup.nodes.Element;
+import org.jsoup.nodes.TextNode;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -129,7 +130,8 @@ public class MailSignatureService {
   /**
    * 서명을 저장한다. 트랜잭션은 이미지를 받은 뒤 DB·디스크 쓰기에만 건다(외부 이미지 받기가 DB 연결을 붙잡지 않게).
    *
-   * @throws MailValidationException 값이 비었거나(null) 요청·정리 뒤 html 이 상한을 넘음(400)
+   * @throws MailValidationException 값이 비었거나(null) 요청·정리 뒤 html 이 상한을 넘거나, 서식이 너무 복잡해 정해진 시간 안에 읽지
+   *     못함(400)
    */
   public MailSignatureResponse update(long userId, MailSignatureUpdateRequest req) {
     if (req == null || req.html() == null || req.autoNew() == null || req.autoReply() == null) {
@@ -165,7 +167,9 @@ public class MailSignatureService {
             if (path != null) {
               img.attr("src", path);
             } else {
-              img.remove();
+              // remove() 는 뒤 형제를 모두 당겨 이미지가 많으면 제곱으로 느리다 — 빈 글자로 바꾸면 결과 HTML 은 같고 한 번에
+              // 끝난다(WP-3585).
+              img.replaceWith(new TextNode(""));
               dropped++;
             }
           }
