@@ -589,6 +589,9 @@ public class UserService {
   public void deleteAgent(Long callerId, Long userId) {
     UserResponse user = requireRemovableAgent(userId);
     String callerUsername = resolveUsername(callerId);
+    // WP-3512: 리스너가 노트 멤버 행을 잠그기 전에 소속 행을 먼저 잠근다 — 이 AI 의 노트 쓰기와 같은 순서(소속 행 → 멤버 행)라야 끝의 CASCADE 가
+    // 교착하지 않는다. 여기(AgentRemovalService 의 savepoint 안)에서 잠가야 삭제가 FK 에 막혀 되돌아가면 함께 풀린다.
+    membershipRepository.lockForUpdate(userId, TenantContext.require());
     // 행을 지우기 전에 알린다 — 지운 뒤엔 FK CASCADE 가 이 에이전트의 노트 공유 등을 조용히 지워 감사·재검증이 남지 않고, 노트 스페이스
     // 멤버십은 NO ACTION FK 가 삭제를 막는다. 리스너는 같은 트랜잭션에서 동기로 돌아 정상 경로(공유 해제의 기록·감사·재검증, 멤버 제거의 마지막
     // OWNER 보호·변경 알림)를 태운다. 리스너가 거부하면(마지막 OWNER 409) 예외가 그대로 올라가 삭제 전체가 롤백된다.

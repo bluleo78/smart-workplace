@@ -35,9 +35,6 @@ import com.workplace.wiki.service.WikiPageService;
 import com.workplace.wiki.service.WikiShareService;
 import com.workplace.wiki.service.WikiSpaceMemberGroupService;
 import com.workplace.wiki.service.WikiSpaceService;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -234,7 +231,7 @@ class WikiDepartmentLeaveRaceTest extends IntegrationTestBase {
     Object result =
         raceAgainstTreeLock(
             () -> share ? shareAs(deptEditor) : write(Write.만들기, pageId),
-            () -> free.set(canAdvisoryLock(758, spaceId)));
+            () -> free.set(RowLockWaits.canAdvisoryLock(758, spaceId)));
 
     assertThat(free).isTrue();
     assertThat(result).isInstanceOf(share ? WikiPageShareResponse.class : WikiPageDetail.class);
@@ -258,27 +255,13 @@ class WikiDepartmentLeaveRaceTest extends IntegrationTestBase {
         // 프로젝트 락(ProjectNoteSpaceRepository)과 대상 공간의 트리 락(758).
         raceAgainstTreeLock(
             () -> noteSpaces.link(owner, key, targetId),
-            () -> free.set(canAdvisoryLock(14801, projectId) && canAdvisoryLock(758, targetId)));
+            () ->
+                free.set(
+                    RowLockWaits.canAdvisoryLock(14801, projectId)
+                        && RowLockWaits.canAdvisoryLock(758, targetId)));
 
     assertThat(free).isTrue();
     assertThat(result).isInstanceOf(WikiProjectSpaceResponse.class);
-  }
-
-  /** 그 advisory lock 을 지금 바로 잡을 수 있는가 — 풀 밖 연결로 잡아 보고 롤백해 놓는다. */
-  private static boolean canAdvisoryLock(int classId, long id) {
-    try (Connection c = RowLockWaits.ownerConnection();
-        PreparedStatement ps = c.prepareStatement("select pg_try_advisory_xact_lock(?, ?)")) {
-      c.setAutoCommit(false);
-      ps.setInt(1, classId);
-      ps.setInt(2, (int) id);
-      try (ResultSet rs = ps.executeQuery()) {
-        boolean locked = rs.next() && rs.getBoolean(1);
-        c.rollback();
-        return locked;
-      }
-    } catch (Exception e) {
-      throw new IllegalStateException(e);
-    }
   }
 
   private void leave(Leave leave, long otherDepartment) {

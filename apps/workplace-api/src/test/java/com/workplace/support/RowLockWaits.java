@@ -122,6 +122,23 @@ public final class RowLockWaits {
     }
   }
 
+  /** 그 advisory lock(classId, id)을 지금 바로 잡을 수 있는가 — 풀 밖 연결로 잡아 보고 롤백해 놓는다. */
+  public static boolean canAdvisoryLock(int classId, long id) {
+    try (Connection c = ownerConnection();
+        PreparedStatement ps = c.prepareStatement("select pg_try_advisory_xact_lock(?, ?)")) {
+      c.setAutoCommit(false);
+      ps.setInt(1, classId);
+      ps.setInt(2, (int) id);
+      try (ResultSet rs = ps.executeQuery()) {
+        boolean locked = rs.next() && rs.getBoolean(1);
+        c.rollback();
+        return locked;
+      }
+    } catch (Exception e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
   /** 그 세션이 지금 다른 세션의 잠금을 기다리는가 — {@link #race} 의 secondWaiting 조건으로 쓴다(pid 0 은 아직 시작 전이라 false). */
   public static boolean isBlocked(int pid) {
     try (Connection c = ownerConnection();

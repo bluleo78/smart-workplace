@@ -256,7 +256,9 @@ public class WikiShareLifecycle {
 
   /**
    * 워크스페이스 멤버십 정지 — 그 사람이 만든 공유를 모든 스페이스에서 해제한다. 정지 트랜잭션의 커밋 직전에 같은 트랜잭션에서 돌아, 정지와 해제가 함께 커밋되거나 함께
-   * 롤백된다(정지만 남고 공유가 살아 있는 틈이 없다). 테넌트는 이벤트에 담긴 값으로 세운다 — 발행한 쪽(user 모듈)의 컨텍스트에 기대지 않는다.
+   * 롤백된다(정지만 남고 공유가 살아 있는 틈이 없다). 겹친 공유 저장도 남지 않는다(WP-3512) — 노트 쓰기는 {@code WikiEditorLocks} 에서 호출자
+   * 소속 행을 FOR SHARE 로 잡는다: 저장이 먼저면 정지의 상태 갱신이 그 커밋을 기다려 여기서 함께 해제하고, 정지가 먼저면 저장이 기다렸다가 거절된다. 테넌트는
+   * 이벤트에 담긴 값으로 세운다 — 발행한 쪽(user 모듈)의 컨텍스트에 기대지 않는다.
    */
   @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
   public void onWorkspaceMembershipSuspended(WorkspaceMembershipSuspended e) {

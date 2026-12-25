@@ -1,7 +1,9 @@
 package com.workplace.wiki.service;
 
+import com.workplace.global.tenant.MembershipGuard;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.wiki.exception.WikiConflictException;
+import com.workplace.wiki.exception.WikiForbiddenException;
 import com.workplace.wiki.exception.WikiPageNotFoundException;
 import com.workplace.wiki.repository.WikiPageRepository;
 import com.workplace.wiki.repository.WikiSpaceMemberGroupRepository;
@@ -11,14 +13,23 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 /**
- * 노트를 바꾸는 경로가 함께 쓰는 「권한 행을 잠그는」 순서(WP-3489·WP-3498). 잠금 순서는 조직도 트리 공유 락(WP-3497) → 스페이스 트리 락(id 순)
- * → 공간 행 KEY SHARE(id 순) → 스페이스 id 순으로 [부서 행 FOR SHARE → 호출자 직접 멤버 행 FOR SHARE]({@link
- * WikiPermissions#lockMembership}) 이고, 공유 행·노트 행은 부르는 쪽이 그 뒤에 잠근다. 저장({@link
- * WikiShareAccess#lockForEdit})은 저장끼리 줄 서지 않게 조직도·스페이스 트리 락 없이 행 잠금만 쓴다. 잠금은 트랜잭션 끝까지 남으므로 반드시 트랜잭션
- * 안에서 부른다.
+ * 노트를 바꾸는 경로가 함께 쓰는 「권한 행을 잠그는」 순서(WP-3489·WP-3498). 잠금 순서는 조직도 트리 공유 락(WP-3497) → 호출자
+ * 소속(membership) 행 FOR SHARE(WP-3512) → 스페이스 트리 락(id 순) → 공간 행 KEY SHARE(id 순) → 스페이스 id 순으로 [부서 행
+ * FOR SHARE → 호출자 직접 멤버 행 FOR SHARE]({@link WikiPermissions#lockMembership}) 이고, 공유 행·노트 행은 부르는 쪽이
+ * 그 뒤에 잠근다. 저장({@link WikiShareAccess#lockForEdit})은 저장끼리 줄 서지 않게 조직도·소속 행·스페이스 트리 락 없이 공간·부서·멤버 행
+ * 잠금만 쓴다. 잠금은 트랜잭션 끝까지 남으므로 반드시 트랜잭션 안에서 부른다.
  *
  * <p>조직도 트리 락을 잡는 경로에서 그것이 맨 앞이어야 하는 까닭: 조직도 변경은 그 배타 락을 쥔 채 커밋 직전에 공유 행, 프로젝트·공간·부서 행을 잠근다. 노트 쪽이
  * 그중 하나라도 쥐고 조직도 락을 기다리면 교착한다.
+ *
+ * <p>소속 행이 그다음이어야 하는 까닭: 구성원 정지는 그 행을 쥔 채 커밋 직전에 프로젝트·공유 행을 잠근다. 노트 쪽이 그중 하나라도 쥐고 소속 행을 기다리면 교착한다.
+ * 잠가 읽어야 겹친 정지를 기다려 거절하고, 이쪽이 먼저면 정지가 기다렸다가 이 공유까지 해제한다.
+ *
+ * <p>공간의 사람 멤버·부서 행을 바꾸는 쪽({@link #lockForMemberChange})도 같은 순서의 앞부분에 선다(WP-3512) — 조직도 공유 락으로 부서를
+ * 떠나는 변경과, 소속 행으로 호출자의 정지와, 스페이스 트리 락으로 노트 쓰기 및 다른 멤버 변경과 줄 선다.
+ *
+ * <p>AI 에이전트 삭제({@code UserService#deleteAgent})는 조직도 락·스페이스 트리 락 없이 그 에이전트의 소속 행 FOR UPDATE → 멤버 행
+ * → 공유 행 순으로 잠근다(WP-3512). 소속 행이 먼저라야 그 에이전트의 노트 쓰기와 교착하지 않는다 — 삭제 끝의 CASCADE 가 소속 행을 지운다.
  */
 @Component
 @RequiredArgsConstructor
@@ -27,6 +38,7 @@ class WikiEditorLocks {
   private final WikiSpaceRepository spaces;
   private final WikiSpaceMemberGroupRepository groups;
   private final WikiPermissions perms;
+  private final MembershipGuard memberships;
 
   /**
    * 스페이스들을 잠그고 호출자가 모두에서 EDITOR 이상인지 잠근 뒤의 역할로 판정한다. 락을 기다리기 전의 권한 확인은 부르는 쪽이 한다 — 권한 없는 사람이 락 대기열에
@@ -35,7 +47,7 @@ class WikiEditorLocks {
    * <p>공간 행을 멤버 행보다 먼저 잠근다 — 스페이스 삭제는 공간 행 → 멤버 행 순이라, 멤버 행을 쥔 채 FK 로 공간 행을 기다리면 교착한다.
    */
   void lockSpaces(long callerId, long... spaceIds) {
-    lockDepartmentTree();
+    lockCaller(callerId);
     pages.lockSpaceTrees(spaceIds);
     lockRows(callerId, spaceIds);
   }
@@ -63,7 +75,7 @@ class WikiEditorLocks {
     // 권한 없는 사람은 락을 기다리지 않는다.
     long spaceId = spaceOf(pageId);
     perms.requireRole(spaceId, callerId, "EDITOR");
-    lockDepartmentTree();
+    lockCaller(callerId);
     pages.lockSpaceTree(spaceId);
     long current = spaceOf(pageId);
     if (current != spaceId) {
@@ -77,9 +89,30 @@ class WikiEditorLocks {
     return current;
   }
 
-  /** 조직도 트리의 공유 잠금 — 노트 쓰기끼리는 기다리지 않고 조직도 변경과만 줄 선다(WP-3497). 다른 잠금을 먼저 잡는 경로는 그보다 앞에서 이것을 부른다. */
-  void lockDepartmentTree() {
+  /**
+   * 공간의 사람 멤버·부서 행을 바꾸기 전의 잠금 — 조직도 공유 락 → 호출자 소속 행 → 스페이스 트리 락. 권한을 거두는 두 변경이 서로의 커밋 전 상태를 보고 둘 다
+   * 「아직 편집자」로 판정하면 공유가 남으므로, 나중 변경이 앞 변경의 커밋을 기다리게 한다(WP-3512). 공간 행·멤버 행보다 앞이어야 하니 다른 잠금보다 먼저 부른다.
+   *
+   * <p>OWNER 가 아닌 사람은 락을 기다리기 전에 거절하고, 기다리는 사이 정지됐거나 소유자가 아니게 됐을 수 있어 잠근 뒤 다시 확인한다.
+   */
+  void lockForMemberChange(long callerId, long spaceId) {
+    perms.requireRole(spaceId, callerId, "OWNER");
+    lockCaller(callerId);
+    pages.lockSpaceTree(spaceId);
+    perms.requireRole(spaceId, callerId, "OWNER");
+  }
+
+  /**
+   * 잠금 순서의 맨 앞 두 단계 — 조직도 공유 락 → 호출자 소속 행 잠금(WP-3512). 다른 잠금(프로젝트 락 등)을 먼저 잡는 경로는 그보다 앞에서 이것을 부른다.
+   * 조직도 공유 락끼리(노트 쓰기·멤버 변경)는 기다리지 않고 조직도 변경과만 줄 선다(WP-3497). 남의 정지와는 서로 다른 행이라 기다리지 않는다.
+   *
+   * @throws WikiForbiddenException 정지됐거나 이 워크스페이스 소속이 없는 호출자
+   */
+  void lockCaller(long callerId) {
     groups.lockDepartmentTreeShared(TenantContext.require());
+    if (!memberships.lockActive(callerId)) {
+      throw new WikiForbiddenException("이 워크스페이스의 활성 구성원만 노트를 바꿀 수 있습니다");
+    }
   }
 
   /** 한 스페이스의 공간 행과 호출자 멤버 행을 잠근다(WP-3498). 판정하지 않는다 — 부르는 쪽이 잠근 뒤에 한다. */

@@ -184,14 +184,15 @@ class WikiHydrationServiceTest extends IntegrationTestBase {
 
   /** 유일한 유저 insert 헬퍼 — username 은 호출자가 정하고 email 은 username@example.com. */
   private long seedUserWithName(String username, String name) {
-    return dsl.insertInto(USER)
-        .set(USER.USERNAME, username)
-        .set(USER.PASSWORD, "pw")
-        .set(USER.NAME, name)
-        .set(USER.EMAIL, username + "@example.com")
-        .returning(USER.ID)
-        .fetchOne()
-        .getId();
+    return withMembership(
+        dsl.insertInto(USER)
+            .set(USER.USERNAME, username)
+            .set(USER.PASSWORD, "pw")
+            .set(USER.NAME, name)
+            .set(USER.EMAIL, username + "@example.com")
+            .returning(USER.ID)
+            .fetchOne()
+            .getId());
   }
 
   /** resolveMentions: 빈 본문이면 빈 리스트. */

@@ -103,8 +103,8 @@ public class WikiPageService {
   public WikiPageDetail create(
       long callerId, long spaceId, CreatePageRequest req, WikiPageKind kind) {
     perms.requireRole(spaceId, callerId, "EDITOR");
-    // WP-3468: 트리 락을 기다리는 사이 편집 권한을 잃었을 수 있다 — 잡은 뒤의 역할로 다시 판정한다. 멤버 변경은 트리 락을
-    // 잡지 않으므로 부서 행·직접 멤버 행까지 잠가 커밋 전인 강등·내보내기를 기다린다(WP-3489).
+    // WP-3468: 트리 락을 기다리는 사이 편집 권한을 잃었을 수 있다 — 잡은 뒤의 역할로 다시 판정한다. 공간의 멤버·부서 API 는 트리 락도
+    // 잡지만(WP-3512) 프로젝트 노트 공간 맞추기와 AI 삭제는 잡지 않으므로, 부서 행·직접 멤버 행까지 잠가 커밋 전인 강등·내보내기를 기다린다(WP-3489).
     // 같은 트랜잭션이라 insertPage 가 트리 락을 다시 잡아도 된다.
     editorLocks.lockSpaces(callerId, spaceId);
     return insertPage(callerId, spaceId, req, kind);

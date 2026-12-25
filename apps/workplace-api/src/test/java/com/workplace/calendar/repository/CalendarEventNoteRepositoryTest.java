@@ -42,7 +42,7 @@ class CalendarEventNoteRepositoryTest extends IntegrationTestBase {
   @BeforeEach
   void seed() {
     TenantContext.set(1L);
-    ownerId = TestFixtures.createHuman(dsl);
+    ownerId = withMembership(TestFixtures.createHuman(dsl));
     calendarId =
         dsl.insertInto(CALENDAR)
             .set(CALENDAR.OWNER_ID, ownerId)

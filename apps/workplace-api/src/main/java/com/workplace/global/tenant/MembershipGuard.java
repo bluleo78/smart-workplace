@@ -68,6 +68,19 @@ public class MembershipGuard {
   }
 
   /**
+   * 현재 active 테넌트의 멤버십 행을 잠가 읽어(FOR SHARE, 트랜잭션 끝까지) ACTIVE 인지 판정한다(WP-3512) — 겹친 정지를 기다려 그 뒤의 상태를
+   * 본다. 멤버가 아니거나 테넌트 컨텍스트가 없으면 fail-closed 로 false.
+   */
+  public boolean lockActive(long userId) {
+    Long tenantId = TenantContext.get();
+    if (tenantId == null) return false;
+    return membershipRepository
+        .findStatusForShare(userId, tenantId)
+        .filter(MembershipRepository.STATUS_ACTIVE::equals)
+        .isPresent();
+  }
+
+  /**
    * WP-417: 대상의 현재 active 테넌트 멤버십 상태(ACTIVE/SUSPENDED). 멤버가 아니면 빈 값 — 컨텍스트가 없으면 fail-closed 로 빈
    * 값(비멤버 취급). 정지된 구성원을 "여기 없는 사용자(404)"가 아니라 "비활성(409)"으로 안내해야 하는 경로가 쓴다.
    */

@@ -81,14 +81,15 @@ class WikiSummaryServiceTest extends ExternalClientMockedTestBase {
 
   private long seedUser() {
     String s = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
-    return dsl.insertInto(USER)
-        .set(USER.USERNAME, "ws_" + s)
-        .set(USER.PASSWORD, "pw")
-        .set(USER.NAME, "Ws" + s)
-        .set(USER.EMAIL, "ws_" + s + "@example.com")
-        .returning(USER.ID)
-        .fetchOne()
-        .getId();
+    return withMembership(
+        dsl.insertInto(USER)
+            .set(USER.USERNAME, "ws_" + s)
+            .set(USER.PASSWORD, "pw")
+            .set(USER.NAME, "Ws" + s)
+            .set(USER.EMAIL, "ws_" + s + "@example.com")
+            .returning(USER.ID)
+            .fetchOne()
+            .getId());
   }
 
   /** 개인 공간에 본문이 있는 페이지를 만든다(version 2). */
