@@ -267,7 +267,7 @@ public class WikiPageController {
 
   /**
    * 편집 중 신호(WP-1308) — 그 세션(body.token)의 마지막 입력 시각을 새로 하고 고치던 소스를 임시 저장본으로 남긴다. 세션이 맞지 않으면(잠금을 잃음)
-   * 아무것도 바꾸지 않고 mine=false 로 알린다.
+   * 아무것도 바꾸지 않고 mine=false 로 알린다. 응답의 draftSavedAt 은 내 임시 저장본을 마지막으로 남긴 시각(없으면 null, WP-3501).
    */
   @PutMapping("/{id}/html-lock")
   public ResponseEntity<WikiHtmlLockStatus> heartbeatHtmlLock(
@@ -279,9 +279,9 @@ public class WikiPageController {
 
   /**
    * 편집 끝내기(WP-1308). 기본은 「취소」 — 그 세션(token)의 잠금을 풀고 임시 저장본도 지운다. keepDraft=true 면 내용을 남긴 채 편집만 끝낸다.
-   * 세션이 맞지 않으면 아무것도 바꾸지 않는다. force=true 는 「잠금 풀기」 — 스페이스 소유자가 남의 잠금을 푼다(token 불요, 편집하던 사람의 임시 저장본은
-   * 남는다, 소유자가 아니면 403). holderId 를 함께 보내면 그 사람의 잠금만 풀고 다른 사람이 쥐고 있으면 409(errors.code=HTML_LOCKED),
-   * 없으면 누구의 잠금이든 푼다(WP-3506).
+   * 세션이 맞지 않으면 잠금은 그대로이고, 「취소」는 그 세션이 남긴 임시 저장본만 지운다(WP-3501). force=true 는 「잠금 풀기」 — 스페이스 소유자가 남의
+   * 잠금을 푼다(token 불요, 편집하던 사람의 임시 저장본은 남는다, 소유자가 아니면 403). holderId 를 함께 보내면 그 사람의 잠금만 풀고 다른 사람이 쥐고
+   * 있으면 409(errors.code=HTML_LOCKED), 없으면 누구의 잠금이든 푼다(WP-3506).
    */
   @DeleteMapping("/{id}/html-lock")
   public ResponseEntity<Void> releaseHtmlLock(

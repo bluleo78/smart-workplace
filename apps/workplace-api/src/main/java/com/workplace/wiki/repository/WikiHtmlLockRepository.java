@@ -210,7 +210,25 @@ public class WikiHtmlLockRepository {
         .fetchOptional(r -> new DraftRow(r.value1(), r.value2(), r.value3()));
   }
 
-  /** 내 임시 저장본을 지운다(저장·취소). */
+  /** 내 임시 저장본을 마지막으로 남긴 시각(WP-3501) — 신호마다 부르므로 소스(최대 5MB)는 읽지 않는다. 없으면 empty. */
+  public Optional<OffsetDateTime> findDraftSavedAt(long pageId, long userId) {
+    return dsl.select(WIKI_HTML_DRAFT.UPDATED_AT)
+        .from(WIKI_HTML_DRAFT)
+        .where(WIKI_HTML_DRAFT.PAGE_ID.eq(pageId))
+        .and(WIKI_HTML_DRAFT.USER_ID.eq(userId))
+        .fetchOptional(WIKI_HTML_DRAFT.UPDATED_AT);
+  }
+
+  /** 그 편집 세션(token)이 남긴 내 임시 저장본만 지운다(WP-3501) — 잠금을 잃은 뒤의 저장·취소. 다른 창이 남긴 저장본은 그대로다. */
+  public void deleteDraftOf(long pageId, long userId, UUID token) {
+    dsl.deleteFrom(WIKI_HTML_DRAFT)
+        .where(WIKI_HTML_DRAFT.PAGE_ID.eq(pageId))
+        .and(WIKI_HTML_DRAFT.USER_ID.eq(userId))
+        .and(WIKI_HTML_DRAFT.SESSION_TOKEN.eq(token))
+        .execute();
+  }
+
+  /** 내 임시 저장본을 지운다(잠금을 쥔 편집의 저장·취소). */
   public void deleteDraft(long pageId, long userId) {
     dsl.deleteFrom(WIKI_HTML_DRAFT)
         .where(WIKI_HTML_DRAFT.PAGE_ID.eq(pageId))

@@ -21,7 +21,7 @@ import { wikiKeys } from '../../../hooks/queries/wikiKeys'
 import { EDIT_LOCKED_REASON, PAGE_EDIT_LOCKED_CODE } from '../../../lib/wiki/editLock'
 import type { WikiHtmlDraftInfo, WikiHtmlLockStatus, WikiPageDetail, WikiRole } from '../../../types/wiki'
 import { notifyHtmlLeftUnsent } from './htmlLeftUnsent'
-import { deriveHtmlLock, HTML_DRAFT_KEPT_TAIL, isSameHtmlLock, lockLossCause, UNLOCKED_HTML_LOCK } from './wikiHtmlLock'
+import { deriveHtmlLock, HTML_DRAFT_KEPT_TAIL, isSameHtmlLock, lockLossCause, sameInstant, UNLOCKED_HTML_LOCK } from './wikiHtmlLock'
 
 /** 편집 중 신호 간격(ms) — 이 사이에 입력이 있었을 때만 보낸다(입력이 없으면 서버의 10분 규칙이 흐른다). 창이 갑자기 닫히면 이만큼까지 잃을 수 있다. */
 export const HTML_EDIT_HEARTBEAT_MS = 30_000
@@ -68,7 +68,7 @@ export function useWikiHtmlLock(pageId: number, enabled: boolean, viewer: { user
  * 고치는 중인 소스 — 고치기 시작한 version 을 기준으로 저장한다(그사이 남이 저장했으면 409 로 알린다). edited: 저장된 원본과 달라졌는지(이어 고치기면 처음부터 true).
  * lost: 고치던 내용을 서버에 남길 수 없게 됐다. 이 화면이 마지막 자리일 수 있어 신호를 멈추고, 「취소」·화면 떠나기 전에는 편집을 저절로 끝내지 않는다.
  * - 'access': 서버가 403·404 로 거절했다(권한 상실·문서 없음, WP-3469) — 다시 보내도 같다.
- * - 'lock': 잠금을 잃었는데 마지막 입력이 서버에 남지 않았다(WP-3476). 'access' 로는 바뀌지만 거꾸로는 아니다.
+ * - 'lock': 잠금을 잃었는데 마지막 입력이 서버에 남지 않았다(WP-3476) — 남겼던 임시 저장본이 그사이 지워지거나 바뀐 경우도(WP-3501). 'access' 로는 바뀌지만 거꾸로는 아니다.
  */
 export type HtmlEditing = { html: string; baseVersion: number; edited: boolean; lost?: 'access' | 'lock' }
 
@@ -82,10 +82,11 @@ type LockSession = { token: string; holderId: number | null; acquiredAt: string 
  * 편집 세션. editing 이 있으면 이 창이 잠금을 쥐고 고치는 중이다.
  * - start: 잠금을 얻고 페이지를 다시 받아(최신 원본·version 으로 시작) 남은 임시 저장본이 지금 원본과 다르면 resume 으로 묻는다.
  * - change: 입력 — 다음 신호 때 임시 저장본으로 보낸다.
- * - cancel: 잠금을 풀고 임시 저장본도 지운다(잠금을 쥔 동안만 — 잃은 뒤에는 서버가 token 이 달라 아무것도 지우지 않는다). lockToken: 편집 「저장」에 실을 표지. finishSaved: 저장 성공 뒤(서버가 이미 풀었다) 화면만 정리한다.
+ * - cancel: 잠금을 풀고 임시 저장본도 지운다(잠금을 잃은 뒤에는 서버가 이 세션이 남긴 저장본만 지우고 남의 잠금·다른 창의 저장본은 둔다, WP-3501). lockToken: 편집 「저장」에 실을 표지. finishSaved: 저장 성공 뒤(서버가 이미 풀었다) 화면만 정리한다.
  * - 입력이 10분 없거나, 잠금이 이 세션 것이 아니게 됐거나(강제 풀기·남·내 다른 창), 화면을 떠나면 편집을 끝내고 내용은 임시 저장본으로 남긴다.
  *   화면을 떠날 때 마지막 입력이 남은 것을 확인하지 못하면 잠금을 풀고 알림으로 넘긴다(WP-3523, notifyHtmlLeftUnsent).
  *   다만 서버가 mine=false 라 답했고 화면의 소스가 서버에 남은 것으로 알 수 없으면 끝내지 않고 lost='lock' 으로 둔다(WP-3476).
+ * - answerResume: 이어 고치기면 첫 신호를 간격까지 기다리지 않고 바로 보낸다 — 저장본이 곧바로 이 세션의 것이 된다(WP-3501).
  * - markAccessLost: 신호·저장이 403·404 로 거절됐다(WP-3469). 감싼 화면이 접근을 잃은 때(WP-3477)도 같다. 그 뒤로는 신호를 보내지 않고, 10분 무입력·잠금 잃음으로도 끝내지 않는다 —
  *   서버에 더 남길 수 없어 화면의 내용을 복사해 둘 수 있게. 화면은 editing.lost 로 알린다.
  * - inputBlocked: 끝내기 전 마지막 신호의 결과를 기다리는 중 — 화면은 그동안 입력을 막는다(잠금을 이미 잃었으면 그사이 입력은 남길 곳이 없다).
@@ -136,8 +137,11 @@ export function useHtmlEditSession(
   const lastSentHtml = useRef<string | null>(null)
   // 서버에 남아 있는 것으로 아는 소스(WP-3476) — 편집 시작 소스, 또는 mine=true 를 받은 신호의 소스. lastSentHtml 은 「보낼지」만 가려서
   // 이어 고치기 직후 비어 있으므로 따로 둔다. 둘 다 소스를 보내면 비우고(keptHtml 은 다른 소스일 때만),
-  // 가장 나중에 보낸 소스가 남았다는 응답으로만 다시 채운다(WP-3482).
+  // 가장 나중에 보낸 소스가 남았다는 응답으로만 다시 채운다(WP-3482). mine=false 응답의 저장본 시각이 keptAt 과 다르면 비운다(WP-3501).
   const keptHtml = useRef<string | null>(null)
+  // keptHtml 이 남은 임시 저장본의 시각(WP-3501) — 그사이 지워지거나 다른 창이 덮었는지 견준다. null 이면 견줄 저장본이 없다
+  // (원본으로 새로 시작 — 페이지에 있는 내용, 또는 시각을 주지 않는 옛 서버).
+  const keptAt = useRef<string | null>(null)
   // 소스를 실은 신호의 순번(WP-3482) — 겹친 요청이 늦게 닿아도 서버가 옛 소스를 버리게 한다. 이 화면이 사는 동안 되돌리지 않는다.
   const htmlSeq = useRef(0)
   // 마지막 신호의 결과를 기다리며 끝내는 중인 세션 — 그사이 또 끝내라는 판정이 와도 한 번만 끝낸다.
@@ -217,6 +221,8 @@ export function useHtmlEditSession(
   // 남았다는 응답을 받으면 lastSentHtml·keptHtml 을 바꾼다(WP-3482).
   // 403·404 는 다시 보내도 같다 — 아직 이 세션을 편집 중이면 여기서 권한 상실로 표시한다(WP-3469). 부르는 쪽은 그 밖의 실패만 정한다.
   // probe 면 늘 소스 없이 보낸다 — 권한이 남아 있는지만 본다.
+  // mine=false 면 소스 없는 신호라도 저장본 시각(draftSavedAt)을 keptAt 과 견준다 — 지워졌거나 바뀌었으면 남은 것으로 보지 않는다.
+  // 필드가 없으면(옛 서버) 견주지 않는다(WP-3501).
   const sendHeartbeat = useCallback(
     (s: LockSession, cur: HtmlEditing, probe = false) => {
       const html = probe || cur.html === lastSentHtml.current ? undefined : cur.html
@@ -229,10 +235,18 @@ export function useHtmlEditSession(
       const sent = wikiApi
         .heartbeatHtmlLock(pageId, { token: s.token, ...(html != null ? { html, baseVersion: cur.baseVersion, seq } : {}) })
         .then((r) => {
-          // 끝난 세션이나 그 뒤에 더 보낸 소스가 있는 늦은 응답은 기록을 바꾸지 않는다.
-          if (html != null && r.data.mine && sessionRef.current === s && seq === htmlSeq.current) {
-            lastSentHtml.current = html
-            keptHtml.current = html
+          const { mine, draftSavedAt } = r.data
+          // 끝난 세션의 늦은 응답은 기록을 바꾸지 않는다.
+          if (sessionRef.current !== s) return r.data
+          if (mine) {
+            // 그 뒤에 더 보낸 소스가 있으면 이 응답으로는 무엇이 남았는지 모른다.
+            if (html != null && seq === htmlSeq.current) {
+              lastSentHtml.current = html
+              keptHtml.current = html
+              keptAt.current = draftSavedAt ?? null
+            }
+          } else if (draftSavedAt !== undefined && keptAt.current != null && !sameInstant(draftSavedAt, keptAt.current)) {
+            keptHtml.current = null
           }
           return r.data
         })
@@ -328,7 +342,7 @@ export function useHtmlEditSession(
 
   // 끝낼지 정한다(endKeepingDraft 가 화면에 남은 입력을 받은 뒤 부른다) — 편집을 끝내고 내용은 임시 저장본으로 남긴다(잠금만 푼다). 입력이 없을 때·잠금을 잃었을 때·묻는 창을 답 없이 닫을 때.
   // 고친 것이 있으면 마지막 신호의 결과를 받은 뒤 닫는다 — 403·404 면 남길 곳이 없으니 닫지 않고 권한 상실로 알린다(WP-3469).
-  // mine=false 인데 남지 않은 입력이 있어도 닫지 않는다(WP-3476). 보낼 입력이 없으면
+  // mine=false 인데 남지 않은 입력이 있어도 닫지 않는다(WP-3476) — 남겼던 임시 저장본이 지워지거나 바뀌었어도 남지 않은 것이다(WP-3501). 보낼 입력이 없으면
   // 소스 없는 신호로 권한만 확인한다. answered: 방금 신호의 응답을 받고 끝내는 것이라 확인이 필요 없다.
   const settleEnd = useCallback(
     (message: string | undefined, answered: boolean) => {
@@ -420,13 +434,37 @@ export function useHtmlEditSession(
     [change, flushInputRef, markLockLost, pageId, qc, savingRef, setEnding, settleEnd],
   )
 
+  // 편집 중 신호를 보내고 응답·실패를 처리한다 — 간격 신호와 이어 고치기 직후 신호가 함께 쓴다(WP-3501).
+  const beat = useCallback(
+    (s: LockSession, cur: HtmlEditing) => {
+      unsent.current = false
+      sendHeartbeat(s, cur)
+        .then((status) => {
+          // 이 신호를 보낸 뒤 「저장」이 먼저 거절됐으면 잠금 상태로 편집을 끝내지 않는다.
+          if (sessionRef.current !== s || editingRef.current?.lost) return
+          applyBeatLock(s, status)
+          // 신호 응답의 mine 은 세션으로 가린다 — 안내 문구(내 다른 창인지)는 쥔 사람으로 다시 가린다.
+          if (!status.mine) endKeepingDraft(lostLockMessage(deriveHtmlLock(status, userId, undefined)), true)
+        })
+        .catch(() => {
+          // 신호가 실패하면(연결 끊김·5xx) 다음 간격에 다시 보낸다. 권한을 잃었으면(sendHeartbeat 가 표시) 간격 판정이 돌아가 보내지 않는다.
+          // 이미 끝난 편집의 늦은 실패면 그대로 둔다 — 그사이 시작한 새 편집이 고치지 않은 원본을 보내지 않게(WP-3482).
+          if (sessionRef.current === s) unsent.current = true
+        })
+    },
+    [userId, applyBeatLock, endKeepingDraft, sendHeartbeat],
+  )
+
+  // draftAt: 이어 고치는 임시 저장본의 시각 — 원본으로 새로 시작하면 null.
   const begin = useCallback(
-    (html: string, baseVersion: number, fromDraft = false) => {
+    (html: string, baseVersion: number, draftAt: string | null = null) => {
+      const fromDraft = draftAt != null
       lastInputAt.current = Date.now()
-      // 이어 고치면 지금 소스를 다음 신호에 그대로 남긴다(새 base 로). 새로 시작하면 입력 전까지 보낼 것이 없다.
+      // 이어 고치면 지금 소스를 신호에 그대로 남긴다(새 base 로, answerResume 이 바로 보낸다). 새로 시작하면 입력 전까지 보낼 것이 없다.
       unsent.current = fromDraft
       lastSentHtml.current = null
       keptHtml.current = html
+      keptAt.current = draftAt
       // 앞 편집을 끝내기를 기다리던 중에 취소하고 다시 시작했어도 새 편집은 막히지 않는다.
       setEnding(null)
       setEndFailed(null)
@@ -493,8 +531,13 @@ export function useHtmlEditSession(
   const answerResume = (continueDraft: boolean) => {
     if (!resume) return
     const { draft, fresh } = resume
-    if (continueDraft) begin(draft.html, fresh.version, true)
-    else begin(fresh.html ?? '', fresh.version)
+    if (!continueDraft) {
+      begin(fresh.html ?? '', fresh.version)
+      return
+    }
+    begin(draft.html, fresh.version, draft.updatedAt)
+    // 간격을 기다리지 않고 바로 보낸다 — 그 직후 잠금을 잃고 저장·취소해도 저장본이 이 세션의 것이라 다시 묻지 않는다(WP-3501).
+    if (sessionRef.current && editingRef.current) beat(sessionRef.current, editingRef.current)
   }
 
   /** 묻는 창을 답 없이 닫으면 편집을 시작하지 않는다 — 잠금만 풀고 임시 저장본은 그대로 둔다. */
@@ -579,24 +622,10 @@ export function useHtmlEditSession(
         endKeepingDraft(IDLE_END_MESSAGE)
         return
       }
-      if (!unsent.current) return
-      unsent.current = false
-      sendHeartbeat(s, cur)
-        .then((status) => {
-          // 이 신호를 보낸 뒤 「저장」이 먼저 거절됐으면 잠금 상태로 편집을 끝내지 않는다.
-          if (sessionRef.current !== s || editingRef.current?.lost) return
-          applyBeatLock(s, status)
-          // 신호 응답의 mine 은 세션으로 가린다 — 안내 문구(내 다른 창인지)는 쥔 사람으로 다시 가린다.
-          if (!status.mine) endKeepingDraft(lostLockMessage(deriveHtmlLock(status, userId, undefined)), true)
-        })
-        .catch(() => {
-          // 신호가 실패하면(연결 끊김·5xx) 다음 간격에 다시 보낸다. 권한을 잃었으면(sendHeartbeat 가 표시) 위에서 돌아가 보내지 않는다.
-          // 이미 끝난 편집의 늦은 실패면 그대로 둔다 — 그사이 시작한 새 편집이 고치지 않은 원본을 보내지 않게(WP-3482).
-          if (sessionRef.current === s) unsent.current = true
-        })
+      if (unsent.current) beat(s, cur)
     }, HTML_EDIT_HEARTBEAT_MS)
     return () => clearInterval(timer)
-  }, [isEditing, userId, applyBeatLock, endKeepingDraft, sendHeartbeat])
+  }, [isEditing, beat, endKeepingDraft])
 
   // 편집 중인데 잠금 캐시가 이 세션 것이 아니게 됐다(SSE·다시 받은 상태 — 소유자가 풀었거나 남·내 다른 창이 시작함) — 편집을 끝내고 내용은 임시 저장본으로 남긴다
   // (남지 않은 입력이 있으면 endKeepingDraft 가 끝내지 않는다).
