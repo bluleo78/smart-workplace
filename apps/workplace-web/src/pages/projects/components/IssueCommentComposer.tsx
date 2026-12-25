@@ -101,9 +101,10 @@ function DraftCommentComposer({
   const sending = useSyncExternalStore(subscribeSending, () => draftKey != null && isCommentSending(draftKey));
   // 앞 전송이 안 끝난 사이에 돌아온 칸은 결과가 올 때까지 통째로 잠근다 — 그 사이 입력·이미지 업로드를 받으면, 성공 때 칸을
   // 다시 만들며 조합 중인 글자·올리던 이미지를 잃거나 새로 쓴 글의 앞부분을 보낸 글로 알고 깎는다.
-  // 자기가 보내는 중에는 잠그지 않는다(이어 쓸 수 있어야 한다, WP-1923) — 그래서 마운트 때 이미 전송 중이었는지로 가른다.
-  const [returnedWhileSending] = useState(() => draftKey != null && isCommentSending(draftKey));
-  const locked = returnedWhileSending && sending;
+  // 자기가 보내는 중에는 잠그지 않는다(이어 쓸 수 있어야 한다, WP-1923) — 그래서 마운트 때 이미 전송 중이었는지로 가르고,
+  // 앞 전송이 끝나면 그 표시를 내린다. 남겨 두면 이 칸의 다음 전송 때도 잠긴다.
+  const [locked, setLocked] = useState(() => draftKey != null && isCommentSending(draftKey));
+  if (locked && !sending) setLocked(false);
 
   // 새로고침 시 작성 중이던 코멘트 유실 방지 (#620) — onChange 의 현재 본문이 비었는지로 판단한다.
   // 제출 성공 뒤 비워지면(clearOnSubmit) false, 전송 중 이어 쓴 글자가 남으면(WP-1923) true 로 맞는다.

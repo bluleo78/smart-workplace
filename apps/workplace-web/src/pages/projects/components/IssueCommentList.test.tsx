@@ -32,6 +32,7 @@ vi.mock('../../../hooks/queries/useIssueComments', () => ({
   useCreateComment: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useUpdateComment: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useDeleteComment: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useIsCommentSaving: () => false,
 }))
 vi.mock('../../../hooks/queries/useToggleCommentReaction', () => ({
   useToggleCommentReaction: () => ({ mutate: vi.fn(), isPending: false }),

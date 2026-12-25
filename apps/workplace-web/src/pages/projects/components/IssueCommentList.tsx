@@ -43,7 +43,7 @@ import { cn } from '@/lib/utils';
 
 import { commentReactorSource } from '../../../hooks/queries/commentReactorSource';
 import { useAppHosts } from '../../../hooks/queries/useAppLinks';
-import { useDeleteComment, useUpdateComment } from '../../../hooks/queries/useIssueComments';
+import { useDeleteComment, useIsCommentSaving, useUpdateComment } from '../../../hooks/queries/useIssueComments';
 import { useProjectMembers } from '../../../hooks/queries/useProjectMembers';
 import { useToggleCommentReaction } from '../../../hooks/queries/useToggleCommentReaction';
 import { useAuth } from '../../../hooks/useAuth';
@@ -137,6 +137,11 @@ const CommentItem = memo(function CommentItem({
 }) {
   const [editing, setEditing] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  // 저장 응답이 오기 전에는 다시 열지 않는다(WP-3472) — 저장 전 글로 시작한 칸을 저장하면 방금 고친 내용이 되돌아간다.
+  const saving = useIsCommentSaving(comment.id);
+  const startEdit = () => {
+    if (!saving) setEditing(true);
+  };
   // 이 코멘트의 멘션 이름표 — 프로젝트 멤버 + 서버가 풀어 준 멘션(프로젝트에서 빠진 사람 포함, WP-1095).
   const commentMentionUsers = useMemo(
     () => withCommentMentions(mentionUsers, comment.mentions),
@@ -165,7 +170,7 @@ const CommentItem = memo(function CommentItem({
     { key: 'send-to-chat', label: '채팅·이슈로 보내기', icon: <MessageSquareShare />, onSelect: sendLink },
     ...(isOwn
       ? [
-          { key: 'edit', label: '수정', icon: <Pencil />, onSelect: () => setEditing(true) },
+          { key: 'edit', label: '수정', icon: <Pencil />, disabled: saving, onSelect: startEdit },
           { key: 'delete', label: '삭제', icon: <Trash2 />, destructive: true, onSelect: () => setConfirmOpen(true) },
         ]
       : []),
@@ -337,9 +342,11 @@ const CommentItem = memo(function CommentItem({
                 ref={editButtonRef}
                 variant="ghost"
                 size="icon"
-                className="h-6 w-6"
+                // disabled 대신 aria-disabled — 저장 중 Esc 로 닫으면 초점이 이 단추로 돌아온다.
+                className="h-6 w-6 aria-disabled:opacity-50"
                 aria-label="코멘트 수정"
-                onClick={() => setEditing(true)}
+                aria-disabled={saving || undefined}
+                onClick={startEdit}
               >
                 <Pencil className="h-3.5 w-3.5" />
               </Button>

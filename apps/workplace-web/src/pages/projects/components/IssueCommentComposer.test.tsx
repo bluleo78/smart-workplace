@@ -303,6 +303,22 @@ describe('IssueCommentComposer 전송 중 이동', () => {
     expect(input().closest('[inert]')).toBeNull()
   })
 
+  it('돌아온 칸도 앞 전송이 끝난 뒤 자기가 보내는 중에는 잠기지 않는다', async () => {
+    sendAndLeave('보낸 글')
+    renderWithProviders(composer())
+    await act(async () => control.resolve())
+    type('다음 글')
+    fireEvent.click(button())
+    expect(control.send).toHaveBeenCalledTimes(2)
+    // 전송 시작은 알림이 없어(앱에서는 isPending 이 다시 그린다) 편집기를 비워 다시 그리게 한다.
+    act(() => {
+      editorOf(input()).commands.clearContent(true)
+    })
+    expect(input().closest('[inert]')).toBeNull()
+    // 전송 중 표시는 모듈에 남는다 — 다음 테스트가 「전송 중」으로 시작하지 않게 끝낸다.
+    await act(async () => control.resolve())
+  })
+
   it('자기가 보내는 중에는 잠기지 않는다', () => {
     renderWithProviders(composer())
     type('보낸 글')
