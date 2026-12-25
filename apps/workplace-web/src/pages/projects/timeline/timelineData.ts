@@ -889,6 +889,12 @@ type DatedCycle = CycleResponse & { startDate: string; endDate: string };
 const isDated = (c: CycleResponse): c is DatedCycle => Boolean(c.startDate && c.endDate);
 const ROLLING_LABEL = '최근 3개월 ~ 향후 6개월';
 
+/** 이름과 기간으로 라벨을 만든다 — 꼬리(labelTail)를 함께 실어 화면이 라벨을 다시 쪼개지 않게 한다(WP-3533). */
+const spanLabel = (name: string, from: string, to: string, today: Date, mark = '') => {
+  const labelTail = `${mark} · ${formatPeriodSpan(from, to, today)}`;
+  return { label: name + labelTail, labelTail };
+};
+
 function rollingPeriod(today: Date, fallbackNote: string | null): TimelinePeriod {
   return { from: iso(subMonths(today, 3)), to: iso(addMonths(today, 6)), label: ROLLING_LABEL, fallbackNote };
 }
@@ -914,7 +920,7 @@ function resolveActive(cycles: CycleResponse[], today: Date, note: string | null
     const from = dated.map((c) => c.startDate).reduce((x, y) => (x < y ? x : y));
     const to = dated.map((c) => c.endDate).reduce((x, y) => (x > y ? x : y));
     return {
-      period: { from, to, label: `${activeName(activeAll)} · ${formatPeriodSpan(from, to, today)}`, fallbackNote: note },
+      period: { from, to, ...spanLabel(activeName(activeAll), from, to, today), fallbackNote: note },
       cycleScope: { kind: 'cycles', ids: activeAll.map((c) => c.id) },
     };
   }
@@ -943,7 +949,8 @@ function resolveActive(cycles: CycleResponse[], today: Date, note: string | null
     return {
       period: {
         ...axis,
-        label: `${pick.name} (예정) · ${formatPeriodSpan(pick.startDate, pick.endDate, today)}`,
+        // 「(예정)」은 꼬리에 둔다 — 이름과 같이 말줄임되면 활성 사이클로 보인다(WP-3533).
+        ...spanLabel(pick.name, pick.startDate, pick.endDate, today, ' (예정)'),
         fallbackNote: note ?? '활성 사이클이 없어 가장 가까운 예정 사이클로 봅니다',
       },
       cycleScope: { kind: 'cycles', ids: [pick.id] },
@@ -996,7 +1003,7 @@ export function resolveTimelinePeriod(
     case 'quarter': {
       const from = iso(startOfQuarter(today));
       const to = iso(endOfQuarter(today));
-      return dateOnly({ from, to, label: `이번 분기 · ${formatPeriodSpan(from, to, today)}`, fallbackNote: null });
+      return dateOnly({ from, to, ...spanLabel('이번 분기', from, to, today), fallbackNote: null });
     }
     case 'range':
       return dateOnly({ from: param.from, to: param.to, label: formatPeriodSpan(param.from, param.to, today), fallbackNote: null });
@@ -1004,7 +1011,7 @@ export function resolveTimelinePeriod(
       const c = cycles.find((x) => x.id === param.id);
       if (c && isDated(c)) {
         return {
-          period: { from: c.startDate, to: c.endDate, label: `${c.name} · ${formatPeriodSpan(c.startDate, c.endDate, today)}`, fallbackNote: null },
+          period: { from: c.startDate, to: c.endDate, ...spanLabel(c.name, c.startDate, c.endDate, today), fallbackNote: null },
           cycleScope: { kind: 'cycles', ids: [c.id] },
         };
       }
@@ -1029,6 +1036,13 @@ export function resolvePeriod(
 export function periodDisplayLabel(param: PeriodParam, period: TimelinePeriod | null): string {
   if (param.kind === 'no-cycle') return NO_CYCLE_LABEL;
   return period ? period.label : '전체';
+}
+
+/** 기간 표시 이름을 이름과 기간 꼬리로 나눈다 — 좁을 때 단추가 둘을 따로 줄여 긴 이름이 기간을 밀어내지 않게(WP-3533). name + span 은 늘 periodDisplayLabel 과 같다. */
+export function periodLabelParts(param: PeriodParam, period: TimelinePeriod | null): { name: string; span: string } {
+  const label = periodDisplayLabel(param, period);
+  const span = (param.kind !== 'no-cycle' && period?.labelTail) || '';
+  return { name: label.slice(0, label.length - span.length), span };
 }
 
 /** 「사이클 없음」 선택지·칩 이름(WP-1330). */

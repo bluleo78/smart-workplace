@@ -1,11 +1,14 @@
 // 타임라인 조회 기간 E2E(WP-247) — 기본 활성 사이클로 거름(@wiring), 드롭다운 선택 행의 계산된 배경(@layout).
 // 필터를 바꿔도 기간 유지·사이클 로딩·드롭다운·직접 지정·대체 기간·빈 상태는 timeline.test.tsx 로 옮겼다(WP-2430).
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 import { expect, test } from '../../fixtures/auth.fixture';
 import { createIssue, createIssueSearchResponse } from '../../factories/issue.factory';
 import { makeEpicType } from '../../factories/issueType.factory';
+import { createLabel } from '../../factories/label.factory';
 import { createMember, createProject } from '../../factories/project.factory';
+import { mockHelpBundle } from '../../fixtures/help-bundle-mock';
+import { boxOf } from '../../fixtures/layout';
 import type { CycleResponse } from '../../../src/types/cycle';
 import type { IssueResponse, IssueStatus } from '../../../src/types/issue';
 import { expectSelectedRow } from '../../fixtures/selection';
@@ -39,10 +42,12 @@ function issues(): IssueResponse[] {
   ];
 }
 
+/** GET 만 스텁한다 — 나중에 건 것이 먼저 답하므로 setupStubs 뒤에 다시 부르면 그 응답을 덮는다. */
+const stubGet = (page: Page, url: string, body: () => unknown) =>
+  page.route(url, (route) => (route.request().method() === 'GET' ? route.fulfill({ json: body() }) : route.fallback()));
+
 async function setupStubs(page: Page) {
-  const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
-  const get = (url: string, body: () => unknown) =>
-    page.route(url, (route) => (route.request().method() === 'GET' ? route.fulfill(json(body())) : route.fallback()));
+  const get = (url: string, body: () => unknown) => stubGet(page, url, body);
   await page.clock.setFixedTime(new Date('2026-10-05T10:00:00+09:00'));
   await Promise.all([
     get(`**/api/v1/projects/${KEY}/members`, () => [createMember({ userId: 2, name: '김개발', username: 'kim@example.com' })]),
@@ -79,6 +84,96 @@ test.describe('타임라인 조회 기간 (WP-247)', () => {
     const pop = page.getByTestId('timeline-period-popover');
     await expectSelectedRow(pop.getByTestId('timeline-period-option-active'), pop.getByTestId('timeline-period-option-cycle-1'));
   });
+});
+
+// 사이클 이름이 길거나 필터 줄이 좁아도 기간 단추가 말줄임해 「필터」를 화면에 남긴다 — 실제 폭·잘림은 jsdom 이 못 잰다.
+test.describe('타임라인 기간 단추 폭 (WP-3533)', { tag: '@layout' }, () => {
+  test.use({ viewport: { width: 1024, height: 768 } });
+
+  /** 활성 사이클 하나만 주고 타임라인을 연다 — 기본 기간이 그 사이클이라 단추 라벨이 이름을 보여 준다. */
+  async function openWithCycle(page: Page, name: string, { startDate = '2026-10-01', endDate = '2026-10-14', query = '' } = {}) {
+    await stubGet(page, `**/api/v1/projects/${KEY}/cycles`, () => [cycle({ id: 2, name, status: 'ACTIVE', startDate, endDate })]);
+    await page.goto(`/projects/${KEY}/timeline${query}`);
+    await expect(page.getByTestId('timeline-period-name')).toHaveText(name);
+  }
+  const nameCell = (page: Page) => page.getByTestId('timeline-period-name');
+  /** 칸의 내용이 칸 폭을 넘어 말줄임됐는지. */
+  const isCut = (cell: Locator) => cell.evaluate((el) => el.scrollWidth > el.clientWidth);
+  /** 요소의 오른쪽 끝 x 좌표. */
+  const rightOf = async (target: Locator) => {
+    const b = await boxOf(target);
+    return b.x + b.width;
+  };
+  /** 글자 오른쪽 끝과 칸 오른쪽 끝의 차이(px) — 0 에 가까우면 칸 뒤에 빈틈이 없다. */
+  const textGap = (cell: Locator) =>
+    cell.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return Math.abs(el.getBoundingClientRect().right - range.getBoundingClientRect().right);
+    });
+  /** 기간 칸 — 이름 칸 바로 뒤. */
+  const spanCell = (page: Page) => nameCell(page).locator('xpath=following-sibling::span');
+
+  test('이름이 길어도 필터 단추가 창 안에 남아 눌린다', async ({ authenticatedPage: page }) => {
+    await setupStubs(page);
+    const filter = page.getByTestId('add-filter-trigger');
+    // 띄어 쓴 44자 이름과 공백 없는 60자 이름 — 줄바꿈 자리가 없어도 같아야 한다.
+    for (const name of ['2026년 4분기 결제 정산 개편과 알림 채널 통합을 마무리하는 스프린트', '가'.repeat(60)]) {
+      await openWithCycle(page, name);
+      await expect(filter).toBeVisible();
+      expect(await isCut(nameCell(page)), name).toBe(true);
+      // 이름이 먼저 줄어 기간은 다 보인다.
+      expect(await isCut(spanCell(page)), name).toBe(false);
+      expect(await rightOf(filter), name).toBeLessThanOrEqual(1024);
+      await filter.click();
+      await expect(page.getByTestId('add-filter-facet-label')).toBeVisible();
+    }
+  });
+
+  test('짧은 이름은 필터 칩이 여러 개여도 잘리지 않고 빈틈도 없다', async ({ authenticatedPage: page }) => {
+    await setupStubs(page);
+    // 칩에 이름이 보이도록 라벨·마일스톤을 하나씩 준다 — 빈 목록이면 「(알 수 없음)」이라 칩 폭이 달라진다.
+    const at = '2026-09-01T00:00:00Z';
+    await stubGet(page, `**/api/v1/projects/${KEY}/labels`, () => [createLabel({ id: 3, name: '결제 정산' })]);
+    await stubGet(page, `**/api/v1/projects/${KEY}/milestones`, () => [{ id: 4, projectId: 1, name: '4분기 정식 출시', dueDate: '2026-12-31', description: null, createdAt: at, updatedAt: at }]);
+
+    for (const name of ['GW-2', 'S1']) {
+      await openWithCycle(page, name, { query: '?status=IN_PROGRESS&label=3&milestone=4' });
+      await expect(page.getByTestId('filter-chip-status')).toBeVisible();
+      await expect(page.getByTestId('filter-chip-label')).toContainText('결제 정산');
+      await expect(page.getByTestId('filter-chip-milestone')).toContainText('4분기 정식 출시');
+      expect(await isCut(nameCell(page)), name).toBe(false);
+      expect(await textGap(nameCell(page)), name).toBeLessThanOrEqual(1);
+      expect(await isCut(spanCell(page)), name).toBe(false);
+      expect(await rightOf(page.getByTestId('add-filter-trigger')), name).toBeLessThanOrEqual(1024);
+    }
+  });
+
+  // 세 글자를 넘는 이름과 두 글자 이름 — 짧은 이름은 좁은 줄에서도 사라지지 않고 기간이 대신 준다.
+  for (const name of ['GW-13', 'S1']) {
+    test(`도움말 패널을 연 좁은 줄에서도 필터 단추가 패널에 가리지 않는다 (${name})`, async ({ authenticatedPage: page }) => {
+      await setupStubs(page);
+      await mockHelpBundle(page);
+      // 해를 넘는 기간 — 꼬리가 가장 긴 라벨.
+      await openWithCycle(page, name, { startDate: '2026-09-22', endDate: '2027-01-04' });
+      const filter = page.getByTestId('add-filter-trigger');
+      await expect(filter).toBeVisible();
+      expect(await isCut(nameCell(page))).toBe(false);
+
+      await page.getByTestId('help-toggle').click();
+      const panel = page.getByTestId('help-panel');
+      await expect(panel).toBeVisible();
+      await expect(async () => {
+        expect(await rightOf(filter)).toBeLessThanOrEqual((await boxOf(panel)).x);
+      }).toPass();
+      if (name === 'S1') {
+        expect(await isCut(nameCell(page))).toBe(false);
+        expect(await nameCell(page).evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(0);
+      }
+      await filter.click();
+      await expect(page.getByTestId('add-filter-facet-label')).toBeVisible();
+    });
+  }
 });
 
 test.describe('타임라인 완료·취소 에픽 표시 (WP-247)', { tag: '@layout' }, () => {

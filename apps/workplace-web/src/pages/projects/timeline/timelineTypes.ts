@@ -88,11 +88,15 @@ export type PeriodParam =
   | { kind: 'range'; from: string; to: string }
   | { kind: 'all' };
 
-/** 풀린 조회 기간(양끝 포함, yyyy-MM-dd). fallbackNote 는 요청한 기간을 못 써서 다른 기간으로 대체했을 때의 안내. */
+/**
+ * 풀린 조회 기간(양끝 포함, yyyy-MM-dd). fallbackNote 는 요청한 기간을 못 써서 다른 기간으로 대체했을 때의 안내.
+ * labelTail 은 label 끝의 기간 꼬리(「 · 10/1–10/14」) — 좁은 단추가 이름과 기간을 따로 줄이는 데 쓴다. 이름만 있는 라벨이면 없다(WP-3533).
+ */
 export interface TimelinePeriod {
   from: string;
   to: string;
   label: string;
+  labelTail?: string;
   fallbackNote: string | null;
 }
 

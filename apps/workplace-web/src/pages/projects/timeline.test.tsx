@@ -413,10 +413,19 @@ describe('타임라인 — 조회 기간 (WP-247)', () => {
     const api = defaultApi({ cycles: [cycle({ id: 3, name: '사이클 3', status: 'PLANNED', startDate: '2026-07-15', endDate: '2026-07-28' })] })
     const { user } = await openTimeline(`/projects/${KEY}/timeline`, api)
     expect(trigger()).toHaveTextContent('사이클 3 (예정)')
-    expect(trigger()).toHaveAttribute('title', note)
+    expect(trigger()).toHaveAttribute('title', `${trigger().textContent}\n${note}`)
     await user.click(trigger())
     expect(await screen.findByTestId('timeline-period-fallback-note')).toHaveTextContent(note)
     expect(screen.getByTestId('timeline-period-option-cycle-3')).toHaveTextContent('사이클 3 (예정)')
+  })
+
+  // 긴 사이클 이름은 이름 칸만 따로 줄일 수 있게 나누되, 단추 글자와 title 은 라벨 전체다(WP-3533). 실제 말줄임 폭은 E2E 가 잰다.
+  test('긴 사이클 이름 — 이름 칸이 따로 있고 단추 글자·title 은 라벨 전체다', async () => {
+    const name = '2027년 상반기 전사 고객 지원 체계 개편 및 업무 시스템 통합 1차 스프린트'
+    await openTimeline(`/projects/${KEY}/timeline`, defaultApi({ cycles: [cycle({ name })] }))
+    expect(screen.getByTestId('timeline-period-name').textContent).toBe(name)
+    expect(trigger().textContent).toBe(`${name} · 7/1–7/14`)
+    expect(trigger()).toHaveAttribute('title', `${name} · 7/1–7/14`)
   })
 
   // 응답이 0건이면(필터·새 프로젝트) 기간이 원인이 아니므로 기본 기간이어도 기간 빈 상태를 띄우지 않는다.
