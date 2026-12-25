@@ -228,7 +228,8 @@ public class UserGroupService {
       throw new InvalidUserGroupException("code 와 clearCode 는 함께 지정할 수 없습니다");
     }
     // 부모가 바뀔 수 있으면 같은 테넌트의 다른 조직도 변경과 한 줄로 세운다 — 순환 검사를 다른 이동이 커밋한 뒤의 트리로 하게(WP-790), 최상위로 옮겨
-    // 상위 부서에서 빠지는 것은 겹친 노트 쓰기가 기다리게(WP-3497). 권한 없는 요청은 잠그기 전에 거절하고, 판정에 쓸 그룹 행은 잠근 뒤 다시 읽는다.
+    // 상위 부서에서 빠지는 것은 겹친 노트 쓰기(WP-3497)와 프로젝트에서 사람·부서를 빼는 변경(WP-3564)이 기다리게. 권한 없는 요청은 잠그기 전에 거절하고,
+    // 판정에 쓸 그룹 행은 잠근 뒤 다시 읽는다.
     FlatGroup g = requireWritable(callerId, id);
     if (req.parentId() != null || moveToRoot) {
       g = lockTreeAndReload(callerId, g);
@@ -354,8 +355,8 @@ public class UserGroupService {
           "알 수 없는 대상 종류입니다: " + targetType + " (MEMBER 또는 EXTERNAL)");
     }
     FlatGroup g = requireWritable(callerId, id);
-    // 구성원을 빼면 부서로 받은 권한을 잃으므로 겹친 노트 쓰기가 이 커밋을 기다리게 한다(WP-3497). 잠근 뒤 그룹을 다시 읽어, 알릴 상위 부서
-    // 목록도 앞선 이동이 커밋된 뒤의 트리로 구한다. 외부 연락처와 개인 그룹은 권한을 주지 않아 잠그지 않는다.
+    // 구성원을 빼면 부서로 받은 권한을 잃으므로 겹친 노트 쓰기(WP-3497)와 프로젝트에서 사람·부서를 빼는 변경(WP-3564)이 이 커밋을 기다리게 한다. 잠근 뒤
+    // 그룹을 다시 읽어, 알릴 상위 부서 목록도 앞선 이동이 커밋된 뒤의 트리로 구한다. 외부 연락처와 개인 그룹은 권한을 주지 않아 잠그지 않는다.
     if ("MEMBER".equals(targetType)) {
       if (Departments.SHARED.equals(g.visibility())) {
         g = lockTreeAndReload(callerId, g);
@@ -424,8 +425,8 @@ public class UserGroupService {
   }
 
   /**
-   * 그룹 트리를 잠근 뒤 그룹을 다시 읽어 다시 판정한다. 권한 없는 요청이 잠금을 쥐거나 기다리지 않게(조직도 잠금은 노트 쓰기도 세운다, WP-3497) {@link
-   * #requireWritable} 로 먼저 거른 그룹만 받는다.
+   * 그룹 트리를 잠근 뒤 그룹을 다시 읽어 다시 판정한다. 권한 없는 요청이 잠금을 쥐거나 기다리지 않게(조직도 잠금은 노트 쓰기와 프로젝트에서 사람·부서를 빼는 변경도
+   * 세운다, WP-3497·WP-3564) {@link #requireWritable} 로 먼저 거른 그룹만 받는다.
    */
   private FlatGroup lockTreeAndReload(long callerId, FlatGroup g) {
     repo.lockTree(TenantContext.require(), g.visibility());

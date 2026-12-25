@@ -42,7 +42,8 @@ public class UserGroupRepository {
    * 삭제 사이에 생성·이동이 끼면 모르는 하위가 함께 지워진다(WP-3360). 이름 등만 바꾸는 수정은 잠그지 않는다.
    *
    * <p>조직도(SHARED)와 개인 그룹은 서로 이어지지 않으므로 잠금을 나눈다. 구성원 빼기와 최상위로 옮기기는 부서로 받은 권한을 잃는 변경이라, 조직도 잠금은 겹친
-   * 노트 쓰기도 기다리게 한다({@link Departments#lockTree}). 개인 그룹은 권한을 주지 않으니 노트 쓰기를 세우지 않는다(WP-3497).
+   * 노트 쓰기와 프로젝트에서 사람·부서를 빼는 변경(WP-3564)도 기다리게 한다({@link Departments#lockTree}). 개인 그룹은 권한을 주지 않으니
+   * 이들을 세우지 않는다(WP-3497).
    */
   public void lockTree(long tenantId, String visibility) {
     if (Departments.SHARED.equals(visibility)) {

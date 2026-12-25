@@ -72,6 +72,7 @@ public class ProjectService {
   private final IssueRepository issueRepository;
   private final IssueAssigneeRepository issueAssigneeRepository;
   private final ProjectMemberDeparture departure;
+  private final ProjectMemberLocks memberLocks;
   private final MembershipGuard membershipGuard;
   private final ProjectChangeNotifier changeNotifier;
 
@@ -654,6 +655,8 @@ public class ProjectService {
    * 정리 리스너도 실효 멤버십으로 다시 판정해 남긴다.
    */
   public void removeMember(Long callerId, String projectKey, Long memberUserId) {
+    // 조직도 변경과 줄 선다(WP-3564) — 다른 행·락보다 먼저. 아래 검사가 잠근 뒤의 OWNER 재확인이다.
+    memberLocks.lockForRemoval(callerId, projectKey);
     ProjectRow project = checkRemoveMember(callerId, projectKey, memberUserId, true);
     memberRepository.delete(project.id(), memberUserId);
     // 담당 해제·이력(행위자 = 제거한 사람)·AI 작업 취소 — 부서로 여전히 멤버면 건너뛴다.
