@@ -39,7 +39,8 @@ export interface HtmlFlushedSource {
 interface PendingFlush {
   /** 물어본 iframe 창 — 그 문서가 뜨면(ready) 같은 번호로 다시 묻는다. */
   frame: Window
-  finish: (complete: boolean) => void
+  /** 풀어 준다 — answered 는 iframe 의 답으로 풀리는지. 답이 아니면 그 창에서 메시지를 받은 적이 없을 때만 빠진 입력이 없다고 본다. */
+  finish: (answered: boolean) => void
 }
 
 export interface HtmlTextEditor {
@@ -52,16 +53,17 @@ export interface HtmlTextEditor {
   /**
    * iframe 에 남은 입력(아직 부모에 닿지 않은 것)을 받아 지금까지 고친 것 전부(ref 별 최신, 처음 받은 순서)를 돌려준다 — 「저장」·「소스」 전환 전에 부른다.
    * waitMs 안에 그 flush 의 답이 없으면 complete=false — 다만 그 창에서 아무 메시지도 받은 적이 없으면(문서가 아직 뜨기 전) 잃을 입력이 없어 true.
-   * 물을 창이 없거나 reset 으로 풀리면 더 올 답이 없어 complete=true.
+   * reset 으로 먼저 풀릴 때도 같다. 물을 창이 없으면 더 올 답이 없어 complete=true.
    */
   flush: (waitMs?: number) => Promise<HtmlTextEditFlush>
-  /** 모은 것을 비운다 — 기준 원본이 바뀌어 편집 화면을 다시 띄울 때. 기다리던 flush 는 비우기 전 목록으로 먼저 답하고(WP-3478), 미룬 알림은 버린다(WP-3505). */
+  /** 모은 것을 비운다 — 기준 원본이 바뀌어 편집 화면을 다시 띄울 때. 기다리던 flush 는 비우기 전 목록으로 바로 풀고(WP-3478), 미룬 알림은 버린다(WP-3505). */
   reset: () => void
   /**
-   * iframe 이 load 될 때마다 부른다 — 그 창을 「메시지를 받기 전」으로 되돌리고 새로 뜬 문서에 묻는다. 문서가 스스로 다른 화면으로 바뀌었으면(이동·document.write)
-   * 글자 고치기 스크립트가 없어 답이 없고, 그 창의 flush 는 답을 못 받아도 complete=true 다 — 입력은 칠 때마다 받았으니 빠진 것이 없고, 아니면 「저장」이 계속 막힌다(WP-3505).
+   * iframe 이 load 될 때마다 그 창으로 부른다. 처음 띄운 문서의 load 면 아무것도 바꾸지 않는다 — 그 직후 문서가 바빠도 남은 입력을 놓치지 않게.
+   * 문서가 스스로 다른 화면으로 바뀐 load(이동·document.write)면 그 창을 「메시지를 받기 전」으로 되돌리고 새 문서에 묻는다. 새 문서에 글자 고치기 스크립트가 없으면
+   * 답이 없고, 그 창의 flush 는 답을 못 받아도 complete=true 다 — 입력은 칠 때마다 받았으니 빠진 것이 없고, 아니면 「저장」이 계속 막힌다(WP-3505).
    */
-  frameLoaded: () => void
+  frameLoaded: (frameWindow: Window | null) => void
   /** 받았지만 아직 onChange 로 알리지 않은 것이 있으면 지금 알린다(없으면 아무것도 안 함) — 화면을 떠나거나 iframe 을 다시 띄우기 직전에 부른다(WP-3505). */
   emitPending: () => void
 }
@@ -83,8 +85,10 @@ export function useHtmlTextEdit({ onChange }: { onChange?: (edits: HtmlTextEdit[
   const flushIdRef = useRef(0)
   const frameRef = useRef<Window | null>(null)
   // 메시지를 받은 적이 있는 창 — 글자 고치기 스크립트는 문서 맨 뒤에 있어, 받기 전(느린 CDN 스크립트 등)에는 고칠 수 없고 잃을 입력도 없다(WP-3505).
-  // 창마다 적으므로 새 창은 저절로 「받기 전」이고, 같은 창을 다시 붙이거나 reset 해도 지우지 않는다(문서가 새로 뜰 때만 — frameLoaded) — 그 창의 문서에 남은 입력을 놓치지 않게.
+  // 창마다 적으므로 새 창은 저절로 「받기 전」이고, 같은 창을 다시 붙이거나 reset 해도 지우지 않는다(문서가 다른 화면으로 바뀔 때만 — frameLoaded·rewritten) — 그 창의 문서에 남은 입력을 놓치지 않게.
   const heardRef = useRef(new WeakSet<Window>())
+  // 다음 load 가 다른 문서의 것인 창 — 이미 load 됐거나, load 전에 문서가 떠났다(leave).
+  const nextLoadIsNewDocRef = useRef(new WeakSet<Window>())
   // 모은 것 전부 — ref 별 최신, 처음 받은 순서(새 문단이 앞 문단 뒤에 오게).
   const edits = useCallback(() => Array.from(editsRef.current.values()), [])
 
@@ -124,6 +128,16 @@ export function useHtmlTextEdit({ onChange }: { onChange?: (edits: HtmlTextEdit[
     HTML_TEXT_EDIT_MESSAGE,
     htmlTextEditEventFromMessage,
     (msg, reply) => {
+      if (msg.event === 'leave') {
+        // 여기서 「받은 적 있음」을 지우지 않는다 — iframe 을 옮겨 붙일 때도 옛 문서가 떠나는데, 그 창에는 받지 못한 입력이 남았을 수 있다.
+        if (frameRef.current) nextLoadIsNewDocRef.current.add(frameRef.current)
+        return
+      }
+      if (msg.event === 'rewritten') {
+        // 같은 창에서 문서만 사라졌다 — 이 알림은 새 문서의 load 보다 늦게 올 수도 있어 load 를 기다리지 않고 바로 되돌린다.
+        if (frameRef.current) heardRef.current.delete(frameRef.current)
+        return
+      }
       if (frameRef.current) heardRef.current.add(frameRef.current)
       if (msg.event === 'ready') {
         if (pausedRef.current) reply({ cmd: 'pause' })
@@ -165,12 +179,19 @@ export function useHtmlTextEdit({ onChange }: { onChange?: (edits: HtmlTextEdit[
     [attachChannel],
   )
 
-  const frameLoaded = useCallback(() => {
-    if (!frameRef.current) return
-    heardRef.current.delete(frameRef.current)
-    // ready 는 load 보다 먼저 올 수도 나중에 올 수도 있어 순서로 가리지 않는다. 기다리는 것이 없는 번호의 flush 라 답은 「받은 적 있음」만 남긴다.
-    send({ cmd: 'flush', id: ++flushIdRef.current })
-  }, [send])
+  const frameLoaded = useCallback(
+    (frameWindow: Window | null) => {
+      // iframe 이 옮겨져 새 창이 되면 그 load 가 새 창을 붙이기 전에 올 수 있다 — 옛 창의 표시를 지우지 않는다.
+      if (!frameWindow || frameWindow !== frameRef.current) return
+      if (nextLoadIsNewDocRef.current.has(frameWindow)) {
+        heardRef.current.delete(frameWindow)
+        // 새 문서의 ready 는 load 보다 먼저 왔을 수도 있어 다시 묻는다. 기다리는 것이 없는 번호의 flush 라 답은 「받은 적 있음」만 남긴다.
+        send({ cmd: 'flush', id: ++flushIdRef.current })
+      }
+      nextLoadIsNewDocRef.current.add(frameWindow)
+    },
+    [send],
+  )
 
   const flush = useCallback(
     (waitMs = HTML_TEXT_EDIT_FLUSH_TIMEOUT_MS) => {
@@ -182,17 +203,17 @@ export function useHtmlTextEdit({ onChange }: { onChange?: (edits: HtmlTextEdit[
       }
       return new Promise<HtmlTextEditFlush>((resolve) => {
         const id = ++flushIdRef.current
-        const finish = (complete: boolean) => {
+        const finish = (answered: boolean) => {
           // 이미 풀린 것(답·시간 초과·reset)은 다시 풀지 않는다.
           if (!pendingRef.current.delete(id)) return
           clearTimeout(timer)
-          resolve({ edits: edits(), complete })
+          resolve({ edits: edits(), complete: answered || !heardRef.current.has(frame) })
         }
         let timer = setTimeout(() => {
           timer = setTimeout(() => {
             emitPending()
             // 한 번도 받은 적 없는 창이면 빠진 입력이 없다. 바로 풀지 않고 기다린 뒤에 보는 것은, 창을 늦게 붙여 ready 를 놓쳤어도 답은 올 수 있어서다.
-            finish(!heardRef.current.has(frame))
+            finish(false)
           }, FLUSH_ANSWER_GRACE_MS)
         }, waitMs)
         pendingRef.current.set(id, { frame, finish })
@@ -205,8 +226,9 @@ export function useHtmlTextEdit({ onChange }: { onChange?: (edits: HtmlTextEdit[
   const reset = useCallback(() => {
     // WP-3478: 「저장」이 답을 기다리는 사이 iframe 이 새 창이 되면 옛 창의 답은 오지 않는다 —
     // 비운 뒤 시간 초과로 풀리면 옛 원본이 저장되므로, 비우기 전에 지금까지 모은 것으로 풀어 준다.
+    // 받은 적 있는 창이면 답하지 못한 입력이 남았을 수 있어 complete=false 다(WP-3505).
     // finish 가 자신을 목록에서 빼므로 떠 둔 목록을 돈다.
-    Array.from(pendingRef.current.values()).forEach((pending) => pending.finish(true))
+    Array.from(pendingRef.current.values()).forEach((pending) => pending.finish(false))
     dropPending()
     notifiedAtRef.current = null
     editsRef.current = new Map()

@@ -110,6 +110,10 @@ describe('메시지 검증(htmlTextEditEventFromMessage)', () => {
     expect(htmlTextEditEventFromMessage({ source: frame, data: { type: 'wp-html-picker', token: 't1', event: 'ready' } }, frame, 't1')).toBeNull()
   })
 
+  it.each(['leave', 'rewritten'])('문서가 바뀐다는 알림(%s)을 받는다(WP-3505)', (event) => {
+    expect(htmlTextEditEventFromMessage(msg({ event }), frame, 't1')).toEqual({ event })
+  })
+
   it('고친 목록은 꼴이 맞는 것만 — ref 는 s:번호·n:id, after·cls 는 글자일 때만 싣는다', () => {
     const got = htmlTextEditEventFromMessage(
       msg({
@@ -157,7 +161,7 @@ describe('메시지 검증(htmlTextEditEventFromMessage)', () => {
 
 describe('스크립트 글자(htmlTextEditScript)', () => {
   /** script 태그를 벗긴 본문. */
-  const scriptBody = () => htmlTextEditScript('tok').replace(/^<script[^>]*>/, '').replace(/<\/script>$/, '')
+  const scriptBody = (token = 'tok') => htmlTextEditScript(token).replace(/^<script[^>]*>/, '').replace(/<\/script>$/, '')
 
   /** 스크립트를 이 문서에서 돌린다 — 돌려준 함수로 그것이 건 창·문서 처리기를 떼어, 다음 테스트의 스크립트가 누름을 가로채이지 않게 한다. */
   const runScript = (body: string) => {
@@ -181,6 +185,41 @@ describe('스크립트 글자(htmlTextEditScript)', () => {
 
   it('스크립트 본문이 문법상 올바르다(iframe 에서 바로 실행된다)', () => {
     expect(() => new Function(scriptBody())).not.toThrow()
+  })
+
+  it('문서가 다른 화면으로 떠날 때(pagehide) 알린다(WP-3505)', () => {
+    const post = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined)
+    const stop = runScript(scriptBody())
+    try {
+      const left = () => post.mock.calls.filter(([m]) => (m as { event?: string }).event === 'leave')
+      expect(left()).toHaveLength(0)
+      window.dispatchEvent(new Event('pagehide'))
+      expect(left()).toHaveLength(1)
+    } finally {
+      stop()
+      post.mockRestore()
+    }
+  })
+
+  // document.open·write 는 pagehide 를 내지 않는다.
+  it('문서가 통째로 다시 쓰이면(뿌리 요소가 떨어짐) 한 번 알린다(WP-3505)', async () => {
+    const post = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined)
+    // 앞 테스트가 돌린 스크립트의 관찰은 떼지 못한다 — 토큰으로 가린다.
+    const stop = runScript(scriptBody('rewrite'))
+    const root = document.documentElement
+    try {
+      const left = () => post.mock.calls.filter(([m]) => (m as { event?: string }).event === 'rewritten' && (m as { token?: string }).token === 'rewrite')
+      root.remove()
+      await Promise.resolve()
+      expect(left()).toHaveLength(1)
+      document.append(root)
+      await Promise.resolve()
+      expect(left()).toHaveLength(1)
+    } finally {
+      if (!root.isConnected) document.append(root)
+      stop()
+      post.mockRestore()
+    }
   })
 
   // WP-3505 — iframe 이 입력을 쥐고 있으면 화면을 떠날 때 받을 길이 없다. 바로 넘기고, 모으기는 부모(useHtmlTextEdit)가 맡는다.

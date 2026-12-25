@@ -29,10 +29,13 @@ const MAX_EDIT_HTML = 2_000_000
 
 /**
  * iframe → 부모: 준비됨, 고친 것(지난번 보낸 뒤 바뀐 요소만 — 입력마다 바로, 그리고 flush 의 답으로. 모으기는 부모 useHtmlTextEdit 가 한다, WP-3505), 붙여넣기(정리해 돌려 달라).
+ * leave 는 문서가 떠나는 때(이동·iframe 떼기)로 부모가 다음 load 를 처음 문서의 것과 가리는 데 쓰고, rewritten 은 document.open 으로 같은 창에서 통째로 다시 쓰인 때다(WP-3505).
  * flushed 는 flush 의 답에만 붙고 그 flush 의 번호(id)다 — 부모는 이것으로 어느 물음까지 iframe 에 남은 입력이 없는지 안다(WP-3505).
  */
 export type HtmlTextEditEvent =
   | { event: 'ready' }
+  | { event: 'leave' }
+  | { event: 'rewritten' }
   | { event: 'edits'; items: HtmlTextEdit[]; flushed?: number }
   | { event: 'paste'; html: string; text: string }
 
@@ -240,6 +243,10 @@ export function htmlTextEditScript(token: string): string {
     "else if(d.cmd==='resume'){paused=false}" +
     "else if(d.cmd==='flush'){send(d.id)}" +
     "else if(d.cmd==='insert'&&typeof d.html==='string'){insertHtml(d.html)}});" +
+    // 다른 주소로 옮기거나 스스로 새로 고칠 때 — 처음 문서의 load 전에 떠나면 부모는 load 만으로 문서가 바뀐 것을 알 수 없다(WP-3505).
+    "window.addEventListener('pagehide',function(){post({event:'leave'})});" +
+    // document.open 은 pagehide 없이 문서를 비우고 우리 처리기도 뗀다 — 뿌리 요소가 떨어진 것으로 안다.
+    "var root=document.documentElement;new MutationObserver(function(){if(!root||root.isConnected)return;root=null;post({event:'rewritten'})}).observe(document,{childList:true});" +
     "post({event:'ready'})" +
     '})()</script>'
   )
@@ -272,7 +279,7 @@ export function htmlTextEditEventFromMessage(
 ): HtmlTextEditEvent | null {
   const data = frameMessageData(event, frameWindow, HTML_TEXT_EDIT_MESSAGE, token)
   if (!data) return null
-  if (data.event === 'ready') return { event: 'ready' }
+  if (data.event === 'ready' || data.event === 'leave' || data.event === 'rewritten') return { event: data.event }
   if (data.event === 'paste') {
     if (typeof data.html !== 'string' || typeof data.text !== 'string') return null
     return { event: 'paste', html: data.html.slice(0, MAX_EDIT_HTML), text: data.text.slice(0, MAX_EDIT_HTML) }
