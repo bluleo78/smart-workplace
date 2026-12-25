@@ -601,7 +601,7 @@ test.describe('이슈 목록 창 렌더링 (WP-2241)', () => {
       await expect(more).toBeFocused();
     };
 
-    // 우클릭은 행에 초점을 주고 메뉴를 연다. 창은 메뉴가 닫혀 초점이 body 인 때 열리므로 메뉴를 연 행을 넘겨야 ⋯ 로 돌아온다.
+    // 행의 빈 곳을 우클릭하면 행이(링크 위면 링크가) 초점을 받고 메뉴가 열린다. 창은 메뉴가 닫혀 초점이 body 인 때 열리므로 메뉴를 연 행을 넘겨야 ⋯ 로 돌아온다.
     // 창이 메뉴의 복귀보다 먼저 닫혀도 ⋯ 다(WP-3475).
     await page.getByTestId('issue-row-3').click({ button: 'right' });
     await sendAndClose();

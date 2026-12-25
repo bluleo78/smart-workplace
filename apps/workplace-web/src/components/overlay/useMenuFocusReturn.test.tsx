@@ -346,13 +346,17 @@ describe('메뉴가 연 창이 메뉴의 복귀보다 먼저 닫히면(WP-3475)'
 
   /**
    * 우클릭으로 메뉴(훅 A)를 열고 그 메뉴가 창(훅 B)을 연 뒤 둘 다 닫은 상태를 만든다.
-   * A 는 행에 초점이 있을 때, B 는 초점이 body 일 때 열린다. 호출 순서는 테스트가 정한다.
+   * A 는 우클릭이 초점을 준 요소(행, onLink 면 행 안의 링크)에 초점이 있을 때, B 는 초점이 body 일 때 열린다. 호출 순서는 테스트가 정한다.
    */
-  function openMenuAndDialog({ withMore = true, withDialog = true }: { withMore?: boolean; withDialog?: boolean } = {}) {
+  function openMenuAndDialog({ withMore = true, withDialog = true, onLink = false }: { withMore?: boolean; withDialog?: boolean; onLink?: boolean } = {}) {
     const { row, inner, more } = makeRow()
     rows.push(row)
     row.tabIndex = 0
     if (!withMore) more.remove()
+    const link = document.createElement('a')
+    link.href = '#x'
+    row.prepend(link)
+    const clicked = onLink ? link : row
     const menuRef = { current: null as Handle | null }
     const dialogRef = { current: null as Handle | null }
     const ui = (menuOpen: boolean, dialogOpen: boolean) => (
@@ -362,13 +366,13 @@ describe('메뉴가 연 창이 메뉴의 복귀보다 먼저 닫히면(WP-3475)'
       </>
     )
     const { rerender } = render(ui(false, false))
-    row.focus()
+    clicked.focus()
     rerender(ui(true, false))
-    row.blur()
+    clicked.blur()
     if (withDialog) rerender(ui(true, true))
     rerender(ui(false, false))
     const close = (handleRef: { current: Handle | null }) => handleRef.current!.onCloseAutoFocus(new Event('x', { cancelable: true }))
-    return { row, inner, more, closeMenu: () => close(menuRef), closeDialog: () => close(dialogRef) }
+    return { row, link, inner, more, closeMenu: () => close(menuRef), closeDialog: () => close(dialogRef) }
   }
 
   it('메뉴 훅이 먼저 행에 돌려줬어도 창 훅이 ⋯ 로 돌려준다', async () => {
@@ -400,6 +404,53 @@ describe('메뉴가 연 창이 메뉴의 복귀보다 먼저 닫히면(WP-3475)'
     s.closeMenu()
     await nextFrame()
     expect(document.activeElement).toBe(s.more)
+  })
+
+  it('행 안의 링크를 우클릭했으면 메뉴 훅이 링크에 돌려줬어도 창 훅이 ⋯ 로 돌려준다', async () => {
+    const s = openMenuAndDialog({ onLink: true })
+    s.closeMenu()
+    s.closeDialog()
+    await nextFrame()
+    expect(document.activeElement).toBe(s.more)
+  })
+
+  it('링크를 우클릭해 메뉴만 열고 닫으면 링크에 남는다', async () => {
+    const s = openMenuAndDialog({ onLink: true, withDialog: false })
+    s.closeMenu()
+    await nextFrame()
+    expect(document.activeElement).toBe(s.link)
+  })
+
+  it('링크를 우클릭했어도 창 훅이 먼저 ⋯ 로 돌려줬으면 메뉴 훅은 그대로 둔다', async () => {
+    const s = openMenuAndDialog({ onLink: true })
+    s.closeDialog()
+    s.closeMenu()
+    await nextFrame()
+    expect(document.activeElement).toBe(s.more)
+  })
+
+  it.each([
+    ['행', false],
+    ['링크', true],
+  ])('사용자가 직접 %s에 초점을 뒀으면 빼앗지 않는다', async (_name, onLink) => {
+    const s = openMenuAndDialog({ onLink })
+    s.closeDialog()
+    const target = onLink ? s.link : s.row
+    target.focus()
+    await nextFrame()
+    expect(document.activeElement).toBe(target)
+  })
+
+  it('훅이 링크에 돌려준 뒤 사용자가 떠났다가 링크로 돌아왔으면 빼앗지 않는다', async () => {
+    const s = openMenuAndDialog({ onLink: true })
+    s.closeMenu()
+    await nextFrame()
+    expect(document.activeElement).toBe(s.link)
+    s.inner.focus()
+    s.link.focus()
+    s.closeDialog()
+    await nextFrame()
+    expect(document.activeElement).toBe(s.link)
   })
 
   it('행에 ⋯ 단추가 없으면 행에 남는다', async () => {
