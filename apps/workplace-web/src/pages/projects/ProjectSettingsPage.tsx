@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { ArrowLeft } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -22,6 +22,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
+import { busyPrimaryProps } from '@/lib/busyControl';
 import { PROJECT_TYPE_LABEL } from '@/lib/projectType';
 import { showsUnavailable } from '@/lib/queryFailure';
 import { cn, subjectParticle } from '@/lib/utils';
@@ -97,6 +98,21 @@ export default function ProjectSettingsPage() {
     }
   };
 
+  // 저장 중의 두 번째 제출을 막는다(WP-3552) — 저장 단추를 disabled 로 끄면 초점이 body 로 떨어져 끄지 않는다.
+  // ref 인 이유: 같은 틱의 두 번째 제출은 다시 그리기 전이라 update.isPending 이 아직 false 다.
+  const savingRef = useRef(false);
+  const onFormSubmit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (savingRef.current) return;
+    savingRef.current = true;
+    try {
+      await handleSubmit(onSubmit)(e);
+    } finally {
+      // 저장 뒤에도 남는 폼이라 성공·실패·검증 실패 모두 막기를 푼다.
+      savingRef.current = false;
+    }
+  };
+
   // 삭제 토스트에 사용할 프로젝트 이름 — data 미로드 시 key로 fallback.
   const projectName = project.data?.name ?? key;
   // 삭제 확인창의 대상 — 이름이 있으면 「이름」(키), 없으면 키만(「P1」(P1)처럼 겹치지 않게, WP-857).
@@ -161,7 +177,7 @@ export default function ProjectSettingsPage() {
       ) : (
         <>
           <SettingsSection data-help="project-settings.basic" title="기본 정보" description="프로젝트 목록과 상단에 보이는 이름과 설명입니다.">
-            <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+            <form onSubmit={onFormSubmit} className="space-y-4">
               {/* OWNER 가 아니면 읽기 전용(WP-479) — 저장을 눌러야 403 이 나던 것을 미리 알린다. */}
               {!canManage && (
                 <p className="text-sm text-muted-foreground" data-testid="project-settings-readonly">
@@ -201,7 +217,7 @@ export default function ProjectSettingsPage() {
                 )}
               </div>
               {canManage && (
-                <Button type="submit" disabled={update.isPending}>{update.isPending ? '저장 중…' : '저장'}</Button>
+                <Button type="submit" {...busyPrimaryProps(update.isPending)}>{update.isPending ? '저장 중…' : '저장'}</Button>
               )}
             </form>
           </SettingsSection>

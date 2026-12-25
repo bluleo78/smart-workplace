@@ -1,6 +1,6 @@
 // 프로젝트 설정 「리포트」(WP-1479) — 「상태 요약 간격」을 고르면 PATCH { statusSummaryInterval }, 소유자·관리자가 아니면 바꿀 수 없음,
-// 개인 프로젝트 설정에는 섹션이 없음.
-import { screen, waitFor, within } from '@testing-library/react'
+// 개인 프로젝트 설정에는 섹션이 없음. 간격·기본 정보 「저장」의 저장 중 잠금(WP-3552 — 꺼지지 않고, 두 번 보내지 않음)도 여기서 본다.
+import { act, screen, waitFor, within } from '@testing-library/react'
 import type { UserEvent } from '@testing-library/user-event'
 import type { RequestHandler } from 'msw'
 import { http, HttpResponse } from 'msw'
@@ -72,9 +72,10 @@ test('소유자·관리자가 아니면 선택 상자가 비활성이고 요청�
 })
 
 /** 설정 화면(ProjectSettingsPage) 전체 — 섹션을 그릴지(개인 프로젝트 제외)는 화면이 정한다. */
-function renderSettings(project: ProjectResponse) {
+function renderSettings(project: ProjectResponse, extra: RequestHandler[] = []) {
   const base = `/api/v1/projects/${project.key}`
   const handlers: RequestHandler[] = [
+    ...extra,
     http.get(base, () => HttpResponse.json(project)),
     http.get(`${base}/members`, () => HttpResponse.json([createMember({ userId: 1 })])),
     http.get(`${base}/member-groups`, () => HttpResponse.json([])),
@@ -106,4 +107,138 @@ test('팀 프로젝트 설정에는 「리포트」 섹션이 있고, 개인 프
   expect(await screen.findByText('연결된 저장소')).toBeInTheDocument()
   expect(screen.queryByRole('combobox', { name: '상태 요약 간격' })).not.toBeInTheDocument()
   expect(screen.queryByText('리포트')).not.toBeInTheDocument()
+})
+
+/**
+ * PATCH 응답을 붙잡아 두는 목(WP-3552) — 저장 중 상태를 본다. release(status) 로 가장 먼저 온 요청부터 놓는다.
+ */
+function holdPatch(project: ProjectResponse) {
+  const bodies: unknown[] = []
+  const waiting: ((status: number) => void)[] = []
+  const handler = http.patch(`/api/v1/projects/${project.key}`, async ({ request }) => {
+    const body = (await request.json()) as Record<string, unknown>
+    bodies.push(body)
+    const status = await new Promise<number>((resolve) => waiting.push(resolve))
+    return status === 200
+      ? HttpResponse.json({ ...project, ...body })
+      : HttpResponse.json({ status, message: '서버가 저장하지 못했습니다' }, { status })
+  })
+  return { handler, bodies, release: (status = 200) => waiting.shift()!(status) }
+}
+
+/** 설정 화면을 띄우고 기본 정보 폼의 이름 칸과 저장 단추를 돌려준다. */
+async function openBasicForm() {
+  const project = createProject({ type: 'TEAM' })
+  const patch = holdPatch(project)
+  const view = renderSettings(project, [patch.handler])
+  // 같은 화면의 다른 구역에도 입력칸이 있어 id 로 집는다.
+  await waitFor(() => expect(document.getElementById('settings-name')).toHaveValue('Workplace'), { timeout: 5000 })
+  const name = document.getElementById('settings-name')!
+  const form = name.closest('form')!
+  const save = await within(form).findByRole('button', { name: '저장' })
+  return { ...view, patch, name, save }
+}
+
+test('저장 중에도 단추는 꺼지지 않고, 다시 누르거나 Enter 를 눌러도 한 번만 보낸다', async () => {
+  const { user, patch, name, save } = await openBasicForm()
+  // 같은 틱의 두 번 — 다시 그리기 전이라 isPending 이 아직 false 인 사이의 두 번째 제출.
+  act(() => {
+    save.click()
+    save.click()
+  })
+
+  await waitFor(() => expect(save).toHaveTextContent('저장 중…'))
+  expect(save).toBeEnabled()
+  expect(save).toHaveAttribute('aria-disabled', 'true')
+  expect(save).toHaveAttribute('aria-busy', 'true')
+  await user.click(save)
+  await user.type(name, '{Enter}')
+  expect(name).toHaveFocus()
+  expect(patch.bodies).toHaveLength(1)
+
+  patch.release()
+  await waitFor(() => expect(save).toHaveTextContent(/^저장$/))
+  expect(save).not.toHaveAttribute('aria-disabled')
+  expect(save).not.toHaveAttribute('aria-busy')
+  expect(patch.bodies).toEqual([{ name: 'Workplace', description: 'v1' }])
+})
+
+test('저장이 실패하면 알리고, 다시 누르면 다시 보낸다', async () => {
+  const { user, patch, save } = await openBasicForm()
+  await user.click(save)
+  await waitFor(() => expect(patch.bodies).toHaveLength(1))
+  patch.release(500)
+  expect(await screen.findByText('서버가 저장하지 못했습니다')).toBeInTheDocument()
+  await waitFor(() => expect(save).toHaveTextContent(/^저장$/))
+
+  await user.click(save)
+  await waitFor(() => expect(patch.bodies).toHaveLength(2))
+  patch.release()
+  expect(await screen.findByText('프로젝트 정보를 저장했습니다')).toBeInTheDocument()
+})
+
+test('이름을 비워 검증에 걸린 뒤 다시 쓰고 저장하면 보낸다(막기가 풀린다)', async () => {
+  const { user, patch, name, save } = await openBasicForm()
+  await user.clear(name)
+  await user.click(save)
+  await waitFor(() => expect(name).toHaveAccessibleDescription('이름은 필수입니다'))
+  expect(patch.bodies).toEqual([])
+
+  await user.type(name, '새 이름')
+  await user.click(save)
+  await waitFor(() => expect(patch.bodies).toEqual([{ name: '새 이름', description: 'v1' }]))
+  patch.release()
+  expect(await screen.findByText('프로젝트 정보를 저장했습니다')).toBeInTheDocument()
+})
+
+test('간격 저장이 실패한 뒤 다른 값을 고르면 다시 보낸다', async () => {
+  const project = createProject({ statusSummaryInterval: 'H2' })
+  const patch = holdPatch(project)
+  const { user } = renderScreen(<StatusSummarySettings project={project} canManage />, {
+    path: `/projects/${KEY}/settings`,
+    handlers: [patch.handler, http.get(`/api/v1/projects/${KEY}`, () => HttpResponse.json(project))],
+  })
+  await optionNames(user)
+  screen.getByRole('option', { name: '4시간' }).focus()
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(patch.bodies).toHaveLength(1))
+  patch.release(500)
+  expect(await screen.findByText('서버가 저장하지 못했습니다')).toBeInTheDocument()
+  await waitFor(() => expect(combo()).not.toHaveAttribute('aria-disabled'))
+  expect(combo()).toHaveTextContent('2시간')
+
+  await optionNames(user)
+  screen.getByRole('option', { name: '1시간' }).focus()
+  await user.keyboard('{Enter}')
+  await waitFor(() =>
+    expect(patch.bodies).toEqual([{ statusSummaryInterval: 'H4' }, { statusSummaryInterval: 'H1' }]),
+  )
+  patch.release()
+  expect(await screen.findByText('상태 요약 간격을 1시간으로 바꿨어요')).toBeInTheDocument()
+})
+
+test('간격을 저장하는 동안 선택 상자는 꺼지지 않고 잠기며, 끝나면 다시 고를 수 있다', async () => {
+  const project = createProject({ statusSummaryInterval: 'H2' })
+  const patch = holdPatch(project)
+  const { user } = renderScreen(<StatusSummarySettings project={project} canManage />, {
+    path: `/projects/${KEY}/settings`,
+    handlers: [patch.handler, http.get(`/api/v1/projects/${KEY}`, () => HttpResponse.json(project))],
+  })
+  await optionNames(user)
+  screen.getByRole('option', { name: '4시간' }).focus()
+  await user.keyboard('{Enter}')
+
+  await waitFor(() => expect(combo()).toHaveAttribute('aria-disabled', 'true'))
+  expect(combo()).toBeEnabled()
+  combo().focus()
+  await user.keyboard('{Enter}')
+  expect(screen.queryByRole('option')).not.toBeInTheDocument()
+  // 닫힌 칸에서 글자를 치면 Radix 가 값을 바꾸려 한다 — 저장 중에는 무시한다.
+  await user.keyboard('하')
+  expect(combo()).toHaveTextContent('4시간')
+  expect(patch.bodies).toEqual([{ statusSummaryInterval: 'H4' }])
+
+  patch.release()
+  await waitFor(() => expect(combo()).not.toHaveAttribute('aria-disabled'))
+  expect(await optionNames(user)).toHaveLength(4)
 })
