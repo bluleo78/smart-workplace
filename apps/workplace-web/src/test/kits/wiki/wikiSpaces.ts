@@ -8,5 +8,9 @@ export const wikiSpace = (id: number, type: WikiSpaceType, role: WikiRole): Wiki
   id, type, name: `공간${id}`, ownerId: 1, role, createdAt: '2026-01-01T00:00:00Z',
 })
 
-/** GET /wiki/spaces 를 주어진 목록으로 답한다. */
-export const wikiSpacesHandler = (spaces: WikiSpace[]) => http.get('/api/v1/wiki/spaces', () => HttpResponse.json(spaces))
+/** GET /wiki/spaces 를 주어진 목록으로 답한다. onCall 은 요청마다 불린다(조회가 끝났는지 기다릴 때). */
+export const wikiSpacesHandler = (spaces: WikiSpace[], onCall?: () => void) =>
+  http.get('/api/v1/wiki/spaces', () => {
+    onCall?.()
+    return HttpResponse.json(spaces)
+  })

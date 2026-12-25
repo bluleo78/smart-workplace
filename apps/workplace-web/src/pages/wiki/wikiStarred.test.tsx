@@ -159,11 +159,22 @@ describe('노트 즐겨찾기 화면', () => {
   })
 
   test('emptyGoesToNotesWhenNoEditableSpace — 편집할 공간이 없으면 「노트로 가기」', async () => {
+    let spacesCalls = 0
     const { user, location } = renderScreen(<WikiStarredView />, {
       path: '/wiki/starred',
-      handlers: [starredHandler([]), wikiSpacesHandler([wikiSpace(4, 'TEAM', 'VIEWER')])],
+      handlers: [
+        starredHandler([]),
+        wikiSpacesHandler([wikiSpace(4, 'TEAM', 'VIEWER')], () => {
+          spacesCalls += 1
+        }),
+      ],
     })
-    await user.click(await screen.findByTestId('wiki-starred-empty-go-notes'))
+    // 받는 동안은 「새 페이지 만들기」(누를 수 없음)라, 「노트로 가기」가 보이면 공간 조회가 끝난 것이다 — 팀·VIEWER 공간은 고르지 않는다.
+    // 공간 목록을 받은 뒤에 판정한다 — 받기 전 화면으로 통과하지 않게.
+    await waitFor(() => expect(spacesCalls).toBe(1))
+    const goNotes = await screen.findByTestId('wiki-starred-empty-go-notes')
+    expect(screen.queryByTestId('wiki-starred-empty-create')).toBeNull()
+    await user.click(goNotes)
     await waitFor(() => expect(location()).toBe('/wiki'))
   })
 

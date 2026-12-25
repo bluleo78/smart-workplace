@@ -19,17 +19,21 @@ export function WikiListEmptyState(props: Omit<ComponentProps<typeof ListEmptySt
 }
 
 /**
- * 다음 행동 단추 하나 — 공간 조회가 성공했고 내 개인 공간이 있으면 「새 페이지 만들기」(빈 페이지를 만들고 연다),
- * 아니면 「노트로 가기」(노트 홈). 조회 중·실패일 때 만들기를 내놓지 않는 건 공간을 모르는 채 잘못된 곳에 만들지 않기 위해서다.
+ * 다음 행동 단추 하나 — 받은 공간 목록에 내 개인 공간이 있으면 「새 페이지 만들기」(빈 페이지를 만들고 연다),
+ * 없거나 못 받았으면(실패·오프라인으로 멈춤) 「노트로 가기」(노트 홈). 공간을 모르는 채 잘못된 곳에 만들지 않는다.
+ * 처음 받는 동안에는 「새 페이지 만들기」를 누를 수 없게 둔다 — 단추가 같은 자리에서 바뀌는 순간 눌러 엉뚱한 곳으로 가지 않게.
  */
 function useWikiEmptyNextAction(testIdPrefix: string): EmptyStateAction {
   const navigate = useNavigate()
   const routes = useWikiRoutes()
   const spaces = useWikiSpaces()
-  const spaceId = spaces.isSuccess ? pickWikiCreateSpaceId(spaces.data) : null
+  // 받은 목록이 있으면 그것으로 정한다 — 다시 받기가 실패해도(isSuccess 가 거짓, 목록은 남음) 단추가 바뀌지 않게.
+  const spaceId = pickWikiCreateSpaceId(spaces.data)
   const { create, isPending } = useCreateWikiPageAndOpen(spaceId)
 
-  if (spaceId == null) {
+  // 처음 실제로 받는 중(isLoading)에는 「새 페이지 만들기」를 누를 수 없게 둔다 — 오프라인으로 멈춘 조회는 끝나지 않으니 「노트로 가기」로 나갈 길을 둔다.
+  const loading = spaces.isLoading
+  if (spaceId == null && !loading) {
     return { label: '노트로 가기', onClick: () => navigate(routes.homePath()), testId: `${testIdPrefix}-go-notes` }
   }
   return {
@@ -39,6 +43,6 @@ function useWikiEmptyNextAction(testIdPrefix: string): EmptyStateAction {
       void create(null).catch(() => undefined)
     },
     testId: `${testIdPrefix}-create`,
-    disabled: isPending,
+    disabled: loading || isPending,
   }
 }
