@@ -12,6 +12,8 @@ import com.workplace.auth.exception.UsernameAlreadyExistsException;
 import com.workplace.auth.oauth.service.OAuthConnectionService;
 import com.workplace.auth.outbound.PushDeviceLoggedOutEvent;
 import com.workplace.auth.repository.RefreshTokenRepository;
+import com.workplace.auth.service.PasswordLoginVerifier.FailedLoginListener;
+import com.workplace.auth.service.PasswordLoginVerifier.VerifiedLogin;
 import com.workplace.global.exception.CryptoException;
 import com.workplace.global.security.AuthDetails;
 import com.workplace.global.security.JwtProperties;
@@ -155,18 +157,18 @@ public class AuthService {
    *
    * <p>자격 검증은 트랜잭션 밖에서 한다(WP-752). 검증 단계가 커넥션을 쥐면 실패 카운터 기록이 두 번째 커넥션을 빌려야 해, 인증 없이 틀린 로그인만 풀 크기만큼
    * 동시에 보내도 풀이 교착됐다. 밖에서는 조회·카운터 기록이 각자 커넥션 하나를 잠깐 쓰고 돌려주며, 비밀번호 해시 계산 동안 커넥션을 쥐지도 않는다. 토큰 발급·저장과
-   * 감사는 그 뒤 트랜잭션 하나로 한다.
+   * 감사는 그 뒤 트랜잭션 하나로 한다. 그 사이 비밀번호가 바뀌었으면 발급하지 않는다(WP-3509).
    */
   public LoginResult login(LoginRequest request) {
     // 잠금·자격 검증 — 실패는 모두 같은 문구·같은 해시 계산 시간(WP-623, PasswordLoginVerifier).
     // 있는 계정의 실패는 감사 로그 「로그인 실패」로 남긴다(WP-1152) — 기록은 요청 스레드 밖에서 해 응답 시간이 갈리지 않는다.
     // 요청 정보(IP·UA)는 계정이 있든 없든 검증 전에 뽑는다 — 있는 계정에서만 뽑으면 그만큼 응답 시간이 갈린다(WP-1161).
     RequestInfo requestInfo = RequestInfo.current();
-    UserResponse user =
-        passwordLoginVerifier.verify(
-            request.username(),
-            request.password(),
-            (failed, reason) -> loginFailureAuditor.recordFailed(failed, reason, requestInfo));
+    FailedLoginListener onFailed =
+        (failed, reason) -> loginFailureAuditor.recordFailed(failed, reason, requestInfo);
+    VerifiedLogin verified =
+        passwordLoginVerifier.verify(request.username(), request.password(), onFailed);
+    UserResponse user = verified.user();
 
     if (!user.isActive()) {
       // 비활성화된 계정 접근 시 한국어 메시지 반환
@@ -176,18 +178,22 @@ public class AuthService {
     // 실패 카운터는 실제 아이디로 센다(WP-624) — 입력값이 아니라 검증된 사용자의 아이디로 초기화한다
     loginAttemptService.loginSucceeded(user.username());
 
-    return tx.execute(status -> issueLogin(user));
+    return tx.execute(status -> issueLogin(verified, onFailed));
   }
 
   /** 검증된 사용자에게 토큰을 발급·저장하고 로그인 감사를 남긴다 — {@link #login} 의 트랜잭션 부분. */
-  private LoginResult issueLogin(UserResponse user) {
+  private LoginResult issueLogin(VerifiedLogin verified, FailedLoginListener onFailed) {
+    UserResponse user = verified.user();
+    // 첫 문장에서 새 세션을 연다 — 겹친 「모두 폐기」가 끝난 뒤에 발급한다(WP-3509). access 토큰에 세션 표식으로도 싣는다(WP-3461).
+    UUID familyId = refreshTokenRepository.openFamily(user.id());
+    // 잠금을 잡은 뒤 비밀번호가 검증 때 그대로인지 다시 본다(WP-3509).
+    passwordLoginVerifier.requireUnchanged(verified, onFailed);
+
     // 활성 멤버십을 먼저 조회 — 정확히 1개면 자동 선택해 tenant-scoped 토큰 발급.
     // (P3 테넌트 선택 UI 전까지 단일 소속 사용자가 도메인 RLS 하에서도 정상 동작하도록.)
     var memberships = membershipRepository.findActiveByUser(user.id());
     Long autoTenantId = memberships.size() == 1 ? memberships.get(0).tenantId() : null;
 
-    // access 토큰에 세션 표식으로 실으려고 family 를 먼저 만든다(WP-3461).
-    UUID familyId = UUID.randomUUID();
     String accessToken =
         jwtTokenProvider.generateAccessToken(
             user.id(), user.username(), autoTenantId, null, familyId);
@@ -242,7 +248,7 @@ public class AuthService {
             .orElseThrow(() -> new InvalidTokenException("사용자를 찾을 수 없습니다."));
     // 토큰 amr 은 SSO 세션만 싣는다 — 비밀번호 세션(PASSWORD)은 기존처럼 amr 없는 토큰을 받는다.
     String amr = AuthDetails.SSO.equals(authMethod) ? AuthDetails.SSO : null;
-    UUID familyId = continuedFamily(sessionId);
+    UUID familyId = continuedFamily(userId, sessionId);
     String accessToken =
         jwtTokenProvider.generateAccessToken(userId, user.username(), tenantId, amr, familyId);
     String refreshToken = jwtTokenProvider.generateRefreshToken(userId, tenantId, amr);
@@ -258,9 +264,9 @@ public class AuthService {
   }
 
   /** 이어 쓸 family — 살아 있는 세션이면 그 family, 끝난 세션이면 401. 세션 표식이 없는 토큰만 새 family 를 연다(WP-3461). */
-  private UUID continuedFamily(UUID sessionId) {
+  private UUID continuedFamily(Long userId, UUID sessionId) {
     if (sessionId == null) {
-      return UUID.randomUUID();
+      return refreshTokenRepository.openFamily(userId);
     }
     loginSessions.lockAndRequireAlive(sessionId);
     return sessionId;
@@ -390,7 +396,7 @@ public class AuthService {
     Long tenantId = memberships.size() == 1 ? memberships.get(0).tenantId() : null;
     String refreshToken =
         jwtTokenProvider.generateRefreshToken(user.id(), tenantId, AuthDetails.SSO);
-    storeRefreshToken(user.id(), refreshToken, UUID.randomUUID());
+    storeRefreshToken(user.id(), refreshToken, refreshTokenRepository.openFamily(user.id()));
     logLogin(user, tenantId, "SSO 로그인 성공", Map.of("method", "sso"));
     return new SsoSession(refreshToken, tenantId);
   }
@@ -414,7 +420,8 @@ public class AuthService {
     // 토큰 amr 은 SSO 세션만 싣는다(selectTenant 와 같은 규칙).
     String amr = AuthDetails.SSO.equals(authMethod) ? AuthDetails.SSO : null;
     String refreshToken = jwtTokenProvider.generateRefreshToken(userId, tenantId, amr);
-    storeRefreshToken(userId, refreshToken, UUID.randomUUID());
+    // 사용자 잠금은 위 revokeAllByUserId 가 이미 쥐고 있어 다시 잡아도 기다리지 않는다(WP-3509).
+    storeRefreshToken(userId, refreshToken, refreshTokenRepository.openFamily(userId));
     return refreshToken;
   }
 

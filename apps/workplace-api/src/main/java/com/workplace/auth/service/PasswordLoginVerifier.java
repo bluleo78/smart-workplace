@@ -40,10 +40,10 @@ public class PasswordLoginVerifier {
   }
 
   /**
-   * 잠금 확인 후 자격을 검증해 사용자를 돌려준다. 실패는 모두 같은 {@link InvalidCredentialsException}. 비활성 계정 판정은 비밀번호가 맞은 뒤
-   * 호출자가 한다(비밀번호를 모르면 알 수 없게).
+   * 잠금 확인 후 자격을 검증해 사용자와 비교한 해시를 돌려준다. 실패는 모두 같은 {@link InvalidCredentialsException}. 비활성 계정 판정은
+   * 비밀번호가 맞은 뒤 호출자가 한다(비밀번호를 모르면 알 수 없게).
    */
-  public UserResponse verify(String rawUsername, String rawPassword) {
+  public VerifiedLogin verify(String rawUsername, String rawPassword) {
     return verify(rawUsername, rawPassword, null);
   }
 
@@ -51,7 +51,8 @@ public class PasswordLoginVerifier {
    * {@link #verify(String, String)} 에 실패 알림을 더한다(WP-1152). 있는 사람 계정의 로그인이 실패했을 때만 사유와 함께 onFailed 를
    * 부른다 — 없는 아이디·AI 계정·이미 잠긴 계정은 부르지 않는다. 받는 쪽은 응답 시간이 계정 존재로 갈리지 않게 곧바로 돌아와야 한다.
    */
-  public UserResponse verify(String rawUsername, String rawPassword, FailedLoginListener onFailed) {
+  public VerifiedLogin verify(
+      String rawUsername, String rawPassword, FailedLoginListener onFailed) {
     String username = canonicalUsername(rawUsername);
     if (loginAttemptService.isBlocked(username)) {
       throw new AccountLockedException("로그인 시도 횟수를 초과하였습니다. 잠시 후 다시 시도해 주세요.");
@@ -74,7 +75,22 @@ public class PasswordLoginVerifier {
       }
       throw new InvalidCredentialsException(INVALID);
     }
-    return user.get();
+    return new VerifiedLogin(user.get(), stored.get());
+  }
+
+  /**
+   * 검증 때 비교한 비밀번호 해시가 지금도 그대로인지 다시 본다(WP-3509). 사용자 잠금을 잡은 뒤 부른다 — 겹친 비밀번호 변경이 커밋한 새 해시가 보인다. 바뀌었으면
+   * 틀린 비밀번호와 같이 거절하되, 보낼 때는 맞는 비밀번호였으므로 실패 횟수는 올리지 않는다. 감사는 전용 풀이 따로 써 이 트랜잭션의 롤백과 상관없다.
+   */
+  public void requireUnchanged(VerifiedLogin verified, FailedLoginListener onFailed) {
+    UserResponse user = verified.user();
+    if (userRepository
+        .findPasswordById(user.id())
+        .filter(verified.passwordHash()::equals)
+        .isEmpty()) {
+      onFailed.failed(user, LoginFailureReason.BAD_PASSWORD);
+      throw new InvalidCredentialsException(INVALID);
+    }
   }
 
   /**
@@ -92,6 +108,16 @@ public class PasswordLoginVerifier {
   private static LoginFailureReason failureReason(FailureOutcome outcome, boolean noPassword) {
     if (outcome == FailureOutcome.LOCKED) return LoginFailureReason.LOCKED;
     return noPassword ? LoginFailureReason.NO_PASSWORD : LoginFailureReason.BAD_PASSWORD;
+  }
+
+  /** 검증된 사용자와 그때 비교한 비밀번호 해시(WP-3509). */
+  public record VerifiedLogin(UserResponse user, String passwordHash) {
+
+    /** 해시가 로그에 찍히지 않게 뺀다. */
+    @Override
+    public String toString() {
+      return "VerifiedLogin[user=" + user + "]";
+    }
   }
 
   /** 있는 사람 계정의 비밀번호 로그인 실패 알림. */

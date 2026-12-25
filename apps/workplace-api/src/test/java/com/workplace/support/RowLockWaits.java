@@ -253,6 +253,18 @@ public final class RowLockWaits {
     return hold(txManager, tenantId, first, inTransaction, false, waiting);
   }
 
+  /** request 를 tenantId 컨텍스트로 실행해 값 또는 예외를 돌려준다 — 겹침 테스트의 두 번째 스레드가 쓴다. */
+  public static Object resultAs(long tenantId, Callable<Object> request) {
+    TenantContext.set(tenantId);
+    try {
+      return request.call();
+    } catch (Exception e) {
+      return e;
+    } finally {
+      TenantContext.clear();
+    }
+  }
+
   /** second 가 first 의 잠금을 기다리는 상태가 될 때까지 기다리고, 그러지 않으면 실패한다. */
   private interface Waiting {
     void await(Future<?> second) throws Exception;
@@ -307,18 +319,7 @@ public final class RowLockWaits {
         if (f1.isDone()) f1.get();
         throw new AssertionError("first 가 커밋 전 멈춤에 닿지 못했다");
       }
-      Future<Object> f2 =
-          pool.submit(
-              () -> {
-                TenantContext.set(tenantId);
-                try {
-                  return second.call();
-                } catch (Exception e) {
-                  return e;
-                } finally {
-                  TenantContext.clear();
-                }
-              });
+      Future<Object> f2 = pool.submit(() -> resultAs(tenantId, second));
       if (waiting == null) {
         // first 가 잠금을 쥔 채이므로, second 가 그 잠금을 기다리면 여기서 시간 초과로 실패한다.
         Object result = f2.get(5, TimeUnit.SECONDS);
