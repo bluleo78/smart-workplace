@@ -486,7 +486,10 @@ public class IssueRecurrenceRepository {
         .execute();
   }
 
-  /** 답을 기다리는 질문을 비운다 — 기한(7일)이 지난 질문을 답으로 보지 않을 때, 질문 없이 끝난 뒤 회차가 앞선 질문을 낡게 만들 때. */
+  /**
+   * 답을 기다리는 질문을 비운다 — 기한(7일)이 지난 질문을 답으로 보지 않을 때, 질문 없이 끝난 뒤 회차가 앞선 질문을 낡게 만들 때, 질문 없이 성공한 「지금 실행」이
+   * 앞선 테스트 질문을 낡게 만들 때(WP-3620).
+   */
   public void clearPendingQuestion(long issueId) {
     dsl.update(ISSUE_RECURRENCE)
         .set(cleared(QUESTION_FIELDS))

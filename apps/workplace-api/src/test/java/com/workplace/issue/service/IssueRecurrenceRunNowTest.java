@@ -412,12 +412,7 @@ class IssueRecurrenceRunNowTest extends IntegrationTestBase {
     assertThat(recurrenceService.runDue(Instant.now())).isEqualTo(1);
     report(row().get(ISSUE_RECURRENCE.PENDING_RUN_ID), true, "초안을 올릴까요?", true, null)
         .andExpect(status().isNoContent());
-    dsl.update(ISSUE_RECURRENCE)
-        .set(
-            ISSUE_RECURRENCE.PENDING_QUESTION_ASKED_AT,
-            Instant.now().minus(8, ChronoUnit.DAYS).atOffset(ZoneOffset.UTC))
-        .where(ISSUE_RECURRENCE.ISSUE_ID.eq(issueId))
-        .execute();
+    expirePendingQuestion();
 
     runNow(owner).andExpect(status().isAccepted());
   }
@@ -505,6 +500,113 @@ class IssueRecurrenceRunNowTest extends IntegrationTestBase {
     assertThat(followUpEvents().get(1).test()).isFalse();
   }
 
+  // WP-3620: 질문 없이 성공한 「지금 실행」은 앞선 「지금 실행」 질문을 낡게 만든다 — 남으면 그 뒤의 글이 옛 쓰기를 허락한다.
+  @Test
+  void 지금_실행을_다시_눌러_질문_없이_끝나면_앞선_질문과_멈춘_쓰기를_비운다() throws Exception {
+    askByRunNow();
+    runNow(owner).andExpect(status().isAccepted());
+    report(row().get(ISSUE_RECURRENCE.TEST_RUN_ID), true, "정리했습니다", false, null)
+        .andExpect(status().isNoContent());
+
+    Record done = row();
+    assertThat(done.get(ISSUE_RECURRENCE.PENDING_QUESTION_MESSAGE_ID)).isNull();
+    assertThat(done.get(ISSUE_RECURRENCE.PENDING_QUESTION_TEXT)).isNull();
+    assertThat(done.get(ISSUE_RECURRENCE.PENDING_QUESTION_ASKED_AT)).isNull();
+    assertThat(done.get(ISSUE_RECURRENCE.PENDING_QUESTION_ANSWERER)).isNull();
+    assertThat(done.get(ISSUE_RECURRENCE.PENDING_QUESTION_ACTIONS)).isNull();
+
+    chat(owner, "진행해 주세요");
+    assertThat(followUpEvents()).isEmpty();
+    assertThat(row().get(ISSUE_RECURRENCE.FOLLOW_UP_RUN_ID)).isNull();
+  }
+
+  @Test
+  void 앞선_질문에_답할_사람이_다른_구성원이어도_질문_없이_끝난_지금_실행이_비운다() throws Exception {
+    askByRunNow();
+    // 앞선 「지금 실행」을 다른 구성원이 누른 상태 — 이 개인 작업은 주인만 누를 수 있어 답할 사람만 바꿔 놓는다.
+    long other = withMembership(TestFixtures.createHuman(dsl));
+    dsl.update(ISSUE_RECURRENCE)
+        .set(ISSUE_RECURRENCE.PENDING_QUESTION_ANSWERER, other)
+        .where(ISSUE_RECURRENCE.ISSUE_ID.eq(issueId))
+        .execute();
+
+    runNow(owner).andExpect(status().isAccepted());
+    report(row().get(ISSUE_RECURRENCE.TEST_RUN_ID), true, "정리했습니다", false, null)
+        .andExpect(status().isNoContent());
+
+    assertThat(row().get(ISSUE_RECURRENCE.PENDING_QUESTION_MESSAGE_ID)).isNull();
+    assertThat(row().get(ISSUE_RECURRENCE.PENDING_QUESTION_ACTIONS)).isNull();
+  }
+
+  @Test
+  void 다시_누른_지금_실행이_실패하면_앞선_질문은_남아_답할_수_있다() throws Exception {
+    long question = askByRunNow();
+    runNow(owner).andExpect(status().isAccepted());
+    report(row().get(ISSUE_RECURRENCE.TEST_RUN_ID), false, "메일 계정 연결이 끊겼습니다", false, null)
+        .andExpect(status().isNoContent());
+
+    assertThat(row().get(ISSUE_RECURRENCE.PENDING_QUESTION_MESSAGE_ID)).isEqualTo(question);
+    assertThat(row().get(ISSUE_RECURRENCE.PENDING_QUESTION_ACTIONS)).contains("send_mail");
+
+    chat(owner, "보내 줘");
+    assertThat(followUpEvents()).hasSize(1);
+    var f = followUpEvents().get(0);
+    assertThat(f.test()).isTrue();
+    assertThat(f.followUp().permittedActions())
+        .extracting(a -> a.tool())
+        .containsExactly("send_mail");
+  }
+
+  @Test
+  void 다시_누른_지금_실행의_결과를_못_받으면_앞선_질문은_남는다() throws Exception {
+    long question = askByRunNow();
+    runNow(owner).andExpect(status().isAccepted());
+    overdueTestRun();
+
+    recurrenceService.runDue(Instant.now());
+
+    assertThat(row().get(ISSUE_RECURRENCE.TEST_RUN_ID)).isNull();
+    assertThat(row().get(ISSUE_RECURRENCE.PENDING_QUESTION_MESSAGE_ID)).isEqualTo(question);
+    assertThat(row().get(ISSUE_RECURRENCE.PENDING_QUESTION_ACTIONS)).contains("send_mail");
+  }
+
+  @Test
+  void 질문_없이_끝난_지금_실행은_정기_회차가_남긴_질문을_비우지_않는다() throws Exception {
+    setNextRunAt(Instant.now().minusSeconds(60));
+    assertThat(recurrenceService.runDue(Instant.now())).isEqualTo(1);
+    report(row().get(ISSUE_RECURRENCE.PENDING_RUN_ID), true, "초안을 올릴까요?", true, null)
+        .andExpect(status().isNoContent());
+    Long question = row().get(ISSUE_RECURRENCE.PENDING_QUESTION_MESSAGE_ID);
+    // 기한(7일)이 지나야 「지금 실행」을 누를 수 있다.
+    expirePendingQuestion();
+
+    runNow(owner).andExpect(status().isAccepted());
+    report(row().get(ISSUE_RECURRENCE.TEST_RUN_ID), true, "정리했습니다", false, null)
+        .andExpect(status().isNoContent());
+
+    assertThat(row().get(ISSUE_RECURRENCE.PENDING_QUESTION_MESSAGE_ID)).isEqualTo(question);
+  }
+
+  @Test
+  void 다시_누른_지금_실행이_또_물으면_새_질문으로_바뀐다() throws Exception {
+    long first = askByRunNow();
+    runNow(owner).andExpect(status().isAccepted());
+    report(
+            row().get(ISSUE_RECURRENCE.TEST_RUN_ID),
+            true,
+            "일정을 지울까요?",
+            true,
+            List.of(Map.of("tool", "delete_event")))
+        .andExpect(status().isNoContent());
+
+    assertThat(row().get(ISSUE_RECURRENCE.PENDING_QUESTION_MESSAGE_ID))
+        .isNotNull()
+        .isNotEqualTo(first);
+    assertThat(row().get(ISSUE_RECURRENCE.PENDING_QUESTION_ACTIONS))
+        .contains("delete_event")
+        .doesNotContain("send_mail");
+  }
+
   // ───────────────────────────── 대기 시간 초과·삭제 ─────────────────────────────
 
   @Test
@@ -512,12 +614,7 @@ class IssueRecurrenceRunNowTest extends IntegrationTestBase {
     Record before = row();
     runNow(owner).andExpect(status().isAccepted());
     String testRun = row().get(ISSUE_RECURRENCE.TEST_RUN_ID);
-    dsl.update(ISSUE_RECURRENCE)
-        .set(
-            ISSUE_RECURRENCE.TEST_RUN_DISPATCHED_AT,
-            Instant.now().minus(41, ChronoUnit.MINUTES).atOffset(ZoneOffset.UTC))
-        .where(ISSUE_RECURRENCE.ISSUE_ID.eq(issueId))
-        .execute();
+    overdueTestRun();
 
     assertThat(recurrenceService.runDue(Instant.now())).isZero();
 
@@ -567,6 +664,19 @@ class IssueRecurrenceRunNowTest extends IntegrationTestBase {
     assertThat(after.get(ISSUE_RECURRENCE.ENABLED)).isEqualTo(before.get(ISSUE_RECURRENCE.ENABLED));
   }
 
+  /** 「지금 실행」이 메일 보내기를 멈추고 질문으로 끝난 상태를 만들고 그 질문 글 id 를 돌려준다. */
+  private long askByRunNow() throws Exception {
+    runNow(owner).andExpect(status().isAccepted());
+    report(
+            row().get(ISSUE_RECURRENCE.TEST_RUN_ID),
+            true,
+            "메일을 보낼까요?",
+            true,
+            List.of(Map.of("tool", "send_mail")))
+        .andExpect(status().isNoContent());
+    return row().get(ISSUE_RECURRENCE.PENDING_QUESTION_MESSAGE_ID);
+  }
+
   private ResultActions runNow(long as) throws Exception {
     return call(post(path() + "/test-runs"), as);
   }
@@ -599,6 +709,26 @@ class IssueRecurrenceRunNowTest extends IntegrationTestBase {
   /** 지금까지 보낸 이어 처리 이벤트(보낸 순). */
   private List<IssueRecurringRunEvent> followUpEvents() {
     return events.stream(IssueRecurringRunEvent.class).filter(e -> e.followUp() != null).toList();
+  }
+
+  /** 남은 질문을 답 기한(7일)이 지난 것으로 만든다. */
+  private void expirePendingQuestion() {
+    dsl.update(ISSUE_RECURRENCE)
+        .set(
+            ISSUE_RECURRENCE.PENDING_QUESTION_ASKED_AT,
+            Instant.now().minus(8, ChronoUnit.DAYS).atOffset(ZoneOffset.UTC))
+        .where(ISSUE_RECURRENCE.ISSUE_ID.eq(issueId))
+        .execute();
+  }
+
+  /** 도는 「지금 실행」을 결과 대기 시간(40분)이 지난 것으로 만든다. */
+  private void overdueTestRun() {
+    dsl.update(ISSUE_RECURRENCE)
+        .set(
+            ISSUE_RECURRENCE.TEST_RUN_DISPATCHED_AT,
+            Instant.now().minus(41, ChronoUnit.MINUTES).atOffset(ZoneOffset.UTC))
+        .where(ISSUE_RECURRENCE.ISSUE_ID.eq(issueId))
+        .execute();
   }
 
   private void setNextRunAt(Instant t) {
