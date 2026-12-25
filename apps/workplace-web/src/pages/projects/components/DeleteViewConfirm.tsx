@@ -10,6 +10,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { useValueWhileOpen } from '@/hooks/useLastPresent'
 
 interface Props {
   /** 삭제 확인 대상 뷰 이름 — null 이면 닫힘. */
@@ -23,6 +24,8 @@ interface Props {
 }
 
 export function DeleteViewConfirm({ targetName, open, onClose, onConfirm }: Props) {
+  // 글에만 쓴다 — 호출부는 닫는 순간 대상을 비우지만 창은 닫힘 애니메이션 동안 남는다(WP-3487).
+  const shownName = useValueWhileOpen(targetName, open)
   return (
     <AlertDialog
       open={open}
@@ -34,7 +37,7 @@ export function DeleteViewConfirm({ targetName, open, onClose, onConfirm }: Prop
         <AlertDialogHeader>
           <AlertDialogTitle>저장된 뷰 삭제</AlertDialogTitle>
           <AlertDialogDescription>
-            &apos;{targetName}&apos; 뷰를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.
+            &apos;{shownName}&apos; 뷰를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
