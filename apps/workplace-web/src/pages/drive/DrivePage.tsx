@@ -55,6 +55,7 @@ import { useHistoryParam } from '@/hooks/useHistoryParam'
 import { useIsCoarsePointer } from '@/hooks/useIsCoarsePointer'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useListUnavailable } from '@/hooks/useListUnavailable'
+import { focusLost } from '@/hooks/useRestoreFocusOnExit'
 import { buildDriveContext } from '@/lib/aiScreenContext/builders/drive'
 import { extractApiError, extractApiErrorCode, handleApiError, isNotFoundError, isNotFoundOrForbiddenError } from '@/lib/api-error'
 import { appUrl, driveFolderPath } from '@/lib/appUrl'
@@ -970,10 +971,14 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   const focusRestoreTries = useRef(0)
   // 판정 체인은 하나만 — 커밋이 잦을 때마다 타이머를 새로 걸면 횟수 기준 상한을 일찍 소진한다(WP-2868).
   const focusRestoreTimer = useRef<number | null>(null)
+  // 초점을 잃었는지 — 본문이거나, 채널 「파일」 서랍처럼 대화상자 안에 그린 화면이면 그 대화상자 상자 자체일 때(WP-3557).
+  // 초점을 가진 요소가 사라지면 Radix 가 초점을 대화상자 상자로 가져간다. 대화상자 안의 단추·입력에 있으면 사용자가 옮긴 것이라 잃은 것이 아니다.
+  function isFocusLost() {
+    return focusLost() || document.activeElement === listRegionRef.current?.closest('[role="dialog"]')
+  }
   function focusListIfLost() {
     const region = listRegionRef.current
-    const active = document.activeElement
-    if (region == null || (active != null && active !== document.body)) return
+    if (region == null || !isFocusLost()) return
     region.setAttribute('tabindex', '-1')
     region.addEventListener('blur', () => region.removeAttribute('tabindex'), { once: true })
     region.focus()
@@ -987,12 +992,11 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     }, delay)
   }
   // 기다리는 요청이 있고 행이 따라잡았을 때만 요청을 거두고 판정한다. 행이 낡았으면 요청을 남겨 따라잡는 커밋의 효과가 이어받는다.
-  // 초점이 아직 본문이 아니면(확인 창 단추·행 단추가 아직 살아 있으면) 마감까지 판정을 미룬다 — 그 시점에 판정하면 가드에 막혀
+  // 초점을 아직 잃지 않았으면(확인 창 단추·행 단추가 아직 살아 있으면) 마감까지 판정을 미룬다 — 그 시점에 판정하면 가드에 막혀
   // 패딩이 지워지고 곧 본문으로 떨어지는 순간을 놓친다(WP-2868: 영구삭제·휴지통 비우기). 초점이 다른 곳에 있으면 끝까지 안 건드린다.
   function flushFocusRestore() {
     if (!focusRestorePending.current || !rowsSettledRef.current) return
-    const active = document.activeElement
-    if (active != null && active !== document.body) {
+    if (!isFocusLost()) {
       if (focusRestoreTries.current < FOCUS_RESTORE_MAX_TRIES) {
         focusRestoreTries.current += 1
         scheduleFocusFlush(50)
