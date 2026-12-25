@@ -2078,6 +2078,20 @@ describe('propose_create_event (assistant)', () => {
     });
   });
 
+  // WP-3603: 충돌 문구가 참석자 줄을 덮어쓰면, 카드만 보고 누가 초대되는지 모른 채 승인하게 된다.
+  it('겹치는 일정이 있어도 summary 에 참석자 줄이 충돌 경고와 함께 남는다 (WP-3603)', async () => {
+    const c = client();
+    c.sc.searchMembers.mockResolvedValue([{ userId: 5, username: 'minsu', name: '김민수', active: true }]);
+    c.sc.listEvents.mockResolvedValue([
+      { id: 11, title: '기존 회의', description: null, startsAt: '2026-06-26T01:30:00Z', endsAt: '2026-06-26T02:30:00Z', allDay: false },
+    ]);
+    await withSidecar(async (sidecar) => {
+      await find(buildTools(c, 7, 'assistant'), 'propose_create_event').handler({ ...base, attendees: ['minsu'] });
+      const [w] = readLines(sidecar);
+      expect(w.summary).toBe(`${base.summary}\n참석자: 김민수(minsu)\n[충돌] 같은 시간대에 겹침 1건이 있습니다: 기존 회의`);
+    });
+  });
+
   it('#852: 찾을 수 없거나 비활성인 참석자는 한 번에 모아 오류로 돌려주고 제안을 만들지 않는다', async () => {
     const c = client();
     c.sc.searchMembers.mockImplementation(async ({ search }: { search?: string }) =>
