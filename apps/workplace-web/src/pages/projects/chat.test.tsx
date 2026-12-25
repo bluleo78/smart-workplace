@@ -162,24 +162,25 @@ describe('수정·권한', () => {
 
 describe('입력 송신·전송 실패 (WP-2431, E2E 에서 이관)', () => {
   // #37 — 입력 중 typing 송신: 본문이 바뀌면 POST /typing, 3초 안에는 다시 보내지 않는다(throttle).
-  // throttle 은 Date.now 차이로 판정하므로 Date.now 만 오프셋으로 앞당긴다(실시간 3초를 기다리지 않고 결정적으로).
+  // throttle 은 Date.now 차이로 판정하므로 Date.now 를 고정해 두고 옮긴다(실시간 3초를 기다리지 않고 결정적으로).
   test('입력하면 typing 을 한 번 보내고, 3초 안에 더 입력해도 보내지 않으며, 3초가 지난 뒤 입력하면 다시 보낸다', async () => {
     const requests = recordRequests()
     const { user } = await openChat(thread())
     const input = screen.getByTestId('chat-composer-input')
     const typingPath = `/api/v1/chat/threads/${THREAD_ID}/typing`
-    const realNow = Date.now.bind(Date)
-    let offset = 0
-    const spy = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset)
+    // 실제 시각을 더하면 입력이 느린 기계에서 3초를 넘겨 버린다(WP-3597) — 시각을 멈춰 두고 테스트가 직접 옮긴다.
+    const start = Date.now()
+    let now = start
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => now)
     try {
       await user.type(input, '타이핑')
       await waitFor(() => expect(requests.count('POST', typingPath)).toBe(1))
-      offset = 2900 // 아직 3초 안
+      now = start + 2900 // 아직 3초 안
       await user.type(input, ' 계속')
       // typing POST 는 MSW 로 비동기로 나가므로, 잘못 나간 두 번째 요청이 기록될 틈을 준 뒤 부재를 본다.
       await settleAbsence()
       expect(requests.count('POST', typingPath)).toBe(1)
-      offset = 3100 // 3초 경과
+      now = start + 3100 // 3초 경과
       await user.type(input, '!')
       await waitFor(() => expect(requests.count('POST', typingPath)).toBe(2))
     } finally {
