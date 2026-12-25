@@ -179,6 +179,43 @@ it('이름 안내를 띄운 뒤 취소로 닫고 다시 열면 안내가 없다'
   expect(within(screen.getByRole('dialog')).queryByRole('alert')).not.toBeInTheDocument()
 })
 
+/**
+ * 만들기 성공 뒤 창이 닫히고 새 정의의 선택 상자에 초점이 남는지 본다(WP-3568) — 창을 연 단추는 다시 그려지며 사라진다.
+ * onCreated 는 만들기 요청이 왔을 때 불린다 — 뒤이은 목록 재조회에도 새 정의가 남게 목록을 바꾼다.
+ */
+async function createAndExpectPickerFocus(newId: number, onCreated: () => void) {
+  const created = { ...workflowDetail, id: newId, name: '탐색', activeVersion: null }
+  server.use(
+    http.post('/api/v1/projects/7/workflows', () => { onCreated(); return HttpResponse.json(created) }),
+    http.get('/api/v1/workflows/' + newId, () => HttpResponse.json(created)),
+    http.get('/api/v1/workflows/' + newId + '/versions', () => HttpResponse.json([])),
+  )
+  await userEvent.click(await screen.findByRole('button', { name: '워크플로우 만들기' }))
+  const dialog = screen.getByRole('dialog', { name: '워크플로우 만들기' })
+  fireEvent.change(within(dialog).getByLabelText('이름'), { target: { value: '탐색' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: '만들기' }))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '워크플로우 만들기' })).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.getByRole('combobox', { name: '워크플로우 선택' })).toHaveValue(String(newId)))
+  await waitFor(() => expect(screen.getByRole('combobox', { name: '워크플로우 선택' })).toHaveFocus())
+}
+
+it('create_fromEmptyState_focusesNewWorkflowPicker', async () => {
+  const { setSummaries } = renderWorkflow({ empty: true })
+  await createAndExpectPickerFocus(44, () => setSummaries([
+    { id: 44, name: '탐색', enabled: false, activeVersionNo: null, draftChanged: true },
+  ]))
+})
+
+it('create_withExistingWorkflow_focusesNewWorkflowPicker', async () => {
+  const { setSummaries } = renderWorkflow()
+  // 상세가 그려진 뒤의 머리에서 「＋」를 누른다 — 불러오는 중의 임시 머리는 곧 갈린다
+  await screen.findByRole('tab', { name: 'YAML' })
+  await createAndExpectPickerFocus(44, () => setSummaries([
+    { id: 42, name: '작업 정리', enabled: false, activeVersionNo: 2, draftChanged: false },
+    { id: 44, name: '탐색', enabled: false, activeVersionNo: null, draftChanged: true },
+  ]))
+})
+
 it('로그아웃 뒤 늦게 끝난 워크플로우 생성은 화면 캐시를 되살리지 않는다', async () => {
   const { getSummaries } = renderWorkflow({ empty: true })
   let releaseCreate!: () => void
@@ -1916,7 +1953,7 @@ it('그래프 보기는 새 오류 수를 숨긴 상태 영역으로 알린다',
   expect(live).toHaveClass('sr-only')
 })
 
-it('상세 불러오기 실패 뒤 워크플로우를 만들면 드롭다운으로 초점을 옮기지 않는다', async () => {
+it('상세 불러오기 실패 뒤 워크플로우를 만들어도 새 정의의 드롭다운에 초점이 간다', async () => {
   renderWorkflow({ multiple: true, search: '?workflow=42' })
   server.use(
     http.get('/api/v1/workflows/43', () => HttpResponse.json({ message: 'x' }, { status: 500 })),
@@ -1940,9 +1977,47 @@ it('상세 불러오기 실패 뒤 워크플로우를 만들면 드롭다운으�
   fireEvent.click(within(dialog).getByRole('button', { name: '만들기' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   await waitFor(() => expect(screen.getByRole('combobox', { name: '워크플로우 선택' })).toHaveValue('44'))
-  expect(document.activeElement).not.toBe(screen.getByRole('combobox', { name: '워크플로우 선택' }))
+  await waitFor(() => expect(screen.getByRole('combobox', { name: '워크플로우 선택' })).toHaveFocus())
   // 만들기 뒤 새 정의 상세 재조회가 그려질 때까지 기다린다 — 열린 요청을 남기지 않는다
   await screen.findByRole('tab', { name: 'YAML' })
+})
+
+it('선택 상자에 초점이 있을 때 목록이 비었다가 다시 생겨도 새 선택 상자로 초점을 끌어오지 않는다', async () => {
+  const { setSummaries, refreshSummaries } = renderWorkflow()
+  await screen.findByRole('tab', { name: 'YAML' })
+  act(() => screen.getByRole('combobox', { name: '워크플로우 선택' }).focus())
+  // 다른 곳에서 모두 지워져 목록이 빈 채로 다시 온다 — 이어받을 선택 상자가 없다
+  setSummaries([])
+  await act(refreshSummaries)
+  await screen.findByTestId('workflow-empty')
+  setSummaries([{ id: 42, name: '작업 정리', enabled: false, activeVersionNo: 2, draftChanged: false }])
+  await act(refreshSummaries)
+  await screen.findByRole('tab', { name: 'YAML' })
+  expect(screen.getByRole('combobox', { name: '워크플로우 선택' })).not.toHaveFocus()
+})
+
+it('실패한 상세를 다시 불러오는 동안 선택 상자를 떠났으면 다 불러와도 초점을 끌어오지 않는다', async () => {
+  renderWorkflow({ multiple: true, search: '?workflow=42' })
+  server.use(http.get('/api/v1/workflows/43', () => HttpResponse.json({ message: 'x' }, { status: 500 })))
+  fireEvent.change(await screen.findByRole('combobox', { name: '워크플로우 선택' }), { target: { value: '43' } })
+  const retry = await screen.findByRole('button', { name: '다시 불러오기' }, { timeout: 15000 })
+  expect(screen.getByRole('combobox', { name: '워크플로우 선택' })).toHaveFocus()
+  const hold = gate()
+  server.use(
+    http.get('/api/v1/workflows/43', async () => {
+      await hold.promise
+      return HttpResponse.json({ ...workflowDetail, id: 43, name: '다른 워크플로우' })
+    }),
+    http.get('/api/v1/workflows/43/versions', () => HttpResponse.json([{ versionNo: 2, createdAt: draftTime, createdBy: null, activeRuns: 0 }])),
+    http.get('/api/v1/workflows/43/versions/2', () => HttpResponse.json({ versionNo: 2, sourceYaml: 'name: 다른 워크플로우', model: { nodes: [] } })),
+  )
+  // 초점을 선택 상자에 둔 채 다시 불러온다 — fireEvent 는 초점을 옮기지 않는다
+  fireEvent.click(retry)
+  await screen.findByText('워크플로우를 불러오는 중…')
+  act(() => screen.getByRole('button', { name: '워크플로우 만들기' }).focus())
+  hold.release()
+  await screen.findByRole('tab', { name: 'YAML' })
+  expect(screen.getByRole('combobox', { name: '워크플로우 선택' })).not.toHaveFocus()
 })
 
 it('상세 불러오기 실패 뒤 다시 불러와 선택 화면이 그려져도 드롭다운으로 초점을 옮기지 않는다', async () => {

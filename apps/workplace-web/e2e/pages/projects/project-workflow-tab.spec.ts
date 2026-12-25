@@ -131,6 +131,84 @@ test('workflowTab_desktopShowsProblemsBesideEditor_mobileStacksProblems', { tag:
   }).toBe(true)
 })
 
+/**
+ * WP-3568: 키보드로 워크플로우를 만들면 창을 연 단추가 다시 그려지며 사라지므로 새 선택 상자가 초점을 받는다.
+ * 창 닫힘(애니메이션·초점 복귀)이 끝난 뒤를 보려고 창이 사라진 다음에 단언한다. Esc 로 닫으면 연 단추로 돌아간다.
+ */
+for (const width of [1440, 390]) {
+  test(`workflowTab_createByKeyboard_focusesPicker_escReturnsToOpener_${width}`, { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    await mockWorkflow(page)
+    await page.setViewportSize({ width, height: 900 })
+    // 빈 목록에서 시작해 POST 마다 새 정의(51, 52)를 목록·상세에 더하는 상태 있는 스텁 — 뒤에 건 route 가 mockWorkflow 를 이긴다
+    const created: WorkflowDetail[] = []
+    await page.route('**/api/v1/projects/7/workflows', (route) => {
+      if (route.request().method() !== 'POST') {
+        return route.fulfill({
+          json: created.map(({ id, name }): WorkflowSummary => ({ id, name, enabled: false, activeVersionNo: null, draftChanged: true, manualStart: false, assignedStart: false })),
+        })
+      }
+      const item: WorkflowDetail = {
+        id: 51 + created.length, projectId: 7, name: (route.request().postDataJSON() as { name: string }).name, enabled: false,
+        activeVersion: null, draftYaml: 'nodes: {}', draftUpdatedAt: '2026-12-25T00:00:00Z', draftProblems: [],
+      }
+      created.push(item)
+      // 라이브처럼 「만드는 중」(입력칸 잠김)이 한 번 그려진 뒤 응답이 오게 늦춘다 — 곧바로 답하면 창 닫힘과의 순서가 달라진다
+      return new Promise((resolve) => setTimeout(resolve, 300)).then(() => route.fulfill({ json: item }))
+    })
+    await page.route(/\/api\/v1\/workflows\/5[12]$/, (route) => route.fulfill({
+      json: created.find((item) => route.request().url().endsWith('/' + item.id)),
+    }))
+    await page.goto('/projects/WP/workflow')
+
+    const opener = page.getByRole('button', { name: '워크플로우 만들기' })
+    const dialog = page.getByRole('dialog', { name: '워크플로우 만들기' })
+    // 좁은 폭은 폭을 잰 뒤 머리가 좁은 배치로 갈린다 — 갈린 뒤의 머리에서 선택 상자를 찾아야 갈리며 잃은 초점을 잡아낸다
+    const header = width < HEADER_NARROW_WIDTH ? page.getByTestId('workflow-header-main') : page
+    const picker = header.getByRole('combobox', { name: '워크플로우 선택' })
+    /** 초점 있는 만들기 단추를 Enter 로 열고 이름을 넣어 Enter 로 만든다 */
+    const createByKeyboard = async (name: string) => {
+      await opener.focus()
+      await page.keyboard.press('Enter')
+      await dialog.getByLabel('이름').fill(name)
+      await page.keyboard.press('Enter')
+      await expect(dialog).toHaveCount(0)
+    }
+
+    // 빈 상태 단추로 만들기
+    await createByKeyboard('첫째')
+    await expect(picker).toHaveValue('51')
+    await expect(picker).toBeFocused()
+
+    // 머리의 「＋」로 만들기
+    await createByKeyboard('둘째')
+    await expect(picker).toHaveValue('52')
+    await expect(picker).toBeFocused()
+
+    // 선택 상자에서 다른 워크플로우를 골라 머리가 다시 그려져도 새 선택 상자에 남는다
+    await picker.selectOption('51')
+    await expect(picker).toHaveValue('51')
+    await expect(picker).toBeFocused()
+
+    // 창 폭이 바뀌어 머리 배치가 갈려도 선택 상자의 초점은 새 머리의 선택 상자가 이어받는다.
+    // 모바일 폭까지 줄이면 앱 틀째 다시 그려지므로, 데스크톱 틀 안에서 머리만 갈리는 폭으로 오간다
+    if (width === 1440) {
+      for (const [nextWidth, narrowHeaders] of [[1100, 1], [1440, 0]]) {
+        await page.setViewportSize({ width: nextWidth, height: 900 })
+        await expect(page.getByTestId('workflow-header-main')).toHaveCount(narrowHeaders)
+        await expect(page.getByRole('combobox', { name: '워크플로우 선택' })).toBeFocused()
+      }
+    }
+
+    // Esc 로 닫으면 연 단추로 돌아간다
+    await opener.focus()
+    await page.keyboard.press('Enter')
+    await expect(dialog).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(opener).toBeFocused()
+  })
+}
+
 /** 200줄 YAML — 기본 높이를 넘겨 편집기가 안에서 스크롤돼야 하는 길이 */
 const LONG_YAML = Array.from({ length: 200 }, (_, index) => 'step' + index + ': {}').join('\n')
 

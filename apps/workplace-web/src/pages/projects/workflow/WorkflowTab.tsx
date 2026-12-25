@@ -1,6 +1,6 @@
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
 import { History, Plus, Workflow } from 'lucide-react'
-import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { type ReactNode, type RefCallback, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useOutletContext, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
@@ -127,9 +127,9 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
   /** 정의를 바꾼다 — 이전 정의의 실행(run)과 하위 보기(view)는 지운다 — 만들기·바꾸기 모두 편집기로 연다. */
   // 고르면 머리(선택 상자 포함)가 새 정의로 다시 그려지므로, 키보드 사용자의 초점이 사라지지 않게 새 선택 상자에 초점을 되돌린다.
   const refocusPicker = useRef(false)
-  const selectWorkflow = useCallback((workflowId: number, refocus = false) => {
-    // 초점 복귀(refocus=true)는 선택 상자에서 직접 고른 때와 워크플로우를 지워 남은 것을 고른 때(WP-2593)만 — 만들기 뒤에는 넘기지 않는다
-    refocusPicker.current = refocus
+  const selectWorkflow = useCallback((workflowId: number) => {
+    // 고르기·지우기(WP-2593)·만들기(WP-3568) 모두 새 선택 상자로 초점을 되돌린다
+    refocusPicker.current = true
     setWorkspaceParams((prev) => {
       const params = new URLSearchParams(prev)
       params.set('workflow', String(workflowId))
@@ -158,13 +158,36 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
   // 상세를 기다리는 동안의 임시 머리(상세 없음)의 선택 상자는 초점을 받지 않는다 — 새 SelectedWorkflow 의 선택 상자가 그려질 때 받는다.
   const inSelected = Boolean(workflows.data && detail.data)
   // 상세 불러오기가 실패하면 초점 복귀 요청을 거둔다 — 선택 상자가 마운트되지 않는 동안 플래그가 남아, 나중에 다시 불러와 그려질 때 초점을 가로채지 않게 한다.
-  useEffect(() => { if (detail.isError) refocusPicker.current = false }, [detail.isError, id])
+  // 고를 워크플로우가 없어진 때(id 없음)도 거둔다 — 이어받을 선택 상자가 없는데 남은 요청이 훗날의 선택 상자로 초점을 끌지 않게.
+  useEffect(() => { if (detail.isError || id === undefined) refocusPicker.current = false }, [detail.isError, id])
   // 실패하면 오류 머리의 선택 상자가 그 자리에서 초점을 받는다(WP-2593) — 고르거나 지운 직후 상세가 실패해도 초점이 body 로 떨어지지 않게.
   // 콜백 ref 는 커밋 중에 위 effect 보다 먼저 불리므로 플래그를 거두기 전에 초점을 옮긴다.
   const pickerCanFocus = inSelected || detail.isError
+  const pickerElement = useRef<HTMLSelectElement | null>(null)
   const pickerRef = useCallback((element: HTMLSelectElement | null) => {
-    if (element && pickerCanFocus && refocusPicker.current) { refocusPicker.current = false; element.focus() }
+    if (!element) return
+    pickerElement.current = element
+    // 같은 요소에 다시 붙었고 초점도 그대로면(실패한 상세를 다시 불러올 때) 넘길 것이 없다 — 남은 요청이 나중에 초점을 끌어오지 않게 거둔다
+    if (document.activeElement === element) refocusPicker.current = false
+    if (pickerCanFocus && refocusPicker.current) { refocusPicker.current = false; element.focus() }
+    return () => {
+      // 초점을 가진 채 사라지면(폭을 잰 뒤 머리 배치 교체 등) 같은 커밋에 그려지는 다음 선택 상자가 이어받는다(WP-3568).
+      // 정리 함수는 DOM 에서 지워지기 전에 불려 activeElement 가 아직 이 요소다.
+      if (document.activeElement === element) refocusPicker.current = true
+      pickerElement.current = null
+    }
   }, [pickerCanFocus])
+  // 만들기 성공으로 닫히는 창인지 — 창이 떠 있는 동안 선택 상자에 준 초점은 창이 되가져가므로, 다 닫힌 뒤 다시 옮긴다(WP-3568).
+  const closingAfterCreate = useRef(false)
+  const focusPickerAfterCreate = (event: Event) => {
+    // Esc·취소로 닫은 때는 가로채지 않는다 — 창이 연 단추로 돌려준다
+    if (!closingAfterCreate.current) return
+    closingAfterCreate.current = false
+    event.preventDefault()
+    // 그사이 사용자가 다른 곳으로 초점을 옮겼으면 빼앗지 않는다
+    if (!focusLostOrDetached()) return
+    pickerElement.current?.focus()
+  }
 
   // 고른 워크플로우만 화면에 마운트하되 입력과 충돌 상태는 각 정의 id 로 보관한다.
   function updateDraft(workflowId: number, draft: WorkflowDraftSession | null, generation?: number) {
@@ -182,7 +205,7 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
     const next = remaining[0]
     if (next) {
       // WP-2593 — 남은 워크플로우를 고르면 머리가 다시 그려지므로 새 선택 상자로 초점을 옮긴다
-      selectWorkflow(next.id, true)
+      selectWorkflow(next.id)
     } else {
       // WP-2593 — 남은 것이 없으면 빈 상태의 만들기 단추가 그려질 때 초점을 받게 한다
       refocusCreate.current = true
@@ -215,7 +238,9 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
         ...(previous ?? []).filter((summary) => summary.id !== item.id),
         { id: item.id, name: item.name, enabled: item.enabled, activeVersionNo: null, draftChanged: true, manualStart: false, assignedStart: false },
       ])
+      // 창을 연 단추가 다시 그려지며 사라져 창이 초점을 돌려줄 곳이 없으므로 새 선택 상자가 받는다(WP-3568)
       selectWorkflow(item.id)
+      closingAfterCreate.current = true
       setCreating(false)
       void queryClient.invalidateQueries({ queryKey: workflowKeys.list(projectId) })
       toast.success('워크플로우 초안을 만들었습니다.')
@@ -223,7 +248,7 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
   })
 
   // 만들기 대화상자 열기 — 머리의 「+」와 빈 상태의 라벨 단추가 함께 쓴다(WP-2589)
-  const openCreate = () => { create.reset(); setCreating(true) }
+  const openCreate = () => { closingAfterCreate.current = false; create.reset(); setCreating(true) }
 
   // 워크플로우 고르기 + 만들기 — 상세가 있으면 SelectedWorkflow 머리 줄 안에, 상세를 불러오는 중·실패면 이 줄만 머리로 그린다(WorkflowPicker).
   // 워크플로우가 하나도 없으면 머리 줄 없이 본문 빈 상태를 그린다(WP-2589).
@@ -237,7 +262,7 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
       canManage={canManage}
       isLoggingOut={isLoggingOut}
       narrow={narrow}
-      onSelect={(workflowId) => selectWorkflow(workflowId, true)}
+      onSelect={selectWorkflow}
       onCreate={openCreate}
     />
   )
@@ -286,6 +311,7 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
           busy={create.isPending || isLoggingOut}
           error={create.isError ? extractApiError(create.error, '워크플로우를 만들지 못했습니다.') : null}
           onCreate={(name) => create.mutate(name)}
+          onCloseAutoFocus={focusPickerAfterCreate}
           onEdit={() => { if (create.isError) create.reset() }}
         />
       )}
@@ -297,10 +323,12 @@ function WorkflowWorkspace({ projectId, canManage, workflows }: ProjectWorkflowC
  * 워크플로우 만들기 대화상자 껍데기. 제목·설명과 열림 상태만 맡고,
  * 이름 입력·빈 이름 검증·서버 오류 표시는 안쪽 CreateWorkflowForm 이 맡는다(닫으면 폼이 사라져 검증 안내도 초기화된다).
  */
-function CreateWorkflowDialog({ open, onOpenChange, onCreate, onEdit, busy, error }: {
+function CreateWorkflowDialog({ open, onOpenChange, onCreate, onCloseAutoFocus, onEdit, busy, error }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   onCreate: (name: string) => void
+  /** 창이 다 닫혀 초점을 돌려줄 때 — preventDefault 하면 연 단추로 돌아가지 않는다 */
+  onCloseAutoFocus: (event: Event) => void
   /** 이름 입력칸을 고치기 시작했을 때 — 부모가 들고 있는 서버 오류를 걷는다(안 걷으면 고치는 중에도 실패한 것처럼 남는다, WP-2723) */
   onEdit: () => void
   busy: boolean
@@ -308,7 +336,7 @@ function CreateWorkflowDialog({ open, onOpenChange, onCreate, onEdit, busy, erro
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>워크플로우 만들기</DialogTitle>
           <DialogDescription>워크플로우의 이름을 입력합니다.</DialogDescription>
@@ -419,7 +447,7 @@ interface WorkflowPickerProps {
   summaries: { id: number; name: string }[]
   selectedId: number
   selectedName: string | undefined
-  selectRef: (element: HTMLSelectElement | null) => void
+  selectRef: RefCallback<HTMLSelectElement>
   canManage: boolean
   isLoggingOut: boolean
   onSelect: (workflowId: number) => void
@@ -927,6 +955,7 @@ function SelectedWorkflow({ renderPicker, detail, canManage, isLoggingOut, draft
   const measuredNarrow = useNarrowWidth(root, HEADER_NARROW_WIDTH)
   const narrow = measuredNarrow === true
   // 그 폭을 넘나들면 머리 줄·바닥 줄이 다른 트리로 바뀌어 그 안에 있던 포커스가 body 로 떨어진다 — 그때만 선택된 보기 탭으로 옮긴다(WP-2178 리뷰).
+  // 선택 상자에 있던 포커스는 예외 — 새 머리의 선택 상자가 먼저 이어받아(pickerRef, WP-3568) body 로 떨어지지 않는다.
   // 「그 안에 있었는지」는 직전 포커스 위치로 판단한다: 바뀌는 줄([data-workflow-chrome])에 포커스가 들어가면 참, 다른 곳에 들어가거나
   // 포인터로 누르면 거짓(누른 곳이 그 줄의 단추면 뒤이은 focusin 이 다시 참으로 세운다). 아무것도 안 눌렀거나 캔버스 빈 곳을 눌러
   // 원래 body 에 있던 포커스는 창 폭만 바꿔도 탭이 가져가지 않는다. 줄이 사라질 때는 focusin 이 오지 않아 직전 값(참)이 남는다.
