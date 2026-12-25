@@ -20,6 +20,7 @@ import com.workplace.auth.service.WorkspaceAssistantService;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
+import com.workplace.support.WebSessionAuth;
 import java.util.List;
 import java.util.Map;
 import org.jooq.DSLContext;
@@ -28,7 +29,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -66,7 +66,7 @@ class AssistantVisionSettingsTest extends IntegrationTestBase {
   }
 
   private Authentication auth(long userId) {
-    return new UsernamePasswordAuthenticationToken(userId, "n/a", List.of());
+    return WebSessionAuth.of(userId, List.of());
   }
 
   /** opencode 로 개인 비서를 등록한 사용자 — 처음 모델 openai/gpt-4.1 에 이미지 입력 "볼 수 없음" 을 지정해 둔다. */

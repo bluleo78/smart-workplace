@@ -15,6 +15,7 @@ import com.workplace.auth.service.AssistantResolver;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
+import com.workplace.support.WebSessionAuth;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -59,7 +60,7 @@ class AssistantThinkingDepthTest extends IntegrationTestBase {
   }
 
   private UsernamePasswordAuthenticationToken auth(long userId) {
-    return new UsernamePasswordAuthenticationToken(userId, "n/a", List.of());
+    return WebSessionAuth.of(userId, List.of());
   }
 
   /** Claude 토큰으로 개인 비서를 등록한 사용자. */

@@ -5,6 +5,7 @@ import com.workplace.global.dto.PageResponse;
 import com.workplace.global.security.AuthDetails;
 import com.workplace.global.security.RequirePermission;
 import com.workplace.global.security.RequireWebSession;
+import com.workplace.global.security.WebSessionGuard;
 import com.workplace.user.dto.*;
 import com.workplace.user.service.AvatarService;
 import com.workplace.user.service.UserService;
@@ -39,6 +40,8 @@ public class UserController {
   private final RefreshTokenCookies refreshTokenCookies;
   // WP-1222 프로필 아바타
   private final AvatarService avatarService;
+  // WP-3587 활성화 요청의 웹 로그인 검사
+  private final WebSessionGuard webSessionGuard;
 
   /**
    * 구성원(계정) 추가 — 테넌트 ADMIN 셀프서비스.
@@ -179,6 +182,11 @@ public class UserController {
     return ResponseEntity.noContent().build();
   }
 
+  /**
+   * 구성원 정지·활성화. WP-3587: 활성화는 닫아 둔 접근을 다시 여는 동작이라 살아 있는 웹 로그인 세션에서만 받는다(끊긴 로그인 401, 개인 API 토큰·AI 키
+   * 403). 정지는 접근을 줄일 뿐이라 개인 API 토큰으로도 되게 둔다(WP-1718 기준) — 본문 값에 따라 갈리므로 {@code @RequireWebSession}
+   * 을 붙이지 않고 여기서 검사한다.
+   */
   @PutMapping("/{id}/active")
   @RequirePermission("user:write")
   public ResponseEntity<Void> setUserActive(
@@ -187,6 +195,9 @@ public class UserController {
       @Valid @RequestBody SetActiveRequest request) {
     // WP-567: 정지·복구 감사 로그의 행위자.
     Long callerId = (Long) authentication.getPrincipal();
+    if (request.active()) {
+      webSessionGuard.require(authentication);
+    }
     userService.setUserActive(id, request.active(), callerId, request.expectedActive());
     return ResponseEntity.noContent().build();
   }

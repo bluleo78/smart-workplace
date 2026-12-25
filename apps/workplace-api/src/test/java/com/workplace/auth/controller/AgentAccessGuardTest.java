@@ -14,6 +14,7 @@ import com.workplace.auth.service.AiAgentCredentialService;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.TestFixtures;
+import com.workplace.support.WebSessionAuth;
 import java.util.List;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
@@ -21,7 +22,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -58,9 +58,8 @@ class AgentAccessGuardTest extends IntegrationTestBase {
   private ResultActions call(MockHttpServletRequestBuilder req) throws Exception {
     // 요청 필터 체인이 끝나면 TenantContext 가 비워지므로 호출마다 tenant#1 로 다시 맞춘다.
     TenantContext.set(1L);
-    var auth =
-        new UsernamePasswordAuthenticationToken(
-            admin, "n/a", List.of(new SimpleGrantedAuthority("user:write")));
+    // WP-3587: 활성화는 웹 로그인 세션에서만 되므로 브라우저 로그인과 같은 인증으로 부른다.
+    var auth = WebSessionAuth.of(admin, List.of(new SimpleGrantedAuthority("user:write")));
     ResultActions r =
         mvc.perform(req.with(authentication(auth)).contentType(MediaType.APPLICATION_JSON));
     TenantContext.set(1L);
