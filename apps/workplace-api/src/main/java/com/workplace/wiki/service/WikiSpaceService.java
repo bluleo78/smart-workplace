@@ -176,7 +176,7 @@ public class WikiSpaceService {
   @Transactional
   public void addMember(long callerId, long spaceId, long userId, String role) {
     locks.lockForMemberChange(callerId, spaceId);
-    teamSpaceGuard.requireEditableTeamSpace(spaceId);
+    teamSpaceGuard.requireEditableTeamSpace(callerId, spaceId);
     perms.validateRole(role);
     if (membershipGuard.isForeignUser(userId)) {
       throw new WikiForbiddenException(spaceId, userId);
@@ -193,7 +193,7 @@ public class WikiSpaceService {
   @Transactional
   public void changeRole(long callerId, long spaceId, long userId, String role) {
     locks.lockForMemberChange(callerId, spaceId);
-    teamSpaceGuard.requireEditableTeamSpace(spaceId);
+    teamSpaceGuard.requireEditableTeamSpace(callerId, spaceId);
     perms.validateRole(role);
     // 멤버가 아니면 바꿀 행이 없다 — 0행 UPDATE 를 성공(204)으로 돌려주지 않고 거절한다(WP-667).
     // 직접 멤버 행만 본다 — 부서로만 들어온 사람은 바꿀 직접 행이 없다(부서 역할은 부서 행에서 바꾼다, WP-1052).
@@ -211,7 +211,7 @@ public class WikiSpaceService {
   @Transactional
   public void removeMember(long callerId, long spaceId, long userId) {
     locks.lockForMemberChange(callerId, spaceId);
-    teamSpaceGuard.requireEditableTeamSpace(spaceId);
+    teamSpaceGuard.requireEditableTeamSpace(callerId, spaceId);
     removeTeamMember(callerId, spaceId, userId, true);
   }
 
@@ -284,7 +284,7 @@ public class WikiSpaceService {
     // 삭제 잠금(FOR UPDATE)을 가드(FOR SHARE)보다 먼저 잡는다 — 트리 락 없이 공간 행을 잠그는 저장과 겹칠 때 SHARE 를 쥔 채
     // UPDATE 로 올리려다 교착하지 않게. 같은 트랜잭션이 이미 쥔 FOR UPDATE 아래의 FOR SHARE 는 바로 통과한다.
     spaces.lockForDelete(spaceId);
-    teamSpaceGuard.requireEditableTeamSpace(spaceId);
+    teamSpaceGuard.requireEditableTeamSpace(callerId, spaceId);
     deleteSpace(callerId, spaceId);
   }
 
