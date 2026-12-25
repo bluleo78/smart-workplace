@@ -17,6 +17,7 @@ import com.workplace.wiki.dto.WikiShareGrant;
 import com.workplace.wiki.exception.CollabBodyRejectedException;
 import com.workplace.wiki.exception.WikiBaseExpiredException;
 import com.workplace.wiki.exception.WikiConflictException;
+import com.workplace.wiki.exception.WikiEditPermissionLostException;
 import com.workplace.wiki.exception.WikiForbiddenException;
 import com.workplace.wiki.exception.WikiHtmlLockedException;
 import com.workplace.wiki.exception.WikiInvalidMoveException;
@@ -339,7 +340,8 @@ public class WikiPageService {
    * #saveAsSystem})이 공유한다. 둘은 ①의 페이지 로드(권한 검사 여부)와 스냅숏 판단만 다르다.
    *
    * @param load ① 트랜잭션 안에서 페이지를 읽는다(사람 경로는 EDITOR 검사 포함)
-   * @param requireUnlocked 사람 경로면 true — 제목 UPDATE 가 「아직 풀려 있음」도 본다(WP-3210). 서버 쓰기는 false(잠금 무시)
+   * @param byUser 사람 요청 경로면 true — 제목 UPDATE 가 「아직 풀려 있음」도 보고(WP-3210), 동기화 서버가 저장을 확정할 때 actorId 의
+   *     편집 권한을 다시 확인한다(WP-3524). 서버 쓰기는 false(잠금 무시·확인 없음 — 작성자가 멤버가 아닐 수 있다)
    * @param snapshot 동기화 서버가 적용 직전 판을 리비전으로 남길지
    */
   private WikiPageDetail delegatedSave(
@@ -348,7 +350,7 @@ public class WikiPageService {
       long pageId,
       SavePageRequest req,
       Supplier<WikiPageDetail> load,
-      boolean requireUnlocked,
+      boolean byUser,
       boolean ai,
       boolean snapshot) {
     // 호출자가 트랜잭션을 열어 두었으면 ①이 거기에 합류해 제목 행 잠금이 위임 내내 남는다 — 교착 대신 즉시 실패시킨다.
@@ -363,22 +365,29 @@ public class WikiPageService {
               WikiPageDetail current = requireNote(load.get());
               requireVersionPresent(req, pageId);
               MergeBase base = resolveBase(current, req.version());
-              saveTitleIfPresent(current, req, actorId, requireUnlocked);
+              saveTitleIfPresent(current, req, actorId, byUser);
               return new Delegation(base, users.summaryOf(actorId).name(), current);
             });
 
     // ② 트랜잭션 밖에서 병합 위임(동기화 서버가 이 API 의 PUT /doc 으로 같은 행을 갱신한다 — 잠금 금지). 실패·타임아웃이면 예외로
     //    끝나 ③의 기준본 기록도 하지 않는다(결과를 모르는 판을 기준으로 남기지 않는다).
+    //    본문 저장은 공유 토큰을 받지 않으므로(① 이 멤버 역할로 판정) 확인도 토큰 없이 한다.
+    Supplier<CollabApplyResult> apply =
+        () ->
+            collab.applyMarkdown(
+                TenantContext.require(),
+                pageId,
+                d.base(),
+                req.body(),
+                actorId,
+                d.actorName(),
+                ai,
+                snapshot,
+                false,
+                byUser,
+                null);
     CollabApplyResult applied =
-        collab.applyMarkdown(
-            TenantContext.require(),
-            pageId,
-            d.base(),
-            req.body(),
-            actorId,
-            d.actorName(),
-            ai,
-            snapshot);
+        byUser ? applyAsEditor(tx, pageId, actorId, null, apply) : apply.get();
 
     // ③ 응답 판의 기준본을 남기고 응답을 만든다.
     return finishDelegation(tx, pageId, d.current(), req.title(), req.body(), actorId, applied);
@@ -430,18 +439,57 @@ public class WikiPageService {
             });
     // ② 트랜잭션 밖에서 병합 위임.
     CollabApplyResult applied =
-        collab.applyMarkdown(
-            TenantContext.require(),
+        applyAsEditor(
+            tx,
             pageId,
-            d.base(),
-            newBody,
             callerId,
-            d.actorName(),
-            true,
-            true,
-            allowEmpty);
+            null,
+            () ->
+                collab.applyMarkdown(
+                    TenantContext.require(),
+                    pageId,
+                    d.base(),
+                    newBody,
+                    callerId,
+                    d.actorName(),
+                    true,
+                    true,
+                    allowEmpty,
+                    true,
+                    null));
     // ③ 응답 판 기준본 기록 — 병합 뒤 본문이 제출 본문(newBody)과 다를 수 있어 둘 다 후보로 남긴다.
     return finishDelegation(tx, pageId, d.current(), null, newBody, callerId, applied);
+  }
+
+  /**
+   * 권한 확인을 요청한 동기화 서버 적용(WP-3524) — 본문 저장·회의록 병합·버전 복원이 공유한다. 저장 확정 때 편집 권한이 없어 거절되면 새 트랜잭션에서 다시
+   * 판정해 호출자에게 지금의 권한 오류(멤버 아님 404, 보기 전용 403)로 답한다. 그사이 권한이 돌아왔어도 아무것도 저장되지 않았으므로 성공이 아니라 403. 권한이
+   * 바뀌는 중(409)은 그대로 나간다. 트랜잭션 밖에서 부른다.
+   *
+   * <p>동기화 서버가 바뀐 것이 없어 저장 없이 답하면(unchanged) 저장 확정의 권한 확인이 없었다 — 본문을 돌려주기 전에 새 트랜잭션에서 다시 확인하고, 권한이
+   * 없으면 {@link WikiEditPermissionLostException}(403).
+   *
+   * @param shareToken apply 가 동기화 서버에 실은 공유 토큰(멤버 권한이면 null) — 두 재판정도 같은 토큰으로 한다(로그 금지)
+   * @param apply requireEditor=true 로 부르는 적용
+   */
+  CollabApplyResult applyAsEditor(
+      TransactionTemplate tx,
+      long pageId,
+      long callerId,
+      String shareToken,
+      Supplier<CollabApplyResult> apply) {
+    CollabApplyResult applied;
+    try {
+      applied = apply.get();
+    } catch (WikiEditPermissionLostException e) {
+      // 수정 잠금은 보지 않는다 — 권한 거절의 답이 잠금 오류에 가려지지 않게.
+      Long spaceId = tx.execute(s -> shareAccess.lockForEdit(pageId, callerId, shareToken));
+      throw new WikiForbiddenException(spaceId, callerId);
+    }
+    if (applied.isUnchanged()) {
+      tx.executeWithoutResult(s -> shareAccess.lockForEditOrLost(pageId, callerId, shareToken));
+    }
+    return applied;
   }
 
   /**

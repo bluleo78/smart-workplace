@@ -13,6 +13,9 @@ import com.workplace.wiki.exception.CollabBodyRejectedException;
 import com.workplace.wiki.exception.CollabMergeFailedException;
 import com.workplace.wiki.exception.CollabRequestRejectedException;
 import com.workplace.wiki.exception.CollabUnavailableException;
+import com.workplace.wiki.exception.WikiAccessChangingException;
+import com.workplace.wiki.exception.WikiEditPermissionLostException;
+import com.workplace.wiki.exception.WikiPageEditLockedException;
 import com.workplace.wiki.exception.WikiPageNotFoundException;
 import com.workplace.wiki.outbound.CollabClient.MergeBase;
 import java.io.IOException;
@@ -44,7 +47,8 @@ class CollabClientTest {
   }
 
   private void apply() {
-    client.applyMarkdown(1L, 7L, new MergeBase("기준", null), "본문", 3L, "협업자", false, false);
+    client.applyMarkdown(
+        1L, 7L, new MergeBase("기준", null), "본문", 3L, "협업자", false, false, false, false, null);
   }
 
   @Test
@@ -54,9 +58,25 @@ class CollabClientTest {
         .andExpect(method(HttpMethod.POST))
         .andRespond(withSuccess("{\"version\":4,\"body\":\"본문\"}", MediaType.APPLICATION_JSON));
     var res =
-        client.applyMarkdown(1L, 7L, new MergeBase("기준", null), "본문", 3L, "협업자", false, false);
+        client.applyMarkdown(
+            1L, 7L, new MergeBase("기준", null), "본문", 3L, "협업자", false, false, false, false, null);
     assertThat(res.version()).isEqualTo(4);
     server.verify();
+  }
+
+  /** unchanged 키 — 저장 없이 답했을 때만 true, 키가 없으면(구버전 동기화 서버·저장한 답) false. */
+  @Test
+  void unchanged_키를_읽고_없으면_저장한_것으로_본다() {
+    server
+        .expect(requestTo(URL))
+        .andRespond(
+            withSuccess(
+                "{\"version\":4,\"body\":\"본문\",\"unchanged\":true}", MediaType.APPLICATION_JSON));
+    server
+        .expect(requestTo(URL))
+        .andRespond(withSuccess("{\"version\":4,\"body\":\"본문\"}", MediaType.APPLICATION_JSON));
+    assertThat(client.replaceMarkdown(1L, 7L, "본문", 3L, "협업자", true, null).isUnchanged()).isTrue();
+    assertThat(client.replaceMarkdown(1L, 7L, "본문", 3L, "협업자", true, null).isUnchanged()).isFalse();
   }
 
   /** persisted 키 — false 면 적용됐지만 저장 전, 키가 없으면(구버전 동기화 서버) 저장된 것으로 본다. */
@@ -72,12 +92,34 @@ class CollabClientTest {
         .andRespond(withSuccess("{\"version\":4,\"body\":\"본문\"}", MediaType.APPLICATION_JSON));
     assertThat(
             client
-                .applyMarkdown(1L, 7L, new MergeBase("기준", null), "본문", 3L, "협업자", true, true)
+                .applyMarkdown(
+                    1L,
+                    7L,
+                    new MergeBase("기준", null),
+                    "본문",
+                    3L,
+                    "협업자",
+                    true,
+                    true,
+                    false,
+                    false,
+                    null)
                 .isPersisted())
         .isFalse();
     assertThat(
             client
-                .applyMarkdown(1L, 7L, new MergeBase("기준", null), "본문", 3L, "협업자", true, true)
+                .applyMarkdown(
+                    1L,
+                    7L,
+                    new MergeBase("기준", null),
+                    "본문",
+                    3L,
+                    "협업자",
+                    true,
+                    true,
+                    false,
+                    false,
+                    null)
                 .isPersisted())
         .isTrue();
   }
@@ -169,7 +211,8 @@ class CollabClientTest {
         .andExpect(jsonPath("$.altBaseBody").value("제출본"))
         .andExpect(jsonPath("$.body").value("본문"))
         .andRespond(withSuccess("{\"version\":4,\"body\":\"본문\"}", MediaType.APPLICATION_JSON));
-    client.applyMarkdown(1L, 7L, new MergeBase("기준", "제출본"), "본문", 3L, "협업자", true, true);
+    client.applyMarkdown(
+        1L, 7L, new MergeBase("기준", "제출본"), "본문", 3L, "협업자", true, true, false, false, null);
     server.verify();
   }
 
@@ -180,7 +223,8 @@ class CollabClientTest {
         .andExpect(jsonPath("$.mode").value("merge"))
         .andExpect(jsonPath("$.altBaseBody").doesNotExist())
         .andRespond(withSuccess("{\"version\":4,\"body\":\"본문\"}", MediaType.APPLICATION_JSON));
-    client.applyMarkdown(1L, 7L, new MergeBase("기준", null), "본문", 3L, "협업자", true, true);
+    client.applyMarkdown(
+        1L, 7L, new MergeBase("기준", null), "본문", 3L, "협업자", true, true, false, false, null);
     server.verify();
   }
 
@@ -192,7 +236,8 @@ class CollabClientTest {
         .andExpect(jsonPath("$.ai").value(false))
         .andExpect(jsonPath("$.snapshot").value(true))
         .andRespond(withSuccess("{\"version\":4,\"body\":\"본문\"}", MediaType.APPLICATION_JSON));
-    client.applyMarkdown(1L, 7L, new MergeBase("기준", null), "본문", 3L, "협업자", false, true);
+    client.applyMarkdown(
+        1L, 7L, new MergeBase("기준", null), "본문", 3L, "협업자", false, true, false, false, null);
     server.verify();
   }
 
@@ -224,7 +269,7 @@ class CollabClientTest {
         .andExpect(jsonPath("$.baseBody").doesNotExist())
         .andExpect(jsonPath("$.altBaseBody").doesNotExist())
         .andRespond(withSuccess("{\"version\":12,\"body\":\"복원 본문\"}", MediaType.APPLICATION_JSON));
-    var res = client.replaceMarkdown(1L, 7L, "복원 본문", 3L, "협업자");
+    var res = client.replaceMarkdown(1L, 7L, "복원 본문", 3L, "협업자", false, null);
     assertThat(res.version()).isEqualTo(12);
     server.verify();
   }
@@ -232,7 +277,75 @@ class CollabClientTest {
   @Test
   void 복원도_같은_오류_매핑을_쓴다() {
     server.expect(requestTo(URL)).andRespond(withStatus(HttpStatus.NOT_FOUND));
-    assertThatThrownBy(() -> client.replaceMarkdown(1L, 7L, "본문", 3L, "협업자"))
+    assertThatThrownBy(() -> client.replaceMarkdown(1L, 7L, "본문", 3L, "협업자", false, null))
         .isInstanceOf(WikiPageNotFoundException.class);
+  }
+
+  /** WP-3524 — 권한 확인이 필요한 적용은 requireEditor 와 공유 토큰을 싣는다(merge·replace 공통). */
+  @Test
+  void 권한_확인_요청은_requireEditor_와_shareToken_을_싣는다() {
+    for (int i = 0; i < 2; i++) {
+      server
+          .expect(requestTo(URL))
+          .andExpect(jsonPath("$.requireEditor").value(true))
+          .andExpect(jsonPath("$.shareToken").value("공유토큰"))
+          .andRespond(withSuccess("{\"version\":4,\"body\":\"본문\"}", MediaType.APPLICATION_JSON));
+    }
+    client.applyMarkdown(
+        1L, 7L, new MergeBase("기준", null), "본문", 3L, "협업자", false, false, false, true, "공유토큰");
+    client.replaceMarkdown(1L, 7L, "본문", 3L, "협업자", true, "공유토큰");
+    server.verify();
+  }
+
+  /** 확인하지 않는 적용(서버 쓰기)은 두 키를 생략한다. */
+  @Test
+  void 확인하지_않는_요청은_두_키를_생략한다() {
+    server
+        .expect(requestTo(URL))
+        .andExpect(jsonPath("$.requireEditor").doesNotExist())
+        .andExpect(jsonPath("$.shareToken").doesNotExist())
+        .andRespond(withSuccess("{\"version\":4,\"body\":\"본문\"}", MediaType.APPLICATION_JSON));
+    apply();
+    server.verify();
+  }
+
+  @Test
+  void 편집_권한_상실_403은_권한_상실_예외다() {
+    respondCode(HttpStatus.FORBIDDEN, "EDIT_PERMISSION_LOST");
+    assertThatThrownBy(this::apply).isInstanceOf(WikiEditPermissionLostException.class);
+  }
+
+  @Test
+  void 권한_변경_중_409는_권한_변경_중_예외다() {
+    respondCode(HttpStatus.CONFLICT, "PAGE_ACCESS_CHANGING");
+    assertThatThrownBy(this::apply).isInstanceOf(WikiAccessChangingException.class);
+  }
+
+  /** 노트가 잠겨 거절된 저장은 「권한 바뀌는 중」이 아니라 수정 잠금 예외다. */
+  @Test
+  void 수정_잠금_409는_수정_잠금_예외다() {
+    respondCode(HttpStatus.CONFLICT, "PAGE_EDIT_LOCKED");
+    assertThatThrownBy(this::apply).isInstanceOf(WikiPageEditLockedException.class);
+  }
+
+  /** 코드가 없거나 상태와 어긋난 403·409 는 우리 계약 위반 — 권한 오류로 둔갑시키지 않는다. */
+  @Test
+  void 코드가_없거나_어긋난_403_409는_서버_버그_500이다() {
+    server.expect(requestTo(URL)).andRespond(withStatus(HttpStatus.FORBIDDEN));
+    server.expect(requestTo(URL)).andRespond(withStatus(HttpStatus.CONFLICT));
+    respondCode(HttpStatus.CONFLICT, "EDIT_PERMISSION_LOST");
+    respondCode(HttpStatus.FORBIDDEN, "PAGE_EDIT_LOCKED");
+    for (int i = 0; i < 4; i++) {
+      assertThatThrownBy(this::apply).isInstanceOf(CollabRequestRejectedException.class);
+    }
+  }
+
+  private void respondCode(HttpStatus status, String code) {
+    server
+        .expect(requestTo(URL))
+        .andRespond(
+            withStatus(status)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body("{\"error\":\"rejected\",\"code\":\"" + code + "\"}"));
   }
 }

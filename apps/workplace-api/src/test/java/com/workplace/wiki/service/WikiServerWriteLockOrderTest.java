@@ -126,7 +126,8 @@ class WikiServerWriteLockOrderTest extends IntegrationTestBase {
             collabDocs.store(
                 pageId,
                 new StoreCollabDocRequest(
-                    "AQ==", "서버 본문", List.of(owner), null, true, "AI", owner));
+                    "AQ==", "서버 본문", List.of(owner), null, true, "AI", owner, null, null, null),
+                System.nanoTime());
       }
     } finally {
       TenantContext.clear();

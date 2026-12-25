@@ -48,6 +48,37 @@ export class TokenRejectedError extends Error {
   }
 }
 
+/** 권한 확인 저장(requireEditorUserId)을 API 가 거절한 사유 코드 → 응답 상태. 이 짝이 맞을 때만 거절로 본다. */
+const STORE_REJECTIONS = { EDIT_PERMISSION_LOST: 403, PAGE_ACCESS_CHANGING: 409, PAGE_EDIT_LOCKED: 409 } as const
+export type StoreRejectionCode = keyof typeof STORE_REJECTIONS
+
+/**
+ * API 가 권한 확인 저장을 거절했다(WP-3524) — 확정된 답이고 아무것도 저장되지 않았다(일시 장애가 아님).
+ * EDIT_PERMISSION_LOST(403) = 요청자가 편집 권한을 잃음, PAGE_ACCESS_CHANGING(409) = 마침 권한이 바뀌는 중이라 판정하지 못함,
+ * PAGE_EDIT_LOCKED(409) = 그사이 노트에 수정 잠금이 켜짐.
+ */
+export class StoreRejectedError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: StoreRejectionCode,
+  ) {
+    super(`store rejected ${status} (${code})`)
+  }
+}
+
+/**
+ * 실패 응답이 권한 확인 거절이면 StoreRejectedError, 아니면 null(다른 403·409 — 내부 토큰 오류 등은 지금처럼 일시 장애로 본다).
+ * 코드는 API 오류 본문의 최상위가 아니라 errors.code 에 있다(GlobalExceptionHandler 의 ErrorResponse). 본문이 비었거나 JSON 이 아니어도 null.
+ */
+async function storeRejectionOf(res: Response): Promise<StoreRejectedError | null> {
+  if (res.status !== 403 && res.status !== 409) return null
+  const body = (await res.json().catch(() => null)) as { errors?: { code?: unknown } | null } | null
+  const code = body?.errors?.code
+  if (typeof code !== 'string' || !Object.hasOwn(STORE_REJECTIONS, code)) return null
+  const rejected = code as StoreRejectionCode
+  return STORE_REJECTIONS[rejected] === res.status ? new StoreRejectedError(res.status, rejected) : null
+}
+
 /** 404·410 → DocGoneError, 그 밖의 실패 → 일반 오류(일시 장애로 보고 재시도). */
 function failDoc(op: string, pageId: number, status: number): Error {
   return status === 404 || status === 410 ? new DocGoneError(pageId, status) : new Error(`${op} failed ${status}`)
@@ -77,9 +108,10 @@ export class ApiClient {
     return (await res.json()) as AccessInfo
   }
 
-  /** 문서 상태·본문 조회. */
-  async loadDoc(tenantId: number, pageId: number): Promise<DocPayload> {
+  /** 문서 상태·본문 조회. signal 은 시간 상한(중단 시 예외). */
+  async loadDoc(tenantId: number, pageId: number, opts: { signal?: AbortSignal } = {}): Promise<DocPayload> {
     const res = await fetch(`${this.baseUrl}/internal/wiki/pages/${pageId}/doc`, {
+      signal: opts.signal,
       headers: this.internalHeaders(tenantId),
     })
     if (!res.ok) throw failDoc('loadDoc', pageId, res.status)
@@ -90,6 +122,9 @@ export class ApiClient {
    * 문서 상태 + 파생 body 저장(버전 검사 없음) → 새 version.
    * snapshot=true 면 API 가 저장 직전 판을 리비전으로 남긴다(AI 적용·버전 복원 직전 — 스펙 §6.1). 그 밖엔 필드를 싣지 않는다.
    * snapshotReason('AI'|'RESTORE')·aiActorId(AI 요청자, ✦ 귀속)는 실렸을 때만 보낸다(WP-297).
+   * requireEditorUserId(와 그 사람의 공유 토큰)가 있으면 API 가 저장 트랜잭션 안에서 편집 권한을 다시 확인한다(WP-3524) — 잃었으면
+   * StoreRejectedError(잠금이 켜졌어도 같다).
+   * commitWithinMs 가 있으면 API 는 그 안에 커밋하지 못할 저장을 503 CHECKED_STORE_EXPIRED 로 되돌린다(거절이 아니라 일반 실패로 다룬다).
    */
   async storeDoc(
     tenantId: number,
@@ -101,6 +136,9 @@ export class ApiClient {
       snapshot?: boolean
       snapshotReason?: SnapshotReason
       aiActorId?: number
+      requireEditorUserId?: number
+      requireEditorShareToken?: string
+      commitWithinMs?: number
     },
     opts: { signal?: AbortSignal } = {},
   ): Promise<number> {
@@ -113,7 +151,7 @@ export class ApiClient {
     await this.putDoc('storeDocState', tenantId, pageId, doc)
   }
 
-  /** 문서 저장 PUT 공통 — 상태는 base64 로 싣고, 나머지 필드는 그대로 JSON 에 넣는다. 실패는 failDoc 으로 매핑. signal 은 시간 상한(중단 시 예외). */
+  /** 문서 저장 PUT 공통 — 상태는 base64 로 싣고, 나머지 필드는 그대로 JSON 에 넣는다. 실패는 권한 확인 거절(StoreRejectedError) 또는 failDoc 으로 매핑. signal 은 시간 상한(중단 시 예외). */
   private async putDoc(
     op: string,
     tenantId: number,
@@ -127,7 +165,7 @@ export class ApiClient {
       headers: { ...this.internalHeaders(tenantId), 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...doc, state: Buffer.from(doc.state).toString('base64') }),
     })
-    if (!res.ok) throw failDoc(op, pageId, res.status)
+    if (!res.ok) throw (await storeRejectionOf(res)) ?? failDoc(op, pageId, res.status)
     return res
   }
 

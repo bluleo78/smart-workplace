@@ -8,6 +8,9 @@ import com.workplace.wiki.dto.RevisionReason;
 import com.workplace.wiki.dto.StoreCollabDocRequest;
 import com.workplace.wiki.dto.WikiPageDetail;
 import com.workplace.wiki.dto.WikiPageKind;
+import com.workplace.wiki.exception.WikiAccessChangingException;
+import com.workplace.wiki.exception.WikiCheckedStoreExpiredException;
+import com.workplace.wiki.exception.WikiEditPermissionLostException;
 import com.workplace.wiki.exception.WikiPageKindMismatchException;
 import com.workplace.wiki.exception.WikiPageNotFoundException;
 import com.workplace.wiki.repository.WikiPageDocRepository;
@@ -29,8 +32,9 @@ import org.springframework.transaction.annotation.Transactional;
  * 노트 동기화 서버용 문서 상태 서비스(WP-286) — Yjs 상태(원본)와 파생 마크다운 body 를 한 트랜잭션에 저장한다.
  *
  * <p>저장 후처리(백링크·첨부 정리·SSE)는 {@link WikiPageService#save} 와 같은 {@link WikiBodyEffects} 를 쓴다 — collab
- * 경로라고 백링크나 첨부 수명주기가 어긋나면 안 되기 때문이다. load/store 의 호출자는 내부 토큰·테넌트 컨텍스트를 이미 설정한 내부 컨트롤러뿐이다(사용자 권한 판정은
- * 연결 시 {@link #access} 에서 끝남).
+ * 경로라고 백링크나 첨부 수명주기가 어긋나면 안 되기 때문이다. load/store 의 호출자는 내부 토큰·테넌트 컨텍스트를 이미 설정한 내부 컨트롤러뿐이다. 사용자 권한은
+ * 연결 시 {@link #access} 에서 판정하고, store 는 요청이 {@code requireEditorUserId} 를 실은 때만 편집 권한과 수정 잠금을 다시
+ * 확인한다(WP-3524).
  */
 @Service
 @RequiredArgsConstructor
@@ -75,14 +79,42 @@ public class WikiCollabDocService {
    * 문서 저장 — 버전 검사 없이 body 를 파생 갱신(version+1)하고 그 version 을 body_version 으로 상태와 함께 기록한다. body 가 없으면
    * 상태만 저장하고({@link #storeStateOnly}), body 가 현재와 같으면 상태만 현재 version 으로 기록한다.
    *
+   * <p>요청에 {@code requireEditorUserId} 가 있으면 먼저 그 사용자의 편집 권한을 확인한다(WP-3524) — 연결 판정 뒤에 내보내기·강등이
+   * 있었어도 확정 저장이 통과하지 않게. 위임한 뒤에 켜진 수정 잠금도 같은 때에 거절한다.
+   *
+   * <p>요청에 {@code commitWithinMs} 가 있으면 모든 쓰기·후처리를 마친 뒤 경과 시간을 보고, 지났으면 예외로 모두 롤백한다. 잠금 대기 상한(2초)은
+   * 잠금마다 걸려 그 합이 동기화 서버의 대기를 넘을 수 있어서다.
+   *
+   * @param receivedNanos 요청을 받은 때의 {@link System#nanoTime()}
    * @return 갱신 후 wiki_page.version(본문이 바뀌지 않았으면 현재 version 그대로)
+   * @throws WikiEditPermissionLostException 요청자가 편집 권한을 잃었을 때(403)
+   * @throws WikiAccessChangingException 권한이 마침 바뀌는 중이라 판정하지 못했을 때(409)
+   * @throws WikiPageEditLockedException 확인을 요청한 저장인데 노트가 잠겼을 때(409 PAGE_EDIT_LOCKED)
+   * @throws WikiCheckedStoreExpiredException {@code commitWithinMs} 안에 끝내지 못했을 때(503)
    */
   @Transactional
-  public int store(long pageId, StoreCollabDocRequest req) {
-    // WP-3416: 사람 저장(WikiPageService.loadForEdit)과 같이 노트 행을 먼저 쥔 뒤 판 기록을 넣는다 — 순서가 다르면 겹친 두 저장이
-    // 교착한다.
-    // 없는 노트는 바로 아래 조회가 404 로 알린다.
-    pages.lockSpaceId(pageId);
+  public int store(long pageId, StoreCollabDocRequest req, long receivedNanos) {
+    int version = write(pageId, req);
+    // 커밋 직전 판정 — 저장 경로(상태만·본문 동일·본문 변경)가 모두 여기를 지난다.
+    if (req.commitWithinMs() != null
+        && System.nanoTime() - receivedNanos >= req.commitWithinMs() * 1_000_000L) {
+      throw new WikiCheckedStoreExpiredException();
+    }
+    return version;
+  }
+
+  /** {@link #store} 의 확인·쓰기·후처리. 반환은 갱신 후 version. */
+  private int write(long pageId, StoreCollabDocRequest req) {
+    // WP-3524: 권한 확인은 노트 행 잠금보다 먼저다 — lockForEdit 이 권한 행 → 노트 행 순서로 잠그므로 순서를 뒤집으면 교착한다.
+    if (req.requireEditorUserId() != null) {
+      // 동기화 서버는 이 저장을 몇 초만 기다리고 실패로 답한다 — 잠금을 더 오래 기다려 뒤늦게 커밋하지 않게 한다.
+      pages.limitLockWaitForCheckedStore();
+      requireEditor(pageId, req.requireEditorUserId(), req.requireEditorShareToken());
+    } else {
+      // WP-3416: 사람 저장(WikiPageService.loadForEdit)과 같이 노트 행을 먼저 쥔 뒤 판 기록을 넣는다 — 순서가 다르면 겹친 두 저장이
+      // 교착한다. 권한 확인을 한 요청은 위에서 노트 행까지 잠갔다. 없는 노트는 아래 조회가 404 로 알린다.
+      pages.lockSpaceId(pageId);
+    }
     // WP-1307: HTML 문서는 동기화 서버가 저장하지 않는다(load 와 같은 거절).
     WikiPageDetail current =
         WikiPageService.requireNote(
@@ -133,6 +165,16 @@ public class WikiCollabDocService {
     bodyEffects.afterBodySaved(
         pageId, req.body(), editorId != null ? editorId : current.updatedBy());
     return version;
+  }
+
+  /**
+   * 요청자의 편집 권한을 확인하고 권한 행·노트 행을 트랜잭션 끝까지 잠근 뒤 수정 잠금을 본다(WP-3524). 권한 거절의 답은 {@link
+   * WikiShareAccess#lockForEditOrLost} 와 같다.
+   */
+  private void requireEditor(long pageId, long userId, String shareToken) {
+    shareAccess.lockForEditOrLost(pageId, userId, shareToken);
+    // 잠금 켜기도 같은 노트 행을 갱신한다 — 행을 쥔 뒤에 읽어야 겹친 잠금의 커밋까지 본다. 권한 확인 뒤라 권한 거절이 잠금에 가려지지 않는다.
+    pages.throwIfEditLocked(pageId);
   }
 
   /**

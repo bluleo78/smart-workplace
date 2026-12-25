@@ -54,10 +54,22 @@ export interface LiveMergeResult extends MergeResult {
   plan: KeepLivePlan
 }
 
+/**
+ * 재병합 요청(WP-3524) — 권한 확인 저장(PUT)이 끝나고 보니 그사이 실시간 문서가 바뀌었을 때, 저장된 적용본을 지금 실시간 문서 위에 얹는
+ * 목표 문서를 만든다. base = 복제하기 직전 문서 상태, live = 지금 실시간 문서 상태(둘 다 Y 업데이트), forked = 저장된 적용본 본문.
+ * 보통 병합과 달리 사람이 막 친 글이 이긴다(mergeJob 의 mergeKeepingLive). 다시 보낼 수 있게 base 는 옮기지 않고 복사한다.
+ */
+export interface ResyncJob {
+  base: Uint8Array
+  live: Uint8Array
+  forked: string
+}
+
 /** 워커 메시지 규약 — 처리는 mergeJob.ts(handleJob). */
 export type MergeJobMessage = { id: number } & (
   | ({ kind: 'prepare' } & PrepareJob)
   | ({ kind: 'merge' } & MergeJob)
+  | ({ kind: 'resync' } & ResyncJob)
 )
 export type WorkerValue = PrepareResult | LiveMergeResult
 export type MergeReply = { id: number; ok: true; value: WorkerValue } | { id: number; ok: false; error: string }
@@ -69,11 +81,11 @@ export type MergeReply = { id: number; ok: true; value: WorkerValue } | { id: nu
 export type WorkerReady = { ready: true }
 
 /**
- * 워커로 복사 없이 넘길 버퍼 — 병합 요청의 실시간 상태(Y.encodeStateAsUpdate 결과, 큰 노트에선 수 MB)는 보낸 뒤 다시 쓰지 않으므로 옮긴다.
+ * 워커로 복사 없이 넘길 버퍼 — 병합·재병합 요청의 실시간 상태(Y.encodeStateAsUpdate 결과, 큰 노트에선 수 MB)는 보낸 뒤 다시 쓰지 않으므로 옮긴다.
  * 배열이 버퍼 전체를 쓸 때만 옮긴다(풀에서 잘라 낸 Buffer 처럼 남과 나눠 쓰는 버퍼를 떼어 가면 다른 값이 망가진다) — 아니면 평소처럼 복사.
  */
 function transferOf(msg: MergeJobMessage): ArrayBuffer[] {
-  if (msg.kind !== 'merge') return []
+  if (msg.kind === 'prepare') return []
   const { buffer, byteOffset, byteLength } = msg.live
   return buffer instanceof ArrayBuffer && byteOffset === 0 && byteLength === buffer.byteLength ? [buffer] : []
 }
@@ -86,6 +98,8 @@ export interface MergeRunner {
   prepare(job: PrepareJob, timeoutMs?: number): Promise<PrepareResult>
   /** 3-way 병합 + keepLive 적용 계획. */
   merge(job: MergeJob, timeoutMs?: number): Promise<LiveMergeResult>
+  /** 저장된 적용본을 그사이 바뀐 실시간 문서 위에 얹는 재병합 + 적용 계획(WP-3524). */
+  resync(job: ResyncJob, timeoutMs?: number): Promise<LiveMergeResult>
   /**
    * 워커를 미리 띄운다(이미 있으면 그대로) — 첫 병합이 기동을 기다리지 않게 진입점이 서버를 띄운 직후 부른다(WP-1709).
    * 부하 속 첫 기동은 수십 초가 걸린 적이 있어(게이트 E2E), 그동안 온 요청이 모두 「대기 중 시간 초과」로 끝났다.
@@ -273,6 +287,9 @@ export function createMergeRunner(opts: MergeRunnerOptions = {}): MergeRunner {
     },
     merge(job, limit = timeoutMs) {
       return run({ id: nextId++, kind: 'merge', ...job }, limit) as Promise<LiveMergeResult>
+    },
+    resync(job, limit = timeoutMs) {
+      return run({ id: nextId++, kind: 'resync', ...job }, limit) as Promise<LiveMergeResult>
     },
     warm() {
       if (!destroyed) worker ??= spawn()

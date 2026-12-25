@@ -10,6 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -80,7 +81,9 @@ class WikiApplyFromBaseTest extends ExternalClientMockedTestBase {
             anyString(),
             eq(true),
             eq(true),
-            eq(false)))
+            eq(false),
+            eq(true),
+            isNull()))
         .thenReturn(new CollabApplyResult(5, "병합 본문"));
     WikiPageDetail r = pageService.applyFromBase(userId, pageId, "기준 본문", "새 본문", false);
     assertThat(r.version()).isEqualTo(5);
@@ -99,7 +102,9 @@ class WikiApplyFromBaseTest extends ExternalClientMockedTestBase {
             anyString(),
             eq(true),
             eq(true),
-            eq(true)))
+            eq(true),
+            eq(true),
+            isNull()))
         .thenReturn(new CollabApplyResult(6, ""));
     assertThat(pageService.applyFromBase(userId, pageId, "넣은 본문", "", true).body()).isEmpty();
   }
@@ -120,7 +125,9 @@ class WikiApplyFromBaseTest extends ExternalClientMockedTestBase {
             anyString(),
             org.mockito.ArgumentMatchers.anyBoolean(),
             org.mockito.ArgumentMatchers.anyBoolean(),
-            org.mockito.ArgumentMatchers.anyBoolean());
+            org.mockito.ArgumentMatchers.anyBoolean(),
+            org.mockito.ArgumentMatchers.anyBoolean(),
+            org.mockito.ArgumentMatchers.any());
   }
 
   @Test

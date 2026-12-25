@@ -138,6 +138,34 @@ describe('in-editor AI apply (stateless ai-apply)', () => {
     expect(derived()[0]).toMatchObject({ snapshotReason: 'AI', aiActorId: 5 })
   })
 
+  it('권한 확인 적용(requireEditor)이 거절되면 가져간 AI 태그를 되돌려 뒤이은 AI 삽입 저장이 싣는다 (WP-3524)', async () => {
+    await start()
+    const a = await openEditor('editor-token')
+    await applyAcked(a, 'r1')
+    api.rejectStores('EDIT_PERMISSION_LOST')
+    // 사유 없는 사람 저장(REST)이 태그를 가져갔다가 거절된다.
+    const res = await fetch(`http://127.0.0.1:${app.address.port}/internal/docs/1/apply-markdown`, {
+      method: 'POST',
+      headers: { Authorization: 'Internal test-token', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tenantId: TENANT,
+        mode: 'replace',
+        body: '# 제목\n\n거절될 본문',
+        actor: { userId: 8, name: '이영희' },
+        ai: false,
+        requireEditor: true,
+      }),
+    })
+    expect(res.status).toBe(403)
+    expect(derived()).toHaveLength(0)
+    typeAt(a.doc, 1, 'AI결과 ')
+    await reached('AI결과 ')
+    await app.closeDocument(DOC)
+    expect(derived()).toHaveLength(1)
+    expect(derived()[0]).toMatchObject({ snapshotReason: 'AI', aiActorId: 5, editorIds: [5] })
+    expect(derived()[0].body).not.toContain('거절될')
+  })
+
   it('c) ignores ai-apply from a read-only connection — no flush, no tag, no ack', async () => {
     await start()
     const e = await openEditor('editor-token')

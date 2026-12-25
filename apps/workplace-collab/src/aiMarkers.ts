@@ -48,8 +48,9 @@ export class AiMarkerBoard {
   /**
    * blockIndex 번째 최상위 블록 시작의 Yjs 상대 위치 — 이후 편집을 따라간다. 적용 직후(동기) 잡아 두고 저장이 끝난 뒤 showAt 으로 올리면,
    * 저장을 기다리는 동안 누가 위에 블록을 넣어도 표식이 AI 가 바꾼 블록을 가리킨다. 빈 문서·내려간 문서면 null.
+   * 권한 확인 적용(WP-3524)은 복제본에서 잡는다 — 복제본의 변경을 합치면 같은 Yjs id 라 실시간 문서에서도 풀린다.
    */
-  anchorAt(doc: Document, blockIndex: number): CollabAiMarker['anchor'] | null {
+  anchorAt(doc: Y.Doc, blockIndex: number): CollabAiMarker['anchor'] | null {
     if (doc.isDestroyed) return null
     const frag = doc.getXmlFragment(FRAGMENT)
     if (frag.length === 0) return null

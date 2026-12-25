@@ -10,6 +10,8 @@ import static com.workplace.jooq.Tables.WIKI_SPACE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.nullValue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -187,7 +189,8 @@ class WikiRevisionIntegrationTest extends ExternalClientMockedTestBase {
     as(ownerId, post("/api/v1/wiki/pages/{id}/revisions/{v}/restore", pageId, 2))
         .andExpect(status().isBadRequest());
     verify(collab, never())
-        .replaceMarkdown(anyLong(), anyLong(), anyString(), anyLong(), anyString());
+        .replaceMarkdown(
+            anyLong(), anyLong(), anyString(), anyLong(), anyString(), anyBoolean(), any());
   }
 
   @Test
@@ -225,7 +228,8 @@ class WikiRevisionIntegrationTest extends ExternalClientMockedTestBase {
         .andExpect(status().isNotFound());
     // 멤버 추가가 연결 재검증(revalidate)을 보내므로 복원 위임만 없음을 확인한다.
     verify(collab, never())
-        .replaceMarkdown(anyLong(), anyLong(), anyString(), anyLong(), anyString());
+        .replaceMarkdown(
+            anyLong(), anyLong(), anyString(), anyLong(), anyString(), anyBoolean(), any());
   }
 
   /** 다른 테넌트 컨텍스트에서는 RLS 로 페이지 자체가 보이지 않는다 — 404. */
@@ -253,7 +257,7 @@ class WikiRevisionIntegrationTest extends ExternalClientMockedTestBase {
   @Test
   void restoreDelegatesReplaceToCollab() throws Exception {
     long pageId = seedPageWithRevisions(personalSpace());
-    when(collab.replaceMarkdown(1L, pageId, "본문 v3", ownerId, "김철수"))
+    when(collab.replaceMarkdown(1L, pageId, "본문 v3", ownerId, "김철수", true, null))
         .thenReturn(new CollabApplyResult(12, "본문 v3"));
 
     as(ownerId, post("/api/v1/wiki/pages/{id}/revisions/{v}/restore", pageId, 3))
@@ -264,7 +268,7 @@ class WikiRevisionIntegrationTest extends ExternalClientMockedTestBase {
         // 복원은 본문만 — 제목은 그대로(판정 R5)
         .andExpect(jsonPath("$.title").value("현재 제목"));
 
-    verify(collab).replaceMarkdown(1L, pageId, "본문 v3", ownerId, "김철수");
+    verify(collab).replaceMarkdown(1L, pageId, "본문 v3", ownerId, "김철수", true, null);
     tenant1();
     inTx(
         () -> {
@@ -287,7 +291,8 @@ class WikiRevisionIntegrationTest extends ExternalClientMockedTestBase {
   @Test
   void restoreCollabUnavailableIs503() throws Exception {
     long pageId = seedPageWithRevisions(personalSpace());
-    when(collab.replaceMarkdown(eq(1L), eq(pageId), anyString(), anyLong(), anyString()))
+    when(collab.replaceMarkdown(
+            eq(1L), eq(pageId), anyString(), anyLong(), anyString(), anyBoolean(), any()))
         .thenThrow(new CollabUnavailableException("잠시 후 다시 시도해 주세요.", null));
     as(ownerId, post("/api/v1/wiki/pages/{id}/revisions/{v}/restore", pageId, 3))
         .andExpect(status().isServiceUnavailable());

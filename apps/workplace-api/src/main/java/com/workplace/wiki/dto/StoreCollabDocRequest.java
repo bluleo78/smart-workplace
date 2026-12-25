@@ -27,6 +27,13 @@ import java.util.List;
  * @param snapshotReason snapshot 의 사유 — {@code "AI"}·{@code "RESTORE"}. null 이면(사유를 싣지 않는 구버전 동기화
  *     서버) AI 로 본다(판정 R7 — 구버전이 snapshot 을 싣는 경우는 AI 적용뿐). 그 밖의 값은 400
  * @param aiActorId AI 적용을 요청한 사용자 — 스냅샷 행의 ✦ 귀속. null 이면 editorIds 의 마지막 값
+ * @param requireEditorUserId 저장을 요청한 사용자(WP-3524). 있으면 저장 직전에 편집 권한을 다시 확인하고, 잃었으면 403
+ *     EDIT_PERMISSION_LOST 로 아무것도 저장하지 않는다. 노트가 잠겼으면 409 PAGE_EDIT_LOCKED. null 이면 확인하지 않는다(편집 중
+ *     디바운스 저장)
+ * @param requireEditorShareToken 그 사용자가 공유 링크로 편집 중이면 공유 토큰, 아니면 null. requireEditorUserId 가 없으면
+ *     무시한다
+ * @param commitWithinMs API 가 요청을 받은 때부터 이 시간(ms) 안에 커밋해야 한다(WP-3524) — 동기화 서버가 더 기다리지 않는 저장이 뒤늦게
+ *     남지 않게. 지났으면 503 CHECKED_STORE_EXPIRED 로 롤백한다. 남은 시간이라 서버 간 시계를 견주지 않는다. null 이면 제한 없음
  */
 public record StoreCollabDocRequest(
     @NotNull String state,
@@ -36,7 +43,10 @@ public record StoreCollabDocRequest(
     boolean snapshot,
     @Pattern(regexp = "AI|RESTORE", message = "snapshotReason 은 AI 또는 RESTORE 여야 합니다")
         String snapshotReason,
-    Long aiActorId) {
+    Long aiActorId,
+    Long requireEditorUserId,
+    String requireEditorShareToken,
+    Integer commitWithinMs) {
 
   /** 상태만 저장인가(body 없음). */
   public boolean stateOnly() {

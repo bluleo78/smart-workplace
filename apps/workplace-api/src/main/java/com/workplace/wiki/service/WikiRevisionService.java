@@ -190,8 +190,22 @@ public class WikiRevisionService {
               return new Restoring(current, rev.body(), users.summaryOf(callerId).name());
             });
     // ② 트랜잭션 밖에서 위임. 실패하면 예외 그대로(503 등) — 아무것도 기록하지 않는다.
+    //    저장을 확정할 때 편집 권한을 다시 확인한다(WP-3524).
     CollabApplyResult applied =
-        collab.replaceMarkdown(TenantContext.require(), pageId, r.body(), callerId, r.actorName());
+        pageService.applyAsEditor(
+            tx,
+            pageId,
+            callerId,
+            null,
+            () ->
+                collab.replaceMarkdown(
+                    TenantContext.require(),
+                    pageId,
+                    r.body(),
+                    callerId,
+                    r.actorName(),
+                    true,
+                    null));
     // ③ 본문 저장 위임과 같은 마무리(응답 판 기준본 최선 노력 기록 + 상세 재조회).
     return pageService.finishDelegation(tx, pageId, r.current(), null, r.body(), callerId, applied);
   }

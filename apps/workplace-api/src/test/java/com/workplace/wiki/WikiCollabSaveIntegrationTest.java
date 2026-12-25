@@ -16,6 +16,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.after;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
@@ -45,7 +46,9 @@ import com.workplace.wiki.dto.WikiPageDetail;
 import com.workplace.wiki.exception.CollabBodyRejectedException;
 import com.workplace.wiki.exception.CollabMergeFailedException;
 import com.workplace.wiki.exception.CollabUnavailableException;
+import com.workplace.wiki.exception.WikiEditPermissionLostException;
 import com.workplace.wiki.exception.WikiForbiddenException;
+import com.workplace.wiki.exception.WikiPageEditLockedException;
 import com.workplace.wiki.exception.WikiSpaceNotFoundException;
 import com.workplace.wiki.outbound.CollabClient;
 import com.workplace.wiki.outbound.CollabClient.CollabApplyResult;
@@ -54,23 +57,33 @@ import com.workplace.wiki.repository.WikiBodyHistoryRepository;
 import com.workplace.wiki.service.WikiBodyHistoryCleanupScheduler;
 import com.workplace.wiki.service.WikiCollabDocService;
 import com.workplace.wiki.service.WikiPageService;
+import com.workplace.wiki.service.WikiRevisionService;
 import com.workplace.wiki.service.WikiSearchTextBackfillScheduler;
 import com.workplace.wiki.service.WikiSpaceService;
+import com.workplace.wiki.service.WikiSystemPageWriter;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiFunction;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
 import org.jooq.DSLContext;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
@@ -101,6 +114,8 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
   @Autowired WikiSearchTextBackfillScheduler searchTextBackfill;
 
   @Autowired CollabClient collab;
+  @Autowired WikiRevisionService revisionService;
+  @Autowired WikiSystemPageWriter systemWriter;
   // WP-420: 멤버십 정지 후 SSE 종료 관찰용 스파이(기본은 실제 동작).
   @MockitoSpyBean SseRegistry sse;
   @Autowired UserService userService;
@@ -151,7 +166,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             eq(userId),
             anyString(),
             eq(false),
-            eq(false)))
+            eq(false),
+            eq(false),
+            eq(true),
+            isNull()))
         .thenReturn(new CollabApplyResult(7, "새 본문"));
     WikiPageDetail saved =
         pageService.save(userId, pageId, new SavePageRequest(null, "새 본문", 1, false), false);
@@ -168,7 +186,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             eq(userId),
             eq(name),
             eq(false),
-            eq(false));
+            eq(false),
+            eq(false),
+            eq(true),
+            isNull());
   }
 
   /** version 없는 본문 저장은 기존 API 처럼 400 — 무엇을 기준으로 고쳤는지 모르는 본문으로 실시간 문서를 덮지 않는다. */
@@ -199,7 +220,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             anyLong(),
             anyString(),
             anyBoolean(),
-            anyBoolean()))
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any()))
         .thenAnswer(
             inv -> {
               String body = inv.getArgument(3);
@@ -223,7 +247,11 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
                                             null,
                                             false,
                                             null,
-                                            null));
+                                            null,
+                                            null,
+                                            null,
+                                            null),
+                                        System.nanoTime());
                                   });
                             } finally {
                               TenantContext.clear();
@@ -262,7 +290,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             eq(userId),
             anyString(),
             eq(true),
-            eq(true)))
+            eq(true),
+            eq(false),
+            eq(true),
+            isNull()))
         .thenReturn(new CollabApplyResult(4, "AI 본문 + 사람 입력"));
     WikiPageDetail saved =
         pageService.save(userId, pageId, new SavePageRequest(null, "AI 본문", 1, false), true);
@@ -282,7 +313,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             anyLong(),
             anyString(),
             anyBoolean(),
-            anyBoolean()))
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any()))
         .thenReturn(new CollabApplyResult(5, "다음"));
     pageService.save(userId, pageId, new SavePageRequest(null, "AI 본문 둘째", 4, false), true);
     verify(collab)
@@ -294,7 +328,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             eq(userId),
             anyString(),
             eq(true),
-            eq(true));
+            eq(true),
+            eq(false),
+            eq(true),
+            isNull());
   }
 
   /** 읽은 뒤 실시간 문서가 앞서 나가도(파생 저장으로 version 상승) 기준본이 살아 있으면 409 가 아니라 병합한다. */
@@ -312,7 +349,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             anyLong(),
             anyString(),
             anyBoolean(),
-            anyBoolean()))
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any()))
         .thenReturn(new CollabApplyResult(4, "합친 본문"));
     pageService.save(userId, pageId, new SavePageRequest(null, "AI 본문", 1, false), true);
     verify(collab)
@@ -324,7 +364,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             eq(userId),
             anyString(),
             eq(true),
-            eq(true));
+            eq(true),
+            eq(false),
+            eq(true),
+            isNull());
   }
 
   /** 기준본이 만료(1시간)됐고 현재 version 도 아니면 409 + 다시 읽기 안내. 제목도 커밋하지 않고 동기화 서버도 부르지 않는다. */
@@ -382,7 +425,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             anyLong(),
             anyString(),
             anyBoolean(),
-            anyBoolean()))
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any()))
         .thenReturn(new CollabApplyResult(4, "합친 본문"));
     tenant1();
     pageService.save(userId, pageId, new SavePageRequest(null, "AI 본문", 1, false), true);
@@ -395,7 +441,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             eq(userId),
             anyString(),
             eq(true),
-            eq(true));
+            eq(true),
+            eq(false),
+            eq(true),
+            isNull());
   }
 
   /** 기준본 기록이 아예 없어도 판 기록에 그 판이 있으면 저장된다(WP-2507). */
@@ -412,7 +461,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             anyLong(),
             anyString(),
             anyBoolean(),
-            anyBoolean()))
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any()))
         .thenReturn(new CollabApplyResult(4, "합친 본문"));
     tenant1();
     pageService.save(userId, pageId, new SavePageRequest(null, "AI 본문", 2, false), true);
@@ -425,7 +477,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             eq(userId),
             anyString(),
             eq(true),
-            eq(true));
+            eq(true),
+            eq(false),
+            eq(true),
+            isNull());
   }
 
   /** 판 기록이 HTML 문서 판(원본 HTML 있음)이면 마크다운 기준으로 쓸 수 없어 409 를 유지한다(WP-2507). */
@@ -462,7 +517,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             anyLong(),
             anyString(),
             anyBoolean(),
-            anyBoolean()))
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any()))
         .thenReturn(new CollabApplyResult(4, "합친 본문"));
     tenant1();
     pageService.save(userId, pageId, new SavePageRequest(null, "AI 본문", 2, false), true);
@@ -475,7 +533,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             eq(userId),
             anyString(),
             eq(true),
-            eq(true));
+            eq(true),
+            eq(false),
+            eq(true),
+            isNull());
   }
 
   /** 현재 version 이면 기록이 없어도(배포 전에 읽은 구버전 웹) 현재 본문이 곧 그 판의 기준본이다. */
@@ -490,7 +551,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             anyLong(),
             anyString(),
             anyBoolean(),
-            anyBoolean()))
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any()))
         .thenReturn(new CollabApplyResult(2, "새 본문"));
     pageService.save(userId, pageId, new SavePageRequest(null, "새 본문", 1, false), false);
     verify(collab)
@@ -502,7 +566,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             eq(userId),
             anyString(),
             eq(false),
-            eq(false));
+            eq(false),
+            eq(false),
+            eq(true),
+            isNull());
   }
 
   /** 현재 version 의 기준본은 오래됐어도 쓴다 — 오래 열어 둔 구버전 웹의 제출 본문 후보가 사라져 남의 수정을 지우지 않게. */
@@ -519,7 +586,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             anyLong(),
             anyString(),
             anyBoolean(),
-            anyBoolean()))
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any()))
         .thenReturn(new CollabApplyResult(2, "x"));
     pageService.save(userId, pageId, new SavePageRequest(null, "이어 쓴 본문", 1, false), false);
     verify(collab)
@@ -531,7 +601,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             eq(userId),
             anyString(),
             eq(false),
-            eq(false));
+            eq(false),
+            eq(false),
+            eq(true),
+            isNull());
   }
 
   /** 제목만 저장(LWW)은 기준본을 남기지 않는다 — 제목 저장마다 본문 전체 사본을 쓰지 않게(이어 저장할 판이 현재면 현재 본문이 기준이다). */
@@ -559,12 +632,25 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             anyLong(),
             anyString(),
             anyBoolean(),
-            anyBoolean()))
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any()))
         .thenReturn(new CollabApplyResult(2, "새 본문"));
     pageService.save(userId, pageId, new SavePageRequest(null, "새 본문", 1, true), false);
     verify(collab)
         .applyMarkdown(
-            eq(1L), eq(pageId), any(), eq("새 본문"), eq(userId), anyString(), eq(false), eq(false));
+            eq(1L),
+            eq(pageId),
+            any(),
+            eq("새 본문"),
+            eq(userId),
+            anyString(),
+            eq(false),
+            eq(false),
+            eq(false),
+            eq(true),
+            isNull());
   }
 
   /** 기준본 409 문구는 사유별로 정확하다 — 없는/현재보다 새 판, 기록 없음, 만료. 모두 다시 읽기 안내. */
@@ -611,7 +697,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             anyLong(),
             anyString(),
             anyBoolean(),
-            anyBoolean()))
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any()))
         .thenReturn(new CollabApplyResult(6, "병합본"));
     doAnswer(
             inv -> {
@@ -642,7 +731,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             anyLong(),
             anyString(),
             anyBoolean(),
-            anyBoolean()))
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any()))
         .thenReturn(new CollabApplyResult(1, "AI 본문", false));
     WikiPageDetail saved =
         pageService.save(userId, pageId, new SavePageRequest(null, "AI 본문", 1, false), true);
@@ -668,7 +760,9 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
     tenant1();
     docService.store(
         pageId,
-        new StoreCollabDocRequest("AQ==", "AI 적용 본문", List.of(userId), null, true, null, null));
+        new StoreCollabDocRequest(
+            "AQ==", "AI 적용 본문", List.of(userId), null, true, null, null, null, null, null),
+        System.nanoTime());
     tenant1();
     String snapshotted =
         new TransactionTemplate(txManager)
@@ -700,13 +794,26 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             anyLong(),
             anyString(),
             anyBoolean(),
-            anyBoolean()))
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any()))
         .thenReturn(new CollabApplyResult(2, "x"));
     tenant1();
     pageService.save(agentId, pageId, new SavePageRequest(null, "x", 1, false), true);
     verify(collab)
         .applyMarkdown(
-            eq(1L), eq(pageId), any(), eq("x"), eq(agentId), eq(agentName), eq(true), eq(true));
+            eq(1L),
+            eq(pageId),
+            any(),
+            eq("x"),
+            eq(agentId),
+            eq(agentName),
+            eq(true),
+            eq(true),
+            eq(false),
+            eq(true),
+            isNull());
   }
 
   /** 동기화 서버 상태 매핑(WP-289 계약) — 본문 거부 400 → 400, 병합 계산 실패 500 → 502. 둘 다 기준본을 남기지 않는다. */
@@ -723,7 +830,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             anyLong(),
             anyString(),
             anyBoolean(),
-            anyBoolean()))
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any()))
         .thenThrow(new CollabBodyRejectedException("노트 본문을 적용할 수 없습니다: empty body", null))
         .thenThrow(new CollabMergeFailedException("병합 실패", null));
     mvc.perform(
@@ -758,7 +868,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             anyLong(),
             anyString(),
             anyBoolean(),
-            anyBoolean()))
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any()))
         .thenReturn(new CollabApplyResult(1, "병합본"));
     pageService.save(userId, pageId, new SavePageRequest(null, "병합본", 1, false), true);
     assertThat(baseRow(pageId, 1).submittedBody()).isEqualTo("웹이 보낸 본문");
@@ -776,7 +889,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             anyLong(),
             anyString(),
             anyBoolean(),
-            anyBoolean()))
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any()))
         .thenThrow(new CollabUnavailableException("down", null));
     mvc.perform(
             put("/api/v1/wiki/pages/{id}", pageId)
@@ -805,7 +921,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             anyLong(),
             anyString(),
             anyBoolean(),
-            anyBoolean()))
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any()))
         .thenReturn(new CollabApplyResult(5, "x"));
     String req = "{\"body\":\"x\",\"version\":1,\"snapshot\":false}";
 
@@ -818,7 +937,17 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
         .andExpect(jsonPath("$.version").value(5));
     verify(collab)
         .applyMarkdown(
-            eq(1L), eq(pageId), any(), eq("x"), eq(userId), anyString(), eq(false), eq(false));
+            eq(1L),
+            eq(pageId),
+            any(),
+            eq("x"),
+            eq(userId),
+            anyString(),
+            eq(false),
+            eq(false),
+            eq(false),
+            eq(true),
+            isNull());
 
     mvc.perform(
             put("/api/v1/wiki/pages/{id}", pageId)
@@ -829,7 +958,17 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
         .andExpect(status().isOk());
     verify(collab)
         .applyMarkdown(
-            eq(1L), eq(pageId), any(), eq("x"), eq(userId), anyString(), eq(true), eq(true));
+            eq(1L),
+            eq(pageId),
+            any(),
+            eq("x"),
+            eq(userId),
+            anyString(),
+            eq(true),
+            eq(true),
+            eq(false),
+            eq(true),
+            isNull());
   }
 
   /**
@@ -847,7 +986,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             anyLong(),
             anyString(),
             anyBoolean(),
-            anyBoolean()))
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any()))
         .thenReturn(new CollabApplyResult(5, "x"));
     String marker = "wiki.legacy_body_save page=" + pageId + " user=" + userId;
     String humanToken = "Bearer " + jwt.generateAccessToken(userId, "u", 1L);
@@ -898,7 +1040,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             anyLong(),
             anyString(),
             anyBoolean(),
-            anyBoolean());
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any());
   }
 
   @Test
@@ -1001,7 +1146,10 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             anyLong(),
             anyString(),
             anyBoolean(),
-            anyBoolean());
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any());
   }
 
   /** 페이지 상세 조회는 기본으로 기준본을 남기고(MCP·구버전 웹), 새 웹 에디터의 ?base=false 는 남기지 않는다(스펙 §3.3). */
@@ -1138,7 +1286,322 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
             anyLong(),
             anyString(),
             anyBoolean(),
-            anyBoolean());
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any());
+  }
+
+  // ── 동기화 서버를 거치는 동안 편집 권한을 잃는 경우(WP-3524) ──
+
+  /** 권한 확인 적용을 거치는 세 경로. */
+  enum CheckedPath {
+    SAVE,
+    RESTORE,
+    MERGE
+  }
+
+  /** 적용 도중 일어나는 일. */
+  enum Loss {
+    REMOVED,
+    DEMOTED
+  }
+
+  @ParameterizedTest
+  @MethodSource("pathsAndLosses")
+  void 적용_도중_권한을_잃으면_반영하지_않고_지금의_권한_오류로_답한다(CheckedPath path, Loss loss) {
+    long spaceId = seedTeamSpaceWithMember(otherUserId, "EDITOR");
+    long pageId = seedPageIn(spaceId, "본문");
+    insertRevision(pageId, 1, "옛 본문", null);
+    stubStoringCollab(
+        () -> {
+          if (loss == Loss.REMOVED) {
+            spaceService.removeMember(userId, spaceId, otherUserId);
+          } else {
+            spaceService.changeRole(userId, spaceId, otherUserId, "VIEWER");
+          }
+        });
+
+    tenant1();
+    assertThatThrownBy(() -> run(path, pageId))
+        .isExactlyInstanceOf(
+            loss == Loss.REMOVED ? WikiSpaceNotFoundException.class : WikiForbiddenException.class);
+
+    tenant1();
+    WikiPageDetail after = pageService.get(userId, pageId);
+    assertThat(after.body()).isEqualTo("본문");
+    assertThat(after.version()).isEqualTo(1);
+  }
+
+  static Stream<Arguments> pathsAndLosses() {
+    return Stream.of(CheckedPath.values())
+        .flatMap(p -> Stream.of(Loss.values()).map(l -> Arguments.of(p, l)));
+  }
+
+  @ParameterizedTest
+  @EnumSource(CheckedPath.class)
+  void 권한이_그대로면_확인을_요청해_반영한다(CheckedPath path) {
+    long spaceId = seedTeamSpaceWithMember(otherUserId, "EDITOR");
+    long pageId = seedPageIn(spaceId, "본문");
+    insertRevision(pageId, 1, "옛 본문", null);
+    List<Long> required = stubStoringCollab(() -> {});
+
+    tenant1();
+    WikiPageDetail saved = run(path, pageId);
+
+    assertThat(required).containsExactly(otherUserId);
+    assertThat(saved.version()).isEqualTo(2);
+    assertThat(saved.body()).isEqualTo(path == CheckedPath.RESTORE ? "옛 본문" : "새 본문");
+  }
+
+  /** 거절된 뒤 다시 판정하니 권한이 돌아와 있어도 아무것도 저장되지 않았으므로 성공이 아니다. */
+  @ParameterizedTest
+  @EnumSource(CheckedPath.class)
+  void 거절_뒤_권한이_돌아와_있어도_403이다(CheckedPath path) {
+    long spaceId = seedTeamSpaceWithMember(otherUserId, "EDITOR");
+    long pageId = seedPageIn(spaceId, "본문");
+    insertRevision(pageId, 1, "옛 본문", null);
+    when(collab.applyMarkdown(
+            anyLong(),
+            anyLong(),
+            any(),
+            anyString(),
+            anyLong(),
+            anyString(),
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any()))
+        .thenThrow(new WikiEditPermissionLostException());
+    when(collab.replaceMarkdown(
+            anyLong(), anyLong(), anyString(), anyLong(), anyString(), anyBoolean(), any()))
+        .thenThrow(new WikiEditPermissionLostException());
+
+    tenant1();
+    assertThatThrownBy(() -> run(path, pageId)).isExactlyInstanceOf(WikiForbiddenException.class);
+  }
+
+  /** 서버가 쓰는 본문(리포트·템플릿)은 작성자가 멤버가 아닐 수 있어 확인을 요청하지 않는다. */
+  @Test
+  void 서버_쓰기는_권한_확인을_요청하지_않는다() {
+    long pageId = seedPage("본문");
+    List<Long> required = stubStoringCollab(() -> {});
+
+    tenant1();
+    systemWriter.writeBody(otherUserId, pageId, 1, "새 본문", true, false);
+
+    assertThat(required).containsExactly((Long) null);
+  }
+
+  private WikiPageDetail run(CheckedPath path, long pageId) {
+    return switch (path) {
+      case SAVE ->
+          pageService.save(otherUserId, pageId, new SavePageRequest(null, "새 본문", 1, false));
+      case RESTORE -> revisionService.restore(otherUserId, pageId, 1);
+      case MERGE -> pageService.applyFromBase(otherUserId, pageId, "본문", "새 본문", false);
+    };
+  }
+
+  /**
+   * 동기화 서버 흉내 — 응답 전에 {@code meanwhile} 을 커밋하고, 받은 확인 요청 그대로 실제 저장 경로를 부른다. 저장이 거절하면 예외가 그대로
+   * 나간다({@link CollabClient} 가 바꿔 던지는 것과 같은 형).
+   *
+   * @return 적용마다 확인을 요청한 사용자(요청하지 않았으면 null)
+   */
+  private List<Long> stubStoringCollab(Runnable meanwhile) {
+    List<Long> required = new ArrayList<>();
+    BiFunction<Long, List<Object>, CollabApplyResult> store =
+        (pageId, req) -> {
+          // req = 본문, 요청자, requireEditor, 공유 토큰
+          Long requireUser = (Boolean) req.get(2) ? (Long) req.get(1) : null;
+          required.add(requireUser);
+          meanwhile.run();
+          tenant1();
+          int version =
+              docService.store(
+                  pageId,
+                  new StoreCollabDocRequest(
+                      "AQ==",
+                      (String) req.get(0),
+                      List.of((Long) req.get(1)),
+                      null,
+                      false,
+                      null,
+                      null,
+                      requireUser,
+                      (String) req.get(3),
+                      null),
+                  System.nanoTime());
+          tenant1();
+          return new CollabApplyResult(version, (String) req.get(0));
+        };
+    when(collab.applyMarkdown(
+            anyLong(),
+            anyLong(),
+            any(),
+            anyString(),
+            anyLong(),
+            anyString(),
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any()))
+        .thenAnswer(
+            inv ->
+                store.apply(
+                    inv.getArgument(1),
+                    Arrays.asList(
+                        inv.getArgument(3),
+                        inv.getArgument(4),
+                        inv.getArgument(9),
+                        inv.getArgument(10))));
+    when(collab.replaceMarkdown(
+            anyLong(), anyLong(), anyString(), anyLong(), anyString(), anyBoolean(), any()))
+        .thenAnswer(
+            inv ->
+                store.apply(
+                    inv.getArgument(1),
+                    Arrays.asList(
+                        inv.getArgument(2),
+                        inv.getArgument(3),
+                        inv.getArgument(5),
+                        inv.getArgument(6))));
+    return required;
+  }
+
+  // ── 동기화 서버를 거치는 동안 노트가 잠기는 경우(WP-3524) ──
+
+  @Test
+  void 위임한_뒤_노트를_잠그면_본문_저장이_반영되지_않는다() {
+    assertLockedDuringDelegation(CheckedPath.SAVE);
+  }
+
+  @Test
+  void 위임한_뒤_노트를_잠그면_판_되돌리기가_반영되지_않는다() {
+    assertLockedDuringDelegation(CheckedPath.RESTORE);
+  }
+
+  /** 회의록 넣기가 쓰는 병합 경로 — 잠금 예외 그대로 나가야 MinutesService 의 잠금 처리로 간다. */
+  @Test
+  void 위임한_뒤_노트를_잠그면_병합이_반영되지_않는다() {
+    assertLockedDuringDelegation(CheckedPath.MERGE);
+  }
+
+  /** 저장 확정이 커밋 전인 잠금을 노트 행에서 기다렸다가, 커밋된 잠금을 보고 거절한다. */
+  @Test
+  void 잠금_커밋과_겹친_저장_확정은_기다렸다_거절한다() throws Exception {
+    long pageId = seedPage("본문");
+    var request =
+        new StoreCollabDocRequest(
+            "AQ==", "새 본문", List.of(userId), null, false, null, null, userId, null, null);
+
+    Object result =
+        RowLockWaits.race(
+            txManager,
+            1L,
+            () -> pageService.setEditLock(userId, pageId, true, null),
+            () -> docService.store(pageId, request, System.nanoTime()));
+
+    assertThat(result).isInstanceOf(WikiPageEditLockedException.class);
+    tenant1();
+    assertThat(pageService.get(userId, pageId).body()).isEqualTo("본문");
+  }
+
+  /** 위임한 뒤(동기화 서버가 저장을 확정하기 전)에 소유자가 잠그면 잠금 오류로 답하고, 본문·version 은 그대로다. */
+  private void assertLockedDuringDelegation(CheckedPath path) {
+    long spaceId = seedTeamSpaceWithMember(otherUserId, "EDITOR");
+    long pageId = seedPageIn(spaceId, "본문");
+    insertRevision(pageId, 1, "옛 본문", null);
+    tenant1();
+    int version = pageService.get(userId, pageId).version();
+    List<Long> required =
+        stubStoringCollab(() -> pageService.setEditLock(userId, pageId, true, null));
+
+    tenant1();
+    assertThatThrownBy(() -> run(path, pageId)).isInstanceOf(WikiPageEditLockedException.class);
+
+    // 잠금 거절은 재시도하지 않는다.
+    assertThat(required).containsExactly(otherUserId);
+    tenant1();
+    var after = pageService.get(userId, pageId);
+    assertThat(after.body()).isEqualTo("본문");
+    assertThat(after.version()).isEqualTo(version);
+  }
+
+  // ── 저장 없는 응답(noop) — 저장 확정의 권한 확인을 거치지 않았다(WP-3524) ──
+
+  @ParameterizedTest
+  @MethodSource("pathsAndLosses")
+  void 저장_없는_응답과_겹쳐_권한을_잃으면_본문을_돌려주지_않고_403이다(CheckedPath path, Loss loss) {
+    long spaceId = seedTeamSpaceWithMember(otherUserId, "EDITOR");
+    long pageId = seedPageIn(spaceId, "본문");
+    insertRevision(pageId, 1, "옛 본문", null);
+    stubNoopCollab(
+        Boolean.TRUE,
+        () -> {
+          if (loss == Loss.REMOVED) {
+            spaceService.removeMember(userId, spaceId, otherUserId);
+          } else {
+            spaceService.changeRole(userId, spaceId, otherUserId, "VIEWER");
+          }
+        });
+
+    tenant1();
+    assertThatThrownBy(() -> run(path, pageId))
+        .isExactlyInstanceOf(WikiEditPermissionLostException.class);
+  }
+
+  @ParameterizedTest
+  @EnumSource(CheckedPath.class)
+  void 저장_없는_응답도_권한이_그대로면_성공이다(CheckedPath path) {
+    long spaceId = seedTeamSpaceWithMember(otherUserId, "EDITOR");
+    long pageId = seedPageIn(spaceId, "본문");
+    insertRevision(pageId, 1, "옛 본문", null);
+    stubNoopCollab(Boolean.TRUE, () -> {});
+
+    tenant1();
+    assertThat(run(path, pageId).body()).isEqualTo("본문");
+  }
+
+  /** 구 동기화 서버는 unchanged 를 보내지 않는다 — 지금처럼 다시 확인하지 않고 답한다(롤링 배포). */
+  @ParameterizedTest
+  @EnumSource(CheckedPath.class)
+  void unchanged_없는_응답은_다시_확인하지_않는다(CheckedPath path) {
+    long spaceId = seedTeamSpaceWithMember(otherUserId, "EDITOR");
+    long pageId = seedPageIn(spaceId, "본문");
+    insertRevision(pageId, 1, "옛 본문", null);
+    stubNoopCollab(null, () -> spaceService.changeRole(userId, spaceId, otherUserId, "VIEWER"));
+
+    tenant1();
+    assertThat(run(path, pageId).body()).isEqualTo("본문");
+  }
+
+  /** 동기화 서버 흉내 — 저장 없이, {@code meanwhile} 을 커밋한 뒤 지금 판(version 1·「본문」)으로 답한다. */
+  private void stubNoopCollab(Boolean unchanged, Runnable meanwhile) {
+    Supplier<CollabApplyResult> noop =
+        () -> {
+          meanwhile.run();
+          tenant1();
+          return new CollabApplyResult(1, "본문", true, unchanged);
+        };
+    when(collab.applyMarkdown(
+            anyLong(),
+            anyLong(),
+            any(),
+            anyString(),
+            anyLong(),
+            anyString(),
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any()))
+        .thenAnswer(inv -> noop.get());
+    when(collab.replaceMarkdown(
+            anyLong(), anyLong(), anyString(), anyLong(), anyString(), anyBoolean(), any()))
+        .thenAnswer(inv -> noop.get());
   }
 
   // ── 시드 헬퍼 ──
@@ -1181,7 +1644,9 @@ class WikiCollabSaveIntegrationTest extends ExternalClientMockedTestBase {
     tenant1();
     docService.store(
         pageId,
-        new StoreCollabDocRequest("AQ==", STYLED_BODY, List.of(userId), null, false, null, null));
+        new StoreCollabDocRequest(
+            "AQ==", STYLED_BODY, List.of(userId), null, false, null, null, null, null, null),
+        System.nanoTime());
     assertThat(searchText(pageId)).isEqualTo("매출 보고 소스글자");
   }
 

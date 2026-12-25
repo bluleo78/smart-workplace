@@ -23,8 +23,8 @@ import {
 } from '@smart-workplace/wiki-editor-schema'
 
 import { AiMarkerBoard } from './aiMarkers'
-import { AiTagBoard } from './aiTagBoard'
-import { ApiClient, DocGoneError, TokenRejectedError } from './apiClient'
+import { AiTagBoard, type AiTag } from './aiTagBoard'
+import { ApiClient, DocGoneError, StoreRejectedError, TokenRejectedError } from './apiClient'
 import { realClock, type Clock } from './clock'
 import type { CollabConfig } from './config'
 import { DocRegistry, pageIdOf, type DocMeta } from './docRegistry'
@@ -37,8 +37,17 @@ import {
   type ApplyResult,
   type RevalidateRequest,
 } from './internalRoutes'
-import { applyKeepLivePlan, hasVisibleContent, markdownToYUpdate, replaceWithMarkdown, yDocToMarkdown } from './markdownCodec'
+import {
+  applyKeepLivePlan,
+  hasVisibleContent,
+  type KeepLivePlan,
+  markdownToYUpdate,
+  mergeUpdateWithPlan,
+  replaceWithMarkdown,
+  yDocToMarkdown,
+} from './markdownCodec'
 import { EMPTY_BODY_REJECTION } from './mergeConstants'
+import { resyncLive } from './mergeJob'
 import {
   createMergeRunner,
   MergeFailedError,
@@ -78,11 +87,18 @@ export interface StoreOptions {
   snapshotReason?: SnapshotReason
   aiActorId?: number
   signal?: AbortSignal
+  /** 저장소가 저장을 확정하며 편집 권한을 다시 확인할 사용자(WP-3524) — 잃었으면 StoreRejectedError 로 아무것도 저장하지 않는다. */
+  requireEditorUserId?: number
+  /** 그 사용자가 공유 링크로 편집 중일 때의 공유 토큰. */
+  requireEditorShareToken?: string
+  /** 확인 저장이 커밋해야 하는 남은 시간(ms, WP-3524) — 지나면 저장소가 아무것도 남기지 않고 실패한다. */
+  commitWithinMs?: number
 }
 
 /** 문서 상태 저장소 — 운영은 API, E2E 테스트 모드는 메모리(testMode.ts). */
 export interface DocStore {
-  load(ctx: DocCtx): Promise<LoadedDoc>
+  /** signal 은 시간 상한(끊기면 예외) — 저장 확인 조회가 응답을 붙잡지 않게 한다(WP-3524). */
+  load(ctx: DocCtx, opts?: { signal?: AbortSignal }): Promise<LoadedDoc>
   /** 상태 + 파생 body 저장 후 새 version 을 돌려준다(apply-markdown 이 즉시 저장 결과로 응답). */
   store(ctx: DocCtx, state: Uint8Array, body: string, editorIds: number[], opts?: StoreOptions): Promise<number>
   /**
@@ -147,6 +163,16 @@ export const APPLY_DEADLINE_MS = 20_000
  */
 export const APPLY_STORE_MIN_MS = 3_000
 /**
+ * 확인 저장에 싣는 API 커밋 기한의 여유(ms, WP-3524) — 저장 대기 상한에서 이만큼 뺀 시간 안에 커밋하지 못하면 API 가 되돌린다. 커밋과 응답이
+ * 오가는 시간을 남겨, 이 서버가 실패로 답한 뒤에 저장이 남지 않게 한다. APPLY_STORE_MIN_MS 보다 작아야 한다.
+ */
+export const APPLY_COMMIT_MARGIN_MS = 1_000
+/**
+ * 저장 뒤 재병합(resyncPlan)의 최소 대기(ms, WP-3524) — 요청 기한이 다 됐어도 이만큼은 기다린다. 최악(기한 20s + 저장 3s + 커밋 확인 3s + 2s)도
+ * API read 30s 안이다. 넘기면 메인 스레드에서 바로 계산한다(storeFork).
+ */
+export const RESYNC_MIN_MS = 2_000
+/**
  * 에디터 안 AI 적용 태그의 수명(ms, WP-323) — 웹은 ack 를 받고 곧바로 삽입하므로 넉넉하다. 이 안에 삽입(저장)이 없으면 태그는 버려진다
  * (취소가 유실돼도 다음 사람 저장에 거짓 ✦ 가 붙지 않게).
  */
@@ -182,8 +208,8 @@ function clipForLog(value: unknown): string {
 /** API 기반 문서 저장소. */
 export function apiDocStore(api: ApiClient): DocStore {
   return {
-    async load({ tenantId, pageId }) {
-      const p = await api.loadDoc(tenantId, pageId)
+    async load({ tenantId, pageId }, opts) {
+      const p = await api.loadDoc(tenantId, pageId, opts)
       // Buffer 는 Uint8Array 라 그대로 Y.applyUpdate 에 넘긴다(복사 없음).
       const state = p.state ? Buffer.from(p.state, 'base64') : null
       return {
@@ -205,6 +231,9 @@ export function apiDocStore(api: ApiClient): DocStore {
           // 스냅샷·사유·AI 귀속은 실렸을 때만 보낸다(없으면 키 생략 — 사유 없는 snapshot 은 API 가 AI 로 본다, R7).
           ...(opts?.snapshotReason ? { snapshot: true, snapshotReason: opts.snapshotReason } : {}),
           ...(opts?.aiActorId != null ? { aiActorId: opts.aiActorId } : {}),
+          ...(opts?.requireEditorUserId != null ? { requireEditorUserId: opts.requireEditorUserId } : {}),
+          ...(opts?.requireEditorShareToken != null ? { requireEditorShareToken: opts.requireEditorShareToken } : {}),
+          ...(opts?.commitWithinMs != null ? { commitWithinMs: opts.commitWithinMs } : {}),
         },
         { signal: opts?.signal },
       )
@@ -232,6 +261,29 @@ export function apiAuthenticator(api: ApiClient): Authenticator {
       }
     },
   }
+}
+
+/**
+ * 권한 확인 적용(requireEditor, WP-3524)의 복제본 — 실시간 문서를 떠 와 적용한 결과와, 뜬 순간의 저장 메모.
+ * 모두 한 동기 구간에서 잡으므로 저장되는 상태·편집자·AI 태그·순번이 정확히 같은 문서를 가리킨다.
+ */
+interface CheckedFork {
+  doc: Y.Doc
+  /** 적용 전 상태 벡터 — 이 뒤의 변경분만 실시간 문서에 합친다. */
+  before: Uint8Array
+  /** 적용 전 문서 상태 — PUT 동안 실시간 문서가 바뀌었을 때 재병합의 기준본. */
+  baseState: Uint8Array
+  /** 바뀐 첫 최상위 블록(바뀐 게 없으면 null). */
+  changed: number | null
+  /** 저장 없이 지금 판으로 답할 결과(바뀐 것 없는 AI 적용·복원) — 있으면 아래 값들은 쓰지 않는다. */
+  noop?: ApplyResult
+  state: Uint8Array
+  body: string
+  /** 복제한 순간의 실시간 문서 변경 순번 — 저장 뒤 같으면 그사이 편집이 없었다. */
+  seq: number
+  /** 이 저장이 가져간 편집자·AI 태그 — 저장되지 않으면 되돌린다. */
+  taken: number[]
+  tag?: AiTag
 }
 
 /** 거부 사유를 provider 의 onAuthenticationFailed({reason}) 로 그대로 전달한다. */
@@ -511,6 +563,201 @@ export function createCollabServer(cfg: CollabConfig, deps: CollabDeps = {}): Co
     return { version, body }
   }
 
+  /**
+   * 실시간 문서의 복제본을 만들어 적용한다(WP-3524) — 실시간 문서는 건드리지 않으므로 거절돼도 아무에게도 보이지 않는다.
+   * 적용 직전 seq 확인(mergeAgainstLive)과 같은 동기 구간에서 부른다. 편집자·AI 태그도 여기서 꺼낸다 — 뒤로 미루면 그사이 들어온 편집이
+   * 복제본에 없는데도 저장된 것으로 기록된다.
+   */
+  function forkAndApply(doc: Document, meta: DocMeta, req: ApplyRequest, apply: (target: Y.Doc) => number | null): CheckedFork {
+    const fork = new Y.Doc({ gc: doc.gc })
+    try {
+      const baseState = Y.encodeStateAsUpdate(doc)
+      Y.applyUpdate(fork, baseState)
+      const before = Y.encodeStateVector(fork)
+      const changed = apply(fork)
+      const base = { doc: fork, before, baseState, changed, seq: meta.seq }
+      const snapshotReason = snapshotReasonOf(req)
+      // 바뀐 것 없는 AI 적용·복원 — 확인하지 않는 경로의 조기 반환과 같은 조건·같은 답.
+      if (changed == null && (req.ai || snapshotReason != null) && !registry.isDirty(doc) && meta.version != null) {
+        // 저장이 없어 API 의 저장 확정(권한 확인)을 거치지 않았다 — unchanged 로 알려 API 가 다시 확인하게 한다.
+        const noop = { ...unchangedResult(meta, meta.version, fork), unchanged: true }
+        return { ...base, noop, state: new Uint8Array(), body: noop.body, taken: [] }
+      }
+      // 직렬화가 던져도 편집자·태그를 잃지 않게 꺼내기는 맨 마지막에 한다.
+      const state = Y.encodeStateAsUpdate(fork)
+      const body = yDocToMarkdown(fork)
+      return { ...base, state, body, taken: registry.takeEditors(doc), tag: snapshotReason == null ? aiTags.take(doc) : undefined }
+    } catch (e) {
+      fork.destroy()
+      throw e
+    }
+  }
+
+  /** 바뀐 것 없는 적용의 답. 마지막 저장 뒤로 문서가 안 바뀌었으면(순번 그대로) 그때 직렬화한 body 를 다시 쓴다. */
+  function unchangedResult(meta: DocMeta, version: number, doc: Y.Doc) {
+    const cached = meta.persistedBody
+    return { version, body: cached?.seq === meta.seq ? cached.body : yDocToMarkdown(doc), persisted: true }
+  }
+
+  /** fn 을 시간 상한 안에서 돌린다 — 서버 시계로 재다가 signal 을 끊는다(fetch 중단 → 예외). */
+  async function withTimeLimit<T>(what: string, ms: number, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const abort = new AbortController()
+    const timer = clock.setTimeout(() => abort.abort(new Error(`${what} timed out after ${ms}ms`)), ms)
+    try {
+      return await fn(abort.signal)
+    } finally {
+      clock.clearTimeout(timer)
+    }
+  }
+
+  /**
+   * 실패로 끝난 권한 확인 저장이 사실은 커밋됐는지 확인한다(응답 유실) — 커밋됐으면 그 version, 아니거나 알 수 없으면 null.
+   * 저장된 상태가 보낸 복제본 상태와 바이트까지 같은지로 본다. version 이 앞섰는지로는 가를 수 없다 — 이 서버가 모르는 증가(collab 밖 본문
+   * 저장, 커밋됐지만 응답을 잃은 앞선 저장)가 있으면 이번 저장이 실패했는데도 앞서 있어 거짓 성공이 된다. 상태는 API 가 받은 그대로 보관하고, 바뀐 복제본의
+   * 상태엔 이번 변경이 들어 있어 다른 저장과 같을 수 없다(바뀐 게 없으면 확인하지 않는다).
+   */
+  async function committedVersion(ctx: DocCtx, fork: CheckedFork): Promise<number | null> {
+    if (fork.changed == null) return null
+    try {
+      const loaded = await withTimeLimit('apply store check', APPLY_STORE_MIN_MS, (signal) => store.load(ctx, { signal }))
+      return loaded.state && Buffer.from(loaded.state).equals(fork.state) ? loaded.version : null
+    } catch (e) {
+      if (e instanceof DocGoneError) throw e
+      console.warn(`[collab] apply store check failed ${ctx.docName}:`, (e as Error).message)
+      return null
+    }
+  }
+
+  /**
+   * PUT 동안 바뀐 실시간 문서 위에 저장된 적용본을 얹는 계획(WP-3524) — 워커가 기준본(복제 직전)·지금 실시간·적용본을 3-way 병합한다.
+   * mergeAgainstLive 처럼 계산하는 동안 문서가 또 바뀌면 다시 계산하고, 돌려준 계획은 부른 쪽이 await 뒤 seq 를 확인하고 바로 써야 한다.
+   * 실패·시간 초과·횟수 초과면 null — 저장은 이미 커밋됐으므로 호출자(storeFork)가 메인 스레드에서 동기로 계산한다.
+   */
+  async function resyncPlan(
+    doc: Document,
+    meta: DocMeta,
+    fork: CheckedFork,
+    deadline: number,
+  ): Promise<{ seq: number; plan: KeepLivePlan } | null> {
+    try {
+      for (let round = 0; round < MAX_MERGE_ROUNDS; round++) {
+        const left = deadline - clock.now()
+        if (left <= 0) break
+        const seq = meta.seq
+        const r = await merger.resync({ base: fork.baseState, live: Y.encodeStateAsUpdate(doc), forked: fork.body }, left)
+        if (meta.seq !== seq) continue
+        if (r.conflicts > 0) console.info(`[collab] resync ${doc.name}: ${r.conflicts} block(s) in conflict`)
+        return { seq, plan: r.plan }
+      }
+      console.warn(`[collab] resync failed ${doc.name} — document kept changing; computing on the main thread`)
+    } catch (e) {
+      console.warn(`[collab] resync failed ${doc.name} — computing on the main thread:`, (e as Error).message)
+    }
+    return null
+  }
+
+  /**
+   * 권한 확인 적용의 저장과 합치기(WP-3524) — 복제본을 requireEditorUserId 와 함께 저장하고, API 가 받아들였을 때만 복제본의 변경분을
+   * 실시간 문서에 합친다. PUT 동안 다른 사람이 편집했으면 재병합(resyncPlan)으로 친 글이 자기 블록에 남게 맞춘다.
+   * - 거절(403·409): 가져간 편집자·AI 태그만 되돌리고 같은 코드로 답한다. 저장 실패가 아니므로 실패 횟수·재시도는 건드리지 않는다.
+   * - 그 밖 실패: 커밋됐는지 확인해 커밋됐으면 성공으로 잇고, 아니면 되돌리고 503. 「나중에 재시도」(persisted:false)로 넘기지 않는다 —
+   *   재시도 저장은 권한을 확인하지 않는다.
+   * persist 와 달리 실시간 문서를 저장하지 않으므로 되돌리는 편집자에 actor 를 넣지 않는다(그의 변경은 실시간 문서에 없다).
+   * 반환의 resynced 는 재병합 계획대로 맞췄는지 — 그러면 ✦ 표식 자리는 resyncedAt(바뀐 게 없으면 null)만 믿는다.
+   */
+  async function storeFork(
+    doc: Document,
+    meta: DocMeta,
+    docName: string,
+    req: ApplyRequest,
+    fork: CheckedFork,
+    origin: LocalTransactionOrigin,
+    deadline: number,
+  ): Promise<{ result: ApplyResult; resynced: boolean; resyncedAt: number | null }> {
+    const { actor } = req
+    const limitMs = Math.max(APPLY_STORE_MIN_MS, deadline - clock.now())
+    const ctx: DocCtx = { tenantId: meta.tenantId, pageId: meta.pageId, docName }
+    const reason = fork.tag ? 'AI' : snapshotReasonOf(req)
+    let version: number
+    try {
+      version = await withTimeLimit('apply store', limitMs, (signal) =>
+        store.store(
+          ctx,
+          fork.state,
+          fork.body,
+          // API 는 마지막 값을 updated_by 로 쓴다 — 적용이 가장 최근 변경이므로 이미 있어도 맨 뒤로 옮긴다.
+          [...fork.taken.filter((id) => id !== actor.userId), actor.userId],
+          {
+            snapshotReason: reason,
+            aiActorId: reason === 'AI' ? (fork.tag?.actorId ?? actor.userId) : undefined,
+            requireEditorUserId: actor.userId,
+            requireEditorShareToken: req.shareToken,
+            commitWithinMs: limitMs - APPLY_COMMIT_MARGIN_MS,
+            signal,
+          },
+        ),
+      )
+    } catch (e) {
+      try {
+        const committed = e instanceof DocGoneError || e instanceof StoreRejectedError ? null : await committedVersion(ctx, fork)
+        if (committed == null) throw e
+        version = committed
+      } catch (failure) {
+        if (failure instanceof DocGoneError) {
+          dropGone(doc, failure)
+          throw failure
+        }
+        if (fork.tag) aiTags.restore(doc, fork.tag)
+        registry.restoreEditors(doc, fork.taken)
+        console.warn(`[collab] checked apply not stored ${docName} — nothing applied:`, (failure as Error).message)
+        if (failure instanceof StoreRejectedError) throw new HttpError(failure.status, failure.message, failure.code)
+        throw new HttpError(503, 'store failed')
+      }
+    }
+    // 재병합을 기다리는 동안 또 바뀌는 것은 resyncPlan 이 다시 계산해 따라간다(저장 잠금은 계속 쥐고 있어 다른 저장이 끼지 않는다).
+    const resyncDeadline = clock.now() + Math.min(merger.timeoutMs, Math.max(RESYNC_MIN_MS, deadline - clock.now()))
+    let resynced = meta.seq === fork.seq ? null : await resyncPlan(doc, meta, fork, resyncDeadline)
+    // 계획을 받은 뒤 이 줄이 돌기 전에 들어온 편집 — 낡은 계획은 그 글을 지우므로 다시 계산한다.
+    while (resynced && resynced.seq !== meta.seq) resynced = await resyncPlan(doc, meta, fork, resyncDeadline)
+    // 여기부터 끝까지 동기 — 순번 비교와 합치기 사이에 다른 편집이 끼어들지 않는다.
+    const untouched = meta.seq === fork.seq
+    // 합치기는 출처가 actor 라 그를 편집자로 다시 기록한다. 그 변경은 이미 저장됐으므로 PUT 동안 편집한 사람들만 남긴다.
+    const update = Y.encodeStateAsUpdate(fork.doc, fork.before)
+    const during = registry.takeEditors(doc)
+    let merged = false
+    // 재병합했을 때 바뀐 첫 블록(합친 실시간 문서 기준) — ✦ 표식을 다시 잡을 자리.
+    let resyncedAt: number | null = null
+    try {
+      if (untouched) Y.applyUpdate(doc, update, origin)
+      else {
+        // 워커가 못 끝냈으면(계속 바뀜·다른 문서의 병합에 밀림·기동 중) 여기서 동기로 계산한다 — 계산하는 동안 이벤트 루프가 멈추지만
+        // 편집이 끼어들 수 없어 반드시 한 번에 끝난다. 복제본 변경만 합치면 종류가 바뀐 블록에 친 글자가 사라진다.
+        const plan =
+          resynced?.plan ?? resyncLive({ base: fork.baseState, live: Y.encodeStateAsUpdate(doc), forked: fork.body }).plan
+        resyncedAt = mergeUpdateWithPlan(doc, update, plan, origin)
+      }
+      merged = true
+    } catch (e) {
+      // 저장은 이미 커밋됐다 — 실패로 답하면 호출자가 같은 변경을 다시 보낸다. 복제본 변경만이라도 합친다(이미 합쳤으면 아무 일도 없다).
+      console.warn(`[collab] merging the stored change failed ${docName} — merging it as is:`, (e as Error).message)
+      Y.applyUpdate(doc, update, origin)
+    } finally {
+      registry.takeEditors(doc)
+      registry.restoreEditors(doc, during)
+    }
+    if (untouched && merged) {
+      // 저장한 복제본 = 합친 실시간 문서.
+      meta.savedSeq = meta.seq
+      meta.persistedBody = { seq: meta.seq, body: fork.body }
+    }
+    // 그사이 편집이 있었으면 미저장으로 남는다 — 곧이은 내부 연결 해제(applyWithin 의 finally)가 디바운스 없이 바로 저장을 건다.
+    meta.version = version
+    meta.failures = 0
+    clearRetry(doc)
+    // resynced = 재병합 계획이 적용됐다. 합치기가 던져 복제본 변경만 합친 경우는 false — 복제본에서 잡은 표식 자리가 그대로 유효하다.
+    return { result: { version, body: fork.body, persisted: true }, resynced: merged && !untouched, resyncedAt }
+  }
+
   /** AI 적용 직전 미저장분 저장 시도 상한 — 쉬지 않고 입력이 들어와도 적용이 끝없이 밀리지 않게. */
   const PRE_APPLY_FLUSH_TRIES = 3
   /** 병합 도중 문서가 또 바뀌어 다시 병합하는 횟수 상한 — 요청 기한 안에서만 돈다. */
@@ -540,6 +787,8 @@ export function createCollabServer(cfg: CollabConfig, deps: CollabDeps = {}): Co
    * - 병합 시간 초과·기한 초과 → 503, 아무것도 적용하지 않는다(부분 결과 없음). 사전 저장 실패면 적용 전이라 문서는 바뀌지 않는다(503).
    * - 적용 뒤 즉시 저장은 남은 기한(최소 APPLY_STORE_MIN_MS)으로 끊는다. 시간 초과·실패면 503 이 아니라 200 persisted:false —
    *   변경은 실시간 문서에 들어갔고 재시도가 저장한다(API 가 503 을 보고 같은 변경을 다시 보내지 않게). ✦ 표식은 올리지 않는다.
+   * - requireEditor(WP-3524): 적용·저장의 순서가 뒤집힌다 — 복제본에 적용해(forkAndApply) 권한 확인과 함께 저장하고, 받아들여진 뒤에만
+   *   실시간 문서에 합친다(storeFork). 저장되지 않으면 persisted:false 가 아니라 403·409·503 이고 아무것도 반영하지 않는다.
    */
   async function applyMarkdown(req: ApplyRequest): Promise<ApplyResult> {
     const deadline = clock.now() + applyDeadlineMs
@@ -586,6 +835,8 @@ export function createCollabServer(cfg: CollabConfig, deps: CollabDeps = {}): Co
     }
     // 적용 저장이 끝나지 못했다 — 연결 해제가 기다리는 재시도 저장을 응답이 기다리지 않게 한다.
     let unpersisted = false
+    // 권한 확인 적용의 복제본 — 어떻게 끝나든 아래 finally 가 정리한다.
+    const checked: { fork: CheckedFork | null } = { fork: null }
     try {
       const doc = conn.document!
       const meta = registry.get(doc)
@@ -613,11 +864,13 @@ export function createCollabServer(cfg: CollabConfig, deps: CollabDeps = {}): Co
           /** ② 적용 시작(동기) — 기한을 마지막으로 확인하고, 여기서부터는 기한과 무관하게 저장까지 마친다. */
           // ✦ 표식 위치 — 적용과 같은 동기 구간에서 바뀐 블록 인덱스를 상대 위치로 굳힌다(저장 왕복 동안 위쪽 편집으로 어긋나지 않게).
           let anchor: CollabAiMarker['anchor'] | null = null
-          const commit = (apply: () => number | null): number | null => {
+          //   권한 확인 적용이면 대상이 실시간 문서가 아니라 복제본이다 — 표식 위치도 복제본에서 잡는다.
+          const commit = (apply: (target: Y.Doc) => number | null): number | null => {
             checkDeadline()
             state.committed = true
-            const c = apply()
-            if (req.ai && c != null) anchor = markers.anchorAt(doc, c)
+            if (req.requireEditor) checked.fork = forkAndApply(doc, meta, req, apply)
+            const c = checked.fork ? checked.fork.changed : apply(doc)
+            if (req.ai && c != null) anchor = markers.anchorAt(checked.fork?.doc ?? doc, c)
             return c
           }
           let changed: number | null
@@ -634,17 +887,29 @@ export function createCollabServer(cfg: CollabConfig, deps: CollabDeps = {}): Co
             if (!req.allowEmpty && p.ai.trim() === '' && hasVisibleContent(doc)) throw new HttpError(400, EMPTY_BODY_REJECTION, 'empty_body')
             // ①+② 병합 회차마다 먼저 적용 직전 판을 저장하고 실시간 상태를 워커로 보낸다 → 그 상태가 그대로일 때만 계획을 적용한다.
             changed = await mergeAgainstLive(doc, meta, p.bases, p.ai, workerDeadline, flushBeforeApply, (r) =>
-              commit(() => applyKeepLivePlan(doc, r.plan, origin)),
+              commit((target) => applyKeepLivePlan(target, r.plan, origin)),
             )
           } else {
             await flushBeforeApply()
-            changed = commit(() => replaceWithMarkdown(doc, req.body, origin))
+            changed = commit((target) => replaceWithMarkdown(target, req.body, origin))
+          }
+          if (checked.fork) {
+            if (checked.fork.noop) return checked.fork.noop
+            const { result, resynced, resyncedAt } = await storeFork(doc, meta, docName, req, checked.fork, origin, deadline)
+            try {
+              // 재병합했으면 블록 자리가 복제본과 다르다 — 맞춘 실시간 문서에서 표식 위치를 다시 잡는다.
+              // 실시간 쪽이 모두 이겨 바뀐 블록이 없으면(null) 표식을 올리지 않는다.
+              if (req.ai && resynced) anchor = resyncedAt == null ? null : markers.anchorAt(doc, resyncedAt)
+              if (anchor) markers.showAt(doc, actor, anchor)
+            } catch (e) {
+              // 표식은 표시일 뿐이다 — 이미 저장·반영된 적용을 실패로 답하지 않는다.
+              console.warn(`[collab] marker failed ${docName}:`, (e as Error).message)
+            }
+            return result
           }
           // 바뀐 것 없는 AI 적용·복원(이미 그 본문) — 새 판·스냅샷을 만들지 않고 지금 판으로 답한다(미저장분은 위에서 이미 저장했다).
           if (changed == null && preStore && !registry.isDirty(doc) && meta.version != null) {
-            // 마지막 저장 뒤로 문서가 안 바뀌었으면(순번 그대로) 그때 직렬화한 body 가 곧 지금 문서다 — 다시 직렬화하지 않는다.
-            const cached = meta.persistedBody
-            return { version: meta.version, body: cached?.seq === meta.seq ? cached.body : yDocToMarkdown(doc), persisted: true }
+            return unchangedResult(meta, meta.version, doc)
           }
           // ③ 즉시 저장. API 는 editorIds 의 마지막 값을 updated_by 로 쓴다 — 변경이 없었어도 actor 를 덧붙인다.
           //    적용은 이미 됐다 — 저장이 남은 기한(최소 APPLY_STORE_MIN_MS) 안에 끝나지 않거나 실패해도 503 이 아니라 persisted:false 로
@@ -654,32 +919,27 @@ export function createCollabServer(cfg: CollabConfig, deps: CollabDeps = {}): Co
           //   persist 를 부르기 전에 걸므로 직렬화(markdown·Y 인코딩) 시간도 상한에 든다 — 답이 API read 타임아웃 안에 와야 하는 것은
           //   직렬화를 포함한 전체라 이쪽이 맞다(큰 노트가 바쁠 때 persisted:false 가 조금 더 잦을 수 있으나 재시도가 결국 저장한다).
           const storeLimitMs = Math.max(APPLY_STORE_MIN_MS, deadline - clock.now())
-          const storeAbort = new AbortController()
-          const storeTimer = clock.setTimeout(
-            () => storeAbort.abort(new Error(`apply store timed out after ${storeLimitMs}ms`)),
-            storeLimitMs,
-          )
           try {
-            saved = await persist(
-              doc,
-              meta,
-              docName,
-              'apply store',
-              (taken) => (taken.includes(actor.userId) ? taken : [...taken, actor.userId]),
-              {
-                // 사유가 정해진 적용만 스냅샷을 싣는다(사유 없는 snapshot 은 API 가 AI 로 오인한다, R7).
-                snapshotReason,
-                aiActorId: snapshotReason === 'AI' ? actor.userId : undefined,
-                signal: storeAbort.signal,
-              },
+            saved = await withTimeLimit('apply store', storeLimitMs, (signal) =>
+              persist(
+                doc,
+                meta,
+                docName,
+                'apply store',
+                (taken) => (taken.includes(actor.userId) ? taken : [...taken, actor.userId]),
+                {
+                  // 사유가 정해진 적용만 스냅샷을 싣는다(사유 없는 snapshot 은 API 가 AI 로 오인한다, R7).
+                  snapshotReason,
+                  aiActorId: snapshotReason === 'AI' ? actor.userId : undefined,
+                  signal,
+                },
+              ),
             )
           } catch (e) {
             if (e instanceof DocGoneError) throw e
             console.warn(`[collab] apply store did not finish for ${docName} — applied, answering persisted:false (retry scheduled)`)
             unpersisted = true
             return { version: meta.version ?? 0, body: yDocToMarkdown(doc), persisted: false }
-          } finally {
-            clock.clearTimeout(storeTimer)
           }
           // AI 적용이 실제로 바꾼 자리에 "✦ 요청한 사람" 표식 — 저장이 성공한 뒤에만(구버전 웹 = 사람 저장은 표식 없음, 스펙 Q3·§5.1-5).
           // 위치는 commit 에서 잡아 둔 상대 위치 — 저장을 기다리는 동안 들어온 편집을 따라간다.
@@ -693,8 +953,11 @@ export function createCollabServer(cfg: CollabConfig, deps: CollabDeps = {}): Co
         }
       })
     } finally {
+      checked.fork?.doc.destroy()
       const closing = conn.disconnect()
-      if (unpersisted) closing.catch(() => {})
+      // 권한 확인 적용은 답이 이미 정해졌다 — 연결 해제는 저장할 것이 없어도 저장 잠금에 줄 서므로, 기다리면 뒤에 온 다른 적용만큼 응답이
+      // 밀려 API read 타임아웃을 넘긴다(성공이 503 으로, 403 이 가려진다). 남은 사람 편집의 저장은 그대로 진행된다.
+      if (unpersisted || checked.fork) closing.catch(() => {})
       else await closing
     }
   }

@@ -3,6 +3,7 @@ package com.workplace.wiki.service;
 import com.workplace.wiki.dto.WikiPageEntryResponse;
 import com.workplace.wiki.dto.WikiShareGrant;
 import com.workplace.wiki.exception.WikiAccessChangingException;
+import com.workplace.wiki.exception.WikiEditPermissionLostException;
 import com.workplace.wiki.exception.WikiForbiddenException;
 import com.workplace.wiki.exception.WikiPageNotFoundException;
 import com.workplace.wiki.exception.WikiShareForbiddenException;
@@ -123,6 +124,25 @@ public class WikiShareAccess {
   /** 노트를 바꾸기 전의 잠금 — {@link #lockForRole} 을 편집 권한(EDITOR 이상)으로 부른다. 인자·반환·예외는 그것과 같다. */
   public long lockForEdit(long pageId, long userId, String token) {
     return lockForRole(pageId, userId, token, "EDITOR");
+  }
+
+  /**
+   * {@link #lockForEdit} + 권한이 없어 난 거절은 모두 {@link WikiEditPermissionLostException} 하나로 바꾼다(WP-3524)
+   * — 동기화 서버를 거치는 적용의 저장 확정과, 저장 없이 끝난 적용의 재확인이 함께 쓴다. 없는 노트(404)와 권한이 바뀌는 중(409)은 그대로 둔다. 트랜잭션 안에서
+   * 부른다. 수정 잠금은 보지 않는다.
+   */
+  public void lockForEditOrLost(long pageId, long userId, String token) {
+    try {
+      lockForEdit(pageId, userId, token);
+    } catch (WikiSpaceNotFoundException | WikiForbiddenException | WikiShareForbiddenException e) {
+      throw new WikiEditPermissionLostException();
+    } catch (WikiPageNotFoundException e) {
+      // 토큰을 실은 비멤버는 공유가 해제·재발급·만료되면 404 로 거절된다 — 노트가 있으면 없는 노트가 아니라 권한 상실이다.
+      if (pages.findSpaceId(pageId).isPresent()) {
+        throw new WikiEditPermissionLostException();
+      }
+      throw e;
+    }
   }
 
   /**

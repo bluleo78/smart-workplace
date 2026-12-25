@@ -52,6 +52,12 @@ export interface StoreCall {
   snapshotReason?: SnapshotReason
   /** AI 적용을 요청한 사람(✦ 귀속) — 실렸을 때만 기록. */
   aiActorId?: number
+  /** 저장을 확정할 때 편집 권한을 다시 확인할 사용자(WP-3524) — 실렸을 때만 기록. */
+  requireEditorUserId?: number
+  /** 그 사용자의 공유 토큰(WP-3524) — 실렸을 때만 기록. */
+  requireEditorShareToken?: string
+  /** 확인 저장이 이 시간(ms) 안에 커밋해야 한다는 기한(WP-3524) — 실렸을 때만 기록. */
+  commitWithinMs?: number
 }
 
 export interface FakeApi {
@@ -70,6 +76,19 @@ export interface FakeApi {
   failLoads: boolean
   /** true 면 PUT /doc 이 503(API 장애 흉내). */
   failStores: boolean
+  /**
+   * 다음 「권한 확인 저장」(requireEditorUserId 가 실린 PUT)을 이 코드로 거절한다(WP-3524) — EDIT_PERMISSION_LOST 는 403,
+   * PAGE_ACCESS_CHANGING·PAGE_EDIT_LOCKED 는 409, CHECKED_STORE_EXPIRED 는 503. 실 API 처럼 코드는 응답 본문의 errors.code 에 있고 아무것도 저장하지 않는다. 확인하지 않는 저장(이관·지연·
+   * 적용 직전 저장)은 실 API 가 거절하지 않으므로 소비하지 않는다.
+   */
+  rejectStores(code: 'EDIT_PERMISSION_LOST' | 'PAGE_ACCESS_CHANGING' | 'PAGE_EDIT_LOCKED' | 'CHECKED_STORE_EXPIRED'): void
+  /** 다음 「권한 확인 저장」을 저장은 하고 503 으로 답한다 — 커밋됐는데 응답을 잃은 경우(WP-3524). */
+  loseNextStoreResponse(): void
+  /** releaseLoads 를 부를 때까지 GET /doc 응답을 붙잡는다 — 저장 확인 조회가 멈춘 경우(WP-3524). close 도 푼다. */
+  holdLoads(): void
+  releaseLoads(): void
+  /** 붙잡힌 GET /doc 수(누적). */
+  heldLoads: number
   /** PUT /doc 을 받은 횟수(응답 전, 성공·실패 모두) — 저장이 진행 중인지 관찰. */
   storeAttempts: number
   /**
@@ -174,6 +193,10 @@ export async function startFakeApi(internalToken = 'test-token'): Promise<FakeAp
         return send(res, 404)
       }
       if (req.method === 'GET') {
+        if (loadGate) {
+          self.heldLoads += 1
+          await loadGate
+        }
         if (self.failLoads) return send(res, 503)
         loads.push({ pageId, tenantId })
         const out: Record<string, unknown> = { body: page.body, version: page.version }
@@ -202,6 +225,17 @@ export async function startFakeApi(internalToken = 'test-token'): Promise<FakeAp
           snapshot?: boolean
           snapshotReason?: SnapshotReason
           aiActorId?: number
+          requireEditorUserId?: number
+          requireEditorShareToken?: string
+          commitWithinMs?: number
+        }
+        const checked = payload.requireEditorUserId != null
+        if (checked && rejectCode) {
+          const code = rejectCode
+          rejectCode = null
+          const status = code === 'EDIT_PERMISSION_LOST' ? 403 : code === 'CHECKED_STORE_EXPIRED' ? 503 : 409
+          // 실 API 의 ErrorResponse 모양 — 코드는 최상위가 아니라 errors.code.
+          return send(res, status, { status, error: 'rejected', message: '저장하지 않았습니다', errors: { code }, path: url })
         }
         if (payload.body == null) {
           if (payload.bodyVersion == null) return send(res, 400)
@@ -223,7 +257,16 @@ export async function startFakeApi(internalToken = 'test-token'): Promise<FakeAp
           // 키가 아예 없을 때와 구분되게 실린 것만 남긴다(테스트가 "안 실림"을 단언).
           ...(payload.snapshotReason === undefined ? {} : { snapshotReason: payload.snapshotReason }),
           ...(payload.aiActorId === undefined ? {} : { aiActorId: payload.aiActorId }),
+          ...(payload.requireEditorUserId === undefined ? {} : { requireEditorUserId: payload.requireEditorUserId }),
+          ...(payload.requireEditorShareToken === undefined
+            ? {}
+            : { requireEditorShareToken: payload.requireEditorShareToken }),
+          ...(payload.commitWithinMs === undefined ? {} : { commitWithinMs: payload.commitWithinMs }),
         })
+        if (checked && loseResponse) {
+          loseResponse = false
+          return send(res, 503)
+        }
         return send(res, 200, { version })
       }
     }
@@ -236,6 +279,12 @@ export async function startFakeApi(internalToken = 'test-token'): Promise<FakeAp
   // holdStores 가 건 관문(과 그 여는 함수) — 풀릴 때까지 PUT /doc 응답을 미룬다.
   let storeGate: Promise<void> | null = null
   let openGate: (() => void) | null = null
+  // 다음 권한 확인 저장에 한 번 쓰는 설정(rejectStores·loseNextStoreResponse).
+  let rejectCode: Parameters<FakeApi['rejectStores']>[0] | null = null
+  let loseResponse = false
+  // holdLoads 가 건 관문.
+  let loadGate: Promise<void> | null = null
+  let openLoadGate: (() => void) | null = null
   const self: FakeApi = {
     url: `http://127.0.0.1:${port}`,
     page(id, p) {
@@ -264,6 +313,22 @@ export async function startFakeApi(internalToken = 'test-token'): Promise<FakeAp
     storeNotFound: 0,
     storeAttempts: 0,
     now: () => Date.now(),
+    rejectStores(code) {
+      rejectCode = code
+    },
+    loseNextStoreResponse() {
+      loseResponse = true
+    },
+    heldLoads: 0,
+    holdLoads() {
+      self.releaseLoads()
+      loadGate = new Promise<void>((r) => (openLoadGate = r))
+    },
+    releaseLoads() {
+      openLoadGate?.()
+      loadGate = null
+      openLoadGate = null
+    },
     holdStores() {
       self.releaseStores()
       storeGate = new Promise<void>((r) => (openGate = r))
@@ -278,6 +343,7 @@ export async function startFakeApi(internalToken = 'test-token'): Promise<FakeAp
     close: () =>
       new Promise<void>((r) => {
         self.releaseStores()
+        self.releaseLoads()
         server.closeAllConnections()
         server.close(() => r())
       }),
