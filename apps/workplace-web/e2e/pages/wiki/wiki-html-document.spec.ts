@@ -381,6 +381,34 @@ test('저장하는 동안에는 보이는 화면에 쳐도 바뀌지 않고, 저
   expect(saves[0]).not.toContain('뒤에 친 글자')
 })
 
+// WP-3593: 저장이 실패해 편집을 이어 갈 때 — 초점이 iframe 창에만 돌아오고 고치던 글의 커서가 없으면 타자가 사라진다. 창·요소 초점은 브라우저만 안다(@input).
+test('초점을 편집 화면에 둔 채 저장이 실패하면, 누르지 않고 이어 친 글자가 화면에 들어간다', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
+  const html = '<!doctype html><html><head><title>회고</title></head><body><h1 id="t">3분기 회고</h1></body></html>'
+  const held = gate()
+  await mockHtmlEditPage(page, html, held.p)
+  let puts = 0
+  await page.route((u) => u.pathname === '/api/v1/wiki/pages/9/html', async (r) => {
+    puts += 1
+    await held.p
+    await r.fulfill({ status: 500, contentType: 'application/json', body: '{"message":"저장 실패"}' })
+  })
+  await page.goto('/wiki/spaces/1/pages/9')
+  await page.getByTestId('wiki-html-mode-edit').click()
+  const frame = page.frameLocator('[data-testid="wiki-html-visual-frame"]')
+  await frame.locator('#t').click()
+  await page.keyboard.press('End')
+  await page.keyboard.type(' 가')
+
+  // 단추를 눌러도 초점이 옮겨 가지 않는 브라우저(Safari)처럼 — 이벤트만 보내 초점을 편집 화면에 둔다.
+  await page.getByTestId('wiki-html-source-save').dispatchEvent('click')
+  await expect.poll(() => puts).toBe(1)
+  held.release()
+  await expect(page.getByTestId('wiki-html-source-save')).toHaveText('저장')
+  await expect(frame.locator('#t')).toBeFocused()
+  await page.keyboard.type('나')
+  await expect(frame.locator('#t')).toHaveText('3분기 회고 가나')
+})
+
 // WP-3454: 본문 iframe 안 `#` 이동은 브라우저 뒤로 가기 기록에 칸을 쌓는다 — ‹ 가 그 칸만 되돌리면 노트에 남는다.
 // 두 번 연달아 눌러도 첫 이동이 끝나기 전이라 같은 목록 항목으로 간다(그 앞의 앱 모음으로 가지 않는다).
 test('360px — 목차 링크를 두 번 누른 뒤 ‹ 를 연달아 눌러도 한 번에 노트 목록으로 돌아간다', { tag: '@platform' }, async ({

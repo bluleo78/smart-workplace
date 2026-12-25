@@ -25,6 +25,8 @@ import { HtmlBlockPicks } from '../WikiHtmlEmbedView'
 export interface WikiHtmlVisualEditorHandle {
   /** complete 가 false 면 waitMs(기본 훅의 flush 시간) 안에 iframe 이 답하지 않아 마지막 입력이 빠졌을 수 있다(WP-3505). */
   flush: (waitMs?: number) => Promise<HtmlFlushedSource>
+  /** iframe 에 초점을 돌려준 뒤 고치던 요소에도 돌려준다(WP-3593). */
+  refocus: () => void
 }
 
 /**
@@ -86,7 +88,7 @@ export function WikiHtmlVisualEditor({
   })
   // base 가 늘 있으니 준비 결과도 늘 있다. 수 MB 문서의 번호 달기는 기준 원본마다 한 번 — 고치는 동안 iframe 문서는 그대로다.
   const prepared = maybePrepared!
-  const { flush, token, emitPending, reset, frameLoaded } = textEdit
+  const { flush, token, emitPending, reset, frameLoaded, refocus } = textEdit
   // WP-3505: 화면을 떠날 때 모으던 입력을 편집 세션에 넣는다. layout effect 정리는 부모 화면의 세션 정리(passive effect — useHtmlEditSession 의
   // flushAndRelease)보다 먼저 돌아, 마지막 글자까지 임시 저장본으로 간다. 「취소」·편집 종료로 사라질 때는 세션이 이미 없어 버려진다.
   useLayoutEffect(() => () => emitPending(), [emitPending])
@@ -106,8 +108,9 @@ export function WikiHtmlVisualEditor({
         const { edits, complete } = await flush(waitMs)
         return { html: prepared.apply(edits), complete }
       },
+      refocus,
     }),
-    [flush, prepared],
+    [flush, prepared, refocus],
   )
 
   // 스위치가 바뀌면 한 번만 다시 띄운다 — 남은 입력을 받은 뒤 지금 소스로.
