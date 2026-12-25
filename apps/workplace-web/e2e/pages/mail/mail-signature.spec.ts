@@ -3,6 +3,7 @@
 //   바뀌고(WP-1726), 격리 iframe 안에서 클래스 서식·링크 원본 색이 실제로 그려지는가(계산된 스타일은 jsdom 이 잴 수 없다).
 // @input: 키보드로 저장·비우기·붙여넣기를 해도 초점이 남는다(WP-3562) — 꺼지거나 사라진 칸의 초점이 body 로 떨어지는 것은 브라우저만 재현한다.
 // @wiring: /settings/mail 진입 → 서명 조회 API → 「서명」 카드에 저장된 서명·스위치가 보인다.
+// @input: 「편집기로 바꾸기」 확인·실패 안내의 「다시 시도」를 키보드로 눌러도 초점이 남는다(WP-3612) — 대화상자 닫힘·안내 제거의 초점 이동은 브라우저만 재현한다.
 // 스위치·저장 payload·비우기·오류·이미지 인증 요청은 src/pages/settings/mailSignature.test.tsx(화면 테스트)가 지킨다.
 import type { Locator } from '@playwright/test';
 
@@ -140,4 +141,54 @@ test.describe('메일 서명 설정', () => {
     await pasteOutlook(editor);
     await expect(card.getByRole('button', { name: '다시 붙여넣기' })).toBeFocused();
   });
+
+  test('키보드로 「편집기로 바꾸기」를 확인하면 열린 편집기가 초점을 받는다', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
+    await mockApi(page, 'GET', '/api/v1/mail/signature', createMailSignature({ html: '<p style="color:#1F4E79">홍길동</p>', pasted: true }));
+    await page.goto('/settings/mail');
+
+    const card = page.getByTestId('mail-signature-card');
+    await card.getByRole('button', { name: '편집기로 바꾸기' }).press('Enter');
+    const dialog = page.getByRole('alertdialog');
+    await dialog.getByRole('button', { name: '바꾸기' }).press('Enter');
+    const editor = card.getByTestId('mail-signature-editor');
+    await expect(editor).toBeFocused();
+    // 대화상자가 다 닫힌 뒤에도 초점을 빼앗기지 않는다.
+    await expect(dialog).toHaveCount(0);
+    await expect(editor).toBeFocused();
+  });
+
+  for (const { pasted, title } of [
+    { pasted: false, title: '일반 서명이면 초점이 서명 카드 안에 남는다' },
+    { pasted: true, title: '붙여넣은 서명이면 초점이 「다시 붙여넣기」로 간다' },
+  ]) {
+    test(`키보드로 「다시 시도」해 불러오면 ${title}`, { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
+      // 처음은 500, 그 뒤 응답은 붙잡아 「다시 부르는 중」의 초점도 본다.
+      let fail = true;
+      const held = gate();
+      await page.route((u) => u.pathname === '/api/v1/mail/signature', async (route) => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        if (fail) return route.fulfill({ status: 500, json: { message: 'server error' } });
+        await held.p;
+        return route.fulfill({ json: createMailSignature({ html: '<p>홍길동</p>', pasted }) });
+      });
+      await page.goto('/settings/mail');
+
+      const card = page.getByTestId('mail-signature-card');
+      const retry = card.getByTestId('mail-signature-error-retry');
+      await expect(retry).toBeVisible();
+      fail = false;
+      await retry.press('Enter');
+      await expect(retry).toHaveAttribute('aria-disabled', 'true');
+      await expect(retry).toBeFocused();
+
+      held.release();
+      await expect(card.getByTestId('mail-signature-error')).toHaveCount(0);
+      if (pasted) {
+        await expect(card.getByRole('button', { name: '다시 붙여넣기' })).toBeFocused();
+      } else {
+        await expect(card.getByTestId('mail-signature-editor')).toBeVisible();
+        await expect.poll(() => card.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+      }
+    });
+  }
 });
