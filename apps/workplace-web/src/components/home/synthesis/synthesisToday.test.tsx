@@ -587,3 +587,49 @@ test('카탈로그 미리보기(previewData)는 서버 오늘을 묻지 않고 �
   expect(screen.queryByTestId('dashboard-basis-date')).toBeNull()
   expect(calls).toBe(0)
 })
+
+// ── WP-3573 마감 이슈 100건 상한 ──────────────────────────────────────
+
+/** 마감 조회(dueFrom 이 있는 요청)만 100건씩 세 쪽(오늘 200건 + 지난 100건)으로 답하고 받은 파라미터를 모은다. failSecond 면 둘째 쪽이 500. */
+function pagedDueHandler(requests: URLSearchParams[], failSecond = false) {
+  const issues = Array.from({ length: 300 }, (_, i) =>
+    createIssue({ id: i + 1, number: i + 1, dueDate: i < 200 ? '2026-12-09' : '2026-12-08', status: 'TODO' }),
+  )
+  return http.get('/api/v1/me/issues', ({ request }) => {
+    const params = new URL(request.url).searchParams
+    // 마감 조회가 아니면 뒤의 공통 핸들러에 넘긴다.
+    if (!params.get('dueFrom')) return undefined
+    requests.push(params)
+    const index = Number(params.get('cursor')?.slice(1) ?? 0)
+    if (failSecond && index === 1) return new HttpResponse(null, { status: 500 })
+    const next = index < 2 ? `c${index + 1}` : null
+    return HttpResponse.json(createIssueSearchResponse(issues.slice(index * 100, (index + 1) * 100), next))
+  })
+}
+
+test('마감 이슈가 100건을 넘어도 요약과 모바일 한 줄이 모두 센다', async () => {
+  const requests: URLSearchParams[] = []
+  renderScreen(
+    <InboxProvider>
+      <SynthesisLayer />
+      <Probe />
+    </InboxProvider>,
+    { path: '/', handlers: [pagedDueHandler(requests), ...makeHandlers(TODAY, [])] },
+  )
+  expect(await screen.findByRole('link', { name: '오늘 마감 200건' })).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByTestId('due').textContent).toBe('200'))
+  // 열린 이슈만 요청하고, 두 화면이 요청을 합쳐 세 쪽을 한 번씩만 받는다.
+  expect(requests.map((p) => p.get('status'))).toEqual(Array(3).fill('TODO,IN_PROGRESS'))
+  expect(requests.map((p) => p.get('cursor'))).toEqual([null, 'c1', 'c2'])
+})
+
+test('마감 조회가 중간에 실패하면 일부만 센 수 대신 실패로 보인다', async () => {
+  const requests: URLSearchParams[] = []
+  renderScreen(
+    <InboxProvider>
+      <SynthesisLayer />
+    </InboxProvider>,
+    { path: '/', handlers: [pagedDueHandler(requests, true), ...makeHandlers(TODAY, [])] },
+  )
+  expect(await screen.findByRole('link', { name: '오늘 마감 불러오기 실패' })).toBeInTheDocument()
+})
