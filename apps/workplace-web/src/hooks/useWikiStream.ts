@@ -224,6 +224,8 @@ function applyHtmlLockEvent(qc: QueryClient, p: WikiHtmlLockPayload) {
   if (typeof p?.pageId !== 'number' || !Number.isFinite(p.pageId)) return;
   const key = wikiKeys.htmlLock(p.pageId);
   if (!qc.getQueryState(key)) return;
+  // 받는 중인 조회는 이 알림보다 먼저 읽힌 상태일 수 있다 — 늦게 와서 덮지 않게 멈춘다(WP-3476).
+  void qc.cancelQueries({ queryKey: key });
   const next: WikiHtmlLockStatus = p.locked
     ? {
         locked: true,

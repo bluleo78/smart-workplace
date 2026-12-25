@@ -16,7 +16,7 @@ import { wikiApi } from '../../../api/wiki'
 import { wikiKeys } from '../../../hooks/queries/wikiKeys'
 import { EDIT_LOCKED_REASON, PAGE_EDIT_LOCKED_CODE } from '../../../lib/wiki/editLock'
 import type { WikiHtmlDraftInfo, WikiHtmlLockStatus, WikiPageDetail, WikiRole } from '../../../types/wiki'
-import { deriveHtmlLock, holderLabel, HTML_DRAFT_KEPT_TAIL, sameInstant, UNLOCKED_HTML_LOCK } from './wikiHtmlLock'
+import { deriveHtmlLock, HTML_DRAFT_KEPT_TAIL, lockLossCause, sameInstant, UNLOCKED_HTML_LOCK } from './wikiHtmlLock'
 
 /** 편집 중 신호 간격(ms) — 이 사이에 입력이 있었을 때만 보낸다(입력이 없으면 서버의 10분 규칙이 흐른다). 창이 갑자기 닫히면 이만큼까지 잃을 수 있다. */
 export const HTML_EDIT_HEARTBEAT_MS = 30_000
@@ -37,8 +37,7 @@ const IDLE_END_MESSAGE = `입력이 10분 동안 없어 편집을 마쳤습니�
 
 /** 잠금을 잃어 편집을 끝냈을 때 안내 — 누가 가져갔는지(다른 사람·내 다른 창) 또는 풀렸는지. */
 function lostLockMessage(lock: WikiHtmlLockStatus): string {
-  const who = !lock.locked ? '편집 잠금이 풀려' : lock.mine ? '다른 창에서 편집을 시작해' : `${holderLabel(lock)} 님이 편집을 시작해`
-  return `${who} 내 편집이 끝났습니다 — ${HTML_DRAFT_KEPT_TAIL}`
+  return `${lockLossCause(lock)} 내 편집이 끝났습니다 — ${HTML_DRAFT_KEPT_TAIL}`
 }
 
 /**
@@ -90,6 +89,8 @@ function isSessionLock(lock: WikiHtmlLockStatus | undefined, s: LockSession): bo
  *   신호가 연결 끊김·5xx 로 실패하면 끝내지 않고 이어 고치게 두며 다음 간격에 다시 보낸다(잠금을 이미 잃었으면 그때까지 입력은 계속 막는다).
  * - forceRelease: 「잠금 풀기」(스페이스 소유자) — 편집하던 사람의 내용은 마지막으로 자동 임시 저장된 내용까지 그 사람의 임시 저장본으로 남는다.
  *
+ * flushInput 은 화면이 아직 넘기지 않은 입력(보이는 화면 iframe 의 쉬기 전 입력)까지 담은 지금 소스를 받는다. 받을 것이 없는 화면(소스)이면 undefined —
+ * 저절로 끝내기 전에 먼저 불러, 마지막 입력을 빼고 「남았다」고 정하지 않게 한다(WP-3476). 멈춘 iframe 을 끝없이 기다리지 않는 것은 화면이 맡는다.
  * lock 은 useWikiHtmlLock 의 결과, userId 는 나다. onBegin 은 편집을 시작할 때(새로·이어 고치기) 시작 소스로 불린다 — 화면이 편집 화면을 그 소스로 띄운다(WP-1309). saving 인 동안은 잠금을 잃은 것으로 보지 않는다 — 내 저장이 푼 잠금의 알림이 저장 응답보다 먼저 와도 「잠금이 풀려
  * 편집이 끝났다」고 잘못 알리지 않게(저장이 끝나면 finishSaved 가 정리한다).
  */
@@ -100,7 +101,14 @@ export function useHtmlEditSession(
     saving,
     userId,
     onBegin,
-  }: { lock: WikiHtmlLockStatus | undefined; saving: boolean; userId: number | undefined; onBegin?: (html: string) => void },
+    flushInput,
+  }: {
+    lock: WikiHtmlLockStatus | undefined
+    saving: boolean
+    userId: number | undefined
+    onBegin?: (html: string) => void
+    flushInput?: () => Promise<string> | undefined
+  },
 ) {
   const qc = useQueryClient()
   // 상태와 ref 를 함께 바꾼다 — 타이머·정리 콜백은 렌더를 기다리지 않고 ref 로 지금 값을 본다(끝낸 직후 도착한 잠금 상태를 「잃음」으로 오해하지 않게).
@@ -133,6 +141,8 @@ export function useHtmlEditSession(
   const inFlight = useRef<Promise<WikiHtmlLockStatus> | null>(null)
   // 저장 중인지 — 마지막 신호를 기다리는 사이 「저장」을 눌렀으면 저장 결과가 편집을 끝낼지 정한다.
   const savingRef = useLatest(saving)
+  // 입력 받기는 최신 콜백을 부른다 — 의존성에 넣으면 렌더마다 신호 타이머가 처음부터 다시 돈다.
+  const flushInputRef = useLatest(flushInput)
   // 시작 알림은 최신 콜백을 부른다(begin 을 콜백마다 다시 만들지 않게).
   const onBeginRef = useRef(onBegin)
   useEffect(() => {
@@ -164,6 +174,30 @@ export function useHtmlEditSession(
         isSessionLock(old, s) ? UNLOCKED_HTML_LOCK : old,
       ),
     [pageId, qc],
+  )
+
+  // 신호 응답의 잠금 상태를 캐시에 넣는다. 응답은 늦게 올 수 있다 — 그사이 알림(SSE)이 이 세션의 잠금을 이미 바꿔 놓았으면 덮지 않고,
+  // 잠금을 잃었거나 캐시와 어긋나면 지금 상태를 다시 받는다(남이 쥐었는데 「풀려서 저장할 수 있다」고 안내하지 않게, WP-3476).
+  const applyBeatLock = useCallback(
+    (s: LockSession, status: WikiHtmlLockStatus) => {
+      const queryKey = wikiKeys.htmlLock(pageId)
+      const own = isSessionLock(qc.getQueryData<WikiHtmlLockStatus>(queryKey), s)
+      if (own) qc.setQueryData(queryKey, status)
+      if (!own || !status.mine) void qc.invalidateQueries({ queryKey })
+    },
+    [pageId, qc],
+  )
+
+  // 입력 — 다음 신호 때 임시 저장본으로 보낸다.
+  const change = useCallback(
+    (html: string) => {
+      const cur = editingRef.current
+      if (!cur) return
+      lastInputAt.current = Date.now()
+      unsent.current = true
+      setEditing({ ...cur, html, edited: true })
+    },
+    [setEditing],
   )
 
   // 편집 중 신호 — 마지막으로 남긴 소스와 같으면 소스 없이(시각만 미룬다) 보낸다. 남기면 lastSentHtml 을 바꾼다.
@@ -222,17 +256,13 @@ export function useHtmlEditSession(
     [pageId, flushPending, clearOwnLock],
   )
 
-  // 편집을 끝내고 내용은 임시 저장본으로 남긴다(잠금만 푼다). 입력이 없을 때·잠금을 잃었을 때·묻는 창을 답 없이 닫을 때.
+  // 끝낼지 정한다(endKeepingDraft 가 화면에 남은 입력을 받은 뒤 부른다) — 편집을 끝내고 내용은 임시 저장본으로 남긴다(잠금만 푼다). 입력이 없을 때·잠금을 잃었을 때·묻는 창을 답 없이 닫을 때.
   // 고친 것이 있으면 마지막 신호의 결과를 받은 뒤 닫는다 — 403·404 면 남길 곳이 없으니 닫지 않고 권한 상실로 알린다(WP-3469).
   // mine=false 인데 남지 않은 입력이 있어도 닫지 않는다(WP-3476). 보낼 입력이 없으면
   // 소스 없는 신호로 권한만 확인한다. answered: 방금 신호의 응답을 받고 끝내는 것이라 확인이 필요 없다.
-  const endKeepingDraft = useCallback(
-    (message?: string, answered = false) => {
+  const settleEnd = useCallback(
+    (message: string | undefined, answered: boolean) => {
       const s = sessionRef.current
-      // 권한·잠금을 잃은 뒤에는 화면이 고치던 내용의 마지막 자리라 저절로 닫지 않는다.
-      if (editingRef.current?.lost || (s && endingRef.current === s)) return
-      // 저장 중에 온 mine=false 는 그 저장이 푼 잠금일 수 있다 — 저장 결과가 정한다(실패하면 잠금 잃음 effect 가 다시 온다).
-      if (answered && savingRef.current) return
       // 방금 신호가 mine=false 였고 남지 않은 입력이 있다.
       if (answered && hasUnkeptInput()) {
         markLockLost()
@@ -269,8 +299,8 @@ export function useHtmlEditSession(
         }
         if (savingRef.current || (status.mine && unsent.current)) return
         if (!status.mine) {
-          // 띠 문구(풀림·다른 곳에서 편집)가 이 캐시로 갈린다.
-          qc.setQueryData(wikiKeys.htmlLock(pageId), status)
+          // 띠 문구(풀림·누가 편집을 시작함)가 이 캐시로 갈린다.
+          applyBeatLock(s, status)
           if (hasUnkeptInput()) {
             markLockLost()
             return
@@ -280,7 +310,37 @@ export function useHtmlEditSession(
         finish(status.mine ? message : lostLockMessage(deriveHtmlLock(status, userId, undefined)))
       })
     },
-    [flushAndRelease, flushPending, hasUnkeptInput, markLockLost, pageId, qc, savingRef, sendHeartbeat, setEditing, setEnding, userId],
+    [applyBeatLock, flushAndRelease, flushPending, hasUnkeptInput, markLockLost, pageId, savingRef, sendHeartbeat, setEditing, setEnding, userId],
+  )
+
+  // 저절로 편집을 끝낸다(무입력·잠금 잃음·묻는 창 닫기) — 화면이 아직 넘기지 않은 입력부터 받고 정한다(WP-3476). 받는 동안 입력을 막는다.
+  const endKeepingDraft = useCallback(
+    (message?: string, answered = false) => {
+      const s = sessionRef.current
+      // 권한·잠금을 잃은 뒤에는 화면이 고치던 내용의 마지막 자리라 저절로 닫지 않는다.
+      if (editingRef.current?.lost || (s && endingRef.current === s)) return
+      // 저장 중에 온 mine=false 는 그 저장이 푼 잠금일 수 있다 — 저장 결과가 정한다(실패하면 잠금 잃음 effect 가 다시 온다).
+      if (answered && savingRef.current) return
+      const before = editingRef.current?.html
+      const flushing = before != null ? flushInputRef.current?.() : undefined
+      if (!s || !flushing) {
+        settleEnd(message, answered)
+        return
+      }
+      setEnding(s)
+      void flushing
+        .catch(() => null)
+        .then((html) => {
+          if (endingRef.current === s) setEnding(null)
+          // 받는 사이 저장·취소·화면 떠나기로 끝났거나 권한 상실을 알렸으면 아무것도 하지 않는다. 저장 중이면 저장 결과가 정한다.
+          if (sessionRef.current !== s || editingRef.current?.lost) return
+          if (html != null && html !== editingRef.current?.html) change(html)
+          // 방금까지 치고 있었고 잠금도 이 세션 것이면(10분 무입력 판정) 끝내지 않고 이어 고친다. 받은 입력은 화면이 이미 넣었을 수 있어 받기 전 소스와 견준다.
+          if (editingRef.current?.html !== before && isSessionLock(qc.getQueryData<WikiHtmlLockStatus>(wikiKeys.htmlLock(pageId)), s)) return
+          if (!savingRef.current) settleEnd(message, answered)
+        })
+    },
+    [change, flushInputRef, pageId, qc, savingRef, setEnding, settleEnd],
   )
 
   const begin = useCallback(
@@ -316,6 +376,8 @@ export function useHtmlEditSession(
     onSuccess: ({ acquired, fresh }) => {
       sessionRef.current = { token: acquired.token, holderId: acquired.lock.holderId, acquiredAt: acquired.lock.acquiredAt }
       qc.setQueryData(wikiKeys.page(pageId), fresh)
+      // 앞 편집이 끝나며 다시 받던 잠금 상태가 늦게 와 새 잠금을 덮지 않게 멈춘다.
+      void qc.cancelQueries({ queryKey: wikiKeys.htmlLock(pageId) })
       qc.setQueryData(wikiKeys.htmlLock(pageId), acquired.lock)
       const draft = acquired.draft
       if (draft && draft.html !== (fresh.html ?? '')) setResume({ draft, fresh })
@@ -343,14 +405,6 @@ export function useHtmlEditSession(
 
   /** 묻는 창을 답 없이 닫으면 편집을 시작하지 않는다 — 잠금만 풀고 임시 저장본은 그대로 둔다. */
   const dismissResume = () => endKeepingDraft()
-
-  const change = (html: string) => {
-    const cur = editingRef.current
-    if (!cur) return
-    lastInputAt.current = Date.now()
-    unsent.current = true
-    setEditing({ ...cur, html, edited: true })
-  }
 
   const cancel = () => {
     const accessLost = editingRef.current?.lost === 'access'
@@ -431,7 +485,7 @@ export function useHtmlEditSession(
         .then((status) => {
           // 이 신호를 보낸 뒤 「저장」이 먼저 거절됐으면 잠금 상태로 편집을 끝내지 않는다.
           if (sessionRef.current !== s || editingRef.current?.lost) return
-          qc.setQueryData(wikiKeys.htmlLock(pageId), status)
+          applyBeatLock(s, status)
           // 신호 응답의 mine 은 세션으로 가린다 — 안내 문구(내 다른 창인지)는 쥔 사람으로 다시 가린다.
           if (!status.mine) endKeepingDraft(lostLockMessage(deriveHtmlLock(status, userId, undefined)), true)
         })
@@ -441,7 +495,7 @@ export function useHtmlEditSession(
         })
     }, HTML_EDIT_HEARTBEAT_MS)
     return () => clearInterval(timer)
-  }, [isEditing, pageId, qc, userId, endKeepingDraft, sendHeartbeat])
+  }, [isEditing, userId, applyBeatLock, endKeepingDraft, sendHeartbeat])
 
   // 편집 중인데 잠금 캐시가 이 세션 것이 아니게 됐다(SSE·다시 받은 상태 — 소유자가 풀었거나 남·내 다른 창이 시작함) — 편집을 끝내고 내용은 임시 저장본으로 남긴다
   // (남지 않은 입력이 있으면 endKeepingDraft 가 끝내지 않는다).
