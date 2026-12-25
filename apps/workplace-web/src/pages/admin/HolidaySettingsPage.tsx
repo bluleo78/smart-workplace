@@ -1,6 +1,6 @@
 // WP-3037 설정 › 휴무일 — 공휴일 자동 반영 안내와 회사 휴무일 등록·삭제.
 import { Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { SettingsPage } from '@/components/layout/SettingsPage'
@@ -11,8 +11,11 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { useAddCompanyHoliday, useDeleteCompanyHoliday, useHolidaySettings } from '@/hooks/queries/useHolidaySettings'
+import { useListFocusRescue } from '@/hooks/useListFocusRescue'
 import { apiErrorStatus, extractApiError } from '@/lib/api-error'
+import { BUSY_ICON_CLASS, busyPrimaryProps, LOCKED_LABEL_CLASS, lockedCheckboxProps, lockedFieldProps, preventHeldEnter } from '@/lib/busyControl'
 import { formatDateTimeMinute, parseDateKey, WEEKDAY_KO } from '@/lib/formatters'
+import { cn } from '@/lib/utils'
 
 /** 매년 반복 행은 월·일만 — 'YYYY-MM-DD' → 'M월 D일'(처음 등록한 해·요일은 의미가 없다). */
 function monthDay(date: string): string {
@@ -25,6 +28,12 @@ function withWeekday(date: string): string {
   return `${date} (${WEEKDAY_KO[parseDateKey(date).getDay()]})`
 }
 
+// 휴무일 행 표식 — 삭제로 빠진 행의 포커스를 이어 주는 useListFocusRescue 가 찾는다(WP-3570).
+const HOLIDAY_ROW_SELECTOR = '[data-holiday-row]'
+
+/** 이어 갈 대상은 행이 아니라 행의 삭제 단추다 — 연달아 지울 수 있게. */
+const holidayRowDelete = (row: HTMLElement) => row.querySelector<HTMLElement>('button')
+
 export default function HolidaySettingsPage() {
   const query = useHolidaySettings()
   const { data } = query
@@ -33,6 +42,12 @@ export default function HolidaySettingsPage() {
   const [date, setDate] = useState('')
   const [name, setName] = useState('')
   const [yearly, setYearly] = useState(false)
+  const dateRef = useRef<HTMLInputElement>(null)
+  const formRef = useRef<HTMLFormElement>(null)
+  // 남은 행이 없으면 날짜 칸으로 — 훅의 효과 의존성이라 안정된 참조여야 한다.
+  const focusDate = useCallback(() => dateRef.current, [])
+  // 마지막 인자(forgetOnLeave): 확인창 없이 바로 지우는 목록이라, 빈 곳을 눌러 떠난 사람을 다른 행의 삭제 단추로 끌어오지 않는다.
+  const listRef = useListFocusRescue(data?.companyHolidays, focusDate, HOLIDAY_ROW_SELECTOR, holidayRowDelete, true)
   // 추가 실패 메시지(중복 409 등) — 서버 문구를 폼 아래에 그대로 보인다. 다시 시도하면 뮤테이션이 초기화돼 사라진다.
   const error = add.isError ? extractApiError(add.error, '휴무일을 추가하지 못했습니다.') : null
   // 입력을 고치면 앞 실패 안내는 고친 값의 안내가 아니므로 지운다.
@@ -40,11 +55,12 @@ export default function HolidaySettingsPage() {
     if (add.isError) add.reset()
   }
 
-  const canAdd = date !== '' && name.trim() !== '' && !add.isPending
+  // 요청 중(add.isPending)은 여기 넣지 않는다 — disabled 로 잠그면 브라우저가 누른 단추의 포커스를 body 로 뺀다(WP-3570).
+  const canAdd = date !== '' && name.trim() !== ''
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
-    if (!canAdd) return
+    if (!canAdd || add.isPending) return
     add.mutate(
       { date, name: name.trim(), yearly },
       {
@@ -52,6 +68,9 @@ export default function HolidaySettingsPage() {
           setDate('')
           setName('')
           setYearly(false)
+          // 비운 폼은 추가 단추가 잠기므로 다음 입력을 이어 쓸 날짜 칸으로 옮긴다. 기다리는 동안 폼 밖으로 옮겼으면 빼앗지 않는다.
+          const active = document.activeElement
+          if (active === document.body || formRef.current?.contains(active)) dateRef.current?.focus({ preventScroll: true })
         },
       },
     )
@@ -100,72 +119,85 @@ export default function HolidaySettingsPage() {
         {query.isError && !data && (
           <LoadErrorState variant="inline" title="휴무일을 불러오지 못했습니다" queries={[query]} testId="holiday-settings-error" />
         )}
+        {/* 폼·오류·목록을 함께 감싼다 — 훅의 ref 는 마지막 행을 지워 목록이 사라져도 남는 요소에 달려야 날짜 칸으로 이어 준다(WP-3570). */}
         {data && (
-          <form onSubmit={submit} className="flex flex-wrap items-center gap-2">
-            <Input
-              type="date"
-              aria-label="날짜"
-              value={date}
-              onChange={(e) => {
-                setDate(e.target.value)
-                clearError()
-              }}
-              className="w-auto"
-            />
-            <Input
-              aria-label="이름"
-              placeholder="이름 (예: 창립기념일)"
-              maxLength={50}
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value)
-                clearError()
-              }}
-              className="min-w-40 flex-1"
-            />
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox
-                checked={yearly}
-                onCheckedChange={(v) => {
-                  setYearly(v === true)
+          <div ref={listRef} className="space-y-4">
+            <form ref={formRef} onSubmit={submit} className="flex flex-wrap items-center gap-2">
+              <Input
+                ref={dateRef}
+                type="date"
+                aria-label="날짜"
+                value={date}
+                onChange={(e) => {
+                  setDate(e.target.value)
                   clearError()
                 }}
+                // 추가가 끝나면 칸을 비우므로 그동안 친 글이 사라지지 않게 잠근다.
+                {...lockedFieldProps(add.isPending, 'w-auto')}
               />
-              매년 반복
-            </label>
-            <Button type="submit" disabled={!canAdd}>추가</Button>
-          </form>
-        )}
-        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+              <Input
+                aria-label="이름"
+                placeholder="이름 (예: 창립기념일)"
+                maxLength={50}
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value)
+                  clearError()
+                }}
+                {...lockedFieldProps(add.isPending, 'min-w-40 flex-1')}
+              />
+              <label className={cn('flex items-center gap-2 text-sm', add.isPending && LOCKED_LABEL_CLASS)}>
+                <Checkbox
+                  checked={yearly}
+                  {...lockedCheckboxProps(add.isPending, (v) => {
+                    setYearly(v)
+                    clearError()
+                  })}
+                />
+                매년 반복
+              </label>
+              <Button type="submit" disabled={!canAdd} {...busyPrimaryProps(add.isPending)}>
+                추가
+              </Button>
+            </form>
+            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
-        {holidays.length > 0 && (
-          <ul className="divide-y rounded-md border">
-            {holidays.map((h) => (
-              <li key={h.id} className="flex items-center gap-3 px-3 py-2 text-sm">
-                <span className="shrink-0 tabular-nums">{h.yearly ? monthDay(h.date) : withWeekday(h.date)}</span>
-                <span className="min-w-0 flex-1 break-words">{h.name}</span>
-                {h.yearly && <Badge variant="secondary">매년</Badge>}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label={`${h.name} 삭제`}
-                  disabled={remove.isPending}
-                  onClick={() =>
-                    remove.mutate(h.id, {
-                      onError: (err) => {
-                        // 404 는 다른 관리자가 먼저 지운 것 — 목록을 다시 읽어 행이 사라지니 실패로 알리지 않는다.
-                        if (apiErrorStatus(err) === 404) return
-                        toast.error(extractApiError(err, '휴무일을 삭제하지 못했습니다.'))
-                      },
-                    })
-                  }
-                >
-                  <Trash2 className="size-4" />
-                </Button>
-              </li>
-            ))}
-          </ul>
+            {holidays.length > 0 && (
+              <ul className="divide-y rounded-md border">
+                {holidays.map((h) => (
+                  <li key={h.id} data-holiday-row className="flex items-center gap-3 px-3 py-2 text-sm">
+                    <span className="shrink-0 tabular-nums">{h.yearly ? monthDay(h.date) : withWeekday(h.date)}</span>
+                    <span className="min-w-0 flex-1 break-words">{h.name}</span>
+                    {h.yearly && <Badge variant="secondary">매년</Badge>}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`${h.name} 삭제`}
+                      // 요청 중에도 disabled 를 쓰지 않는다 — 누른 단추의 포커스가 body 로 빠진다. 대신 처리를 막는다(WP-3570).
+                      aria-disabled={remove.isPending || undefined}
+                      aria-busy={(remove.isPending && remove.variables === h.id) || undefined}
+                      className={remove.isPending ? `cursor-progress ${BUSY_ICON_CLASS} dark:hover:bg-transparent` : undefined}
+                      // 포커스가 다음 행으로 이어지므로, 누르고 있는 Enter 의 반복 입력이 연달아 지우지 않게 막는다.
+                      onKeyDown={preventHeldEnter}
+                      onClick={() => {
+                        if (remove.isPending) return
+                        remove.mutate(h.id, {
+                          onError: (err) => {
+                            // 404 는 다른 관리자가 먼저 지운 것 — 목록을 다시 읽어 행이 사라지니 실패로 알리지 않는다.
+                            if (apiErrorStatus(err) === 404) return
+                            toast.error(extractApiError(err, '휴무일을 삭제하지 못했습니다.'))
+                          },
+                        })
+                      }}
+                    >
+                      <Trash2 className="size-4" />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         )}
       </SettingsSection>
     </SettingsPage>
