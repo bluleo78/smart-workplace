@@ -255,7 +255,7 @@ function IssueForm({ onSuccess, onCancel }: { onSuccess: () => void; onCancel: (
 
 - 제출 단추를 저장 중에 `disabled` 로 끄지 않는다. 삭제·보내기처럼 누른 뒤 처리하는 동안 못 쓰게 되는 다른 단추도 같다. 방금 누른 단추가 꺼지면 키보드 초점이 본문으로 떨어져, 저장이 실패하거나 확인 창이 닫힌 뒤 돌아올 곳이 없다. `aria-disabled`·`aria-busy` 로 알린다.
 - `aria-disabled` 는 누르기를 막지 않으므로 저장 중의 제출은 처리 함수에서 무시한다. `handleSubmit` 을 부르기 전에 ref 로 막는다 — `isSubmitting` 상태만 보면 다시 그리기 전의 두 번째 제출을 놓치고, `handleSubmit` 안에서 막으면 무시한 제출이 끝나며 `isSubmitting` 을 먼저 false 로 돌린다.
-- 꺼지지 않는 단추는 Enter 를 누르고 있으면 반복해서 눌린다 — 저장이 바로 실패해 막기가 풀리면 요청이 되풀이된다. 누르고 있는 Enter 의 반복 입력(`e.repeat`)은 막는다. `busyPrimaryProps`(`lib/busyControl.ts`)를 펼치면 함께 막히고, 쓰지 않는 단추는 같은 파일의 `preventHeldEnter` 를 `onKeyDown` 에 건다.
+- 꺼지지 않는 단추는 Enter 를 누르고 있으면 반복해서 눌린다 — 저장이 바로 실패해 막기가 풀리면 요청이 되풀이된다. 누르고 있는 Enter 의 반복 입력(`e.repeat`)은 막는다. `busyPrimaryProps`(`lib/busyControl.ts`)를 펼치면 함께 막히고, 쓰지 않는 단추는 같은 파일의 `preventHeldEnter` 를 `onKeyDown` 에 건다. 저장 뒤에도 남는 `<form>` 은 입력칸에서 누르고 있는 Enter 로도 되풀이해 제출되므로 `<form>` 의 `onKeyDown` 에 건다 — Textarea 가 있으면 줄바꿈의 반복까지 막히니 한 줄 칸에만 건다.
 - 저장이 끝나면 닫히는 폼은 검증·저장이 실패했을 때만 막기를 푼다 — 성공 뒤 닫히는 동안 다시 누르면 두 번 만들어진다. 저장 뒤에도 남는 폼은 `finally` 에서 푼다([05 설정/폼 페이지](./05-page-patterns.md)).
 - 위 예시는 **닫으면 언마운트되는 폼**용이다. `DialogContent` 안의 폼은 닫히는 애니메이션 동안 남아 있으므로, 그사이 다시 열려도 새 폼이 되게 열 때마다 `key` 를 바꾼다. `open` 만 바뀌고 계속 마운트돼 있는 창에 그대로 쓰면 막기가 풀리지 않아 다시 연 창의 저장이 무시되고, 저장 중에 취소하고 다시 연 창을 앞 저장이 닫는다. 이런 창은 이렇게 한다(참조: `GroupForm` 의 `sessionRef`·`locked`).
   - 여닫을 때마다 막기 표시를 담은 회차 객체를 새로 만들고(`sessionRef.current = { saving: false }`), 열 때 잠금 상태를 풀고 폼을 초기화한다.

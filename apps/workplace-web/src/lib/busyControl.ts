@@ -15,6 +15,10 @@ export const BUSY_OUTLINE_CLASS =
 /** 바탕·테두리 없는 아이콘 단추(글자색 muted) — 아이콘 색만 옅게 하고 호버 바탕도 멈춘다(WP-3561). */
 export const BUSY_ICON_CLASS = 'text-muted-foreground/50 hover:bg-transparent hover:text-muted-foreground/50'
 
+/** ghost 아이콘 단추(기본 글자색) — 위와 같되 평소 색을 그대로 옅게 하고, ghost 가 다크 모드에 따로 준 호버 바탕도 멈춘다(WP-3570). */
+export const BUSY_GHOST_ICON_CLASS =
+  'text-foreground/50 hover:bg-transparent hover:text-foreground/50 dark:hover:bg-transparent'
+
 /** 빨간 link 단추 — 바탕·테두리 없이 글자만. */
 export const BUSY_DESTRUCTIVE_LINK_CLASS = 'text-destructive/50 hover:text-destructive/50'
 
