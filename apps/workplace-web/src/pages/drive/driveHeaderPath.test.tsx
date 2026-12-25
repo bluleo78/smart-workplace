@@ -1,10 +1,11 @@
 // 드라이브 헤더 경로(§B-1, WP-979) — 데스크톱 풀페이지는 경로를 Page.Header 왼쪽 한 줄에 둔다.
 // 시작점은 공간 이름(앱 이름 「드라이브」 없음), 휴지통은 「공간 › 휴지통」으로 모드를 보이고 공간을 누르면 모드를 나간다.
 // 경로 항목에 끌어다 놓기·폭 접기는 브라우저가 필요해 drive-dnd-move.spec·drive.spec(E2E)이 지킨다.
-import { screen, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
+import { shareTargetStore } from '@/lib/shareTarget'
 import { gate } from '@/test/loadErrorRetry'
 import { PAGE_LOAD_TIMEOUT, renderPage } from '@/test/renderPage'
 import type { DriveSpace } from '@/types/drive'
@@ -83,4 +84,95 @@ test('공간 처음을 거쳐 다른 폴더로 가면 경로를 받는 동안 �
   expect(screen.getByTestId('drive-root')).not.toHaveAttribute('aria-current')
   path.release()
   expect(await screen.findByTestId('drive-crumb-7')).toHaveTextContent('사진')
+})
+
+// WP-3589 리뷰 후속: 링크는 새 폴더인데 이름은 앞 폴더·공간이면, 받는 사람이 다른 곳으로 안다.
+test('폴더를 옮긴 직후 공유 대상의 이름은 앞 폴더가 아니고, 경로를 받으면 그 폴더 이름이다', async () => {
+  const path = gate()
+  const { user, location } = renderPage('/drive/spaces/1?folderId=10', {
+    handlers: [
+      http.get('/api/v1/drive/folders/7/path', async () => {
+        await path.promise
+        return HttpResponse.json([{ id: 5, name: '문서' }, { id: 10, name: '2026' }, { id: 7, name: '사진' }])
+      }),
+      http.get('/api/v1/drive/spaces/:id/items', () => HttpResponse.json({ folders: [createFolder({ id: 7, name: '사진' })], files: [] })),
+      ...handlers,
+    ],
+  })
+  await screen.findByTestId('drive-crumb-10', {}, { timeout: PAGE_LOAD_TIMEOUT })
+  await waitFor(() => expect(shareTargetStore.get()).toMatchObject({ kind: 'folder', title: '2026' }))
+
+  await user.click(await screen.findByRole('button', { name: '사진' }))
+  await waitFor(() => expect(location()).toBe('/drive/spaces/1?folderId=7'))
+  await waitFor(() => expect(shareTargetStore.get()?.url).toContain('folderId=7'))
+  expect(shareTargetStore.get()?.title).toBe('폴더')
+
+  await act(async () => { path.release() })
+  await waitFor(() => expect(shareTargetStore.get()?.title).toBe('사진'))
+})
+
+test('경로를 불러오지 못한 폴더의 공유 대상에 공간 이름을 붙이지 않는다 — 공간 이름은 공간 처음에서만', async () => {
+  const { user, location } = renderPage('/drive/spaces/1?folderId=9', {
+    handlers: [http.get('/api/v1/drive/folders/9/path', () => HttpResponse.json({ message: 'x' }, { status: 500 })), ...handlers],
+  })
+  const root = await screen.findByTestId('drive-root', {}, { timeout: PAGE_LOAD_TIMEOUT })
+  await waitFor(() => expect(root).toHaveTextContent('디자인 공간'))
+  await waitFor(() => expect(shareTargetStore.get()).toMatchObject({ kind: 'folder', title: '폴더' }))
+  expect(shareTargetStore.get()?.url).toContain('folderId=9')
+
+  await user.click(root)
+  await waitFor(() => expect(location()).toBe('/drive/spaces/1'))
+  await waitFor(() => expect(shareTargetStore.get()?.title).toBe('디자인 공간'))
+})
+
+// WP-3589 리뷰 후속: 누른 상위 폴더가 지금 위치로 바뀌어도 같은 요소라 초점이 남는다.
+test('상위 폴더를 키보드로 누르면 그 단계가 지금 위치가 되고 초점이 남는다', async () => {
+  const path = gate()
+  const { user, location } = renderPage('/drive/spaces/1?folderId=10', {
+    handlers: [
+      http.get('/api/v1/drive/folders/5/path', async () => {
+        await path.promise
+        return HttpResponse.json([{ id: 5, name: '새 문서' }])
+      }),
+      ...handlers,
+    ],
+  })
+  await screen.findByTestId('drive-crumb-10', {}, { timeout: PAGE_LOAD_TIMEOUT })
+  screen.getByTestId('drive-crumb-5').focus()
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(location()).toBe('/drive/spaces/1?folderId=5'))
+  expect(screen.getByTestId('drive-crumb-5')).toHaveAttribute('aria-current', 'page')
+  expect(screen.getByTestId('drive-crumb-5')).toHaveFocus()
+
+  // 새 경로를 받은 뒤에도 그대로다.
+  await act(async () => { path.release() })
+  await waitFor(() => expect(screen.getByTestId('drive-crumb-5')).toHaveTextContent('새 문서'))
+  expect(screen.getByTestId('drive-crumb-5')).toHaveFocus()
+
+  // 지금 위치를 다시 눌러도 같은 주소를 이력에 쌓지 않는다.
+  const before = window.history.length
+  await user.keyboard('{Enter}')
+  expect(window.history.length).toBe(before)
+})
+
+test('휴지통을 불러오지 못해 폴더 목록이 남아 있으면 공간을 눌러 휴지통 주소를 나간다', async () => {
+  const { user, location } = renderPage('/drive/spaces/1?view=trash', {
+    handlers: [http.get('/api/v1/drive/spaces/:id/trash', () => HttpResponse.json({ message: 'x' }, { status: 500 })), ...handlers],
+  })
+  await user.click(await screen.findByTestId('drive-root', {}, { timeout: PAGE_LOAD_TIMEOUT }))
+  await waitFor(() => expect(location()).toBe('/drive/spaces/1'))
+})
+
+test('공간을 열 수 없으면 폴더 주소로 들어와도 공유 대상을 두지 않는다', async () => {
+  renderPage('/drive/spaces/1?folderId=9', {
+    handlers: [
+      http.get('/api/v1/drive/locations', () => HttpResponse.json({ message: 'x' }, { status: 404 })),
+      http.get('/api/v1/drive/spaces/:id', () => HttpResponse.json({ message: 'x' }, { status: 404 })),
+      http.get('/api/v1/drive/spaces/:id/items', () => HttpResponse.json({ message: 'x' }, { status: 500 })),
+      http.get('/api/v1/drive/folders/9/path', () => HttpResponse.json({ message: 'x' }, { status: 500 })),
+      ...handlers,
+    ],
+  })
+  await waitFor(() => expect(document.body).toHaveTextContent(/찾을 수 없|열 수 없/), { timeout: PAGE_LOAD_TIMEOUT })
+  expect(shareTargetStore.get()).toBeNull()
 })

@@ -26,6 +26,8 @@ const ancestorBase = 'block max-w-48 truncate'
 const rowAncestor = 'min-w-8 self-stretch content-center'
 /** 마지막(현재) 항목 — 제목 무게. 폭이 모자라면 이 항목이 마지막으로 말줄임된다. */
 const currentBase = 'block min-w-0 truncate font-semibold text-foreground'
+/** 누를 수 있는 단계의 초점 테두리 — 현재 항목도 단추일 수 있어(onSelect) 조상·현재가 함께 쓴다. */
+const focusRing = 'rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
 /** 모양별 클래스 조합. */
 function variantStyle({ text, ancestor = '', stretch = '', more, collapsedWidth }: {
@@ -45,12 +47,13 @@ function variantStyle({ text, ancestor = '', stretch = '', more, collapsedWidth 
     link: cn(
       text,
       ancestorBase,
-      'rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+      focusRing,
+      'text-muted-foreground transition-colors hover:text-foreground',
       ancestor,
     ),
     /** 시작점 등 이동할 곳이 없는 항목 — 링크와 같은 색이지만 hover 반응이 없다. */
     plain: cn(text, ancestorBase, 'text-muted-foreground', ancestor),
-    current: cn(text, currentBase),
+    current: cn(text, currentBase, focusRing),
     stretch,
     more,
     collapsedWidth,
@@ -85,9 +88,9 @@ function Separator() {
 export type BreadcrumbRenderItem = (item: BreadcrumbItem, ctx: { current: boolean; className: string }) => ReactNode | null
 
 /**
- * 경로 항목 하나 — 현재면 글자(aria-current), 조상이면 onSelect 는 버튼·to 는 링크(이력에 쌓이는 이동)·둘 다 없으면 글자만.
+ * 경로 항목 하나 — onSelect 가 있으면 버튼(현재면 aria-current 를 달고 눌러도 이동하지 않는다), 없으면 현재는 글자(aria-current)·to 는 링크(이력에 쌓이는 이동)·그 밖은 글자만.
  * 현재와 조상을 한 컴포넌트로 그려, 같은 항목이 둘 사이를 오갈 때 renderItem 이 같은 요소를 돌려주면 다시 만들지 않는다 —
- * 드라이브 시작점처럼 양쪽 다 단추면 누른 뒤에도 초점이 남는다(WP-3589).
+ * 누른 상위 단계가 현재가 되어도 같은 단추라 키보드 초점이 남는다(WP-3589).
  */
 function PathItem({
   item,
@@ -106,20 +109,27 @@ function PathItem({
 }) {
   const style = VARIANTS[variant]
   const link = cn(style.link, shrink && 'max-w-none')
-  // 직접 그리는 현재 항목은 aria-current 도 그쪽이 단다(드라이브 DriveCrumbCurrent).
+  // 직접 그리는 현재 항목은 aria-current 도 그쪽이 단다(드라이브 DriveCrumbDropButton).
   const custom = renderItem?.(item, { current, className: current ? style.current : link })
   return (
     <li className={cn('flex min-w-0 items-center', !current && !shrink && 'shrink-0', style.stretch)}>
       {custom != null ? (
         custom
+      ) : item.onSelect != null ? (
+        <button
+          type="button"
+          onClick={current ? undefined : item.onSelect}
+          aria-current={current ? 'page' : undefined}
+          title={item.title}
+          data-testid={item.testId}
+          className={cn(current ? style.current : link, 'text-left')}
+        >
+          {item.label}
+        </button>
       ) : current ? (
         <span aria-current="page" title={item.title} data-testid={item.testId} className={style.current}>
           {item.label}
         </span>
-      ) : item.onSelect != null ? (
-        <button type="button" onClick={item.onSelect} title={item.title} data-testid={item.testId} className={cn(link, 'text-left')}>
-          {item.label}
-        </button>
       ) : item.to != null ? (
         <Link to={item.to} title={item.title} data-testid={item.testId} className={link}>
           {item.label}
@@ -200,7 +210,7 @@ function BreadcrumbRow({
 /**
  * 공용 브레드크럼. items 는 시작점(앱 안 최상위 단위)부터 현재까지 순서이고, 마지막 항목이 현재 위치다(currentMissing 이면 상위 단계).
  * - 구분자는 ChevronRight 14px muted 하나(`›`·`/` 글자 금지).
- * - 마지막 항목만 제목 무게의 글자, 나머지는 to 가 있으면 링크(Link — 이력에 쌓인다).
+ * - 마지막 항목만 제목 무게(onSelect 가 있으면 같은 모양의 단추), 나머지는 to 가 있으면 링크(Link — 이력에 쌓인다).
  * - maxItems 를 넘거나 폭이 모자라면 시작·마지막만 남기고 가운데를 「…」 메뉴로 접는다. 그래도 현재 항목이 몇 글자도 못 받을 만큼
  *   좁으면(헤더 왼쪽이 AI 런처 앞까지로 줄어든 1024px 등) 시작점까지 접어 「… › 현재」만 남긴다. 그 뒤로는 마지막 항목이 말줄임된다.
  * variant='row' 는 본문의 작은 경로 줄(Page.Header 제목 자리가 아닌 곳)에 쓴다 — 작은 글자에 조상·「…」이 줄 높이를 채운다.

@@ -22,6 +22,16 @@ test('onSelect 가 있는 조상은 링크가 아닌 버튼이고, 누르면 그
   expect(screen.getByTestId('crumb-cur')).toHaveAttribute('aria-current', 'page')
 })
 
+test('onSelect 가 있는 현재 항목은 aria-current 를 단 단추이고, 눌러도 그 동작을 부르지 않는다', async () => {
+  const onSelect = vi.fn()
+  renderWithProviders(<Breadcrumb items={[{ key: 'root', label: '공간', onSelect: vi.fn() }, { key: 'cur', label: '2026', onSelect, testId: 'crumb-cur' }]} />)
+  const current = screen.getByTestId('crumb-cur')
+  expect(current.tagName).toBe('BUTTON')
+  expect(current).toHaveAttribute('aria-current', 'page')
+  await userEvent.click(current)
+  expect(onSelect).not.toHaveBeenCalled()
+})
+
 test('접힌 「…」 메뉴에서도 onSelect 를 부른다', async () => {
   const onMid = vi.fn()
   const items: BreadcrumbItem[] = [
