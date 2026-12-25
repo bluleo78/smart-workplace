@@ -101,8 +101,8 @@ export function EditableWidgetCard({
             <Icon className="h-4 w-4 shrink-0" />
             {/* WP-1885: 위젯 제목을 h2 로(CardTitle 과 같은 data-slot). 핸들·이동 단추는 헤딩 밖.
                 WP-1941: 일반 모드(WidgetCard)와 같은 섹션 제목 토큰(14px/20px/600)으로 맞춘다 — 이전 font-medium(500) 불일치 해소.
-                WP-3529: wrap-anywhere — 띄어쓰기 없는 긴 표시 이름도 어디서든 줄을 바꿔 카드를 넘지 않게. */}
-            <h2 data-slot="card-title" className={`${bodySectionTitleClass} wrap-anywhere`}>
+                WP-3529: 한글은 낱말 단위로 줄을 바꾸고(break-keep), 띄어쓰기 없는 긴 이름만 어디서든 끊어 카드를 넘지 않게(wrap-anywhere). */}
+            <h2 data-slot="card-title" className={`${bodySectionTitleClass} wrap-anywhere break-keep`}>
               {title}
             </h2>
           </div>

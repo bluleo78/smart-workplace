@@ -2,6 +2,7 @@ import type { Locator, Page } from '@playwright/test'
 
 import { expect, test } from '../fixtures/auth.fixture'
 import { mockApi } from '../fixtures/api-mock'
+import { measureWords } from '../fixtures/layout'
 import { expectSelectedRow } from '../fixtures/selection'
 import { dropDnd, expectStays, measureBox, resizeAndSettle, startKeyboardDrag } from '../fixtures/wait'
 import { trackRequests } from '../fixtures/requests'
@@ -280,8 +281,8 @@ function textRect(locator: Locator) {
   return locator.evaluate((el) => {
     const range = document.createRange()
     range.selectNodeContents(el)
-    const { left, right, height } = range.getBoundingClientRect()
-    return { left, right, height }
+    const { left, right, top, bottom, height } = range.getBoundingClientRect()
+    return { left, right, top, bottom, height }
   })
 }
 
@@ -328,6 +329,10 @@ async function expectHeaderInsideCard(card: Locator, label: string, buttonCount:
     const b = await measureBox(button, name)
     expect(b.x, `${name} 왼쪽`).toBeGreaterThanOrEqual(box.x)
     expect(b.x + b.width, `${name} 오른쪽`).toBeLessThanOrEqual(limit)
+    // 드래그 핸들은 제목 왼쪽에 붙어 있어 뺀다 — 나머지 단추가 제목 글자 위에 겹쳐 그려지면 안 된다.
+    if (name.endsWith('widget-drag-handle')) continue
+    const overlaps = b.x < title.right && b.x + b.width > title.left && b.y < title.bottom && b.y + b.height > title.top
+    expect(overlaps, `${name} 이 제목 글자와 겹침`).toBe(false)
   }
 }
 
@@ -388,6 +393,44 @@ test('편집 — 긴 표시 이름에도 제목과 단추가 모두 카드 안�
   await resizeAndSettle(page, { width: 1024, height: 900 })
   await widgetCardById(page, 'w-long').getByTestId('widget-remove').click()
   await expect(widgetCardById(page, 'w-long')).toHaveCount(0)
+})
+
+test('카탈로그 위젯 — 띄어쓰기가 있는 긴 한글 이름은 보기·편집 모두 낱말 가운데서 줄이 바뀌지 않는다 (WP-3529)', { tag: '@layout' }, async ({
+  authenticatedPage: page,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 900 })
+  await mockWidgets(page)
+  // 낱말 길이가 달라 줄 끝이 서로 다른 자리에 오는 이름들 — 어느 것도 낱말 가운데서 끊기면 안 된다.
+  const labels = {
+    'w-ko-1': '마케팅본부 디지털전략팀 2026년 하반기 핵심 과제 및 신제품 출시 준비',
+    'w-ko-2': '우리 팀이 이번 분기에 진행하는 프로젝트별 진행 이슈 모음',
+    'w-ko-3': '고객지원센터 접수 문의사항 처리현황 주간보고 정리',
+  }
+  await mockApi(
+    page,
+    'GET',
+    '/api/v1/me/dashboard',
+    layout(
+      Object.entries(labels).map(([id, label]) => ({ id, type: 'issue_list', count: 0, hidden: false, params: { assignee: 'me' }, label })),
+    ),
+  )
+  await page.goto('/')
+
+  /** 세 카드의 제목이 두 줄 이상이면서 끊긴 낱말이 없는지 본다. */
+  const expectWholeWords = async (mode: string) => {
+    for (const [id, label] of Object.entries(labels)) {
+      // 위젯 본문의 안쪽 제목도 card-title 이라 맨 앞(카드 제목)만 고른다.
+      const title = widgetCardById(page, id).locator('[data-slot="card-title"]').first()
+      await expect(title).toHaveText(label)
+      expect((await textRect(title)).height, `${mode} ${id} 제목 높이`).toBeGreaterThan(20)
+      const words = (await title.evaluate(measureWords)).flatMap((t) => t.words)
+      expect(words.filter((w) => w.lines > 1), `${mode} ${id} 끊긴 낱말`).toEqual([])
+    }
+  }
+  await expectWholeWords('보기')
+  await page.getByTestId('dashboard-edit-toggle').click()
+  await expect(widgetCardById(page, 'w-ko-1').getByTestId('widget-remove')).toBeVisible()
+  await expectWholeWords('편집')
 })
 
 test('편집 — AI 패널을 연 1024px 의 좁은 카드에서도 제목과 단추가 카드 안에 있다 (WP-3529)', { tag: '@layout' }, async ({

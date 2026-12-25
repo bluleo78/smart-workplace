@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test'
 import type { WorkflowDetail, WorkflowSummary } from '../../../src/lib/workflows'
 import { createProject } from '../../factories/project.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
+import { measureWords } from '../../fixtures/layout'
 
 // WP-3041 — 좁은 폭 워크플로우 머리줄의 「워크플로우 사용」 스위치 옆 문구가 한글 글자 중간에서 끊겼다(「사용 안 / 함」, 「있 / 습니다」).
 // 줄이 어디서 바뀌는지·머리줄이 넘치는지는 jsdom 이 잴 수 없어 브라우저에서 본다.
@@ -28,30 +29,6 @@ async function mockDraftWorkflow(page: Page) {
   }))
   await page.route('**/api/v1/workflows/validate', (route) => route.fulfill({ json: { problems } }))
   await page.route('**/api/v1/workflows/42/versions', (route) => route.fulfill({ json: [] }))
-}
-
-/** label 안 글자 마디마다 — 각 어절이 차지한 줄 수와 마디 전체의 줄 수를 잰다(Range 의 줄 상자 top 을 센다). */
-function measureWords(label: Element) {
-  const lineCount = (r: Range) => new Set([...r.getClientRects()].map((b) => Math.round(b.top))).size
-  const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT)
-  const texts: { text: string, lines: number, words: { word: string, lines: number }[] }[] = []
-  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
-    const text = node.textContent ?? ''
-    if (!text.trim()) continue
-    const all = document.createRange()
-    all.selectNodeContents(node)
-    const words: { word: string, lines: number }[] = []
-    let at = 0
-    for (const word of text.split(' ')) {
-      const r = document.createRange()
-      r.setStart(node, at)
-      r.setEnd(node, at + word.length)
-      words.push({ word, lines: lineCount(r) })
-      at += word.length + 1
-    }
-    texts.push({ text, lines: lineCount(all), words })
-  }
-  return texts
 }
 
 for (const width of [390, 340]) {
