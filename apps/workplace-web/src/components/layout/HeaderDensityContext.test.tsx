@@ -6,7 +6,7 @@ import { COVER_TITLE_MODAL, HEADER_DOCK_ATTR } from './headerDensity'
 import { HeaderDensityProvider, useHeaderDensity, useHeaderDensityHeader } from './HeaderDensityContext'
 import { useAiActionsWidth } from './useAiActionsWidth'
 
-function Fixture({ mounted, chipMounted = mounted, ai = true, dock = false, aux = true, title = false }: {
+function Fixture({ mounted, chipMounted = mounted, ai = true, dock = false, aux = true, title = false, actions = true }: {
   mounted: boolean
   chipMounted?: boolean
   ai?: boolean
@@ -15,6 +15,8 @@ function Fixture({ mounted, chipMounted = mounted, ai = true, dock = false, aux 
   aux?: boolean
   /** 좌측 그룹에 제목 표식(data-ai-title)을 가진 h1 을 둘지(WP-3539). */
   title?: boolean
+  /** 헤더에 액션 묶음이 있는지. */
+  actions?: boolean
 }) {
   useAiActionsWidth()
   const { folded, circle, docked } = useHeaderDensity()
@@ -27,7 +29,7 @@ function Fixture({ mounted, chipMounted = mounted, ai = true, dock = false, aux 
       <div data-ai-left-group>{title && <h1 data-ai-title>2026년 12월</h1>}</div>
       {/* 헤더 넣기 자리(WP-1611) — 있을 때만 마지막 단계로 간다. */}
       {dock && <div {...{ [HEADER_DOCK_ATTR]: '' }} />}
-      <div data-ai-actions>{folded ? '더보기' : '설정'}</div>
+      {actions && <div data-ai-actions>{folded ? '더보기' : '설정'}</div>}
     </header>}
   </div>
 }
@@ -452,6 +454,66 @@ describe('HeaderDensityProvider', () => {
     render(<HeaderDensityProvider><Fixture mounted dock ai={false} aux={false} title={title} /></HeaderDensityProvider>)
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)) })
     expect(screen.getByRole('status').dataset.docked).toBe(docked)
+  })
+
+  // WP-3539 리뷰 후속: 패널을 닫으면 칩이 원래 폭으로 돌아온다. 액션이 멀면 칩을 풀어도 54px 만, 액션에 막혀 있으면 108px 를 옮긴다.
+  it.each([
+    ['액션이 멀면 푼다', 2000, true, 'false/false'],
+    ['액션에 막혀 있으면 다시 줄어들 자리라 그대로 둔다', 412, true, 'false/true'],
+    ['액션이 없으면 본문 오른쪽 끝까지의 자리로 판정해 푼다', 2000, false, 'false/false'],
+  ])('제목 앞 요소가 있는 화면에서 자리가 돌아오면 %s (WP-3539)', async (_name, actionsLeft, actions, expected) => {
+    let center = 150
+    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockReturnValue(81)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const circle = screen.queryByRole('status')?.textContent?.endsWith('/true') ?? false
+      if (this.hasAttribute('data-ai-chip')) {
+        const width = circle ? 32 : 140
+        // 실제 틀처럼 가운데와 「액션 앞 정지선」 중 왼쪽을 고른다.
+        const middle = Math.min(center, actionsLeft - 96 - width / 2)
+        return { left: middle - width / 2, right: middle + width / 2, width } as DOMRect
+      }
+      if (this.matches('header')) return { left: 0, right: actionsLeft + 48, width: actionsLeft + 48 } as DOMRect
+      const left = this.hasAttribute('data-ai-title') ? 130 : this.hasAttribute('data-ai-actions') ? actionsLeft : 0
+      return { left, right: left + 32, width: 32 } as DOMRect
+    })
+    render(<HeaderDensityProvider><Fixture mounted aux={false} title actions={actions} /></HeaderDensityProvider>)
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('false/true'))
+    // 안정 대기(250ms)가 끝난 뒤 자리를 넓힌다 — 동그라미의 원래 제목 자리는 268px 을 조금 넘는 284px(= 300 − 16)이 된다.
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)) })
+    center = 316
+    act(() => window.dispatchEvent(new Event('resize')))
+    // 풀었다 줄였다를 되풀이하지 않는지까지 본다 — 안정 대기 두 번을 넘긴 뒤에도 같다.
+    const seen = new Set<string | null>()
+    for (let i = 0; i < 8; i++) {
+      seen.add(screen.getByRole('status').textContent)
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)) })
+    }
+    expect([...seen]).toEqual([expected])
+  })
+
+  it('헤더 폭이 그대로여도 표식을 단 제목의 글자가 바뀌면 다시 재고, 다른 글자 변화에는 재지 않는다 (WP-3539)', async () => {
+    let titleWidth = 20
+    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(() => titleWidth)
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const left = this.hasAttribute('data-ai-chip') ? 212 : this.hasAttribute('data-ai-title') ? 130 : 0
+      return { left, right: left + 32, width: 32 } as DOMRect
+    })
+    render(<HeaderDensityProvider><Fixture mounted dock ai={false} aux={false} title /></HeaderDensityProvider>)
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)) })
+    expect(screen.getByRole('status').dataset.docked).toBe('false')
+    // 액션 글자(예: 단추 이름)가 바뀌는 것은 제목 자리와 무관하다.
+    rect.mockClear()
+    await act(async () => {
+      document.querySelector('[data-ai-actions]')!.firstChild!.nodeValue = '보기'
+      await new Promise(resolve => setTimeout(resolve, 150))
+    })
+    expect(rect).not.toHaveBeenCalled()
+    titleWidth = 81
+    await act(async () => {
+      document.querySelector('[data-ai-title]')!.firstChild!.nodeValue = '2026년 11월'
+      await new Promise(resolve => setTimeout(resolve, 150))
+    })
+    expect(screen.getByRole('status').dataset.docked).toBe('true')
   })
 
   // WP-3483: 미리 보기 때문에 좁아진 단계가 닫은 뒤의 이력 구간(동그라미 268px·헤더 200px)에 걸려 남지 않게 열기 전 단계로 되돌린다.

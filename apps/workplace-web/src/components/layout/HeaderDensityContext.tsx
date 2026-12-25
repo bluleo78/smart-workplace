@@ -4,7 +4,7 @@ import { createContext, type ReactNode, useContext, useEffect, useState } from '
 
 import { TOP_CENTER_FRAME_SELECTOR } from '@/components/ai/aiPanelSurface'
 
-import { COVER_TITLE_SELECTOR, HEADER_DOCK_SELECTOR, HEADER_TITLE_SELECTOR, type HeaderDensityState, isModalCover, nextHeaderDensityState, titleLeadDeficit } from './headerDensity'
+import { ACTIONS_GAP, chipExpandDisplacement, COVER_TITLE_SELECTOR, HEADER_DOCK_SELECTOR, HEADER_TITLE_SELECTOR, type HeaderDensityState, isModalCover, nextHeaderDensityState, readChipRightStop, titleLeadDeficit } from './headerDensity'
 import { createShellRootObserver, touchesFrame } from './shellRootObserver'
 
 const expanded: HeaderDensityState = { folded: false, circle: false, docked: false }
@@ -14,6 +14,9 @@ const sameState = (a: HeaderDensityState, b: HeaderDensityState) =>
 /** 틀이 left 전환으로 옮겨 가는 중인지 — 이때의 자리는 중간값이다. */
 const isMovingLeft = (chip: HTMLElement) =>
   chip.getAnimations?.().some((a) => (a as CSSTransition).transitionProperty === 'left') ?? false
+/** 글자 변화는 표식을 단 제목 안의 것만 제목 자리를 바꾼다(WP-3539) — 다른 글자(단추 이름·개수)가 바뀔 때마다 재지 않는다. */
+const affectsDensity = (record: MutationRecord) =>
+  record.type !== 'characterData' || !!record.target.parentElement?.closest(HEADER_TITLE_SELECTOR)
 const DensityContext = createContext(expanded)
 const HeaderContext = createContext<HTMLElement | null>(null)
 const RegisterContext = createContext<(header: HTMLElement | null) => void>(() => {})
@@ -85,15 +88,16 @@ export function HeaderDensityProvider({ children }: { children: ReactNode }) {
         ? titleLeadDeficit({ lead: title.getBoundingClientRect().left - leftBox.left, titleWidth: title.scrollWidth + 1 })
         : 0
       const titleSpace = chipBox.left - leftBox.left - 16 - leadDeficit
-      if (unfoldedActionsWidth !== null && actions) {
+      const actionsBox = actions?.getBoundingClientRect()
+      if (unfoldedActionsWidth !== null && actionsBox) {
         // 같은 시점의 액션 오른쪽 경계에서 펼친 액션의 정지선을 복원한다.
-        // 검색 32px + 칩과 검색 간격 8px + 「?」 32px + 검색과 「?」 간격 8px + 액션 앞 간격 16px = 96px(WP-1505 에서 「?」 자리를 더했다).
         // 현재 칩이 중앙/패널 한계에 먼저 닿았다면 실제 이동분만 남는다.
-        const unfoldedRightStop = actions.getBoundingClientRect().right - unfoldedActionsWidth - 96
+        const unfoldedRightStop = actionsBox.right - unfoldedActionsWidth - ACTIONS_GAP
         foldDisplacement = Math.max(0, chipBox.right - unfoldedRightStop)
       }
       const next = nextHeaderDensityState({
         titleSpace,
+        leadDeficit,
         hasAuxiliaryActions: header?.dataset.aiHasAuxiliaryActions === 'true',
         hasAiChip: !!chip.querySelector('[data-ai-density-chip]'),
         // 헤더 안 자리가 없는 화면(페이지 헤더 없음)은 떠 있는 틀을 끝까지 유지한다.
@@ -101,9 +105,13 @@ export function HeaderDensityProvider({ children }: { children: ReactNode }) {
         hasDockSlot: !modalCover && !!header?.querySelector(HEADER_DOCK_SELECTOR),
         current,
         foldDisplacement,
+        // 미리 보기가 덮은 동안의 정지선은 미리 보기 머리 줄에도 달려 있어 페이지 액션만으로 알 수 없다 — 가장 큰 이동분으로 본다.
+        circleDisplacement: header && !beforeCover
+          ? chipExpandDisplacement({ circleRight: chipBox.right, rightStop: readChipRightStop(header, actions) })
+          : undefined,
       })
       if (!sameState(next, current)) {
-        if (next.folded && !current.folded) unfoldedActionsWidth = actions?.getBoundingClientRect().width ?? null
+        if (next.folded && !current.folded) unfoldedActionsWidth = actionsBox?.width ?? null
         if (!next.folded) unfoldedActionsWidth = null
         // 칩 폭 전환에도 같은 안정 시간을 둔다.
         settle()
@@ -186,8 +194,9 @@ export function HeaderDensityProvider({ children }: { children: ReactNode }) {
     measure()
     const bodyObserver = new MutationObserver(scheduleMeasure)
     bodyObserver.observe(document.body, { childList: true })
-    const headerObserver = new MutationObserver(scheduleMeasure)
-    if (header) headerObserver.observe(header, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-ai-has-auxiliary-actions'] })
+    // 제목 칸이 이미 최대 폭이면 글자만 길어져도 크기 알림이 없다 — 글자 변화도 듣는다(WP-3539).
+    const headerObserver = new MutationObserver((records) => { if (records.some(affectsDensity)) scheduleMeasure() })
+    if (header) headerObserver.observe(header, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['data-ai-has-auxiliary-actions'] })
     window.addEventListener('resize', measureNowAndSettled)
     return () => {
       if (rafId !== null) cancelAnimationFrame(rafId)

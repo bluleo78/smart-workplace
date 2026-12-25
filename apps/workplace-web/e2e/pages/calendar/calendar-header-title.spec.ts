@@ -1,6 +1,6 @@
 // 좁은 캘린더 머리 줄의 연월 표시(WP-3539) — 옆 패널이 열려 머리 줄이 좁아지면 「2026년 12월」이 「2026...」으로 잘리던 회귀를 잡는다.
-// jsdom 이 잴 수 없는 기하(말줄임·상자 겹침·단추 크기)만 본다. 상단 가운데 단추가 헤더에 들어갔는지(docked)는 보지 않는다 —
-// 보기 전환 단추가 좁아지면 가운데에 뜬 채로도 자리가 나기 때문이다.
+// jsdom 이 잴 수 없는 기하(말줄임·상자 겹침·단추 크기)만 본다. 상단 가운데 단추가 헤더에 들어갔는지(docked)는 연월이 보이는지의
+// 근거로 삼지 않는다 — 보기 전환 단추가 좁아지면 가운데에 뜬 채로도 자리가 난다. 패널을 닫은 뒤 돌아오는지를 볼 때만 쓴다.
 import type { Page } from '@playwright/test'
 
 import { disableAssistant, expect, test } from '../../fixtures/auth.fixture'
@@ -160,16 +160,41 @@ test.describe('좁은 캘린더 머리 줄의 연월', { tag: '@layout' }, () =>
     }
   })
 
-  test('도움말을 열었다 닫으면 AI 칩이 원래 폭으로 돌아온다', async ({ authenticatedPage: page }) => {
-    await gotoCalendar(page, 1280)
-    const before = (await expectTitleShown(page, '2026년 12월', true)).chip.width
-    await openHelpPanel(page)
-    const opened = (await expectTitleShown(page, '2026년 12월', true)).chip.width
-    // 열린 동안 칩이 실제로 줄어야 아래의 「돌아온다」가 뜻이 있다.
-    expect(opened, `도움말이 열린 동안의 칩 폭(열기 전 ${before})`).toBeLessThan(before)
-    await page.getByTestId('help-toggle').click()
-    await expect(page.getByTestId('help-panel')).toBeHidden()
-    const closed = (await expectTitleShown(page, '2026년 12월', true)).chip.width
-    expect(Math.abs(closed - before), `닫은 뒤 칩 폭 ${closed}, 열기 전 ${before}`).toBeLessThanOrEqual(1)
-  })
+  // 앞 요소 몫을 푸는 문턱에도 더하면 칩이 동그라미로 남는다 — 레일 폭에 따라 남는 창 폭이 달라 함께 본다(WP-3539).
+  // 1200px 는 열린 동안 머리 줄이 600px 보다 좁아 연월이 잘리는 폭이라(WP-3582) 그동안은 칩 폭만 본다.
+  for (const { width, rail, cutWhileOpen } of [
+    { width: 1200, rail: false, cutWhileOpen: true },
+    { width: 1280, rail: false, cutWhileOpen: false },
+    { width: 1366, rail: true, cutWhileOpen: false },
+    { width: 1440, rail: true, cutWhileOpen: false },
+  ]) {
+    test(`${width}px, 레일 ${rail ? '펼침' : '접힘'} — 도움말을 열었다 닫으면 AI 칩이 원래 폭으로 돌아온다`, async ({ authenticatedPage: page }) => {
+      if (rail) await page.addInitScript(() => localStorage.setItem('app-rail-expanded', 'true'))
+      await gotoCalendar(page, width)
+      const before = (await expectTitleShown(page, '2026년 12월', true)).chip.width
+      await openHelpPanel(page)
+      // 열린 동안 칩이 실제로 줄어야 아래의 「돌아온다」가 뜻이 있다.
+      const opened = (cutWhileOpen ? await measureSettled(page, '2026년 12월') : await expectTitleShown(page, '2026년 12월', true)).chip.width
+      expect(opened, `도움말이 열린 동안의 칩 폭(열기 전 ${before})`).toBeLessThan(before)
+      await page.getByTestId('help-toggle').click()
+      await expect(page.getByTestId('help-panel')).toBeHidden()
+      const closed = (await expectTitleShown(page, '2026년 12월', true)).chip.width
+      expect(Math.abs(closed - before), `닫은 뒤 칩 폭 ${closed}, 열기 전 ${before}`).toBeLessThanOrEqual(1)
+    })
+  }
+
+  // 칩이 처음부터 동그라미인 폭 — 패널을 열면 헤더로 들어갔다가 닫으면 가운데로 나와야 한다(WP-3539).
+  // 칩 폭은 내내 32px 라 들어갔는지(docked)를 본다. 열린 동안은 머리 줄이 600px 보다 좁아 연월을 보지 않는다(WP-3582).
+  for (const { width, rail } of [{ width: 1100, rail: false }, { width: 1280, rail: true }]) {
+    test(`${width}px, 레일 ${rail ? '펼침' : '접힘'} — 도움말을 열었다 닫으면 상단 단추가 헤더에서 가운데로 돌아온다`, async ({ authenticatedPage: page }) => {
+      if (rail) await page.addInitScript(() => localStorage.setItem('app-rail-expanded', 'true'))
+      await gotoCalendar(page, width)
+      expect((await expectTitleShown(page, '2026년 12월', true)).chip.docked, '열기 전 헤더 넣기').toBe(false)
+      await openHelpPanel(page)
+      expect((await measureSettled(page, '2026년 12월')).chip.docked, '열린 동안 헤더 넣기').toBe(true)
+      await page.getByTestId('help-toggle').click()
+      await expect(page.getByTestId('help-panel')).toBeHidden()
+      expect((await expectTitleShown(page, '2026년 12월', true)).chip.docked, '닫은 뒤 헤더 넣기').toBe(false)
+    })
+  }
 })
