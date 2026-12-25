@@ -440,6 +440,75 @@ test('동기화 중 본문 보충 진행률(BODIES 1/2)을 보이다가 끝나�
   await waitFor(() => expect(screen.queryByTestId('mail-sync-progress')).not.toBeInTheDocument(), { timeout: 5000 })
 })
 
+test('진행 중 상태를 받은 뒤 동기화 요청이 실패해도 새로고침 단추가 「동기화 중」에 멈추지 않는다(WP-3561)', async () => {
+  const reply = gate()
+  let running = false
+  const status = record('get', '/api/v1/mail/accounts/1/sync-status', () => HttpResponse.json({ phase: 'HEADERS', total: 0, done: 0, running }))
+  const sync = record('post', '/api/v1/mail/accounts/1/sync', async () => {
+    await reply.promise
+    running = false
+    return HttpResponse.json({ message: '메일 서버에 연결하지 못했습니다' }, { status: 502 })
+  })
+  const { user, queryClient } = renderMail('/mail/1', { messages: twoRows(), handlers: [sync.handler, status.handler] })
+  const button = await screen.findByTestId('mail-sync')
+  // 상태 조회가 동기화 요청보다 먼저 닿아도 「진행 중」이도록 누르기 전에 켠다.
+  running = true
+  await user.click(button)
+  // 요청이 실패하기 전에 서버의 「진행 중」이 캐시에 들어온 상태를 만든다.
+  await waitFor(() => expect(queryClient.getQueryData(['mail-sync-status', 1])).toMatchObject({ running: true }))
+  expect(button).toHaveAttribute('aria-busy', 'true')
+
+  reply.release()
+  await waitFor(() => expect(button).not.toHaveAttribute('aria-busy'))
+  await user.click(button)
+  await waitFor(() => expect(sync.calls).toHaveLength(2))
+})
+
+test('한 계정을 동기화하는 중에 다른 계정으로 옮기면 그 계정 단추는 바쁘지 않고, 결과는 요청한 계정에 반영된다(WP-3561)', async () => {
+  const reply = gate()
+  let filling = false
+  const status1 = http.get('/api/v1/mail/accounts/1/sync-status', () =>
+    HttpResponse.json(filling ? { phase: 'BODIES', total: 2, done: 1, running: true } : { phase: 'IDLE', total: 0, done: 0, running: false }))
+  const sync1 = record('post', '/api/v1/mail/accounts/1/sync', async () => {
+    await reply.promise
+    return HttpResponse.json({ fetched: 1, saved: 1 })
+  })
+  const sync2 = record('post', '/api/v1/mail/accounts/2/sync', () => HttpResponse.json({ message: '계정 2 동기화 실패' }, { status: 502 }))
+  const list1 = record('get', LIST, () => HttpResponse.json(twoRows()))
+  const { user, location } = renderMail('/mail/1', {
+    accounts: [mailAccount(), mailAccount({ id: 2, emailAddress: 'work@example.com' })],
+    handlers: [sync1.handler, sync2.handler, list1.handler, status1],
+  })
+  const goAccount = async (id: number) => {
+    await user.click(screen.getByTestId('mail-account-switcher'))
+    await user.click(await screen.findByTestId(`mail-account-${id}`))
+    await waitFor(() => expect(location()).toMatch(new RegExp(`^/mail/${id}`)))
+  }
+  await user.click(await screen.findByTestId('mail-sync'))
+  await waitFor(() => expect(screen.getByTestId('mail-sync')).toHaveAttribute('aria-busy', 'true'))
+
+  await goAccount(2)
+  await waitFor(() => expect(screen.getByTestId('mail-sync')).not.toHaveAttribute('aria-busy'))
+  await user.click(screen.getByTestId('mail-sync'))
+  await waitFor(() => expect(sync2.calls).toHaveLength(1))
+  expect(await screen.findByText('계정 2 동기화 실패')).toBeInTheDocument()
+
+  // 돌아오면 앞 계정은 아직 동기화 중이다 — 뒤에 누른 계정 2 의 결과에 가리지 않는다.
+  await goAccount(1)
+  await waitFor(() => expect(screen.getByTestId('mail-sync')).toHaveAttribute('aria-busy', 'true'))
+  // 계정 2 를 보는 동안 계정 1 의 동기화가 끝나도 계정 1 의 목록을 새로 받아야 하는 것으로 표시한다.
+  await goAccount(2)
+  filling = true
+  reply.release()
+  expect(await screen.findByText('새 메일 1건을 받았습니다')).toBeInTheDocument()
+  const before = list1.calls.length
+  await goAccount(1)
+  await waitFor(() => expect(list1.calls.length).toBeGreaterThan(before))
+  // 마지막 호출은 실패한 계정 2 지만, 계정 1 의 본문 보충 진행률은 이어 보인다.
+  expect(await screen.findByTestId('mail-sync-progress')).toHaveTextContent('본문 1/2')
+  expect(sync1.calls).toHaveLength(1)
+})
+
 test('툴바에 「2분 전」 동기화 시각이 보이고, 새로고침 아이콘이 sync 를 부른다(#481)', async () => {
   const sync = syncHandler(undefined, { fetched: 0, saved: 0 })
   const { user } = renderMail('/mail/1', {

@@ -207,8 +207,8 @@ describe('동기화 뒤 실시간 휴지통 수 무효화', () => {
     syncMailbox.mockResolvedValue({ saved: 0 })
     const { qc, wrapper } = setup()
     const inval = vi.spyOn(qc, 'invalidateQueries')
-    const { result } = renderHook(() => useSyncMailbox(3), { wrapper })
-    await act(async () => { await result.current.mutateAsync() })
+    const { result } = renderHook(() => useSyncMailbox(), { wrapper })
+    await act(async () => { await result.current.mutateAsync(3) })
     expect(inval).toHaveBeenCalledWith({ queryKey: ['mail-trash-count', 3] })
   })
 
