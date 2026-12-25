@@ -4,7 +4,7 @@ import { createContext, type ReactNode, useContext, useEffect, useState } from '
 
 import { TOP_CENTER_FRAME_SELECTOR } from '@/components/ai/aiPanelSurface'
 
-import { COVER_TITLE_SELECTOR, HEADER_DOCK_SELECTOR, type HeaderDensityState, nextHeaderDensityState } from './headerDensity'
+import { COVER_TITLE_ATTR, COVER_TITLE_MODAL, COVER_TITLE_SELECTOR, HEADER_DOCK_SELECTOR, type HeaderDensityState, nextHeaderDensityState } from './headerDensity'
 import { createShellRootObserver, touchesFrame } from './shellRootObserver'
 
 const expanded: HeaderDensityState = { folded: false, circle: false, docked: false }
@@ -36,6 +36,9 @@ export function HeaderDensityProvider({ children }: { children: ReactNode }) {
     // 다시 재기만 하면 닫은 뒤에도 좁은 단계에 남으므로, 닫히면 이 단계로 되돌리고 거기서부터 잰다.
     let beforeCover: { state: HeaderDensityState; unfoldedActionsWidth: number | null } | null = null
     let coverFrame = 0
+    // 옆 패널이 닫힌 채 화면 전체를 덮은 미리 보기(WP-3490). 이때 페이지 헤더는 미리 보기 뒤에 가려져, 묶음을 넣으면
+    // 미리 보기에서 AI·검색·「?」를 쓸 수 없다(WP-2925) — 미리 보기 제목으로 재고 헤더 넣기를 쓰지 않는다.
+    let modalCover = false
     const publish = (next: HeaderDensityState) => {
       if (sameState(next, current)) return
       current = next
@@ -87,7 +90,8 @@ export function HeaderDensityProvider({ children }: { children: ReactNode }) {
         hasAuxiliaryActions: header?.dataset.aiHasAuxiliaryActions === 'true',
         hasAiChip: !!chip.querySelector('[data-ai-density-chip]'),
         // 헤더 안 자리가 없는 화면(페이지 헤더 없음)은 떠 있는 틀을 끝까지 유지한다.
-        hasDockSlot: !!header?.querySelector(HEADER_DOCK_SELECTOR),
+        // 가려진 헤더의 자리도 쓰지 않는다 — 이미 들어가 있던 묶음은 다시 위로 나온다(WP-3490).
+        hasDockSlot: !modalCover && !!header?.querySelector(HEADER_DOCK_SELECTOR),
         current,
         foldDisplacement,
       })
@@ -133,8 +137,10 @@ export function HeaderDensityProvider({ children }: { children: ReactNode }) {
       const nextChip = document.querySelector<HTMLElement>(TOP_CENTER_FRAME_SELECTOR)
       const coverTitle = document.querySelector<HTMLElement>(COVER_TITLE_SELECTOR)
       trackCover(coverTitle !== null)
+      modalCover = coverTitle?.getAttribute(COVER_TITLE_ATTR) === COVER_TITLE_MODAL
       // 페이지 헤더가 없는 화면(404 등)은 덮은 미리 보기의 제목으로 잰다 — 묶음이 제목 자리를 먹으면 동그라미로 줄인다(WP-3483).
-      const nextLeft = header ? header.querySelector<HTMLElement>('[data-ai-left-group]') : coverTitle
+      // 패널이 닫힌 미리 보기는 페이지 헤더가 있어도 그 제목이 보이는 제목이다(WP-3490).
+      const nextLeft = header && !modalCover ? header.querySelector<HTMLElement>('[data-ai-left-group]') : coverTitle
       const nextActions = header?.querySelector<HTMLElement>('[data-ai-actions]') ?? null
       if (nextChip !== chip || nextLeft !== left || nextActions !== actions) {
         ro.disconnect()

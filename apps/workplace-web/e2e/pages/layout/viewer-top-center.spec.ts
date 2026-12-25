@@ -3,6 +3,7 @@
 import type { Page } from '@playwright/test'
 
 import { createBoardPostDetail } from '../../../src/test/kits/board/factories'
+import { m365Libraries, sharePointFolder, sharePointItem } from '../../factories/m365Drive.factory'
 import { restoreAnimations } from '../../fixtures/animations'
 import { mockApi } from '../../fixtures/api-mock'
 import { expect, test } from '../../fixtures/auth.fixture'
@@ -118,6 +119,58 @@ async function expectDocked(page: Page) {
   await expect(page.locator('[data-ai-header-dock]').getByTestId('help-toggle')).toHaveCount(1)
 }
 
+/** 스크립트가 든 발표.html 하나만 있는 드라이브 공간을 연다(미리 보기는 아직 닫힘). */
+async function gotoPresentation(page: Page, { width = 1440, name = '발표.html' } = {}) {
+  await page.setViewportSize({ width, height: 900 })
+  await stubDriveFiles(page, [
+    { id: 110, name, mimeType: 'text/html', body: '<!doctype html><html><body><p>x</p><script>1</script></body></html>' },
+  ])
+  await page.route(
+    (u) => u.pathname === '/api/v1/drive/files/110/security-check',
+    (r) =>
+      r.fulfill({
+        json: { status: 'DONE', risk: 'LOW', headline: '문제 없어 보여요', evidence: [], checkedAt: '2026-11-01T01:00:00Z', reason: null },
+      }),
+  )
+  await mockHelpBundle(page)
+  await page.goto('/drive/spaces/1')
+  await expect(page.getByRole('button', { name, exact: true })).toBeVisible()
+}
+
+/** 발표.html 미리 보기를 열고, 늦게 붙는 스크립트 스위치까지 나온 뒤 묶음이 가라앉기를 기다린다. */
+async function openPresentationPreview(page: Page, name = '발표.html') {
+  // 키보드로 연다 — 도움말 패널을 연 1024px 처럼 좁으면 목록의 이름 칸 위에 다른 칸이 겹쳐 마우스로는 눌리지 않는다.
+  await page.getByRole('button', { name, exact: true }).press('Enter')
+  await expect(page.getByRole('switch', { name: '스크립트 실행' })).toBeVisible()
+  await settle(page)
+}
+
+/** 미리 보기를 닫고 묶음이 가라앉기를 기다린다. */
+async function closePreview(page: Page) {
+  await page.getByTestId('attachment-viewer').getByRole('button', { name: '닫기', exact: true }).click()
+  await expect(page.getByTestId('attachment-viewer')).toBeHidden()
+  await settle(page)
+}
+
+async function closeAiPanel(page: Page) {
+  await page.getByTestId('ai-side-panel').getByRole('button', { name: '닫기', exact: true }).click()
+  await expect(page.getByTestId('ai-side-panel')).toBeHidden()
+  await settle(page)
+}
+
+/**
+ * 제목·메타가 폭을 가진 채 묶음 왼쪽에서 끝난다. 제목은 1px 로 잘려도 통과하지 않게 minTitleWidth 보다 넓어야 한다
+ * (메타는 글자가 짧아 폭이 있기만 하면 된다).
+ */
+async function expectTitleBeforeChip(page: Page, minTitleWidth = 100) {
+  const chip = await stableBox(page.locator('[data-ai-chip]'))
+  for (const testId of ['viewer-title', 'preview-meta']) {
+    const text = await stableBox(page.getByTestId(testId))
+    expect(text.width).toBeGreaterThan(testId === 'viewer-title' ? minTitleWidth : 0)
+    expect(text.x + text.width).toBeLessThanOrEqual(chip.x)
+  }
+}
+
 test.describe('첨부 미리 보기와 상단 가운데 묶음(WP-3483)', { tag: '@layout' }, () => {
   test('AI 패널을 연 채 게시글 이미지를 열어도 단추가 겹치지 않는다', async ({ authenticatedPage: page }) => {
     await gotoBoardPost(page)
@@ -127,26 +180,11 @@ test.describe('첨부 미리 보기와 상단 가운데 묶음(WP-3483)', { tag:
   })
 
   test('늦게 붙는 HTML 스크립트 스위치까지 피해 선다', async ({ authenticatedPage: page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 })
-    await stubDriveFiles(page, [
-      { id: 110, name: '발표.html', mimeType: 'text/html', body: '<!doctype html><html><body><p>x</p><script>1</script></body></html>' },
-    ])
-    await page.route(
-      (u) => u.pathname === '/api/v1/drive/files/110/security-check',
-      (r) =>
-        r.fulfill({
-          json: { status: 'DONE', risk: 'LOW', headline: '문제 없어 보여요', evidence: [], checkedAt: '2026-11-01T01:00:00Z', reason: null },
-        }),
-    )
-    await mockHelpBundle(page)
-    await page.goto('/drive/spaces/1')
-    await expect(page.getByRole('button', { name: '발표.html', exact: true })).toBeVisible()
+    await gotoPresentation(page)
     await openAiPanel(page)
     // 전환을 되살린다 — 밀도 판정이 틀의 left transitionend 에서 다시 재는 실제 경로로 돌게.
     await restoreAnimations(page)
-    await page.getByRole('button', { name: '발표.html', exact: true }).click()
-    await expect(page.getByRole('switch', { name: '스크립트 실행' })).toBeVisible()
-    await settle(page)
+    await openPresentationPreview(page)
     await expectDownloadClear(page)
     // 스위치까지 붙으면 제목 자리가 100px 안팎이라 묶음은 페이지 헤더 안으로 들어간다.
     await expectDocked(page)
@@ -168,9 +206,7 @@ test.describe('첨부 미리 보기와 상단 가운데 묶음(WP-3483)', { tag:
     const before = { help: await x('help-toggle'), download: await x('preview-download') }
     await openAiPanel(page)
     await expectClear(page)
-    await page.getByTestId('ai-side-panel').getByRole('button', { name: '닫기', exact: true }).click()
-    await expect(page.getByTestId('ai-side-panel')).toBeHidden()
-    await settle(page)
+    await closeAiPanel(page)
     expect(Math.abs((await x('help-toggle')) - before.help)).toBeLessThanOrEqual(1)
     expect(Math.abs((await x('preview-download')) - before.download)).toBeLessThanOrEqual(1)
   })
@@ -188,10 +224,8 @@ test.describe('첨부 미리 보기와 상단 가운데 묶음(WP-3483)', { tag:
     await expectDocked(page)
     // 미리 보기가 값을 실제로 바꿔야 「돌아왔다」가 뜻이 있다.
     expect(await actionsWidth(page)).not.toBe(before)
-    await page.getByTestId('attachment-viewer').getByRole('button', { name: '닫기', exact: true }).click()
-    await expect(page.getByTestId('attachment-viewer')).toBeHidden()
+    await closePreview(page)
     // 밀도 단계가 다 가라앉은 뒤의 값을 한 번만 본다 — poll 은 잠깐 지나가는 값에도 통과한다.
-    await settle(page)
     expect(await actionsWidth(page)).toBe(before)
     expect(await stage(page)).toEqual(stageBefore)
   })
@@ -225,12 +259,8 @@ test.describe('첨부 미리 보기와 상단 가운데 묶음(WP-3483)', { tag:
     await expect(page.getByTestId('preview-download')).toBeVisible()
     await settle(page)
     await expectClear(page)
-    const chip = await stableBox(page.locator('[data-ai-chip]'))
-    for (const testId of ['viewer-title', 'preview-meta']) {
-      const text = await stableBox(page.getByTestId(testId))
-      expect(text.width).toBeGreaterThan(0)
-      expect(text.x + text.width).toBeLessThanOrEqual(chip.x)
-    }
+    // 묶음이 가장 많이 밀리는 배치라 제목이 남아 있는지만 본다.
+    await expectTitleBeforeChip(page, 0)
   })
 
   test('여는 애니메이션(확대) 중에 잰 작은 값이 남지 않는다', async ({ authenticatedPage: page }) => {
@@ -249,5 +279,82 @@ test.describe('첨부 미리 보기와 상단 가운데 묶음(WP-3483)', { tag:
         return Math.abs(parseFloat(await actionsWidth(page)) - expected)
       })
       .toBeLessThanOrEqual(1)
+  })
+})
+
+// 옆 패널을 닫은 미리 보기는 화면 전체를 덮는다 — 그 머리 줄 위에도 묶음이 뜬다.
+test.describe('AI 패널을 닫은 채 연 미리 보기(WP-3490)', { tag: '@layout' }, () => {
+  for (const width of [1440, 1024]) {
+    test(`${width}px 에서 아주 긴 파일 이름과 단추를 덮지 않는다`, async ({ authenticatedPage: page }) => {
+      await gotoBoardPost(page, { width, name: `${'아주긴이름'.repeat(40)}.png` })
+      await openBoardPreview(page)
+      await expectClear(page)
+      await expectTitleBeforeChip(page)
+    })
+  }
+
+  test('1024px 에서 HTML 스크립트 스위치를 덮지 않고 「?」가 눌린다', async ({ authenticatedPage: page }) => {
+    await gotoPresentation(page, { width: 1024 })
+    await openPresentationPreview(page)
+    await expectClear(page)
+    await expectOnTop(page, page.getByRole('switch', { name: '스크립트 실행' }), '[role="switch"]')
+    await expectOnTop(page, page.locator('[data-ai-chip]').getByTestId('help-toggle'), '[data-testid="help-toggle"]')
+  })
+
+  test('1024px 에서 「Office에서 편집」을 덮지 않는다', async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 1024, height: 900 })
+    await page.route((u) => u.pathname === '/api/v1/drive/m365/libraries', (r) => r.fulfill({ json: m365Libraries() }))
+    const folder = sharePointFolder({ items: [sharePointItem()] })
+    await page.route((u) => u.pathname === '/api/v1/drive/m365/drives/b!t1/children', (r) => r.fulfill({ json: folder }))
+    // 내용은 이 판정과 무관하다 — 미리 보기 머리 줄만 있으면 된다.
+    await page.route((u) => u.pathname === '/api/v1/drive/m365/drives/b!t1/items/X1/content', (r) => r.fulfill({ status: 500, json: {} }))
+    await mockHelpBundle(page)
+    await page.goto('/drive/m365/drives/b!t1')
+    await page.getByRole('button', { name: sharePointItem().name, exact: true }).click()
+    await expect(page.getByTestId('viewer-office-edit')).toBeVisible()
+    await settle(page)
+    await expectClear(page)
+    await expectOnTop(page, page.getByTestId('viewer-office-edit'), '[data-testid="viewer-office-edit"]')
+  })
+
+  test('미리 보기를 닫으면 묶음이 열기 전 자리와 단계로 돌아온다', async ({ authenticatedPage: page }) => {
+    await gotoPresentation(page, { width: 1024 })
+    await settle(page)
+    const helpX = async () => (await stableBox(page.getByTestId('help-toggle'))).x
+    const before = { x: await helpX(), stage: await stage(page) }
+    await openPresentationPreview(page)
+    await closePreview(page)
+    expect(await stage(page)).toEqual(before.stage)
+    expect(Math.abs((await helpX()) - before.x)).toBeLessThanOrEqual(1)
+  })
+
+  // 화면 전체를 덮은 미리 보기는 도움말 패널까지 덮는다 — 가려진 패널 폭만큼 묶음을 왼쪽으로 밀면 파일 이름이 사라진다.
+  for (const width of [1440, 1024]) {
+    test(`${width}px 에서 도움말 패널을 연 채 열어도 파일 이름이 남고 겹치지 않는다`, async ({ authenticatedPage: page }) => {
+      const name = `${'아주긴이름'.repeat(20)}.html`
+      await gotoPresentation(page, { width, name })
+      await page.getByTestId('help-toggle').click()
+      await expect(page.getByTestId('help-panel')).toBeVisible()
+      await settle(page)
+      const stageBefore = await stage(page)
+      await openPresentationPreview(page, name)
+      await expectClear(page)
+      await expectTitleBeforeChip(page)
+      const icon = await stableBox(page.locator('[data-testid="attachment-viewer"] header > div').first())
+      expect((await stableBox(page.locator('[data-ai-chip]'))).x).toBeGreaterThan(icon.x + icon.width)
+      await closePreview(page)
+      expect(await stage(page)).toEqual(stageBefore)
+    })
+  }
+
+  // 패널을 열고 닫으면 대화상자가 non-modal ↔ modal 로 다시 붙는다 — 밀도 판정이 그때 제목 표식의 값을 다시 읽어야 한다.
+  test('패널을 열어 헤더로 들어간 묶음이 패널을 닫으면 다시 위에 뜬다', async ({ authenticatedPage: page }) => {
+    await gotoPresentation(page, { width: 1024 })
+    await openPresentationPreview(page)
+    await expectClear(page)
+    await openAiPanel(page)
+    await expectDocked(page)
+    await closeAiPanel(page)
+    await expectClear(page)
   })
 })

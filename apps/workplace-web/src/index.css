@@ -461,6 +461,12 @@
   --right-dock-width: calc(var(--ai-side-width, 0px) + var(--help-side-width, 0px));
 }
 
+/* 화면 전체를 덮은 첨부 미리 보기(AI 옆 패널 닫힘)는 도움말 패널 같은 오른쪽 칸까지 덮으므로 상단 가운데 묶음이 그 폭을 비울 필요가 없다.
+   가려진 칸 폭까지 빼면 묶음이 왼쪽 끝으로 밀려 파일 아이콘을 덮고 파일 이름이 사라진다(WP-3490). 묶음에만 0 으로 덮어 다른 소비처의 값은 그대로다. */
+body:has([data-ai-cover-title='modal']) [data-ai-chip] {
+  --right-dock-width: 0px;
+}
+
 /* 하단 탭바 위 대화상자(WP-801→WP-806) — 휴대폰 탭 루트 화면에서 여는 가운데 정렬 대화상자를 탭바 위 영역 가운데에 두고,
    높이도 그 안(위아래 1rem)으로 줄여 넘치면 안에서 스크롤한다. 화면 전체 기준이면 긴 창의 아래끝·푸터 버튼이 탭바 자리에 겹쳤다.
    - 탭바가 있을 때만(:root[data-mobile-tabbar], MobileTabBar 가 --mobile-tabbar-h 와 함께 단다) — 데스크톱·상세 화면은 그대로.
