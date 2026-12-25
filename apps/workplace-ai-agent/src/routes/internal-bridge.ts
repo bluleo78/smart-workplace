@@ -6,7 +6,7 @@ import { z } from 'zod';
 
 import { takeBridge } from '../agent/bridge-registry.js';
 
-// HostBridge 3 메서드 각각의 data 형태를 kind 로 판별.
+// HostBridge 메서드 각각의 data 형태를 kind 로 판별.
 const bridgeBody = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('proposal'),
@@ -15,6 +15,10 @@ const bridgeBody = z.discriminatedUnion('kind', [
       summary: z.string(),
       params: z.record(z.string(), z.unknown()),
     }),
+  }),
+  z.object({
+    kind: z.literal('permit_used'),
+    data: z.object({ tool: z.string(), params: z.record(z.string(), z.unknown()) }),
   }),
   z.object({
     kind: z.literal('submit_response'),
@@ -49,6 +53,9 @@ export function createInternalBridgeRouter(): Router {
     switch (body.kind) {
       case 'proposal':
         bridge.onProposal(body.data);
+        break;
+      case 'permit_used':
+        void bridge.onPermitUsed?.(body.data);
         break;
       case 'submit_response':
         bridge.onSubmitResponse(body.data);

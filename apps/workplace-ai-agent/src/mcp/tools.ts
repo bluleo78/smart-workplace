@@ -558,6 +558,8 @@ export interface HostBridge {
   onProposal(p: { actionType: string; summary: string; params: Record<string, unknown> }): void | Promise<void>;
   onSubmitResponse(text: string): void;
   onUnassignResult(r: { ok: boolean; canonical?: string }): void;
+  // WP-3613: 허락받은 되돌릴 수 없는 쓰기가 성공했다 — 이어 처리가 중간에 끝나면 호스트가 남은 쓰기를 알린다.
+  onPermitUsed?(p: { tool: string; params: Record<string, unknown> }): void | Promise<void>;
 }
 
 // WP-1489: messaging 위임 도구(propose_*)가 카드를 올렸을 때 돌려주는 결과 문구. 이 도구들은 API 실패를 throw 하지 않고 「…실패했습니다: …」
@@ -1730,6 +1732,16 @@ export function buildTools(
   ];
 }
 
+// WP-3613: 던지지 않고 `{ ok: false }` 로 실패를 알리는 도구(update_event 등)의 결과인가.
+function reportsFailure(result: unknown): boolean {
+  if (typeof result !== 'string') return false;
+  try {
+    return (JSON.parse(result) as { ok?: unknown } | null)?.ok === false;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * WP-1313: 테스트 실행(recurring-test)의 되돌릴 수 없는 쓰기(RECURRING_TEST_GATED_TOOLS)를 멈추는 래퍼. 그런 도구를 부르면 실행하지 않고 호스트
  * 브리지의 onProposal 로 멈춘 쓰기(도구 이름·인자)를 알린 뒤 「멈춤」 안내를 돌려준다 — run-recurring 이 모아 질문과 함께 API 에 보고하고, 사람이 답하면
@@ -1754,7 +1766,12 @@ export function gateRecurringTestTools(
     if (!RECURRING_TEST_GATED_TOOLS.has(t.name)) return t;
     return {
       ...t,
-      description: `${t.description} (「지금 실행」에서는 사람이 확인한 쓰기만 실행되고, 그 밖에는 실행하지 않고 멈춥니다.)`,
+      description:
+        `${t.description} (「지금 실행」에서는 사람이 확인한 쓰기만 실행되고, 그 밖에는 실행하지 않고 멈춥니다.)` +
+        // WP-3613: 허락이 없는 도구는 불러도 멈춘다 — 「보내지 말고 확인」을 글로만 물어 같은 것을 두 번 확인하지 않게.
+        (remaining.some((p) => p.tool === t.name)
+          ? ''
+          : ' 먼저 확인받으라는 지시가 있어도 이 도구를 그대로 부르세요 — 실행되지 않고 멈춘 뒤에 물으면 됩니다.'),
       handler: async (args: unknown) => {
         const call = args as { scope?: unknown; occurrenceDate?: unknown } | null | undefined;
         if (t.name === 'delete_event') {
@@ -1766,20 +1783,30 @@ export function gateRecurringTestTools(
             throw new Error('occurrenceDate 를 읽을 수 없습니다. 대상 회차 시작시각을 ISO-8601(예: 2026-06-15T09:00:00+09:00)로 적으세요.');
           }
         }
+        const params = args && typeof args === 'object' ? (args as Record<string, unknown>) : {};
         const permit = takePermit(remaining, t.name, args);
         if (permit) {
+          let result;
           try {
-            return await t.handler(args);
+            result = await t.handler(args);
           } catch (e) {
             // 실행되지 못한 호출(인자 검증·API 오류)은 허락을 쓰지 않은 것으로 돌려 둔다 — 고친 인자로 다시 부르면 실행되게.
             remaining.push(permit);
             throw e;
           }
+          // WP-3613: 성공만 알린다. 알림 실패가 이미 한 쓰기를 오류로 만들지 않게 삼킨다(알리지 못하면 「확인하지 못함」으로 남을 뿐이다).
+          if (!reportsFailure(result)) {
+            try {
+              await hostBridge?.onPermitUsed?.({ tool: t.name, params });
+            } catch (e) {
+              console.warn('[recurring-test] 허락한 쓰기의 성공 알림 실패', e instanceof Error ? e.message : e);
+            }
+          }
+          return result;
         }
         // 틀린 입력은 정기 회차의 핸들러처럼 던져 모델이 고쳐 다시 부르게 한다. 기록에는 모델이 낸 인자를 그대로 남긴다.
         t.inputSchema.parse(args);
         await t.beforePause?.(args);
-        const params = args && typeof args === 'object' ? (args as Record<string, unknown>) : {};
         // opencode 는 HTTP 브리지라 기록이 호스트에 닿을 때까지 기다린다 — 실행이 끝난 뒤 닿으면 멈춘 쓰기가 보고에서 빠진다.
         await hostBridge?.onProposal({ actionType: t.name, summary: '', params });
         return JSON.stringify({ ok: false, paused: true, tool: t.name, message: RECURRING_TEST_PAUSED_MESSAGE });

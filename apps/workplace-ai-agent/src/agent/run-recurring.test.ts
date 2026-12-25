@@ -1,4 +1,5 @@
 // WP-989: 반복 회차 실행 — recurring 프로필·전용 지시문으로 돌리고, 결과(성공·실패)를 API 내부 보고로 돌려주는지 검증한다.
+import { z } from 'zod';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // 인-프로세스 러너·MCP 서버를 모킹 — 호출 인자만 검증(LLM/네트워크 미실행).
@@ -25,7 +26,7 @@ import { runSdkCollect, runSdkStream } from './sdk-runner.js';
 import { RunnerLimitError } from './runner-limit.js';
 import { log } from '../logger.js';
 import { buildInProcessWorkplaceMcpServer } from './sdk-mcp-server.js';
-import { buildTools, type HostBridge } from '../mcp/tools.js';
+import { buildTools, gateRecurringTestTools, type HostBridge } from '../mcp/tools.js';
 import { RECURRING_RUN_SYSTEM_PROMPT, RECURRING_TEST_RUN_SYSTEM_PROMPT } from './system-prompt.js';
 import { AGENT_INSTRUCTIONS_HEADER } from './agent-instructions.js';
 import type { WorkplaceApiClient } from '../clients/workplace-api.js';
@@ -1337,5 +1338,110 @@ describe('runRecurring — 막힘 유지 (WP-3613)', () => {
     const { report } = await run({ ...testRun, recurrence: manualRule, runByOwner: true }, '[확인 필요] 진행할까요?');
     expect(report.question).toBe(true);
     expect(report).not.toHaveProperty('pausedActions');
+  });
+});
+
+// WP-3613: 이어 처리가 중간에 끝나거나 답이 비면 허락받고 확인하지 못한 쓰기를 글에 적되 허락은 되살리지 않는다.
+describe('runRecurring — 확인하지 못한 허락 알림 (WP-3613)', () => {
+  beforeEach(() => {
+    vi.mocked(runSdkCollect).mockReset();
+    vi.mocked(runSdkStream).mockReset();
+    vi.mocked(buildInProcessWorkplaceMcpServer).mockClear();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const followUpRun: IssueRecurringRunPayload = {
+    ...payload,
+    runId: '3-f9',
+    round: undefined,
+    followUp: {
+      question: '보낼까요?',
+      answer: '응',
+      permittedActions: [{ tool: 'send_mail', args: { subject: '주간' } }, { tool: 'create_event', args: {} }, { tool: 'no_permit' }],
+    },
+  };
+
+  // send_mail 만 성공한 뒤 주어진 결과로 끝난다.
+  async function run(subtype: string, final: string) {
+    vi.mocked(runSdkCollect).mockImplementation(async () => {
+      const bridge = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls.at(-1)?.[0].hostBridge;
+      await bridge?.onPermitUsed?.({ tool: 'send_mail', params: { subject: '주간' } });
+      return [resultLine(subtype, final)];
+    });
+    const c = client();
+    await runRecurring(followUpRun, { client: c }, { test: true });
+    return c.scoped.reportRecurringRun.mock.calls[0][2];
+  }
+
+  it.each([
+    ['중간에 끝남', 'error_max_turns', '하는 중'],
+    ['답이 빔', 'success', ''],
+  ])('%s — 성공하지 않은 쓰기만 적는다', async (_name, subtype, final) => {
+    const report = await run(subtype, final);
+    expect(report.ok).toBe(false);
+    expect(report.message).toContain('`create_event`');
+    expect(report.message).not.toContain('send_mail');
+    expect(report.message).not.toContain('no_permit');
+    expect(report).not.toHaveProperty('pausedActions');
+  });
+
+  it('성공한 호출의 인자가 바뀌어 어느 것인지 모르면 그 도구의 것을 모두 적는다', async () => {
+    vi.mocked(runSdkCollect).mockImplementation(async () => {
+      const bridge = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls.at(-1)?.[0].hostBridge;
+      await bridge?.onPermitUsed?.({ tool: 'send_mail', params: { subject: '고친 제목' } });
+      return [resultLine('error_max_turns', '')];
+    });
+    const c = client();
+    const permittedActions = [{ tool: 'send_mail', args: { subject: 'A' } }, { tool: 'send_mail', args: { subject: 'B' } }];
+    await runRecurring({ ...followUpRun, followUp: { question: 'q', answer: 'a', permittedActions } }, { client: c }, { test: true });
+    const { message } = c.scoped.reportRecurringRun.mock.calls[0][2];
+    expect(message).toContain('"A"');
+    expect(message).toContain('"B"');
+    expect(message).toContain('2건 중 1건이 실행됐지만');
+  });
+
+  it('`ok:false` 결과는 성공으로 알리지 않는다', async () => {
+    const onPermitUsed = vi.fn();
+    const [tool] = gateRecurringTestTools(
+      [{ name: 'update_event', description: 'd', inputSchema: z.object({}), handler: async () => JSON.stringify({ ok: false }) }],
+      [{ tool: 'update_event' }],
+      { onProposal: () => {}, onSubmitResponse: () => {}, onUnassignResult: () => {}, onPermitUsed },
+    );
+    await tool.handler({});
+    expect(onPermitUsed).not.toHaveBeenCalled();
+  });
+
+  it('새로 멈춘 쓰기가 있으면 질문에 함께 적되 허락에는 넣지 않는다', async () => {
+    vi.mocked(runSdkCollect).mockImplementation(async () => {
+      const bridge = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls.at(-1)?.[0].hostBridge;
+      await bridge?.onProposal({ actionType: 'add_channel_member', summary: '', params: { channelId: 1 } });
+      return [resultLine('error_max_turns', '')];
+    });
+    const c = client();
+    await runRecurring(followUpRun, { client: c }, { test: true });
+    const report = c.scoped.reportRecurringRun.mock.calls[0][2];
+    expect(report.question).toBe(true);
+    expect(report.message).toContain('확인하지 못한 것입니다');
+    expect(report.message).toContain('`send_mail`');
+    expect(report.pausedActions).toEqual([{ tool: 'add_channel_member', args: { channelId: 1 } }]);
+  });
+
+  it('실제 도구 래퍼는 허락받은 쓰기가 성공했을 때만 알린다', async () => {
+    const onPermitUsed = vi.fn();
+    const handler = vi.fn().mockRejectedValueOnce(new Error('x')).mockResolvedValue('ok');
+    const [tool] = gateRecurringTestTools(
+      [{ name: 'send_mail', description: 'd', inputSchema: z.object({}), handler }],
+      [{ tool: 'send_mail' }],
+      { onProposal: () => {}, onSubmitResponse: () => {}, onUnassignResult: () => {}, onPermitUsed },
+    );
+    await expect(tool.handler({})).rejects.toThrow('x');
+    expect(onPermitUsed).not.toHaveBeenCalled();
+    await tool.handler({});
+    expect(onPermitUsed).toHaveBeenCalledWith({ tool: 'send_mail', params: {} });
   });
 });

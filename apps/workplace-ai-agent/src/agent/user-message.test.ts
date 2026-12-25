@@ -927,3 +927,35 @@ describe('반복 지시문 — 바로 해도 되는 쓰기·표지·한국어 (W
     ).toContain(SECTION_OK);
   });
 });
+
+// WP-3613: 두 번 확인하지 않게 — 멈추는 도구를 불러 멈춘 뒤 묻게 하되, 막힌 실행에서만 그렇게 안내한다.
+describe('「지금 실행」 지시문 — 멈춤 도구를 불러 묻기 (WP-3613)', () => {
+  const base = {
+    issueKey: 'WP-1',
+    issueTitle: 't',
+    actor: { id: 1, username: 'a', kind: 'HUMAN' as const },
+    ownerUserId: 7,
+    actingAgentId: 201,
+    runId: '1-t1',
+    runAt: '2026-09-22T10:00:00+09:00',
+    issueBody: '확인받고 메일 보내줘',
+  };
+  const phrase = '이 목록의 도구는 먼저 그대로 불러';
+
+  it('막힌 첫 실행에만 싣는다', () => {
+    const daily = { ...base, recurrence: { rrule: 'FREQ=DAILY', time: '09:00' } };
+    const manual = { ...base, runByOwner: true, recurrence: { rrule: 'FREQ=MANUAL', time: '09:00' } };
+    expect(buildRecurringRunMessage(daily as never, { test: true })).toContain(phrase);
+    expect(buildRecurringRunMessage(manual as never, { test: true })).not.toContain(phrase);
+    expect(buildRecurringRunMessage(daily as never)).not.toContain(phrase);
+  });
+
+  it('이어 처리 — 허락을 모두 쓴 도구는 불러 멈추게 한다', () => {
+    const p = {
+      ...base,
+      recurrence: { rrule: 'FREQ=DAILY', time: '09:00' },
+      followUp: { question: '보낼까요?', answer: '네', permittedActions: [{ tool: 'send_mail', args: {} }] },
+    };
+    expect(buildRecurringRunMessage(p as never, { test: true })).toContain('적힌 수만큼 이미 성공했으면 그대로 불러');
+  });
+});

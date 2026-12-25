@@ -84,6 +84,15 @@ describe('POST /internal/bridge/:runId', () => {
     expect(bridge.onSubmitResponse).toHaveBeenCalledWith('답변 텍스트');
   });
 
+  it('kind=permit_used → 등록된 브리지의 onPermitUsed 호출 + 200', async () => {
+    const bridge: HostBridge = { onProposal: vi.fn(), onSubmitResponse: vi.fn(), onUnassignResult: vi.fn(), onPermitUsed: vi.fn() };
+    registerBridge('run-1', bridge);
+    const data = { tool: 'send_mail', params: { subject: 's' } };
+    const res = await request(buildApp()).post('/internal/bridge/run-1').set('Authorization', AUTH).send({ kind: 'permit_used', data });
+    expect(res.status).toBe(200);
+    expect(bridge.onPermitUsed).toHaveBeenCalledWith(data);
+  });
+
   it('kind=unassign → 등록된 브리지의 onUnassignResult 호출 + 200', async () => {
     const bridge: HostBridge = {
       onProposal: vi.fn(),

@@ -189,6 +189,13 @@ describe('buildHostBridge', () => {
     });
   });
 
+  it('onPermitUsed 가 kind=permit_used 콜백을 보낸다', async () => {
+    const bridge = buildHostBridge('http://localhost:7070/internal/bridge', 'run-1', 'tok-123');
+    await bridge.onPermitUsed?.({ tool: 'send_mail', params: { a: 1 } });
+    const [, init] = vi.mocked(global.fetch).mock.calls[0];
+    expect(JSON.parse((init as RequestInit).body as string)).toEqual({ kind: 'permit_used', data: { tool: 'send_mail', params: { a: 1 } } });
+  });
+
   it('onSubmitResponse 가 kind=submit_response 콜백을 보낸다', async () => {
     const bridge = buildHostBridge('http://localhost:7070/internal/bridge', 'run-1', 'tok-123');
     bridge.onSubmitResponse('답변');
