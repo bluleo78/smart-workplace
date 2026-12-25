@@ -126,7 +126,6 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
   )
   const attentionHeadingRef = useRef<HTMLHeadingElement>(null)
   // 닫으면 단추가 사라져 초점이 body 로 빠지므로, 사라지기 전에 늘 그려져 있는 「먼저 볼 일」 제목으로 옮긴다(WP-3549).
-  // 안내가 저절로 사라질 때(메일 요약 도착)는 옮기지 않는다 — 홈을 열기만 했는데 초점이 튄다.
   const dismissCta = (e: MouseEvent<HTMLButtonElement>) => {
     const byKeyboard = isKeyboardClick(e)
     attentionHeadingRef.current?.focus({ preventScroll: true })
@@ -428,9 +427,10 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
             )}
           </div>
         </div>
-        {/* AI 메일 분류 CTA — 분류 OFF + dismiss 안 했을 때만 표시. localStorage 로 dismiss 영속. */}
+        {/* AI 메일 분류 CTA — 메일 요약을 받아 분류가 꺼진 것을 확인했고 dismiss 안 했을 때만 표시. localStorage 로 dismiss 영속.
+            받기 전·첫 요청 실패에는 켰는지 모르므로 그리지 않는다 — 이미 켠 사람에게 떴다 사라지면 안에 있던 초점도 사라진다(WP-3549 리뷰 후속). */}
         {/* CTA 테두리 가시성 상향 — border-ai-accent/40 → /70 으로 대비 강화. */}
-        {!classifyOn && !ctaDismissed && (
+        {mailData && !classifyOn && !ctaDismissed && (
           <div
             data-testid="dashboard-mail-cta"
             className="mt-2 flex items-center gap-2 rounded-lg border border-dashed border-ai-accent/70 bg-ai-accent-subtle/40 px-3 py-2 text-xs text-muted-foreground"
