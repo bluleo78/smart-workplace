@@ -272,6 +272,78 @@ describe('라벨 — 설정 화면', () => {
     await waitFor(() => expect(screen.queryByTestId(`label-row-${label.id}`)).not.toBeInTheDocument())
   })
 
+  /** WP-3553 — 삭제가 목록에 반영되는 목. status 가 500 이면 목록은 그대로 두고 실패한다. 요청한 id 는 deletes 에. */
+  function deletableApi(labels: LabelResponse[], role: 'OWNER' | 'MEMBER' = 'OWNER', status = 204) {
+    const deletes: number[] = []
+    const api = settingsApi(labels, role, [
+      http.get(`${API}/labels/:id/issue-count`, () => HttpResponse.json({ count: 0 })),
+      http.delete(`${API}/labels/:id`, ({ params }) => {
+        const id = Number(params.id)
+        deletes.push(id)
+        if (status !== 204) return HttpResponse.json({ status, message: '삭제 실패' }, { status })
+        labels.splice(labels.findIndex((l) => l.id === id), 1)
+        return new HttpResponse(null, { status })
+      }),
+    ])
+    return { api, deletes }
+  }
+
+  /** WP-3553 — 키보드만으로 지운다. 「삭제」 단추에서 Enter → 확인 창의 「삭제」에서 Enter. */
+  async function deleteByKeyboard(user: ReturnType<typeof renderLabels>['user'], name: string) {
+    ;(await screen.findByRole('button', { name: `${name} 삭제` })).focus()
+    await user.keyboard('{Enter}')
+    const alert = await screen.findByRole('alertdialog')
+    within(alert).getByRole('button', { name: '삭제' }).focus()
+    await user.keyboard('{Enter}')
+  }
+
+  const gone = (name: string) =>
+    waitFor(() => expect(screen.queryByRole('button', { name: `${name} 삭제` })).not.toBeInTheDocument())
+
+  // WP-3553 — 지운 행의 단추가 사라져도 초점이 body 로 떨어지지 않고 목록 가까이에 남는다.
+  test('삭제 — 키보드로 지우면 초점이 다음 라벨의 삭제 단추로, 마지막 라벨이면 앞 라벨로, 다 지우면 이름 칸으로 간다(WP-3553)', async () => {
+    const labels = ['A', 'B', 'C'].map((name) => createLabel({ name, viewerCanManage: true }))
+    const { api } = deletableApi(labels)
+    const { user } = renderLabels(api)
+
+    await deleteByKeyboard(user, 'B')
+    await gone('B')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'C 삭제' })).toHaveFocus())
+
+    await deleteByKeyboard(user, 'C')
+    await gone('C')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'A 삭제' })).toHaveFocus())
+
+    await deleteByKeyboard(user, 'A')
+    await gone('A')
+    await waitFor(() => expect(screen.getByLabelText('이름')).toHaveFocus())
+  })
+
+  // WP-3553 — 같은 자리에 온 라벨에 「삭제」 단추가 없으면 행 자체가 초점을 받는다.
+  test('삭제 — 다음 라벨을 손댈 수 없으면 그 행으로 간다(WP-3553)', async () => {
+    const mine = createLabel({ name: '내라벨', viewerCanManage: true })
+    const theirs = createLabel({ name: '남의라벨', viewerCanManage: false })
+    const { api } = deletableApi([mine, theirs], 'MEMBER')
+    const { user } = renderLabels(api, 'MEMBER')
+
+    await deleteByKeyboard(user, '내라벨')
+    await gone('내라벨')
+    await waitFor(() => expect(screen.getByTestId(`label-row-${theirs.id}`)).toHaveFocus())
+  })
+
+  // WP-3553 — 실패하면 행이 남으니 초점도 연 단추에 그대로 있어야 한다(회귀 방지).
+  test('삭제 — 실패하면 그 라벨의 삭제 단추에 초점이 남는다(WP-3553)', async () => {
+    const label = createLabel({ name: '남는라벨', viewerCanManage: true })
+    const { api, deletes } = deletableApi([label], 'OWNER', 500)
+    const { user } = renderLabels(api)
+
+    await deleteByKeyboard(user, '남는라벨')
+    await waitFor(() => expect(deletes).toEqual([label.id]))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(screen.getByTestId(`label-row-${label.id}`)).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: '남는라벨 삭제' })).toHaveFocus())
+  })
+
   // WP-488 — 붙은 이슈가 0건이면 영향 안내를 그리지 않는다.
   test('삭제 확인창 — 붙은 이슈가 없으면 영향 안내가 없다', async () => {
     const label = createLabel({ name: '빈라벨', colorToken: 'GRAY' })
