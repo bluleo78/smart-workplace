@@ -86,6 +86,25 @@ describe('useHtmlFrameReload', () => {
     expect(onReload).toHaveBeenCalledTimes(1)
   })
 
+  it('꺼진 동안은 message 를 듣지 않고, 켜면 그때부터 듣는다 — 붙은 창 기록은 꺼진 동안에도 이어진다', () => {
+    const addSpy = vi.spyOn(window, 'addEventListener')
+    const messageListeners = () => addSpy.mock.calls.filter(([type]) => type === 'message').length
+    const onReload = vi.fn()
+    const { result, rerender } = renderHook(({ on }) => useHtmlFrameReload(TOKEN, onReload, on), { initialProps: { on: false } })
+    const el = mountFrame()
+    result.current(el, el.contentWindow!)
+    moveIframe(el)
+    expect(result.current(el, el.contentWindow!)).toBe(true)
+    sendReady(el.contentWindow)
+    expect(messageListeners()).toBe(0)
+    expect(onReload).not.toHaveBeenCalled()
+    rerender({ on: true })
+    expect(messageListeners()).toBe(1)
+    sendReady(el.contentWindow)
+    expect(onReload).toHaveBeenCalledTimes(1)
+    addSpy.mockRestore()
+  })
+
   it('내려가면 더 듣지 않는다', () => {
     const { onReload, el, unmount } = setup()
     moveIframe(el)

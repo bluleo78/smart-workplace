@@ -823,6 +823,66 @@ describe('HTML 블록 글자 고치기', () => {
     expect(screen.getAllByTestId('wiki-html-embed-chip')).toHaveLength(1)
   })
 
+  it('고르기만 켠 블록이 새 창이 되면 ready 를 놓쳐도 고른 요소를 되살린다(WP-3488)', async () => {
+    await mountEditor(TEXT_BODY, true)
+    await waitFor(frame)
+    sendPickerMessage(frame(), { event: 'state', enabled: true, items: [PICKED] })
+    // Chromium·Firefox 의 순서: 새 창의 ready 가 load 보다 먼저 와 통로가 옛 창만 듣는 사이 지나간다 — 그래서 보내지 않는다.
+    moveIframe(frame())
+    const postSpy = vi.spyOn(frame().contentWindow!, 'postMessage')
+    fireEvent.load(frame())
+    expect(postSpy).toHaveBeenCalledWith(expect.objectContaining({ type: 'wp-html-picker', cmd: 'restore', items: [PICKED] }), '*')
+    expect(screen.getAllByTestId('wiki-html-embed-chip')).toHaveLength(1)
+    // WebKit 의 순서: load 뒤에 ready 가 온다 — 고른 것을 비우지 않고 다시 고르게 한다.
+    postSpy.mockClear()
+    sendPickerMessage(frame(), { event: 'ready' })
+    expect(postSpy).toHaveBeenCalledWith(expect.objectContaining({ type: 'wp-html-picker', cmd: 'restore', items: [PICKED] }), '*')
+    expect(screen.getAllByTestId('wiki-html-embed-chip')).toHaveLength(1)
+  })
+
+  it('고르기만 켜고 고른 것이 없으면 새 창에 켜기만 다시 보내고, 꺼져 있으면 아무 고르기 명령도 보내지 않는다(WP-3488)', async () => {
+    await mountEditor(TEXT_BODY, true)
+    await waitFor(frame)
+    const pickerCommands = () => {
+      moveIframe(frame())
+      const postSpy = vi.spyOn(frame().contentWindow!, 'postMessage')
+      fireEvent.load(frame())
+      return postSpy.mock.calls.map(([data]) => data as { type: string; cmd?: string }).filter((d) => d.type === 'wp-html-picker').map((d) => d.cmd)
+    }
+    expect(pickerCommands()).toEqual([])
+    fireEvent.click(screen.getByTestId('wiki-html-embed-pick'))
+    expect(pickerCommands()).toEqual(['enable'])
+  })
+
+  it('새 창에서 되살린 뒤 소스가 바뀌어 새 문서가 뜨면 전처럼 고른 것을 비운다(WP-3488)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await waitFor(frame)
+    sendPickerMessage(frame(), { event: 'state', enabled: true, items: [PICKED] })
+    moveIframe(frame())
+    fireEvent.load(frame())
+    const before = frame()
+    act(() => {
+      ed.view.dispatch(ed.state.tr.insertText('<p>동료</p>', embedTextPos(ed) + TEXT_SOURCE.length))
+    })
+    await waitFor(() => expect(frame()).not.toBe(before), { timeout: REMOTE_PREVIEW_DEBOUNCE_MS + 3000 })
+    sendPickerMessage(frame(), { event: 'ready' })
+    expect(screen.queryByTestId('wiki-html-embed-chip')).not.toBeInTheDocument()
+  })
+
+  it('글자 고치기 중 편집 권한이 꺼졌다 켜지면 글자 고치기가 끝나 있고, 앞서 고친 글자가 화면과 소스에 남는다(WP-3488)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await startTextEdit()
+    editHeading('회고 (1)')
+    act(() => ed.setEditable(false))
+    act(() => ed.setEditable(true))
+    expect(frame().getAttribute('srcdoc')).toContain('회고 (1)</h1>')
+    expect(textEditButton()).toHaveAttribute('aria-pressed', 'false')
+    // 다시 켜면 지금 소스가 기준이다 — 다른 곳을 고쳐도 앞 고침을 덮지 않는다.
+    await startTextEdit()
+    sendEdit(frame(), { event: 'edits', items: [{ ref: 's:' + indexOf(frame(), 'h1'), html: '회고 (1) (2)' }] })
+    expect(embedSources(ed)).toEqual([headingReplaced('회고 (1) (2)')])
+  })
+
   it('고르기를 켜면 글자 고치기를 멈추고, 끄면 다시 켠다 — 소스 칸을 연 동안은 「글자 고치기」가 없다', async () => {
     await mountEditor(TEXT_BODY, true)
     const iframe = await startTextEdit()

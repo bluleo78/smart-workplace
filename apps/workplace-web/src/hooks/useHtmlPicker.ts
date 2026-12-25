@@ -2,6 +2,7 @@
 // 노트 HTML 블록과 HTML 문서 페이지(WP-1299 §6-3)가 함께 쓴다. 고른 목록(items)이 「AI로 고치기」(WP-1302)가 꺼내 쓰는 API 다.
 import { useCallback, useRef, useState } from 'react'
 
+import { useLatest } from '@/hooks/useLatest'
 import { HTML_PICKER_MESSAGE, type HtmlPickerCommand, type HtmlPickerEvent, htmlPickerEventFromMessage, type PickedElement } from '@/lib/htmlPicker'
 
 import { useFrameChannel } from './useFrameChannel'
@@ -21,6 +22,17 @@ export interface HtmlPicker {
   highlight: (index: number) => void
   /** 다음에 문서가 새로 뜰 때 고른 것을 풀지 않고 새 문서에서 다시 고른다 — 같은 내용으로 iframe 만 다시 띄우기 직전에 부른다(WP-3478). */
   keepOnReload: () => void
+  /**
+   * 같은 문서가 새 창으로 다시 뜬 것을 붙인 직후 부른다(WP-3488) — 고른 것이 있으면 다시 고르게 하고, 켜져만 있으면 다시 켠다.
+   * 새 창의 ready 를 이미 놓쳤을 수 있어(Chromium·Firefox 는 ready 가 load 보다 먼저) 기다리지 않고 바로 보낸다.
+   */
+  resume: () => void
+}
+
+/** 새로 뜬 문서에 고르기 상태를 다시 보낸다 — 고른 것이 있으면 다시 고르게 하고(켜기도 함께 된다), 켜져만 있으면 다시 켠다. */
+function replayPicks(send: (command: HtmlPickerCommand) => void, enabled: boolean, items: PickedElement[]) {
+  if (items.length > 0) send({ cmd: 'restore', items })
+  else if (enabled) send({ cmd: 'enable' })
 }
 
 /**
@@ -34,17 +46,16 @@ export function useHtmlPicker({ onExit }: { onExit?: () => void } = {}): HtmlPic
   const [enabled, setEnabledState] = useState(false)
   const [items, setItems] = useState<PickedElement[]>([])
   const keepRef = useRef(false)
+  // resume 을 부른 창의 ready 가 뒤늦게 오면(WebKit) 고른 것을 비우지 않는다 — 다음 창이 붙으면 지운다(소스가 바뀐 새 문서까지 이어지지 않게).
+  const resumedRef = useRef(false)
   // 통로(토큰·창 붙이기·명령 보내기)는 공용 훅 — 처리기는 최신 렌더의 것을 부르므로 enabled·onExit 를 그대로 읽는다.
-  const { token, send, attach } = useFrameChannel<HtmlPickerCommand, HtmlPickerEvent>(HTML_PICKER_MESSAGE, htmlPickerEventFromMessage, (msg, reply) => {
+  const { token, send, attach: attachChannel } = useFrameChannel<HtmlPickerCommand, HtmlPickerEvent>(HTML_PICKER_MESSAGE, htmlPickerEventFromMessage, (msg, reply) => {
     if (msg.event === 'ready') {
-      const keep = keepRef.current
+      const keep = keepRef.current || resumedRef.current
       keepRef.current = false
-      if (keep && items.length > 0) {
-        reply({ cmd: 'restore', items })
-        return
-      }
-      setItems([])
-      if (enabled) reply({ cmd: 'enable' })
+      resumedRef.current = false
+      if (!keep) setItems([])
+      replayPicks(reply, enabled, keep ? items : [])
     } else if (msg.event === 'state') {
       setEnabledState(msg.enabled)
       setItems(msg.items)
@@ -56,6 +67,19 @@ export function useHtmlPicker({ onExit }: { onExit?: () => void } = {}): HtmlPic
       onExit?.()
     }
   })
+
+  const attach = useCallback(
+    (win: Window) => {
+      resumedRef.current = false
+      return attachChannel(win)
+    },
+    [attachChannel],
+  )
+  const latest = useLatest({ enabled, items })
+  const resume = useCallback(() => {
+    resumedRef.current = true
+    replayPicks(send, latest.current.enabled, latest.current.items)
+  }, [latest, send])
 
   const setEnabled = useCallback(
     (on: boolean) => {
@@ -79,5 +103,6 @@ export function useHtmlPicker({ onExit }: { onExit?: () => void } = {}): HtmlPic
     keepOnReload: useCallback(() => {
       keepRef.current = true
     }, []),
+    resume,
   }
 }

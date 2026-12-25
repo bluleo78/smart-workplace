@@ -595,6 +595,32 @@ test.describe('노트 HTML 블록 (WP-1242)', () => {
     expect(await savedMarkdown(page, pageId)).not.toContain('data-wp-')
     await expect(title).toHaveText('3분기 회고 (넓게) (좁게)')
   })
+  // 고르기만 켠 블록 — 새 창의 ready 가 load 보다 먼저 와 놓치는 순서는 진짜 브라우저에서만 난다(@platform).
+  test('「고르기」만 켠 블록도 창 폭을 줄였다 늘린 뒤 고른 요소와 고르기가 그대로 이어진다(WP-3488)', { tag: ['@platform'] }, async ({ authenticatedPage: page }) => {
+    const pageId = 76
+    const source = '<h1 id="t">3분기 회고</h1><p id="p">요약</p>'
+    await mockWikiPageEditor(page, { spaceId: 1, pageId, title: '폭 바꾸며 고르기', body: ['앞 문단', '', '```html-embed', source, '```'].join('\n'), role: 'EDITOR' })
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await openWikiEditor(page, { spaceId: 1, pageId })
+    const block = page.getByTestId('wiki-html-embed')
+    const frame = page.frameLocator('[data-testid="wiki-html-embed-frame"]')
+    const chips = block.getByTestId('wiki-html-embed-chip')
+    const marks = frame.locator('[data-wp-html-picker-layer] > div')
+    await block.getByTestId('wiki-html-embed-pick').click()
+    await frame.locator('#t').click()
+    await expect(chips).toHaveText(['1제목 · 3분기 회고'])
+
+    await resizeAndAwaitReload(page, frame, { width: 390, height: 800 })
+    await expect(marks).toHaveCount(1)
+    await expect(chips).toHaveText(['1제목 · 3분기 회고'])
+    // 이어서 고르기도 듣는다.
+    await frame.locator('#p').click({ modifiers: ['Shift'] })
+    await expect(chips).toHaveText(['1제목 · 3분기 회고', '2글 · 요약'])
+
+    await resizeAndAwaitReload(page, frame, { width: 1280, height: 800 })
+    await expect(marks).toHaveCount(2)
+    await expect(chips).toHaveText(['1제목 · 3분기 회고', '2글 · 요약'])
+  })
   // WP-1290 × WP-1309 — 노트 스크립트가 멈춘 채 「글자 고치기」: 실제 브라우저에서 CSP nonce 로 우리 스크립트만 돌고 문서 스크립트는 막히는지(@platform).
   test('스크립트가 멈춘 블록에서도 「글자 고치기」는 우리 스크립트만 돌려 고칠 수 있고, 블록 스크립트는 돌지 않는다', { tag: ['@platform', '@input'] }, async ({ authenticatedPage: page }) => {
     const pageId = 70
