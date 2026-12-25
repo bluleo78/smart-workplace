@@ -279,10 +279,11 @@ public class WikiSpaceService {
    */
   @Transactional
   public void deleteTeamSpace(long callerId, long spaceId) {
-    perms.requireRole(spaceId, callerId, "OWNER");
-    // 삭제 잠금(FOR UPDATE)을 가드(FOR SHARE)보다 먼저 잡는다 — 같은 공간을 동시에 지우는 두 요청이 둘 다 SHARE 를 쥔 채 UPDATE 로
-    // 올리려다 교착하지
-    // 않게. 같은 트랜잭션이 이미 쥔 FOR UPDATE 아래의 FOR SHARE 는 바로 통과한다.
+    // 겹친 강등·제거·정지의 커밋을 기다린 뒤 아직 소유자인지 다시 본다(WP-3512) — 막 소유자가 아니게 된 사람의 삭제가 통과하지 않게. 공간 행보다
+    // 먼저 잡아야 멤버 변경·노트 쓰기와 교착하지 않는다.
+    locks.lockForMemberChange(callerId, spaceId);
+    // 삭제 잠금(FOR UPDATE)을 가드(FOR SHARE)보다 먼저 잡는다 — 트리 락 없이 공간 행을 잠그는 이름 바꾸기·저장과 겹칠 때 SHARE 를 쥔 채
+    // UPDATE 로 올리려다 교착하지 않게. 같은 트랜잭션이 이미 쥔 FOR UPDATE 아래의 FOR SHARE 는 바로 통과한다.
     spaces.lockForDelete(spaceId);
     teamSpaceGuard.requireEditableTeamSpace(spaceId);
     deleteSpace(callerId, spaceId);

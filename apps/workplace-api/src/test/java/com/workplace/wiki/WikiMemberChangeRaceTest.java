@@ -19,6 +19,7 @@ import com.workplace.user.service.UserGroupService;
 import com.workplace.wiki.dto.CreatePageRequest;
 import com.workplace.wiki.dto.WikiPageShareRequest;
 import com.workplace.wiki.exception.WikiForbiddenException;
+import com.workplace.wiki.exception.WikiSpaceNotFoundException;
 import com.workplace.wiki.service.WikiPageService;
 import com.workplace.wiki.service.WikiShareService;
 import com.workplace.wiki.service.WikiSpaceMemberGroupService;
@@ -201,6 +202,51 @@ class WikiMemberChangeRaceTest extends IntegrationTestBase {
     assertThat(shareCount()).isEqualTo(1);
   }
 
+  /** 막 소유자가 아니게 된 사람이 기다리던 공간 삭제를 끝까지 하지 못한다. */
+  @ParameterizedTest(name = "강등: {0}")
+  @ValueSource(booleans = {true, false})
+  void 소유자의_강등_제거와_겹친_공간_삭제는_거절된다(boolean demote) throws Exception {
+    long owner2 = user();
+    spaceService.addMember(owner, spaceId, owner2, "OWNER");
+
+    Object result =
+        race(
+            () -> {
+              if (demote) spaceService.changeRole(owner, spaceId, owner2, "VIEWER");
+              else spaceService.removeMember(owner, spaceId, owner2);
+            },
+            () -> done(() -> spaceService.deleteTeamSpace(owner2, spaceId)));
+
+    assertThat(result)
+        .isInstanceOf(demote ? WikiForbiddenException.class : WikiSpaceNotFoundException.class);
+    assertThat(spaceCount()).isEqualTo(1);
+    assertThat(shareCount()).isEqualTo(1);
+  }
+
+  @Test
+  void 공간_삭제가_먼저면_기다리던_멤버_변경은_없는_공간으로_끝난다() throws Exception {
+    Object result =
+        race(
+            () -> spaceService.deleteTeamSpace(owner, spaceId), () -> done(() -> apply(Direct.제거)));
+
+    assertThat(result).isInstanceOf(WikiSpaceNotFoundException.class);
+    assertThat(spaceCount()).isZero();
+  }
+
+  @Test
+  void 같은_공간을_동시에_지우면_나중_삭제는_없는_공간으로_끝난다() throws Exception {
+    long owner2 = user();
+    spaceService.addMember(owner, spaceId, owner2, "OWNER");
+
+    Object result =
+        race(
+            () -> spaceService.deleteTeamSpace(owner, spaceId),
+            () -> done(() -> spaceService.deleteTeamSpace(owner2, spaceId)));
+
+    assertThat(result).isInstanceOf(WikiSpaceNotFoundException.class);
+    assertThat(spaceCount()).isZero();
+  }
+
   @Test
   void 소유자가_아니면_기다리지_않고_거절된다() throws Exception {
     Object result =
@@ -258,6 +304,10 @@ class WikiMemberChangeRaceTest extends IntegrationTestBase {
   private int shareCount() {
     return callInTenant(
         1L, () -> baseDsl.fetchCount(WIKI_PAGE_SHARE, WIKI_PAGE_SHARE.PAGE_ID.eq(pageId)));
+  }
+
+  private int spaceCount() {
+    return callInTenant(1L, () -> baseDsl.fetchCount(WIKI_SPACE, WIKI_SPACE.ID.eq(spaceId)));
   }
 
   private int directRows(long userId) {

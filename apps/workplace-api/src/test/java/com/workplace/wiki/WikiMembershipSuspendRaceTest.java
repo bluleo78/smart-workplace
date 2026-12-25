@@ -194,6 +194,25 @@ class WikiMembershipSuspendRaceTest extends IntegrationTestBase {
     assertThat(statusOf(owner2)).isEqualTo("SUSPENDED");
   }
 
+  /** 정지된 소유자가 기다리던 공간 삭제를 끝까지 하지 못한다. */
+  @Test
+  void 소유자의_정지와_겹친_공간_삭제는_거절된다() throws Exception {
+    long owner2 = user();
+    spaceService.addMember(owner, spaceId, owner2, "OWNER");
+
+    Object result =
+        race(
+            () -> suspend(owner2),
+            () -> {
+              spaceService.deleteTeamSpace(owner2, spaceId);
+              return "삭제됨";
+            });
+
+    assertThat(result).isInstanceOf(WikiForbiddenException.class);
+    assertThat(pageCount()).isEqualTo(1);
+    assertThat(statusOf(owner2)).isEqualTo("SUSPENDED");
+  }
+
   @Test
   void 정지가_롤백되면_겹친_공유가_저장된다() throws Exception {
     Object result =
