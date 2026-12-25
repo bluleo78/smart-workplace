@@ -88,7 +88,7 @@ class UserTokenAuthenticationFilterTest extends IntegrationTestBase {
   private UserApiTokenIssueResponse issueToken() {
     TenantContext.set(DEFAULT_TENANT_ID);
     try {
-      return tokenService.issue(humanUserId, new IssueUserTokenRequest("test", null));
+      return tokenService.issue(humanUserId, null, new IssueUserTokenRequest("test", null));
     } finally {
       TenantContext.clear();
     }
@@ -165,6 +165,7 @@ class UserTokenAuthenticationFilterTest extends IntegrationTestBase {
       res =
           tokenService.issue(
               humanUserId,
+              null,
               new IssueUserTokenRequest("test", java.time.Instant.now().plusSeconds(3600)));
     } finally {
       TenantContext.clear();

@@ -95,7 +95,7 @@ class MyApiTokenControllerTest extends IntegrationTestBase {
   private UserApiTokenIssueResponse issueToken(Long userId, String name) {
     TenantContext.set(DEFAULT_TENANT_ID);
     try {
-      return tokenService.issue(userId, new IssueUserTokenRequest(name, null));
+      return tokenService.issue(userId, null, new IssueUserTokenRequest(name, null));
     } finally {
       TenantContext.clear();
     }

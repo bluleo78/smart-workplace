@@ -245,7 +245,7 @@ class WorkflowAskChatTest extends IntegrationTestBase {
 
     // 사람이 자기 AI 도구(PAT + 수행 도구 헤더)로 보고한 글 — 보고 경로(REPORT)라 사람의 답으로 치지 않는다.
     String pat =
-        userTokenService.issue(lead, new IssueUserTokenRequest("wf", null)).plaintextToken();
+        userTokenService.issue(lead, null, new IssueUserTokenRequest("wf", null)).plaintextToken();
     var req =
         put(API + "/projects/" + key + "/issues/" + number(issue) + "/agent-work")
             .content(json("state", "WORKING", "message", "A 로 해 주세요"))

@@ -18,7 +18,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Supplier;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,7 +28,6 @@ import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultMatcher;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * WP-1152·WP-1161 — 아이디·비밀번호 로그인 실패가 감사 로그 「로그인 실패」(LOGIN_FAILED/FAILURE)로 그 계정의 워크스페이스에 남는다. 없는
@@ -80,19 +78,6 @@ class LoginFailureAuditTest extends IntegrationTestBase {
           dsl.deleteFrom(LOGIN_ATTEMPTS).where(LOGIN_ATTEMPTS.USERNAME.eq(username)).execute();
           dsl.deleteFrom(USER).where(USER.ID.eq(userId)).execute();
         });
-  }
-
-  /**
-   * 워크스페이스 없는 감사 행(운영자 열람)을 본다 — 테스트 DB 는 커넥션마다 GUC 를 워크스페이스 1 로 고정해 두어(connection-init-sql), 트랜잭션
-   * 안에서 GUC 를 비워야 그 행이 보인다(RLS: tenant_id IS NOT DISTINCT FROM GUC).
-   */
-  private <T> T inGlobal(Supplier<T> body) {
-    return new TransactionTemplate(txManager)
-        .execute(
-            status -> {
-              dsl.execute("select set_config('app.tenant_id', '', true)");
-              return body.get();
-            });
   }
 
   private void login(String user, String password, ResultMatcher expected) throws Exception {

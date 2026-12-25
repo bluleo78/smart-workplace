@@ -58,7 +58,8 @@ class UserApiTokenServiceTest extends IntegrationTestBase {
 
   @Test
   void issue_returns_swp_plaintext_once_and_stores_hash_only() throws Exception {
-    UserApiTokenIssueResponse res = service.issue(userId, new IssueUserTokenRequest("내 노트북", null));
+    UserApiTokenIssueResponse res =
+        service.issue(userId, null, new IssueUserTokenRequest("내 노트북", null));
     assertThat(res.plaintextToken()).startsWith("swp_");
     assertThat(res.tokenPrefix()).isEqualTo(res.plaintextToken().substring(0, 12));
     // DB 에는 평문이 없고 SHA-256 hex(64자)만 저장된다.
@@ -74,7 +75,8 @@ class UserApiTokenServiceTest extends IntegrationTestBase {
 
   @Test
   void issue_binds_active_tenant() throws Exception {
-    UserApiTokenIssueResponse res = service.issue(userId, new IssueUserTokenRequest("t", null));
+    UserApiTokenIssueResponse res =
+        service.issue(userId, null, new IssueUserTokenRequest("t", null));
     assertThat(
             repo.findActiveByHash(CapabilityTokens.sha256Hex(res.plaintextToken()))
                 .orElseThrow()
@@ -85,14 +87,16 @@ class UserApiTokenServiceTest extends IntegrationTestBase {
   @Test
   void issue_without_active_tenant_throws() {
     TenantContext.clear();
-    assertThatThrownBy(() -> service.issue(userId, new IssueUserTokenRequest("t", null)))
+    assertThatThrownBy(() -> service.issue(userId, null, new IssueUserTokenRequest("t", null)))
         .isInstanceOf(ActiveTenantRequiredException.class);
   }
 
   @Test
   void list_excludes_hash_and_orders_desc() {
-    UserApiTokenIssueResponse r1 = service.issue(userId, new IssueUserTokenRequest("first", null));
-    UserApiTokenIssueResponse r2 = service.issue(userId, new IssueUserTokenRequest("second", null));
+    UserApiTokenIssueResponse r1 =
+        service.issue(userId, null, new IssueUserTokenRequest("first", null));
+    UserApiTokenIssueResponse r2 =
+        service.issue(userId, null, new IssueUserTokenRequest("second", null));
     List<UserApiTokenResponse> list = service.list(userId);
     assertThat(list).hasSize(2);
     // 최근 생성 순 (desc) — r2 가 먼저.
@@ -103,14 +107,16 @@ class UserApiTokenServiceTest extends IntegrationTestBase {
 
   @Test
   void revoke_other_users_token_is_404() {
-    UserApiTokenIssueResponse res = service.issue(userId, new IssueUserTokenRequest("t", null));
+    UserApiTokenIssueResponse res =
+        service.issue(userId, null, new IssueUserTokenRequest("t", null));
     assertThatThrownBy(() -> service.revoke(otherUserId, res.id()))
         .isInstanceOf(UserTokenNotFoundException.class);
   }
 
   @Test
   void revoked_token_not_found_by_hash() throws Exception {
-    UserApiTokenIssueResponse res = service.issue(userId, new IssueUserTokenRequest("t", null));
+    UserApiTokenIssueResponse res =
+        service.issue(userId, null, new IssueUserTokenRequest("t", null));
     service.revoke(userId, res.id());
     assertThat(repo.findActiveByHash(CapabilityTokens.sha256Hex(res.plaintextToken()))).isEmpty();
   }
@@ -118,7 +124,8 @@ class UserApiTokenServiceTest extends IntegrationTestBase {
   @Test
   void expired_token_not_found_by_hash() throws Exception {
     UserApiTokenIssueResponse res =
-        service.issue(userId, new IssueUserTokenRequest("t", Instant.now().plusSeconds(3600)));
+        service.issue(
+            userId, null, new IssueUserTokenRequest("t", Instant.now().plusSeconds(3600)));
     // WP-597: 지난 만료일로는 발급하지 않으므로, 유효하게 발급한 뒤 만료 시각을 과거로 돌린다.
     dsl.update(com.workplace.jooq.Tables.USER_API_TOKEN)
         .set(

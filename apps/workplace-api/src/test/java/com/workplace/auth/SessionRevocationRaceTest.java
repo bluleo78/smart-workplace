@@ -40,7 +40,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -48,7 +47,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * WP-3484 — 세션의 「모두 폐기」와 겹친 토큰 갱신. 갱신이 넣은 새 refresh 토큰 행이 폐기를 빠져나가 세션이 살아남으면 안 된다. 동시 실행이 커밋을 봐야
@@ -414,16 +412,6 @@ class SessionRevocationRaceTest extends IntegrationTestBase {
   private int auditCount(String action) {
     return baseDsl.fetchCount(
         AUDIT_LOG, AUDIT_LOG.USER_ID.eq(user.id()).and(AUDIT_LOG.ACTION_TYPE.eq(action)));
-  }
-
-  /** 워크스페이스 없는 감사 행은 GUC 를 비운 트랜잭션에서만 보인다(LoginFailureAuditTest 와 같은 방식). */
-  private <T> T inGlobal(Supplier<T> body) {
-    return new TransactionTemplate(txManager)
-        .execute(
-            status -> {
-              baseDsl.execute("select set_config('app.tenant_id', '', true)");
-              return body.get();
-            });
   }
 
   /** 세션 없는 사용자의 로그아웃을 커밋 전에 멈춰 두고 opening 을 보낸다 — 기다린 뒤 연 세션 하나만 남아야 한다(WP-3509). */

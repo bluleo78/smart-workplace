@@ -163,12 +163,12 @@ public abstract class AgentWorkTestSupport extends IntegrationTestBase {
     patToken =
         "Bearer "
             + userTokenService
-                .issue(humanId, new IssueUserTokenRequest("aw", null))
+                .issue(humanId, null, new IssueUserTokenRequest("aw", null))
                 .plaintextToken();
     otherPatToken =
         "Bearer "
             + userTokenService
-                .issue(otherId, new IssueUserTokenRequest("aw", null))
+                .issue(otherId, null, new IssueUserTokenRequest("aw", null))
                 .plaintextToken();
     akToken = keyFor(agentId);
     jwtToken =

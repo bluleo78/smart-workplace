@@ -73,7 +73,7 @@ class ApiTokenLimitTest extends IntegrationTestBase {
   }
 
   private long issue(String name) {
-    return tokenService.issue(human, new IssueUserTokenRequest(name, null)).id();
+    return tokenService.issue(human, null, new IssueUserTokenRequest(name, null)).id();
   }
 
   /** 회수·만료 시각을 지정한 토큰 행을 직접 넣는다 — 발급 API 는 지난 만료일을 받지 않는다. */
