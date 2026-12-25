@@ -4,7 +4,7 @@ import { actorHandle, isSystemActor, isWorkflowNodeWake } from '../types/issue-e
 import type { IssueAssignedPayload, IssueEventEnvelope, IssueRecurringRunPayload, WorkflowWakeMark } from '../types/issue-events.js';
 import { KOREAN_ONLY_RULE, RECURRING_DECISION_HEADING, RECURRING_QUESTION_MARKER } from './system-prompt.js';
 import { hasDecisionSection } from './decision-section.js';
-import { checksTarget } from '../mcp/recurring-permits.js';
+import { checksTarget, NO_PERMIT } from '../mcp/recurring-permits.js';
 import { RECURRING_TEST_GATED_TOOLS } from '../mcp/tools.js';
 import { clip, formatKstShort, kstParts, oneLine } from './text-format.js';
 
@@ -278,10 +278,13 @@ function testRunRule(p: IssueRecurringRunPayload): string {
 
 // 테스트 질문의 이어 처리 규칙 — 확인받은 쓰기(그 질문이 멈춘 도구)만 실행할 수 있다. 그 밖의 되돌릴 수 없는 쓰기는 또 멈춘다.
 function testFollowUpRule(f: NonNullable<IssueRecurringRunPayload['followUp']>): string {
-  const permitted = f.permittedActions ?? [];
+  // WP-3602: 허락 없음 표지는 막힌 채 돌게 하려는 것이라 쓰기 목록에 적지 않는다.
+  const permitted = (f.permittedActions ?? []).filter((a) => a.tool !== NO_PERMIT.tool);
   const lines = permitted.map((a) => {
     const args = a.args ? JSON.stringify(a.args) : '';
     const shown = args.length > PERMITTED_ARGS_MAX_CHARS ? `${args.slice(0, PERMITTED_ARGS_MAX_CHARS)}…` : args;
+    // WP-3602: 대상을 잃은 지우기 허락으로는 아무것도 지울 수 없다 — 모델이 허락된 줄 알고 멈추지 않게 알린다.
+    if (!a.args && checksTarget(a.tool)) return `  - ${a.tool} (허락된 대상 없음 — 답이 지우라고 하면 대상을 적어 부르세요. 도구가 멈추고 다시 묻게 됩니다)`;
     return `  - ${a.tool}${shown ? ` ${shown}` : ''}`;
   });
   return (

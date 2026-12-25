@@ -28,7 +28,7 @@ import { log } from '../logger.js';
 import type { IssueRecurringRunPayload } from '../types/issue-events.js';
 import type { WorkplaceApiClient } from '../clients/workplace-api.js';
 import { DELETE_SCOPE_NOTICE, type HostBridge } from '../mcp/tools.js';
-import { checksTarget, hasOccurrence, takePermit, type RecurringPermit } from '../mcp/recurring-permits.js';
+import { checksTarget, hasOccurrence, leftoverPermits, type RecurringPermit } from '../mcp/recurring-permits.js';
 
 // WP-1407: 반복 실행 상한 — 대화형 실행(WORKPLACE_AI_TIMEOUT_MS 5분·WORKPLACE_AI_MAX_TURNS 30)과 따로 둔다. 정기 회차·이어 처리·테스트
 // 실행 모두 이 값이다. 시간 상한을 바꾸면 API 의 결과 대기(WORKPLACE_RECURRENCE_PENDING_TIMEOUT, 기본 40분)를 (이 값 + 약 5분) 이상으로 맞춘다.
@@ -126,7 +126,7 @@ export async function runRecurring(
     const body = {
       runId: p.runId,
       ok,
-      // WP-3596: 답하면 허락되는 쓰기(넘겨받은 허락 포함)에 일정 지우기가 있으면 그 범위를 앞에 적는다.
+      // WP-3596: 답하면 허락되는 쓰기에 일정 지우기가 있으면 그 범위를 앞에 적는다.
       message: (scopeNote + message).slice(0, REPORT_MAX_CHARS),
       ...(question ? { question } : {}),
       ...(kept.length ? { pausedActions: kept } : {}),
@@ -373,19 +373,16 @@ function questionChunk(chunks: string[]): string | undefined {
 // WP-1408: 이어 처리가 넘겨받은 허락 가운데 이번 실행에서 쓰지 않은 것. 도구 호출마다 그 호출이 들어가는 허락을 하나 쓴 것으로 본다 — 부른 호출이 오류였어도
 // 쓴 것으로 쳐서(이벤트로는 성공 여부를 알 수 없다) 같은 되돌릴 수 없는 쓰기가 두 번 실행되지 않는 쪽을 고른다. 도구 이름 앞의 MCP 서버 접두사는
 // 러너마다 다르다(Claude mcp__workplace__, opencode workplace_).
-// WP-3602: 도구 래퍼와 같은 규칙(takePermit)으로 센다 — 허락을 벗어나 멈춘 호출(더 넓은 범위·다른 일정)은 허락을 쓴 것이 아니다.
-// 인자 없는 허락(일정 지우기에는 어떤 호출도 들어가지 않는다)도 계속 넘긴다 — 빼면 목록이 비어, 직접 실행으로 바뀐 일정의 이어 처리가
-// 막힘 없이 돌 수 있다(isGatedRecurringRun).
-// 다만 이번에 같은 지우기 도구가 새로 멈췄으면 그 도구의 앞 허락은 넘기지 않는다 — 「그거 말고 다른 것」이라는 답으로 거절된 삭제가 다음 질문의
-// 「진행」에 함께 허락되지 않게. 여전히 필요한 삭제면 다시 묻게 된다. 멈춘 것이 있어 목록은 비지 않는다.
+// WP-3602: 도구 래퍼와 같은 규칙으로 고르고(leftoverPermits), 어느 허락을 썼는지 가릴 수 없는 도구의 것은 넘기지 않는다.
+// 지우기 도구의 쓰지 않은 허락은 인자를 빼고 이름만 넘긴다 — 답이 거절한 삭제가 다른 질문의 「진행」에 함께 허락되지 않게. 이름만 남은 허락에는
+// 어떤 삭제도 들어가지 않아, 여전히 필요한 삭제면 다시 묻게 된다. 이름까지 빼면 목록이 비어, 직접 실행으로 바뀐 일정의 이어 처리가 막힘 없이
+// 돌 수 있다(isGatedRecurringRun). 이번에 같은 지우기 도구가 새로 멈췄으면 그것이 목록에 있으므로 이름도 넘기지 않는다.
 function unusedPermits(permitted: readonly RecurringPermit[], events: RunnerEvent[], paused: readonly PausedAction[]): PausedAction[] {
-  const rest = [...permitted];
-  for (const e of events) {
-    if (e.type !== 'tool_use') continue;
-    takePermit(rest, stripMcpPrefix(e.name), e.input);
-  }
+  const calls = events.flatMap((e) => (e.type === 'tool_use' ? [{ tool: stripMcpPrefix(e.name), args: e.input }] : []));
   const replaced = new Set(paused.map((a) => a.tool).filter(checksTarget));
-  return rest.filter((a) => !replaced.has(a.tool)).map((a) => ({ tool: a.tool, ...(a.args ? { args: a.args } : {}) }));
+  return leftoverPermits(permitted, calls)
+    .filter((a) => !replaced.has(a.tool))
+    .map(({ tool, args }) => (args && !checksTarget(tool) ? { tool, args } : { tool }));
 }
 
 // WP-1407: 실행 기록 로그의 결말 — 성공(ok)·질문(question)·시간 초과·최대 턴·비정상 종료(not_ok)·오류·답 없음(no_text).
@@ -500,7 +497,7 @@ function pausedFallback(paused: PausedAction[]): string {
 async function deleteScopeNote(paused: PausedAction[], getEvent: (eventId: number) => Promise<unknown>): Promise<string> {
   const lines = await Promise.all(
     paused
-      .filter((a) => a.tool === 'delete_event' && a.args?.scope != null) // 인자 없이 온 옛 기록은 범위를 지어내지 않는다
+      .filter((a) => a.tool === 'delete_event' && a.args?.scope != null) // 인자 없는 기록(옛 기록·넘겨받은 허락)은 범위를 지어내지 않는다
       .map(async ({ args }) => {
         const at = args?.occurrenceDate;
         // 회차 시작시각은 UTC 로 올 수 있어 한국 시각으로 적는다. 시간대가 없으면 실제로 지울 때와 같게 한국 시각으로 읽는다.
