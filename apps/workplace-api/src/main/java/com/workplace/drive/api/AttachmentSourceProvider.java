@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
+import java.util.Comparator;
 import java.util.List;
 import org.jooq.Condition;
 import org.jooq.Field;
@@ -28,6 +29,23 @@ public interface AttachmentSourceProvider {
    * @param cursor 이 위치 「다음」(더 오래된 쪽)부터. null=최신부터
    */
   List<Entry> list(long callerId, String q, Cursor cursor, int limit);
+
+  /**
+   * {@link #list} 와 같은 목록에, 다 훑지 못하고 멈췄으면 그 자리를 함께 돌려준다. SQL 로 거를 수 없어 후보를 읽은 뒤 걸러 내는 출처(MAIL)만
+   * 재정의한다 — 기본 구현은 항상 다 훑은 것이다.
+   */
+  default Slice slice(long callerId, String q, Cursor cursor, int limit) {
+    return new Slice(list(callerId, q, cursor, limit), null);
+  }
+
+  /**
+   * 한 출처에서 한 번에 읽은 결과.
+   *
+   * @param entries {@link #list} 와 같은 순서의 첨부
+   * @param resumeAt 훑기 상한에 걸려 limit+1 을 못 채우고 멈췄을 때 마지막으로 훑은 행의 위치 — 이 위치 다음에는 아직 보지 않은 첨부가 있을 수
+   *     있다. 그 밖은 null
+   */
+  record Slice(List<Entry> entries, Cursor resumeAt) {}
 
   /**
    * callerId 가 fileId(file 행 id)에 접근할 수 있는지 확인. 해당 파일이 caller 가 접근 가능한 소스(이슈/메시지/노트 등)에 첨부된 경우
@@ -104,6 +122,16 @@ public interface AttachmentSourceProvider {
   record Cursor(Instant at, String sourceType, long sortId) {
 
     private static final char SEP = '~';
+
+    /**
+     * 「첨부 모아보기」 전체 순서 — (at, sourceType, sortId) desc. 앞(작음)일수록 최신이다. 여러 출처의 병합과 위치 비교가 모두 이 한 비교를
+     * 쓰고, {@link #after} 가 같은 순서를 SQL 조건으로 옮긴 것이다. 예전 커서(sourceType null)는 비교할 수 없다 — 행의 위치에만 쓴다.
+     */
+    public static final Comparator<Cursor> TOTAL_ORDER =
+        Comparator.comparing(Cursor::at)
+            .thenComparing(Cursor::sourceType)
+            .thenComparingLong(Cursor::sortId)
+            .reversed();
 
     /**
      * 문자열 커서 해석. null 이면 null. 형식이 틀리면 IllegalArgumentException(전역 핸들러가 400) — 문구는 채널 메시지 목록의 잘못된

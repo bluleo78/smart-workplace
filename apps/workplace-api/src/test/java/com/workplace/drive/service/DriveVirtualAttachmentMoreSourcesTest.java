@@ -465,8 +465,8 @@ class DriveVirtualAttachmentMoreSourcesTest extends IntegrationTestBase {
 
   /**
    * 인라인 판정은 메일 화면(WP-65·WP-70)과 같다 — HTML 본문의 cid: 참조가 가리키는 이미지(Content-ID 일치, 없으면 파일명 일치)만 빠지고,
-   * Content-ID 가 붙었어도 본문이 참조하지 않는 첨부(Apple Mail 은 모든 파트에 단다)는 보인다. 화면이 HTML 을 보이지 않는 메일(text 본문
-   * 있음·미검증 본문)은 아무것도 빼지 않는다.
+   * Content-ID 가 붙었어도 본문이 참조하지 않는 첨부(Apple Mail 은 모든 파트에 단다)는 보인다. 화면이 HTML 을 보이는 조건은 HTML 본문이 있고
+   * 검증된 것(WP-1725 — 글자 본문이 함께 있어도 HTML 을 보인다)이다. HTML 이 없거나 빈 문자열이거나 미검증이면 아무것도 빼지 않는다.
    */
   @Test
   void mail_inlineRule_matchesMailScreen() {
@@ -485,13 +485,22 @@ class DriveVirtualAttachmentMoreSourcesTest extends IntegrationTestBase {
     // Content-ID 가 있지만 본문이 참조하지 않는(data-src 는 참조가 아니다) 사진 — 첨부로 보인다
     long photo = seedMailAttachment(msg, 3, "photo.jpg", "photo@apple", "image/jpeg");
 
-    // text 본문이 있으면 화면은 HTML 을 보이지 않아 인라인 치환·숨김이 없다
-    long textMsg = seedMail(account, "텍스트", null, "a@x.com", now.minusMinutes(6), null);
+    // HTML·글자 본문이 다 있어도 화면은 HTML 을 보인다(WP-1725) — 본문 그림만 빠지고 가리키지 않는 첨부는 남는다
+    long textMsg = seedMail(account, "둘 다", null, "a@x.com", now.minusMinutes(6), null);
     setBody(textMsg, html, "plain text", true);
     long textLogo = seedMailAttachment(textMsg, 0, "logo.png", "logo@acme", "image/png");
+    long textPdf = seedMailAttachment(textMsg, 1, "both.pdf", "part2@apple", "application/pdf");
+    long textPhoto = seedMailAttachment(textMsg, 2, "photo.jpg", "photo@apple", "image/jpeg");
+    // HTML 본문이 없는 메일 — 글자 본문에 cid: 가 적혀 있어도 그림은 첨부로 남는다
+    long plainMsg = seedMail(account, "글자만", null, "a@x.com", now.minusMinutes(7), null);
+    setBody(plainMsg, null, "<img src=\"cid:logo@acme\">", true);
+    long plainImage = seedMailAttachment(plainMsg, 0, "logo.png", "logo@acme", "image/png");
+    long emptyHtmlMsg = seedMail(account, "빈 HTML", null, "a@x.com", now.minusMinutes(8), null);
+    setBody(emptyHtmlMsg, "", "plain text", true);
+    long emptyHtmlImage = seedMailAttachment(emptyHtmlMsg, 0, "logo.png", "logo@acme", "image/png");
     // 검증 전 본문(fetched_at 없음)은 화면에 보이지 않는다(WP-130) — 숨기지 않는다
-    long unverified = seedMail(account, "미검증", null, "a@x.com", now.minusMinutes(7), null);
-    setBody(unverified, html, null, false);
+    long unverified = seedMail(account, "미검증", null, "a@x.com", now.minusMinutes(9), null);
+    setBody(unverified, html, "plain text", false);
     long unverifiedLogo = seedMailAttachment(unverified, 0, "logo.png", "logo@acme", "image/png");
 
     List<VirtualAttachmentResponse> items =
@@ -499,8 +508,9 @@ class DriveVirtualAttachmentMoreSourcesTest extends IntegrationTestBase {
 
     assertThat(items)
         .extracting(VirtualAttachmentResponse::mailAttachmentId)
-        .containsExactly(photo, applePdf, textLogo, unverifiedLogo)
-        .doesNotContain(logo, graphInline);
+        .containsExactly(
+            photo, applePdf, textPhoto, textPdf, plainImage, emptyHtmlImage, unverifiedLogo)
+        .doesNotContain(logo, graphInline, textLogo);
   }
 
   /** 걸러진 인라인 이미지가 많아도 한 페이지를 채우고, 다음 페이지가 남은 첨부를 빠짐없이 잇는다. */
@@ -800,6 +810,57 @@ class DriveVirtualAttachmentMoreSourcesTest extends IntegrationTestBase {
         .from(ISSUE_BODY_IMAGE)
         .where(ISSUE_BODY_IMAGE.FILE_ID.eq(fileId))
         .fetchOne(ISSUE_BODY_IMAGE.DEMOTED_AT);
+  }
+
+  // ─── 메일 훑기 상한 ─────────────────────────────────────────────
+
+  /** 본문 그림이 한 요청의 훑기 상한(limit 1 이면 300행)을 넘게 연달아 있어도, 이어 부르면 그보다 오래된 첨부에 닿는다. */
+  @Test
+  void mail_scanCapReached_olderAttachmentStillReachable() {
+    long caller = seedUser("sc");
+    long account = seedAccount(caller, false);
+    seedInlineImageMail(account, now.minusMinutes(10), 350);
+    long old = seedMail(account, "오래된 메일", null, "a@x.com", now.minusMinutes(30), null);
+    long oldPdf = seedMailAttachment(old, 0, "old.pdf", null);
+
+    assertThat(pageAll(caller, "MAIL", 1)).containsExactly("M" + oldPdf);
+  }
+
+  /** 「전체」에서 메일이 훑다 멈추면 다른 출처가 그 자리를 지나쳐 가지 않는다 — 네 첨부가 시각순으로 한 번씩 나온다. */
+  @Test
+  void all_mailScanCapReached_noSkipNoDuplicate() {
+    long caller = seedUser("sa");
+    ProjectResponse proj = newProject(caller, "SA");
+    IssueRow issue = seedIssue(proj, caller, "상한");
+    long account = seedAccount(caller, false);
+    seedInlineImageMail(account, now.minusMinutes(10), 350);
+    long old = seedMail(account, "오래된 메일", null, "a@x.com", now.minusMinutes(30), null);
+    long oldPdf = seedMailAttachment(old, 0, "old.pdf", null);
+    // 본문 그림보다 최신 / 훑다 멈춘 자리보다 오래되고 PDF 보다 최신 / PDF 보다 오래됨
+    long newest = seedFile(caller, "newest.txt", null);
+    bindIssueAttachment(newest, issue.id(), caller, now.minusMinutes(5));
+    long middle = seedFile(caller, "middle.txt", null);
+    bindIssueAttachment(middle, issue.id(), caller, now.minusMinutes(20));
+    long oldest = seedFile(caller, "oldest.txt", null);
+    bindIssueAttachment(oldest, issue.id(), caller, now.minusMinutes(40));
+
+    // 페이지 크기에 따라 커서가 서는 자리가 다르다 — 3 이면 이슈 첨부만으로 페이지가 차 PDF 를 지나칠 수 있다
+    for (int limit = 1; limit <= 3; limit++) {
+      assertThat(pageAll(caller, "ALL", limit))
+          .as("limit %d", limit)
+          .containsExactly("F" + newest, "F" + middle, "M" + oldPdf, "F" + oldest);
+    }
+  }
+
+  /** 본문이 모두 가리키는 그림 count 개를 든 메일(HTML·글자 본문 모두 있음) — 첨부 목록에서는 전부 빠진다. */
+  private void seedInlineImageMail(long accountId, OffsetDateTime at, int count) {
+    long msg = seedMail(accountId, "서명 그림", null, "a@x.com", at, null);
+    StringBuilder html = new StringBuilder();
+    for (int i = 0; i < count; i++) {
+      html.append("<img src=\"cid:logo").append(i).append("@acme\">");
+      seedMailAttachment(msg, i, "logo" + i + ".png", "logo" + i + "@acme", "image/png");
+    }
+    setBody(msg, html.toString(), "plain text", true);
   }
 
   // ─── 시드 ──────────────────────────────────────────────────────

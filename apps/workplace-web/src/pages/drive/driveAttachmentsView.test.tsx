@@ -256,6 +256,17 @@ describe('목록', () => {
     expect(screen.getByTestId('drive-attachments-view')).toHaveTextContent('볼 수 있는 이슈·이슈챗·채팅·노트의 첨부와 내 메일의 첨부가 여기에 모입니다')
   })
 
+  // WP-3494: 메일 본문 그림만 이어지는 구간은 빈 쪽 + 커서로 온다 — 뒤에 첨부가 남았으므로 「없습니다」라고 하지 않는다.
+  // 다음 쪽 실패로 멈춰 세워 이어 받기 전 화면이 남게 한다.
+  test('빈 쪽이어도 다음 쪽이 있으면 「첨부가 없습니다」를 보이지 않는다', async () => {
+    renderView({
+      list: (url) =>
+        url.searchParams.has('cursor') ? new HttpResponse(null, { status: 500 }) : { items: [], nextCursor: '2026-07-01T10:00:00Z~MAIL~1' },
+    })
+    await screen.findByTestId('drive-attachments-more', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    expect(screen.getByTestId('drive-attachments-view')).not.toHaveTextContent('첨부가 없습니다')
+  })
+
   // 「드라이브에 저장」 → 폴더 창(개인 공간) → 확정하면 import-attachment 에 그 첨부 fileId 를 보낸다.
   test('저장 → 폴더 창 → 확정하면 import-attachment 에 fileId 를 보낸다', async () => {
     const posts: Record<string, unknown>[] = []

@@ -93,9 +93,9 @@ public class MailAttachmentSourceProvider implements AttachmentSourceProvider {
 
   /**
    * 후보 다시 읽기 횟수 상한. 매 회 읽는 수를 두 배로 늘리므로 4회면 첫 회의 15배(최소 20 → 누적 300 행)를 훑는다 — 한 페이지 요청이 인라인 이미지가 몰린
-   * 메일함에서도 몇 번의 짧은 쿼리로 끝나게 하는 값이다(한 요청이 수만 행을 훑지 않게). 서명 로고 등 인라인 이미지가 300 개 넘게 연달아 있는 드문 경우 상한에
-   * 닿으면 모은 만큼만 돌려준다 — limit+1 을 못 채워 그 페이지가 마지막처럼 보일 수 있다(웹이 「더 보기」를 숨김). 검색어로 좁히면 이어서 볼 수 있다. 커서가
-   * 매 회 앞으로 가므로 원래도 끝나지만, 판정 버그로 같은 자리를 맴도는 일도 막는다.
+   * 메일함에서도 몇 번의 짧은 쿼리로 끝나게 하는 값이다(한 요청이 수만 행을 훑지 않게). 서명 로고 등 인라인 이미지가 그보다 많이 연달아 있어 상한에 닿으면 모은 만큼과
+   * 멈춘 자리({@link Slice#resumeAt})를 돌려준다 — 다음 요청이 그 자리부터 이어 훑어 더 오래된 첨부에도 닿는다. 커서가 매 회 앞으로 가므로 원래도
+   * 끝나지만, 판정 버그로 같은 자리를 맴도는 일도 막는다.
    */
   private static final int MAX_PASSES = 4;
 
@@ -115,7 +115,8 @@ public class MailAttachmentSourceProvider implements AttachmentSourceProvider {
    *
    * <p>본문에 그려지는 인라인 이미지(서명 로고 등)는 메일 화면처럼 첨부 목록에서 뺀다 — 판정은 {@link MailInlineImages}(화면과 같은 규칙). 이
    * 판정은 SQL 로 못 해서 후보를 읽은 뒤 걸러 내고, 모자라면 마지막 후보 다음부터 더 읽는다(걸러진 행 때문에 limit+1 을 못 채운 채 돌려주면 웹이 「끝」으로
-   * 보고 나머지를 놓친다). 다시 읽을 때마다 읽는 수를 두 배로 늘리고, 횟수는 {@link #MAX_PASSES} 로 묶는다.
+   * 보고 나머지를 놓친다). 다시 읽을 때마다 읽는 수를 두 배로 늘리고, 횟수는 {@link #MAX_PASSES} 로 묶는다. 상한에 걸려 멈춘 자리는 {@link
+   * #slice} 가 알려 준다.
    *
    * <p>성능: 내 계정(idx_email_account_user) → 계정의 메일 → 메일의 첨부(idx_email_attachment_message) →
    * manifest(PK) 로 좁혀 들어가고, 정렬은 내 첨부 행만 대상으로 한다(한 사람 수천 건 규모). 본문은 이미지 후보가 있는 메일 중 cid: 를 포함한 것만
@@ -124,14 +125,26 @@ public class MailAttachmentSourceProvider implements AttachmentSourceProvider {
   @Override
   @Transactional(readOnly = true)
   public List<Entry> list(long callerId, String q, Cursor cursor, int limit) {
+    return slice(callerId, q, cursor, limit).entries();
+  }
+
+  /**
+   * {@link #list} 의 결과에 멈춘 자리를 더한다. {@link #MAX_PASSES} 회를 다 읽고도 limit+1 을 못 채웠고 마지막 회가 꽉 차 후보가 더
+   * 있을 수 있을 때만 마지막으로 훑은 행의 위치를 준다.
+   */
+  @Override
+  @Transactional(readOnly = true)
+  public Slice slice(long callerId, String q, Cursor cursor, int limit) {
     int batch = Math.max(limit + 1, MIN_BATCH);
     // 이름을 NFC·금지 문자 「_」 로 맞춰 견주므로 검색어도 똑같이 맞춘다 — 보낸 사람의 원본 이름(「Q1/Q2.pdf」)을 붙여 넣어도 찾게. 검색어가 없으면
     // null
     String term = q == null || q.isBlank() ? null : SafeFileNames.replaceForbidden(q);
     List<Entry> out = new ArrayList<>();
     Cursor at = cursor;
+    boolean more = false; // 마지막으로 읽은 회가 꽉 차 그 뒤에 후보가 더 있을 수 있는가
     for (int pass = 0; pass < MAX_PASSES && out.size() < limit + 1; pass++, batch *= 2) {
       List<Record> rows = candidates(callerId, term, at, batch);
+      more = rows.size() == batch;
       if (rows.isEmpty()) break;
       Set<Long> inlined = inlinedIds(rows);
       for (Record r : rows) {
@@ -139,11 +152,12 @@ public class MailAttachmentSourceProvider implements AttachmentSourceProvider {
         out.add(toEntry(r));
         if (out.size() == limit + 1) break;
       }
-      if (rows.size() < batch) break; // 더 읽을 후보가 없다
+      if (!more) break; // 더 읽을 후보가 없다
       Record last = rows.get(rows.size() - 1);
       at = new Cursor(last.get(MAIL_AT).toInstant(), sourceType(), last.get(EMAIL_ATTACHMENT.ID));
     }
-    return out;
+    // 페이지를 다 채웠으면 다음 위치는 마지막 행이 정한다 — 모자란데 후보가 남았을 때만 멈춘 자리를 알린다
+    return new Slice(out, more && out.size() < limit + 1 ? at : null);
   }
 
   /** 정렬된 후보 첨부 행(인라인 판정 전) — cursor 다음부터 batch 개. term 은 정리한 검색어(없으면 null). */
@@ -210,8 +224,8 @@ public class MailAttachmentSourceProvider implements AttachmentSourceProvider {
 
   /**
    * 잘려 보이는 이름에만 맞을 수 있는 행(WP-3474) — 보이는 이름은 「앞부분 + 확장자」라, 자르기 전 이름에 없는 검색어는 잘린 자리를 걸친 것뿐이다. 그때는
-   * 검색어의 마지막 「.」 앞뒤가 저마다 원래 이름에 들어 있다. 긴 이름을 모두 후보로 넣으면 후보 수 상한({@link #MAX_PASSES})을 써 버려 맞는 첨부를
-   * 놓치므로 이렇게 좁힌다.
+   * 검색어의 마지막 「.」 앞뒤가 저마다 원래 이름에 들어 있다. 긴 이름을 모두 후보로 넣으면 후보 수 상한({@link #MAX_PASSES})을 써 버려 맞는 첨부가
+   * 나올 때까지 빈 페이지를 여러 번 이어 불러야 하므로 이렇게 좁힌다.
    */
   private static Condition cutNameCandidate(String term) {
     int dot = term.lastIndexOf('.');
@@ -283,8 +297,8 @@ public class MailAttachmentSourceProvider implements AttachmentSourceProvider {
   /**
    * 후보 중 메일 화면이 본문 인라인 이미지로 그려 첨부 목록에서 빼는 것의 email_attachment.id.
    *
-   * <p>화면은 HTML 본문을 iframe 으로 보일 때만(검증된 본문 + HTML 있음 + text 본문 없음) 인라인 치환·목록 숨김을 한다(MailInboxPage
-   * showsHtml). 같은 조건의 메일만 본문의 cid 참조를 보고, 판정에는 그 메일의 첨부 전체를 화면과 같은 순서로 넘긴다 — 한 cid 에 여러 첨부가 맞을 때
+   * <p>화면은 검증된 HTML 본문이 있으면 글자 본문이 함께 있어도 HTML 을 보이고(MailInboxPage showsHtml, WP-1725), 그때만 인라인
+   * 치환·목록 숨김을 한다. 같은 조건의 메일만 본문의 cid 참조를 보고, 판정에는 그 메일의 첨부 전체를 화면과 같은 순서로 넘긴다 — 한 cid 에 여러 첨부가 맞을 때
    * 앞의 것만 쓰이기 때문이다(후보에 없는 첨부가 앞에 있을 수 있다).
    */
   private Set<Long> inlinedIds(List<Record> rows) {
@@ -311,7 +325,8 @@ public class MailAttachmentSourceProvider implements AttachmentSourceProvider {
 
   /**
    * 화면이 HTML 로 보이는 메일 본문의 cid 참조 값(message id → 정규화 전 값, 참조가 없는 메일은 빠진다). 검증된 사본(fetched_at 있음,
-   * WP-130 — 화면도 미검증 본문은 받지 못한다)이고 HTML 이 있으며 text 본문이 비어 있는 것 중 cid: 를 포함한 것만.
+   * WP-130 — 화면도 미검증 본문은 받지 못한다)이고 HTML 이 있는 것 중 cid: 를 포함한 것만. 글자 본문은 보지 않는다 — 화면은 HTML 이 있으면 글자
+   * 본문과 상관없이 HTML 을 보인다(WP-1725).
    *
    * <p>본문 HTML 전체를 앱으로 읽지 않으려고 참조 추출은 DB 에서 한다 — regexp_matches 가 참조 하나당 한 행([큰따옴표, 작은따옴표, 따옴표 없음]
    * 중 맞은 칸 하나만 값)을 돌려준다. 정규식은 화면과 같은 규칙({@link MailInlineImages#CID_SRC_PG_REGEX}), 정규화는 Java
@@ -329,7 +344,6 @@ public class MailAttachmentSourceProvider implements AttachmentSourceProvider {
         .on(EMAIL_CONTENT.ID.eq(EMAIL_MESSAGE.CONTENT_ID))
         .where(EMAIL_MESSAGE.ID.in(messageIds))
         .and(EMAIL_MESSAGE.FETCHED_AT.isNotNull())
-        .and(EMAIL_CONTENT.BODY_TEXT.isNull().or(EMAIL_CONTENT.BODY_TEXT.eq("")))
         // 정규식 앞의 값싼 거르기 — cid: 가 없는 본문은 정규식을 돌리지 않는다
         .and(EMAIL_CONTENT.BODY_HTML.likeIgnoreCase("%cid:%"))
         .forEach(

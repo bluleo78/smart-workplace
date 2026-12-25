@@ -178,7 +178,8 @@ export function DriveAttachmentsView() {
           <div className="flex items-center justify-center py-16 text-sm text-muted-foreground">
             불러오는 중…
           </div>
-        ) : items.length === 0 ? (
+        ) : items.length === 0 && !query.hasNextPage ? (
+          // 다음 쪽이 남았으면 빈 상태가 아니다 — 메일 본문 그림만 이어지는 구간은 빈 쪽 + 커서로 온다(WP-3494). 아래 푸터가 이어 받는다.
           <ChatEmptyState
             icon={<Paperclip className={emptyStateIconClass} />}
             title="첨부가 없습니다"

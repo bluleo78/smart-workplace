@@ -345,6 +345,9 @@ public class DriveLinkService {
    * sourceType desc, sortId desc) 로 병합해 커서 페이지네이션 반환. 같은 시각의 첨부도 순서가 고정돼 페이지 경계에서 빠지거나 겹치지
    * 않는다(WP-1392).
    *
+   * <p>어느 출처가 다 훑지 못하고 멈췄으면({@link AttachmentSourceProvider.Slice#resumeAt}) 가장 앞선 멈춘 자리보다 뒤의 행은 이
+   * 페이지에 싣지 않는다 — 그 사이의 첨부를 아직 못 봤다. 뺀 행은 다음 페이지에 나온다. 이때 페이지는 limit 보다 적거나 비어 있어도 nextCursor 가 있다.
+   *
    * @param source "ALL"|"ISSUE"|"CHAT_MESSAGE"|"MESSAGE"|"WIKI"|"MAIL" (CHAT_MESSAGE = 이슈챗, WIKI =
    *     노트)
    * @param cursor 앞 페이지의 nextCursor(형식은 {@link AttachmentSourceProvider.Cursor}, 예전 ISO-8601
@@ -368,42 +371,50 @@ public class DriveLinkService {
 
     // 각 provider 에서 limit+1 개까지 수집 — 다음 커서를 만들려고 출처·sortId 를 행과 함께 들고 있는다
     List<Sourced> merged = new ArrayList<>();
+    // 다 훑지 못한 출처들이 멈춘 자리
+    List<AttachmentSourceProvider.Cursor> stops = new ArrayList<>();
     for (var provider : selected) {
-      for (var entry : provider.list(callerId, q, after, safeLimit)) {
+      var slice = provider.slice(callerId, q, after, safeLimit);
+      for (var entry : slice.entries()) {
         merged.add(new Sourced(provider.sourceType(), entry));
       }
+      if (slice.resumeAt() != null) stops.add(slice.resumeAt());
     }
 
+    // 가장 앞선 멈춘 자리(없으면 null)보다 뒤의 행은 뺀다 — 그 사이에 아직 못 본 첨부가 있을 수 있다
+    AttachmentSourceProvider.Cursor resumeAt =
+        stops.stream().min(AttachmentSourceProvider.Cursor.TOTAL_ORDER).orElse(null);
+    if (resumeAt != null) {
+      merged.removeIf(
+          x -> AttachmentSourceProvider.Cursor.TOTAL_ORDER.compare(x.position(), resumeAt) > 0);
+    }
     merged.sort(MERGE_ORDER);
 
-    // 다음 페이지 커서 계산: merged > limit 이면 더 있음 — 이 페이지 마지막 행의 위치
-    String nextCursor = null;
-    if (merged.size() > safeLimit) {
-      Sourced last = merged.get(safeLimit - 1);
-      nextCursor =
-          new AttachmentSourceProvider.Cursor(
-                  last.entry().attachedAt(), last.sourceType(), last.entry().sortId())
-              .encode();
-    }
+    // 다음 페이지 커서 계산: merged > limit 이면 이 페이지 마지막 행의 위치, 아니면 멈춘 자리(없으면 끝)
+    AttachmentSourceProvider.Cursor next =
+        merged.size() > safeLimit ? merged.get(safeLimit - 1).position() : resumeAt;
+    String nextCursor = next == null ? null : next.encode();
     List<VirtualAttachmentResponse> items =
         merged.stream().limit(safeLimit).map(DriveLinkService::toResponse).toList();
     return new VirtualAttachmentPage(items, nextCursor);
   }
 
   /** 병합 중인 한 행 — 어느 출처의 것인지 함께 든다(정렬 보조 키·응답의 sourceType). */
-  private record Sourced(String sourceType, AttachmentSourceProvider.Entry entry) {}
+  private record Sourced(String sourceType, AttachmentSourceProvider.Entry entry) {
+
+    /** 「첨부 모아보기」 전체 순서에서 이 행의 위치 — 이 행 다음부터 이어 보는 커서이기도 하다. */
+    AttachmentSourceProvider.Cursor position() {
+      return new AttachmentSourceProvider.Cursor(entry.attachedAt(), sourceType, entry.sortId());
+    }
+  }
 
   /**
-   * 「첨부 모아보기」 전체 순서 — (attachedAt, sourceType, sortId) desc. 커서 조건({@link
+   * 병합 순서 — {@link AttachmentSourceProvider.Cursor#TOTAL_ORDER}. 커서 조건({@link
    * AttachmentSourceProvider.Cursor#after(AttachmentSourceProvider.Cursor, String, org.jooq.Field,
-   * org.jooq.Field)})이 이 순서를 전제하고, 각 출처의 SQL 정렬(Cursor.order)은 이 순서의 출처 안 부분이다. 셋 중 하나만 바꾸면 페이지
-   * 경계에서 행이 빠지거나 겹친다.
+   * org.jooq.Field)})이 이 순서를 전제하고, 각 출처의 SQL 정렬(Cursor.order)은 이 순서의 출처 안 부분이다.
    */
   private static final Comparator<Sourced> MERGE_ORDER =
-      Comparator.comparing((Sourced x) -> x.entry().attachedAt())
-          .thenComparing(Sourced::sourceType)
-          .thenComparingLong(x -> x.entry().sortId())
-          .reversed();
+      Comparator.comparing(Sourced::position, AttachmentSourceProvider.Cursor.TOTAL_ORDER);
 
   private static VirtualAttachmentResponse toResponse(Sourced s) {
     var entry = s.entry();
