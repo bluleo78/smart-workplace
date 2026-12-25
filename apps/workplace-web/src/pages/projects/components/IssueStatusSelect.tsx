@@ -3,7 +3,7 @@
 // 미완료 선행(blockedBy) 이슈가 있는 상태에서 완료 범주로 전환하면 AlertDialog 로 한 번 확인한다(#827).
 // 의존성은 일정(scheduling) 관계라 서버는 전환을 막지 않는다 — soft 경고 정책(#669 와 동일 원칙).
 
-import { useRef, useState } from 'react';
+import { type RefObject, useRef, useState } from 'react';
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/overlay/select';
 import {
@@ -33,6 +33,7 @@ export function StatusDoneBlockedDialog({
   projectKey,
   onCancel,
   onConfirm,
+  returnFocusRef,
 }: {
   open: boolean;
   blockers: IssueLinkSummary[];
@@ -40,6 +41,9 @@ export function StatusDoneBlockedDialog({
   projectKey?: string;
   onCancel: () => void;
   onConfirm: () => void;
+  // 창이 닫히면 초점을 돌려줄 요소. Select 옵션에서 연 창은 연 요소가 이미 사라져 공용 복원이 body 에 남긴다(WP-3610).
+  // 주지 않으면 공용 복원(useDialogFocusRestore)을 그대로 쓴다.
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }) {
   // 보이는 선행은 자기 프로젝트 키로(다른 프로젝트 이슈일 수 있다), 키를 모르면 #번호. hidden 은 건수로만 묶어 한 줄에 보인다(WP-2509).
   const issueKey = (l: IssueLinkSummary) => {
@@ -50,7 +54,23 @@ export function StatusDoneBlockedDialog({
   const hiddenCount = blockers.length - visible.length;
   return (
     <AlertDialog open={open} onOpenChange={(o) => { if (!o) onCancel(); }}>
-      <AlertDialogContent data-testid="status-done-blocked-dialog">
+      <AlertDialogContent
+        data-testid="status-done-blocked-dialog"
+        // 창을 연 Enter 를 누르고 있으면 자동 반복 keydown 이 초점을 받은 「취소」를 눌러 창이 닫힌다 — 반복 입력만 막는다(WP-3610).
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && e.repeat) e.preventDefault();
+        }}
+        // preventDefault 하면 공용 복원은 건너뛴다. 확인한 경우 저장 중이라 대상이 잠겨 있으면 잠금이 풀릴 때
+        // useRestoreFocusAfterPick 이 돌린다(취소는 저장이 없어 여기서 바로 돌아간다).
+        onCloseAutoFocus={
+          returnFocusRef
+            ? (e) => {
+                e.preventDefault();
+                returnFocusRef.current?.focus();
+              }
+            : undefined
+        }
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>선행 이슈가 아직 완료되지 않았습니다</AlertDialogTitle>
           <AlertDialogDescription>
@@ -145,7 +165,16 @@ export function IssueStatusSelect({
         </SelectTrigger>
         {/* popper + collisionPadding — 내용 폭만큼 커지는 item-aligned 는 화면 경계를 무시해 30자 이름이면 오른쪽으로 넘쳤다.
             popper 는 Radix 가 화면 안(여백 8px)으로 밀어 넣는다. 트리거 오른쪽 끝에 맞춰 연다. */}
-        <SelectContent position="popper" align="end" collisionPadding={8}>
+        <SelectContent
+          position="popper"
+          align="end"
+          collisionPadding={8}
+          // 「완료」를 Enter 로 고르면 같은 keydown 안에서 확인창이 열려 「취소」가 초점을 받고, 그 키의 기본 동작이 곧바로
+          // 「취소」를 눌러 창이 닫혔다 — 기본 동작만 막는다. 항목 선택은 항목 쪽 핸들러가 먼저 처리한 뒤라 그대로다(WP-3610).
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.preventDefault();
+          }}
+        >
           {statuses.map((s) => (
             <SelectItem key={s.id} value={String(s.id)} data-testid={`issue-status-option-${s.id}`}>
               <IssueStatusIcon status={s.category} color={s.color} decorative className="size-4" />
@@ -160,6 +189,7 @@ export function IssueStatusSelect({
         open={pending !== null}
         blockers={blockers}
         projectKey={projectKey}
+        returnFocusRef={triggerRef}
         onCancel={() => setPending(null)}
         onConfirm={() => {
           if (pending) commit(pending);

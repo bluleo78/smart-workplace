@@ -4,14 +4,17 @@
 // 시나리오 2 (#312): 의존성 행 삭제 버튼 hover-reveal·키보드 포커스(@input). 시나리오 3: 좁은 레일의 링크 행 2줄 배치(@layout).
 // 409(DEPENDENCY_CYCLE) 토스트·창 유지, 링크 행 상태 이름(WP-869), 이른 마감일 경고(#669), 완료 전환 확인창(#827)은
 // 페이지 테스트 src/pages/projects/dependencies.test.tsx 가 지킨다(WP-971).
+// 시나리오 4 (@input, WP-3610): 상태 선택을 키보드로 「완료」 — 확인창이 같은 Enter 에 닫히지 않고, 닫힌 뒤 초점이 상태 칸으로 돌아온다.
 
 import type { Page, Route } from '@playwright/test';
 
 import { expect, test } from '../../fixtures/auth.fixture';
 import { trackRequests } from '../../fixtures/requests';
+import { expectStays, gate } from '../../fixtures/wait';
 import type { IssueLookupItem } from '../../../src/types/issue';
 import { createIssue, createIssueDetail } from '../../factories/issue.factory';
 import { makeTaskType, systemTypes } from '../../factories/issueType.factory';
+import { statusFieldsOf } from '../../factories/projectStatus.factory';
 import type { IssueLinkSummary } from '../../../src/types/issue';
 
 const KEY = 'WP';
@@ -89,6 +92,62 @@ async function pickBlockingTarget(page: Page, label: string, query: string, numb
   await page.getByRole('option', { name: label, exact: true }).click();
   await page.getByTestId('issue-relation-search').fill(query);
   await page.getByTestId(`issue-relation-result-${KEY}-${number}`).click();
+}
+
+/**
+ * 미완료 선행이 있는 「할 일」 이슈 상세를 띄우고, 상태 칸에서 키보드(Enter → 화살표 → Enter)로 「완료」를 골라
+ * 완료 확인창까지 연다(WP-3610). PATCH 는 성공하고 다음 조회부터 바뀐 상태를 돌려준다. PATCH 기록을 돌려준다.
+ * holdEnter 면 고른 Enter 를 떼지 않은 채 둔다. patchGate 를 주면 그것이 풀릴 때까지 PATCH 응답을 미룬다(느린 저장).
+ */
+async function openDoneConfirmByKeyboard(
+  page: Page,
+  { holdEnter = false, patchGate }: { holdEnter?: boolean; patchGate?: Promise<void> } = {},
+) {
+  const taskType = makeTaskType();
+  let statusPatch: ReturnType<typeof statusFieldsOf> | null = null;
+  const patches = trackRequests(page, 'PATCH', `${ISSUES_BASE}/1`);
+  await setupCommonStubs(page);
+  await page.route(
+    (url) => url.pathname === `${ISSUES_BASE}/1`,
+    async (route) => {
+      const req = route.request();
+      if (req.method() === 'PATCH') {
+        await patchGate;
+        statusPatch = statusFieldsOf((req.postDataJSON() as { statusId: number }).statusId);
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(createIssueDetail({
+          summary: {
+            ...createIssue({ id: 1, number: 1, title: 'task A' }),
+            type: taskType,
+            blockedBy: [{ number: 99, title: '선행 이슈', status: 'TODO', type: taskType, dueDate: null }],
+            blocks: [],
+            blocked: true,
+            ...statusPatch,
+          },
+          body: '',
+        })),
+      });
+    },
+  );
+
+  await page.goto(`/projects/${KEY}/issues/1`);
+  const trigger = page.getByTestId('issue-status-select');
+  await expect(trigger).toContainText('할 일');
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  // Radix 는 옵션 초점을 비동기로 옮긴다 — 한 칸마다 초점이 닿은 것을 보고 다음 키를 누른다.
+  await expect(page.getByTestId('issue-status-option-1')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByTestId('issue-status-option-2')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByTestId('issue-status-option-3')).toBeFocused();
+  if (holdEnter) await page.keyboard.down('Enter');
+  else await page.keyboard.press('Enter');
+  await expect(page.getByTestId('status-done-blocked-cancel')).toBeFocused();
+  return patches;
 }
 
 test.describe('의존성', () => {
@@ -353,5 +412,54 @@ test.describe('의존성', () => {
       expect(rowBox.height, '행이 두 줄로 늘지 않음').toBeLessThan(title.height * 2);
       expect(title.x + title.width - statusBox.x, '제목이 남는 폭을 대부분 씀').toBeGreaterThan((rowBox.width - 24) * 0.75);
     }).toPass();
+  });
+
+  // WP-3610 — 「완료」를 고른 Enter 의 기본 동작(누르고 있으면 자동 반복 keydown 도)이 새로 초점을 받은 「취소」를 눌러 확인창이 닫혔다.
+  test('「완료」를 고른 Enter 를 누르고 있어도 확인창이 열린 채 남는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    const patches = await openDoneConfirmByKeyboard(page, { holdEnter: true });
+    const dialog = page.getByTestId('status-done-blocked-dialog');
+    // 떼지 않고 다시 down 하면 repeat=true 인 keydown 이 간다.
+    await page.keyboard.down('Enter');
+    // 「닫히지 않는다」 — 닫히는 중(퇴장 애니메이션)에도 보이므로 열림 상태가 유지되는지 본다.
+    await expectStays(page, () => dialog.getAttribute('data-state'), 'open');
+    await expect(page.getByTestId('status-done-blocked-cancel')).toBeFocused();
+    await page.keyboard.up('Enter');
+    expect(patches.count()).toBe(0);
+    // 뗐다가 새로 누른 Enter 는 「취소」를 그대로 누른다.
+    await page.keyboard.press('Enter');
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByTestId('issue-status-select')).toBeFocused();
+  });
+
+  // WP-3610 — 확인창을 연 요소(Select 옵션)는 이미 사라져, 닫으면 초점이 body 로 빠졌다.
+  for (const close of ['Esc', '취소'] as const) {
+    test(`완료 확인창을 「${close}」로 닫으면 초점이 상태 칸으로 돌아온다`, { tag: '@input' }, async ({ authenticatedPage: page }) => {
+      const patches = await openDoneConfirmByKeyboard(page);
+      await page.keyboard.press(close === 'Esc' ? 'Escape' : 'Enter');
+      await expect(page.getByTestId('status-done-blocked-dialog')).toHaveCount(0);
+      const trigger = page.getByTestId('issue-status-select');
+      await expect(trigger).toBeFocused();
+      await expect(trigger).toContainText('할 일');
+      expect(patches.count()).toBe(0);
+    });
+  }
+
+  // WP-3610 — 저장이 창이 닫힌 뒤까지 걸리면 상태 칸이 잠겨 있다. 잠금이 풀릴 때 초점이 돌아와야 한다.
+  test('완료 확인창을 「완료로 변경」로 닫으면 저장이 늦어도 초점이 상태 칸으로 돌아온다', { tag: '@input' }, async ({
+    authenticatedPage: page,
+  }) => {
+    const patchGate = gate();
+    const patches = await openDoneConfirmByKeyboard(page, { patchGate: patchGate.p });
+    await page.keyboard.press('Tab');
+    await expect(page.getByTestId('status-done-blocked-confirm')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('status-done-blocked-dialog')).toHaveCount(0);
+    const trigger = page.getByTestId('issue-status-select');
+    await expect(trigger).toBeDisabled();
+    patchGate.release();
+    await expect(trigger).toBeEnabled();
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toContainText('완료');
+    expect(patches.lastBody()).toMatchObject({ statusId: 3 });
   });
 });
