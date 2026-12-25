@@ -2,7 +2,7 @@
 // WP-1611: 마지막 단계(헤더 넣기, docked)의 진입 순서·이력(160 미만 진입, 200 초과 해제)·헤더 자리 없는 화면도 본다.
 import { describe, expect, it } from 'vitest'
 
-import { type HeaderDensityState, nextHeaderDensityState, titleLeadDeficit } from './headerDensity'
+import { chipExpandDisplacement, type HeaderDensityState, nextHeaderDensityState, titleLeadDeficit } from './headerDensity'
 
 /** 테스트용 상태 — 생략한 단계는 꺼져 있다. */
 const state = (partial: Partial<HeaderDensityState> = {}): HeaderDensityState => ({ folded: false, circle: false, docked: false, ...partial })
@@ -125,6 +125,56 @@ describe('nextHeaderDensityState — 헤더 넣기(docked, WP-1611)', () => {
     const undocked = step(201, state({ folded: true, circle: true, docked: true }))
     expect(undocked.docked).toBe(false)
     expect(step(170, undocked).docked).toBe(false)
+  })
+})
+
+// WP-3539 리뷰 후속: 앞 요소 몫을 푸는 문턱에도 더하면 패널을 닫아도 동그라미로 남는다.
+describe('nextHeaderDensityState — 제목 앞 요소가 있을 때 동그라미 풀기(WP-3539)', () => {
+  it.each([
+    // 틀이 가운데에 있으면 칩을 풀어도 왼쪽 끝은 54px 만 옮긴다 — 전과 같은 268px 를 넘으면 푼다.
+    ['가운데, 268px', 268, 52, 54, true],
+    ['가운데, 269px', 269, 52, 54, false],
+    // 액션에 막혀 있으면 108px 를 옮긴다 — 268px 에서 풀면 연월이 잘려 곧 다시 줄어든다.
+    ['액션에 막힘, 269px', 269, 52, 108, true],
+    ['액션에 막힘, 320px', 320, 52, 108, true],
+    ['액션에 막힘, 321px', 321, 52, 108, false],
+    ['앞 요소 없음, 269px', 269, 0, 108, false],
+  ])('%s', (_name, rawSpace, leadDeficit, circleDisplacement, stays) => {
+    const base = { hasAuxiliaryActions: false, foldDisplacement: 0, leadDeficit }
+    const next = nextHeaderDensityState({ ...base, titleSpace: rawSpace - leadDeficit, circleDisplacement, current: state({ circle: true }) })
+    expect(next).toEqual(state({ circle: stays }))
+    // 푼 자리에서 다시 재도 그대로여야 한다 — 풀었다 줄이기를 되풀이하지 않는다.
+    if (!stays) expect(nextHeaderDensityState({ ...base, titleSpace: rawSpace - circleDisplacement - leadDeficit, circleDisplacement, current: next })).toEqual(next)
+  })
+})
+
+describe('nextHeaderDensityState — 제목 앞 요소가 있을 때 헤더 넣기 풀기(WP-3539)', () => {
+  it.each([
+    // 앞 요소가 40px 보다 넓으면 전과 같은 200px 를 넘어도 제목 자리가 160px 이 될 때까지 기다린다.
+    ['앞 52px, 211px', 211, 52, true],
+    ['앞 52px, 212px', 212, 52, false],
+    ['앞 20px, 200px', 200, 20, true],
+    ['앞 20px, 201px', 201, 20, false],
+  ])('%s', (_name, rawSpace, leadDeficit, stays) => {
+    const measureAt = (current: HeaderDensityState) => nextHeaderDensityState({
+      titleSpace: rawSpace - leadDeficit, leadDeficit, hasAuxiliaryActions: false, hasDockSlot: true, foldDisplacement: 0, current,
+    })
+    const next = measureAt(state({ circle: true, docked: true }))
+    expect(next).toEqual(state({ circle: true, docked: stays }))
+    // 숨긴 틀은 돌아갈 자리에 그대로 있어 푼 뒤에도 같은 값이 재진다 — 다시 들어가지 않아야 한다.
+    expect(measureAt(next)).toEqual(next)
+  })
+})
+
+describe('chipExpandDisplacement', () => {
+  it.each([
+    ['정지선이 멀다', 1000, 54],
+    ['정지선이 54px 앞', 354, 54],
+    ['정지선이 34px 앞', 334, 74],
+    ['이미 정지선에 닿음', 300, 108],
+    ['정지선을 넘어도 폭 차이까지만', 200, 108],
+  ])('%s: 정지선 %ipx → %ipx', (_name, rightStop, expected) => {
+    expect(chipExpandDisplacement({ circleRight: 300, rightStop })).toBe(expected)
   })
 })
 

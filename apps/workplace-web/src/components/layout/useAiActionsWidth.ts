@@ -9,7 +9,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 
 import { TOP_CENTER_FRAME_SELECTOR } from '@/components/ai/aiPanelSurface'
 
-import { COVER_TITLE_SELECTOR, isModalCover } from './headerDensity'
+import { COVER_TITLE_SELECTOR, isModalCover, readActionsRoom } from './headerDensity'
 import { useActiveDensityHeader, useHeaderDensity } from './HeaderDensityContext'
 import { createShellRootObserver, touchesFrame } from './shellRootObserver'
 
@@ -19,19 +19,6 @@ const ACTIONS_SELECTOR = '[data-ai-actions]'
 const COVER_ACTIONS_SELECTOR = '[data-ai-cover-actions]'
 /** 상단 가운데 틀 표식(TopCenterSlot 의 data-ai-chip — 폭이 칩 폭과 같다, 검색은 absolute). */
 const CHIP_SELECTOR = TOP_CENTER_FRAME_SELECTOR
-
-/** 페이지 좌우 여백(pageGutterClass px-4) — 칩 오프셋의 「여백 16」이 이미 세는 몫이라 액션 자리에서 뺀다. */
-const PAGE_GUTTER = 16
-
-/**
- * 액션 왼쪽 끝에서 본문 오른쪽 끝(여백 제외)까지의 거리 — 보통은 액션이 본문 오른쪽 끝에 붙어 액션 폭과 같다.
- * 홈은 제목 줄을 가운데 1440px 로 모아 액션 오른쪽이 비므로 그 빈 폭까지 더해야 칩이 액션 앞에서 멈춘다(WP-3327).
- */
-function readActionsRoom(header: HTMLElement | null, actions: HTMLElement | null) {
-  if (!header || !actions) return 0
-  const box = actions.getBoundingClientRect()
-  return Math.max(box.width, header.getBoundingClientRect().right - PAGE_GUTTER - box.left)
-}
 
 /** 페이지를 덮은 화면(첨부 미리 보기) — 머리 줄 액션(없으면 null)과, 옆 패널이 닫힌 채 화면 전체를 덮었는지(modal). */
 interface Cover {
