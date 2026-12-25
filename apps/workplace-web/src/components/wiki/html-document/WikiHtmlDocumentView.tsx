@@ -92,6 +92,10 @@ const LOCKED_ELSEWHERE_BY_ME = '다른 창에서 편집 중입니다 — 그 창
 /** 문서가 flush 에 답하지 않았을 때의 안내(WP-3505) — 「저장」(보내지 않음)·「소스」 전환(옮김)·「소스 복사」(복사함). */
 const SAVE_UNANSWERED = '문서가 응답하지 않아 마지막으로 고친 내용을 받지 못해 저장하지 않았습니다. 잠시 뒤 다시 저장하거나 「소스」에서 확인하고 저장해 주세요'
 const SOURCE_UNANSWERED = '문서가 응답하지 않아 마지막으로 고친 내용이 빠졌을 수 있습니다. 소스를 확인해 주세요'
+/** 문서가 답하지 않는 동안 스크립트 스위치를 바꿨을 때의 안내(WP-3505) — 받은 것까지로 다시 띄웠다. */
+const SWITCH_UNANSWERED = '스크립트 설정은 바꿨지만, 문서가 응답하지 않아 마지막으로 고친 내용이 빠졌을 수 있습니다. 내용을 확인해 주세요'
+/** 문서의 답을 기다리는 사이 AI 「적용」 등으로 편집 화면이 바뀌어 누른 일(「저장」·「소스」·「소스 복사」)을 멈췄을 때의 안내(WP-3505). */
+const SCREEN_CHANGED = '문서의 응답을 기다리는 사이 편집 화면이 바뀌어 멈췄습니다. 바뀐 내용을 확인하고 다시 눌러 주세요'
 const COPIED = '고치던 소스를 복사했습니다'
 const COPIED_UNANSWERED = '고치던 소스를 복사했습니다. 문서가 응답하지 않아 마지막으로 고친 내용은 빠졌을 수 있습니다'
 /** 편집 세션이 열린 동안 「수정 잠금」을 막는 이유(WP-3210) — 잠그면 저장이 409 로 거절돼 헷갈린다. */
@@ -118,7 +122,7 @@ export interface WikiHtmlDocumentShare {
  *   PUT(version 충돌 409 면 알리고 다시 받은 version 으로 기준을 옮긴다 — 소스는 남기고, 다시 저장하면 바꾼다), 「취소」는 잠금을 풀고 고친 내용을 버린다.
  *   신호·저장이 403·404 로 거절되면(권한 상실·문서 없음, WP-3469) 위 띠로 저장되지 않는다고 알리고 고치던 내용을 화면에 남긴다.
  *   잠금을 잃었는데 마지막 입력이 남지 않았을 때도 같다(WP-3476).
- *   보이는 화면의 문서가 답하지 않아 iframe 에 남은 입력을 못 받았으면 「저장」은 보내지 않고, 「소스」·「소스 복사」는 빠졌을 수 있다고 알린다(WP-3505).
+ *   보이는 화면의 문서가 답하지 않아 iframe 에 남은 입력을 못 받았으면 「저장」은 보내지 않고, 「소스」·「소스 복사」·스크립트 스위치는 빠졌을 수 있다고 알린다(WP-3505).
  *   다른 사람에겐 위 띠 「○○ 님이 편집 중입니다」를 띄우고 편집·다시 올리기를 막는다(서버도 막는다). 스페이스 소유자는 「잠금 풀기」로 강제로 푼다.
  * - 다시 올리기: 고른 파일 원본으로 바꾼다(지금 version 기준). 원본 내려받기: octet-stream Blob 저장(앱 창은 이동하지 않는다).
  * - 공유: 노트와 같은 공유 창(스페이스 편집자만). 버전 기록: 판 목록 + 원본 미리보기 + 되돌리기(편집자만).
@@ -147,12 +151,18 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
   const setEditLock = useSetPageEditLock(page.id)
   // 편집 중 화면 — 편집을 시작할 때(새로·이어 고치기) 시작 소스로 보이는 화면을 띄운다. 편집이 끝나면 그대로 두고 다음 시작이 덮는다(편집 중에만 읽는다).
   const [screen, setScreen] = useState<EditScreen>({ kind: 'source' })
+  // 마지막 화면 세대 — 화면을 바꿀 때마다 바로 올린다. 문서의 답을 기다리던 쪽이 다시 그리기 전에도 그사이 화면이 바뀐 것을 알게(WP-3505).
+  const screenKeyRef = useRef(0)
+  const changeScreen = (next: (key: number) => EditScreen) => {
+    screenKeyRef.current += 1
+    setScreen(next(screenKeyRef.current))
+  }
   /**
    * 기준 원본으로 보이는 화면을 (다시) 띄운다 — 세대를 올려 화면을 새로 만든다. scripts 는 노트 스크립트 허용을 따질 소스(WP-1290) —
    * 편집을 열 때·소스에서 돌아올 때·AI 적용 때는 base 와 같고, 스위치가 바뀌어 다시 띄울 때(rebaseVisual)는 앞 것을 그대로 둔다.
    */
   const showVisual = (base: string, scripts: string = base) =>
-    setScreen((s) => ({ kind: 'visual', base, scripts, key: (s.kind === 'visual' ? s.key : 0) + 1 }))
+    changeScreen((key) => ({ kind: 'visual', base, scripts, key }))
   // 저장이 version 충돌(코드 없는 409)로 막혔는지 — 다시 받은 페이지의 version 으로 기준을 옮겨, 다음 「저장」이 같은 409 에 갇히지 않게 한다.
   // 잠금 409(HTML_LOCKED·PAGE_EDIT_LOCKED)에는 옮기지 않는다 — 그 사람이 저장한 뒤의 다음 「저장」이 알림 없이 덮게 된다(WP-3476).
   // 먼저 저장된 남의 내용은 서버가 버전 기록에 남기므로, 알림을 본 뒤 다시 저장하면 지금 소스로 바꾸고 되돌릴 수도 있다.
@@ -206,14 +216,20 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
   }
   /**
    * 지금 고친 소스 — 보이는 화면이면 iframe 에 남은 입력까지 받아 되돌린다. 문서가 답하지 않았으면 complete=false(받은 것까지의 소스, WP-3505).
-   * 받는 사이 그 편집이 끝났으면(취소 뒤 새 편집 포함) null — 옛 소스를 새 편집에 넣지 않는다.
+   * 받는 사이 그 편집이 끝났으면(취소 뒤 새 편집 포함) null — 옛 소스를 새 편집에 넣지 않는다. 편집은 그대로인데 화면의 기준이 바뀌었어도(AI 「적용」 등)
+   * 받은 소스는 옛 것이라 버리고, 누른 일이 멈췄다고 알린 뒤 null 이다(WP-3505).
    */
   const latestSource = async (): Promise<HtmlFlushedSource | null> => {
     const token = session.lockToken()
+    const key = screenKeyRef.current
     let next: HtmlFlushedSource | null = null
     if (screen.kind === 'visual' && visualRef.current) next = await visualRef.current.flush()
     else if (draftRef.current) next = { html: draftRef.current.html, complete: true }
     if (session.lockToken() !== token) return null
+    if (screenKeyRef.current !== key) {
+      toast.warning(SCREEN_CHANGED, { id: `html-edit-screen-changed-${page.id}` })
+      return null
+    }
     if (next) onVisualChange(next.html)
     return next
   }
@@ -222,11 +238,17 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
     const source = await latestSource()
     if (source) await copyToClipboard(source.html, { success: source.complete ? COPIED : COPIED_UNANSWERED })
   }
+  const toSourceRef = useRef(false)
   /** 편집 중 「소스」 — 보이는 화면에서 고친 것을 소스에 넣고 소스 + 미리보기로. */
   const toSourceView = async () => {
-    const source = await latestSource()
+    // 답을 기다리는 사이 또 누르면 넘긴다 — 뒤 것이 앞 것이 바꾼 화면을 보고 멈췄다고 알리지 않게.
+    if (toSourceRef.current) return
+    toSourceRef.current = true
+    const source = await latestSource().finally(() => {
+      toSourceRef.current = false
+    })
     if (!source) return
-    setScreen({ kind: 'source' })
+    changeScreen(() => ({ kind: 'source' }))
     if (!source.complete) toast.warning(SOURCE_UNANSWERED, { id: `html-edit-source-unanswered-${page.id}` })
   }
   /** 편집 중 「편집」 — 소스에서 고친 것으로 보이는 화면을 다시 띄운다. */
@@ -235,9 +257,12 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
     if (cur) showVisual(cur.html)
   }
   /** 노트 스크립트 스위치가 바뀜(보이는 화면) — 고친 것까지 소스에 넣고 그 소스로 다시 띄운다. 허용을 따질 소스는 그대로(고친 글자는 스크립트를 더하지 못한다). */
-  const rebaseVisual = (next: string) => {
-    onVisualChange(next)
-    setScreen((s) => (s.kind === 'visual' ? { ...s, base: next, key: s.key + 1 } : s))
+  const rebaseVisual = ({ html, complete }: HtmlFlushedSource) => {
+    // 남은 입력을 받는 사이 화면이 바뀌었으면(AI 「적용」·「소스」) 옛 소스로 덮지 않는다 — 다음 화면은 바뀐 스위치로 뜬다(WP-3505).
+    if (screen.kind !== 'visual' || screen.key !== screenKeyRef.current) return
+    onVisualChange(html)
+    showVisual(html, screen.scripts)
+    if (!complete) toast.warning(SWITCH_UNANSWERED, { id: `html-edit-switch-unanswered-${page.id}` })
   }
   /** AI 「적용」(보이는 화면) — 결과로 소스를 통째로 바꾸고 화면을 그 소스로 다시 띄운다(저장은 「저장」). */
   const replaceFromAi = (next: string) => {

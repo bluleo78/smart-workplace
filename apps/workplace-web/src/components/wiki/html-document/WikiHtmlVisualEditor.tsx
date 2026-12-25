@@ -60,8 +60,11 @@ export function WikiHtmlVisualEditor({
   title: string
   onChange: (html: string) => void
   onReplace: (html: string) => void
-  /** 노트 스크립트 스위치가 바뀌어 다시 띄워야 할 때 — 지금까지 고친 소스를 넘긴다(부르는 화면이 그것을 base 로 새로 띄운다). */
-  onRebase: (html: string) => void
+  /**
+   * 노트 스크립트 스위치가 바뀌어 다시 띄워야 할 때 — 지금까지 고친 소스를 넘긴다(부르는 화면이 그것을 base 로 새로 띄운다).
+   * complete 가 false 면 문서가 답하지 않아 마지막 입력이 빠졌을 수 있다(WP-3505).
+   */
+  onRebase: (source: HtmlFlushedSource) => void
   handleRef?: Ref<WikiHtmlVisualEditorHandle>
 }) {
   // 노트 스크립트(WP-1290) — 줄(스위치)이 이 문서를 세게 알리고, 실행 여부는 허용한 묶음과 바로 견준 값을 띄울 때 굳힌다.
@@ -87,6 +90,15 @@ export function WikiHtmlVisualEditor({
   // WP-3505: 화면을 떠날 때 모으던 입력을 편집 세션에 넣는다. layout effect 정리는 부모 화면의 세션 정리(passive effect — useHtmlEditSession 의
   // flushAndRelease)보다 먼저 돌아, 마지막 글자까지 임시 저장본으로 간다. 「취소」·편집 종료로 사라질 때는 세션이 이미 없어 버려진다.
   useLayoutEffect(() => () => emitPending(), [emitPending])
+  // 이 화면이 사라졌는지 — 「취소」·떠나기 뒤에 늦게 풀린 기다림이 다시 띄우거나 알리지 않게(WP-3505).
+  // AI 「적용」처럼 아직 사라지기 전에 바뀐 것은 부르는 화면이 가린다.
+  const goneRef = useRef(false)
+  useLayoutEffect(() => {
+    goneRef.current = false
+    return () => {
+      goneRef.current = true
+    }
+  }, [])
   useImperativeHandle(
     handleRef,
     () => ({
@@ -103,7 +115,9 @@ export function WikiHtmlVisualEditor({
   useEffect(() => {
     if (allowed === pageScripts || rebasing.current) return
     rebasing.current = true
-    void flush().then(({ edits }) => onRebase(prepared.apply(edits)))
+    void flush().then(({ edits, complete }) => {
+      if (!goneRef.current) onRebase({ html: prepared.apply(edits), complete })
+    })
   }, [allowed, pageScripts, flush, onRebase, prepared])
   // WP-3478: 새 창이 옛 기준 문서를 다시 로드하면 지금 소스로 iframe 만 다시 띄운다(알아채기는 useHtmlFrameReload — WP-3488).
   const track = useHtmlFrameReload(token, () => {
@@ -199,7 +213,7 @@ export function WikiHtmlVisualEditor({
       <SandboxedHtmlFrame
         key={frame.generation}
         ref={frameRef}
-        onLoad={frameLoaded}
+        onLoad={(e) => frameLoaded(e.currentTarget.contentWindow)}
         allowScripts
         pageScripts={pageScripts}
         // 고정 높이로 스스로 스크롤 — 스크롤바 칸이 문서 배경 위에 그려지게 body 가 스크롤을 맡는다(WP-1749).

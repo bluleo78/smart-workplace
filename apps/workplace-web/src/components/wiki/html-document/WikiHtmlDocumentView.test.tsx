@@ -82,6 +82,13 @@ function muteFrame() {
   return { held, respond }
 }
 
+/** 문서가 답하지 않을 때의 「저장」 안내(WP-3505). */
+const SAVE_UNANSWERED_TEXT = /마지막으로 고친 내용을 받지 못해 저장하지 않았습니다/
+/** 답을 기다리는 사이 AI 「적용」 등으로 화면이 바뀌었을 때의 안내(WP-3505). */
+const SCREEN_CHANGED_TEXT = /문서의 응답을 기다리는 사이 편집 화면이 바뀌어/
+/** 문서가 답하지 않을 때 스크립트 스위치를 바꾼 뒤의 안내(WP-3505). */
+const SWITCH_UNANSWERED_TEXT = /스크립트 설정은 바꿨지만/
+
 /** 잠금 요청 기록 — 편집 시작(POST)·끝내기(DELETE 쿼리) 순서를 본다. */
 type LockCall = { method: string; query?: string }
 
@@ -2043,17 +2050,22 @@ test('AI로 고칠 곳으로 고른 요소는 폭이 바뀌어 iframe 이 다시
   expect(screen.queryByTestId('wiki-html-embed-chip')).not.toBeInTheDocument()
 })
 
-test('「저장」이 iframe 의 답을 기다리는 사이 폭이 바뀌어도 고친 내용이 저장된다(WP-3478)', async () => {
+test('「저장」이 iframe 의 답을 기다리는 사이 폭이 바뀌면 저장하지 않고 알리며, 다시 누르면 고친 내용이 저장된다(WP-3478·WP-3505)', async () => {
   const { saves, handler } = captureSaves()
   const { user } = open({ handlers: [handler] })
-  await user.click(await screen.findByTestId('wiki-html-mode-edit'))
-  await screen.findByTestId('wiki-html-visual-frame')
+  await openVisual(user)
   editHeading('기다리는 사이')
-  // flush 답은 보내지 않는다.
-  muteFrame()
+  // flush 답은 보내지 않는다 — 옛 창에 남은 글자가 있었는지 알 수 없다.
+  const frame = muteFrame()
   await user.click(screen.getByTestId('wiki-html-source-save'))
   moveFrame()
   visualFrame().send({ event: 'ready' })
+  expect(await screen.findByText(SAVE_UNANSWERED_TEXT)).toBeInTheDocument()
+  expect(saves).toHaveLength(0)
+  // 받은 것까지는 새 화면에 남아 있고, 다시 저장하면 옛 원본이 아니라 그 내용이 간다.
+  expect(visualFrame().srcdoc).toContain('기다리는 사이</h1>')
+  frame.respond()
+  await user.click(screen.getByTestId('wiki-html-source-save'))
   await waitFor(() => expect(saves).toHaveLength(1))
   expect(saves[0]).toContain('<h1>기다리는 사이</h1>')
 })
@@ -2086,36 +2098,98 @@ test('친 직후 「취소」하면 임시 저장본을 보내지 않는다(WP-3
   expect(beats).toHaveLength(0)
 })
 
-test('친 직후 AI 「적용」 결과를 옛 글자가 덮지 않는다(WP-3505)', async () => {
-  const fixed = '<!doctype html><html><head><title>분기 대시보드</title></head><body><h1>AI 결과</h1></body></html>'
-  const { beats, handler } = recordBeats()
-  let asked = 0
-  const { user, unmount } = open({
-    handlers: [
-      handler,
-      http.post(`/api/v1/wiki/pages/${PAGE_ID}/ai`, () => {
-        asked += 1
-        return HttpResponse.json({ correlationId: 'corr-late' })
-      }),
-    ],
-  })
-  await openVisual(user)
+/** AI 결과로 쓰는 문서. */
+const AI_FIXED = '<!doctype html><html><head><title>분기 대시보드</title></head><body><h1>AI 결과</h1></body></html>'
+/** 「AI로 고치기」 요청을 받는 핸들러. */
+const aiStartHandler = () => http.post(`/api/v1/wiki/pages/${PAGE_ID}/ai`, () => HttpResponse.json({ correlationId: 'corr-late' }))
+
+/** 보이는 화면에서 「AI로 고치기」를 보내 결과(AI_FIXED)를 받고 「적용」 단추를 돌려준다. */
+async function readyToApplyAi(user: ScreenUser) {
   await user.click(screen.getByTestId('wiki-html-visual-ai'))
   await user.click(screen.getByTestId('wiki-html-embed-ai-input'))
   await user.paste('제목을 바꿔 줘')
   await user.keyboard('{Enter}')
-  await waitFor(() => expect(asked).toBe(1))
-  act(() => {
-    emitAiStreamEvent('wiki.ai.delta', { correlationId: 'corr-late', text: fixed })
-    emitAiStreamEvent('wiki.ai.done', { correlationId: 'corr-late' })
+  // 요청의 응답(correlationId)을 받아 입력 칸이 결과를 기다리는 상태가 된 뒤라야 이벤트를 받는다.
+  await waitFor(() => {
+    act(() => {
+      emitAiStreamEvent('wiki.ai.delta', { correlationId: 'corr-late', text: AI_FIXED })
+      emitAiStreamEvent('wiki.ai.done', { correlationId: 'corr-late' })
+    })
+    expect(screen.getByTestId('wiki-html-embed-ai-apply')).toBeInTheDocument()
   })
-  const apply = await screen.findByTestId('wiki-html-embed-ai-apply')
+  return screen.getByTestId('wiki-html-embed-ai-apply')
+}
+
+test('친 직후 AI 「적용」 결과를 옛 글자가 덮지 않는다(WP-3505)', async () => {
+  const { beats, handler } = recordBeats()
+  const { user, unmount } = open({ handlers: [handler, aiStartHandler()] })
+  await openVisual(user)
+  const apply = await readyToApplyAi(user)
   typeHeadingTwice('옛 가', '옛 가나다')
   fireEvent.click(apply)
   await waitFor(() => expect(visualFrame().srcdoc).toContain('AI 결과</h1>'))
   // 「저장」은 새 화면에 소스를 다시 물어 덮인 것을 가린다 — 떠날 때 임시 저장본으로 가는 편집 세션의 소스를 본다.
   unmount()
-  await waitFor(() => expect(beats.at(-1)?.html).toBe(fixed))
+  await waitFor(() => expect(beats.at(-1)?.html).toBe(AI_FIXED))
+})
+
+test.each([
+  ['문서가 뜨기 전', false],
+  ['문서가 바쁠 때', true],
+])('「저장」이 답을 기다리는 사이 AI 「적용」을 누르면 옛 소스를 저장하지 않고, 다시 누르면 AI 결과가 저장된다 — %s(WP-3505)', async (_, heard) => {
+  const { saves, handler } = captureSaves()
+  const { user } = open({ handlers: [handler, aiStartHandler()] })
+  onFlush = () => {}
+  await openVisual(user)
+  const apply = await readyToApplyAi(user)
+  if (heard) editHeading('옛 글자')
+  fireEvent.click(screen.getByTestId('wiki-html-source-save'))
+  fireEvent.click(apply)
+  expect(await screen.findByText(SCREEN_CHANGED_TEXT)).toBeInTheDocument()
+  expect(visualFrame().srcdoc).toContain('AI 결과</h1>')
+  expect(saves).toHaveLength(0)
+  onFlush = (reply) => reply()
+  await user.click(screen.getByTestId('wiki-html-source-save'))
+  await waitFor(() => expect(saves).toEqual([AI_FIXED]))
+})
+
+/** 제목 줄 아래 스크립트 스위치. */
+const scriptSwitch = () => within(screen.getByTestId('wiki-html-script-bar')).getByRole('switch', { name: '스크립트 실행' })
+
+test('문서가 답하지 않을 때 스크립트 스위치를 바꾸면, 받은 것까지로 다시 띄우고 빠졌을 수 있다고 알린다(WP-3505)', async () => {
+  const { user } = open()
+  await openVisual(user)
+  editHeading('받은 글자')
+  muteFrame()
+  await user.click(scriptSwitch())
+  expect(await screen.findByText(SWITCH_UNANSWERED_TEXT)).toBeInTheDocument()
+  expect(visualFrame().srcdoc).toContain('document.body.dataset.ran = "1"')
+  expect(visualFrame().srcdoc).toContain('받은 글자</h1>')
+})
+
+test('문서가 답하면 스크립트 스위치를 바꿔도 빠졌을 수 있다고 알리지 않는다(WP-3505)', async () => {
+  const { user } = open()
+  await openVisual(user)
+  editHeading('받은 글자')
+  await user.click(scriptSwitch())
+  await waitFor(() => expect(visualFrame().srcdoc).toContain('document.body.dataset.ran = "1"'))
+  expect(visualFrame().srcdoc).toContain('받은 글자</h1>')
+  expect(screen.queryByText(SWITCH_UNANSWERED_TEXT)).not.toBeInTheDocument()
+})
+
+test('스크립트 스위치가 답을 기다리는 사이 AI 「적용」을 누르면 옛 소스가 AI 결과를 덮지 않는다(WP-3505)', async () => {
+  const { user } = open({ handlers: [aiStartHandler()] })
+  await openVisual(user)
+  const apply = await readyToApplyAi(user)
+  editHeading('옛 글자')
+  const frame = muteFrame()
+  await user.click(scriptSwitch())
+  await waitFor(() => expect(frame.held).toHaveLength(1))
+  fireEvent.click(apply)
+  await waitFor(() => expect(visualFrame().srcdoc).toContain('AI 결과</h1>'))
+  await settleAbsence(HTML_TEXT_EDIT_FLUSH_GIVE_UP_MS)
+  expect(visualFrame().srcdoc).toContain('AI 결과</h1>')
+  expect(screen.queryByText(SWITCH_UNANSWERED_TEXT)).not.toBeInTheDocument()
 })
 
 test('친 직후 폭이 바뀌어도 방금 친 글자가 새 화면에 있다(WP-3505)', async () => {
@@ -2587,9 +2661,6 @@ test('앞 임시 저장이 응답하지 않은 채 화면을 떠나면 마지막
   }
 })
 
-/** 문서가 답하지 않을 때의 「저장」 안내(WP-3505). */
-const SAVE_UNANSWERED_TEXT = /마지막으로 고친 내용을 받지 못해 저장하지 않았습니다/
-
 /** 가짜 타이머를 켜고 run 을 돌린다. */
 async function withFakeTimers(run: () => Promise<void>) {
   vi.useFakeTimers({ shouldAdvanceTime: true })
@@ -2696,6 +2767,33 @@ test('문서가 답하지 않을 때 「소스」로 옮기면 마지막 글자�
     await user.click(screen.getByTestId('wiki-html-source-save'))
     await waitFor(() => expect(saves).toHaveLength(1))
     expect(saves[0]).toContain('<h1>받은 글자</h1>')
+  }))
+
+test('문서가 답하지 않을 때 「소스」를 두 번 눌러도 화면이 바뀌어 멈췄다고 알리지 않는다(WP-3505)', () =>
+  withFakeTimers(async () => {
+    const { user } = open()
+    await openVisual(user)
+    editHeading('받은 글자')
+    muteFrame()
+    await user.click(screen.getByTestId('wiki-html-mode-source'))
+    await advance(HTML_TEXT_EDIT_FLUSH_GIVE_UP_MS / 2)
+    await user.click(screen.getByTestId('wiki-html-mode-source'))
+    await advance(HTML_TEXT_EDIT_FLUSH_GIVE_UP_MS * 2)
+    expect(sourceValue()).toContain('<h1>받은 글자</h1>')
+    expect(screen.queryByText(SCREEN_CHANGED_TEXT)).not.toBeInTheDocument()
+  }))
+
+test('문서가 답하지 않을 때 스크립트 스위치를 바꾸고 바로 「취소」하면 빠졌을 수 있다고 알리지 않는다(WP-3505)', () =>
+  withFakeTimers(async () => {
+    const { user } = open()
+    await openVisual(user)
+    const frame = muteFrame()
+    await user.click(scriptSwitch())
+    await waitFor(() => expect(frame.held).toHaveLength(1))
+    fireEvent.click(screen.getByTestId('wiki-html-source-cancel'))
+    await advance(HTML_TEXT_EDIT_FLUSH_GIVE_UP_MS * 2)
+    expect(screen.queryByTestId('wiki-html-visual')).not.toBeInTheDocument()
+    expect(screen.queryByText(SWITCH_UNANSWERED_TEXT)).not.toBeInTheDocument()
   }))
 
 test('문서가 답하지 않을 때 「소스 복사」는 받은 것까지 복사하고 빠졌을 수 있다고 알린다(WP-3505)', () =>

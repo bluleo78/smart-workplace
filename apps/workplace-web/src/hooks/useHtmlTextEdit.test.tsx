@@ -62,7 +62,9 @@ function setup() {
   }
   /** 지금까지 알린 글자들. */
   const told = () => onChange.mock.calls.map(([edits]) => edits[0].html)
-  return { ...view, type, told, onChange, send, answer, reattach, flush, flushIds }
+  /** 지금 창의 iframe 이 load 된 것처럼 알린다. */
+  const loaded = (win = frame) => act(() => view.result.current.frameLoaded(win))
+  return { ...view, type, told, onChange, send, answer, reattach, flush, flushIds, loaded }
 }
 
 const advance = (ms: number) => act(() => void vi.advanceTimersByTime(ms))
@@ -210,12 +212,16 @@ test('답이 아예 오지 않은 flush 뒤의 새 flush 도 자기 답으로 �
   expect(next.value?.complete).toBe(true)
 })
 
-test('reset 하면 기다리던 flush 가 complete true 로 풀린다(WP-3505)', async () => {
-  const { flush, result } = setup()
+test.each([
+  ['메시지를 받은 적 있는 창이면 complete false', true],
+  ['아무 메시지도 받기 전이면 complete true', false],
+])('reset 하면 기다리던 flush 가 비우기 전 목록으로 바로 풀린다 — %s(WP-3505)', async (_, heard) => {
+  const { type, flush, result } = setup()
+  if (heard) type('받은 글자')
   const waiting = flush()
   act(() => result.current.reset())
   await settle()
-  expect(waiting.value).toEqual({ edits: [], complete: true })
+  expect(waiting.value).toEqual({ edits: heard ? [{ ref: 's:1', html: '받은 글자' }] : [], complete: !heard })
 })
 
 test('옛 창에 보낸 flush 는 새 창에 다시 보내지 않는다(WP-3505)', async () => {
@@ -270,8 +276,7 @@ test.each([
   ['ready 가 먼저', true],
   ['load 가 먼저', false],
 ])('문서가 스스로 다른 화면으로 바뀌면 답이 없어도 complete true 다 — %s(WP-3505)', async (_, readyFirst) => {
-  const { result, type, send, answer, flush } = setup()
-  const loaded = () => act(() => result.current.frameLoaded())
+  const { type, send, answer, flush, loaded } = setup()
   // 처음 뜸 — load 때 물은 것에 답한다. 그 뒤 답이 없으면 입력이 남았을 수 있다.
   if (readyFirst) send({ event: 'ready' })
   loaded()
@@ -292,4 +297,58 @@ test.each([
   const again = flush()
   await settle(GIVE_UP_MS)
   expect(again.value?.complete).toBe(false)
+})
+
+test.each([
+  ['ready 가 먼저', true],
+  ['load 가 먼저', false],
+])('처음 뜬 문서가 load 직후 바빠 답하지 않으면 complete false 다 — %s(WP-3505)', async (_, readyFirst) => {
+  const { send, flush, loaded } = setup()
+  if (readyFirst) send({ event: 'ready' })
+  loaded()
+  if (!readyFirst) send({ event: 'ready' })
+  const got = flush()
+  await settle(GIVE_UP_MS)
+  expect(got.value?.complete).toBe(false)
+})
+
+// 문서 스크립트가 읽는 중에 다른 주소로 옮기면 처음 문서의 load 없이 옮긴 문서의 load 만 온다.
+test('문서가 load 되기 전에 다른 화면으로 떠났으면(leave) 첫 load 뒤에도 complete true 다(WP-3505)', async () => {
+  const { send, flush, loaded } = setup()
+  send({ event: 'ready' })
+  send({ event: 'leave' })
+  // 떠나는 것만으로는 되돌리지 않는다 — iframe 을 옮겨 붙일 때도 옛 문서가 떠난다.
+  const leaving = flush()
+  await settle(GIVE_UP_MS)
+  expect(leaving.value?.complete).toBe(false)
+  loaded()
+  const got = flush()
+  await settle(GIVE_UP_MS)
+  expect(got.value?.complete).toBe(true)
+})
+
+// document.open 은 새 문서의 load 를 알림보다 먼저 내기도 한다(같은 프로세스의 iframe).
+test.each([
+  ['load 가 먼저', true],
+  ['알림이 먼저', false],
+])('문서가 스스로 다시 쓰였으면(rewritten) complete true 다 — %s(WP-3505)', async (_, loadFirst) => {
+  const { send, flush, loaded } = setup()
+  send({ event: 'ready' })
+  if (loadFirst) loaded()
+  send({ event: 'rewritten' })
+  if (!loadFirst) loaded()
+  const got = flush()
+  await settle(GIVE_UP_MS)
+  expect(got.value?.complete).toBe(true)
+})
+
+// 셸이 바뀌어 iframe 을 옮겨 붙이면, 새 창의 load 가 새 창을 붙이기 전에 올 수 있다.
+test('다른 창의 load 는 지금 붙은 창의 표시를 지우지 않는다(WP-3505)', async () => {
+  const { send, flush, loaded } = setup()
+  send({ event: 'ready' })
+  loaded()
+  loaded(document.body.appendChild(document.createElement('iframe')).contentWindow!)
+  const got = flush()
+  await settle(GIVE_UP_MS)
+  expect(got.value?.complete).toBe(false)
 })
