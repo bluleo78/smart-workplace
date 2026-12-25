@@ -14,7 +14,7 @@ import { calendarKeys } from './calendarKeys'
  * (['calendar','event',id] — calendarKeys.event 와 키가 달라 따로), 태그 목록(일정 수, 그 아래 구독 주소의 일정 수까지).
  */
 function invalidateTaggedEvents(qc: QueryClient) {
-  // 돌려준 Promise 를 onSuccess 가 그대로 돌려줘, mutateAsync 가 재조회까지 기다린다(전체 무효화 때와 같게).
+  // 돌려준 Promise 를 onSuccess 가 그대로 돌려줘, mutateAsync 가 재조회까지 기다린다(전체 무효화 때와 같게). 태그 지우기만 기다리지 않는다.
   return Promise.all([
     qc.invalidateQueries({ queryKey: calendarKeys.events }),
     qc.invalidateQueries({ queryKey: calendarKeys.eventDetails }),
@@ -62,7 +62,10 @@ export function useDeleteCalendarTag() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (id: number) => calendarTagsApi.remove(id),
-    onSuccess: () => invalidateTaggedEvents(qc),
+    // 재조회를 기다리지 않는다 — 일정 조회가 느리면 행이 사라진 뒤에도 초점을 옮길 호출부 콜백이 늦어진다(WP-3566).
+    onSuccess: () => {
+      void invalidateTaggedEvents(qc)
+    },
     onError: (e) => handleApiError(e, '태그를 지우지 못했습니다'),
   })
 }

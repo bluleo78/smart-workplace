@@ -11,9 +11,11 @@ interface CalendarTagDeleteDialogProps {
   onConfirm: () => void
   /** 내 캘린더에 Outlook 등 연동 계정이 있는지 — 있으면 「범주에서 온 태그는 다시 생길 수 있어요」 안내를 덧붙인다 */
   hasLinkedAccount: boolean
+  /** 닫힐 때 초점 처리 — 지운 행의 이웃으로 옮길 때 호출부가 쓴다(WP-3566) */
+  onCloseAutoFocus?: (e: Event) => void
 }
 
-export function CalendarTagDeleteDialog({ tag, onCancel, onConfirm, hasLinkedAccount }: CalendarTagDeleteDialogProps) {
+export function CalendarTagDeleteDialog({ tag, onCancel, onConfirm, hasLinkedAccount, onCloseAutoFocus }: CalendarTagDeleteDialogProps) {
   // 닫히는 동안에도 이름·안내·일정 수가 남게 마지막 대상을 든다(WP-3479) — 글에만 쓰고 열림은 tag 를 본다.
   const shown = useLastPresent(tag)
   const eventCount = shown?.eventCount ?? 0
@@ -33,6 +35,7 @@ export function CalendarTagDeleteDialog({ tag, onCancel, onConfirm, hasLinkedAcc
       // 붙은 일정이 없으면 영향 안내를 생략한다(공통 확인창 규칙, WP-488)
       impact={eventCount > 0 ? `붙어 있던 일정 ${eventCount}개에서 태그가 빠집니다.` : undefined}
       onConfirm={onConfirm}
+      onCloseAutoFocus={onCloseAutoFocus}
       contentTestId="calendar-tag-delete-confirm"
       confirmTestId="calendar-tag-delete-submit"
     />

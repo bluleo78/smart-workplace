@@ -64,6 +64,7 @@ import { useLastPresent } from '@/hooks/useLastPresent'
 import { useLatestLayout } from '@/hooks/useLatest'
 import { focusRow } from '@/hooks/useListFocusRescue'
 import { useMinuteNow } from '@/hooks/useMinuteNow'
+import { useNeighborFocusAfterDelete } from '@/hooks/useNeighborFocusAfterDelete'
 import { useResetOnChange } from '@/hooks/useResetOnChange'
 import { focusLostOrDetached } from '@/hooks/useRestoreFocusOnExit'
 import { buildCalendarContext } from '@/lib/aiScreenContext/builders/calendar'
@@ -590,6 +591,9 @@ export function CalendarPage() {
   const createCal = useCreateCalendar()
   const updateCal = useUpdateCalendar()
   const deleteCal = useDeleteCalendar()
+  // 캘린더·태그를 지운 뒤 초점을 이웃 행에 남긴다(WP-3566)
+  const calDeleteFocus = useNeighborFocusAfterDelete()
+  const tagDeleteFocus = useNeighborFocusAfterDelete()
   const resetCal = useResetCalendarEvents()
   // 리셋 확인 다이얼로그에 표시할 캘린더(null=닫힘).
   const [resettingCal, setResettingCal] = useState<Calendar | null>(null)
@@ -1335,7 +1339,14 @@ export function CalendarPage() {
     if (!deletingCal) return
     const { id } = deletingCal
     // 그사이 다른 캘린더의 확인 창을 열었으면 그 창은 닫지 않는다(WP-3479). 아래 모든 일정 삭제·태그 지우기도 같다.
-    deleteCal.mutate(id, { onSuccess: () => setDeletingCal((cur) => (cur?.id === id ? null : cur)) })
+    const focus = calDeleteFocus.begin(`calendar-${id}`)
+    deleteCal.mutate(id, {
+      onSuccess: () => {
+        setDeletingCal((cur) => (cur?.id === id ? null : cur))
+        focus.succeeded()
+      },
+      onError: focus.failed,
+    })
   }
 
   // 케밥 "모든 일정 삭제" → 확인 다이얼로그 오픈 — 사이드바 prop 참조 고정(WP-2799).
@@ -1359,7 +1370,14 @@ export function CalendarPage() {
   const confirmDeleteTag = () => {
     if (!deletingTag) return
     const { id } = deletingTag
-    deleteTag.mutate(id, { onSuccess: () => setDeletingTag((cur) => (cur?.id === id ? null : cur)) })
+    const focus = tagDeleteFocus.begin(`tag-${id}`)
+    deleteTag.mutate(id, {
+      onSuccess: () => {
+        setDeletingTag((cur) => (cur?.id === id ? null : cur))
+        focus.succeeded()
+      },
+      onError: focus.failed,
+    })
   }
 
   // 사이드바 태그 행이 여는 창들 — 인라인 화살표 대신 참조를 고정한 함수(WP-2799, setState 만 쓴다).
@@ -1667,6 +1685,7 @@ export function CalendarPage() {
         tag={deletingTag}
         onCancel={() => setDeletingTag(null)}
         onConfirm={confirmDeleteTag}
+        onCloseAutoFocus={tagDeleteFocus.onCloseAutoFocus}
         hasLinkedAccount={calendars.some((c) => !!c.accountEmail)}
       />
       <TagFeedDialog tag={feedTag} onOpenChange={(o) => !o && setFeedTagId(null)} />
@@ -1690,7 +1709,7 @@ export function CalendarPage() {
 
       {/* 캘린더 삭제 확인 다이얼로그 — 소속 일정이 어디로 가는지 알린다(WP-1140) */}
       <AlertDialog open={deletingCal != null} onOpenChange={(o) => !o && setDeletingCal(null)}>
-        <AlertDialogContent data-testid="calendar-delete-confirm">
+        <AlertDialogContent data-testid="calendar-delete-confirm" onCloseAutoFocus={calDeleteFocus.onCloseAutoFocus}>
           <AlertDialogHeader>
             <AlertDialogTitle>캘린더 삭제</AlertDialogTitle>
             <AlertDialogDescription>

@@ -43,6 +43,7 @@ export function CalendarTagSection({ onAddTag, onEditTag, onDeleteTag, onOpenTag
           // 32px 버튼(WP-3142, icon-sm = size-8) — 제목 줄 높이는 음수 마진으로 유지.
           className="-my-1.5 -mr-1"
           data-testid="calendar-tag-add"
+          data-focus-add
           aria-label="태그 추가"
           data-sheet-dismiss
           onClick={onAddTag}
@@ -58,7 +59,13 @@ export function CalendarTagSection({ onAddTag, onEditTag, onDeleteTag, onOpenTag
       )}
 
       {list.map((tag) => (
-        <div key={tag.id} data-testid={`calendar-tag-item-${tag.id}`} className="group flex min-h-8 items-center gap-2 text-sm">
+        // 삭제 뒤 이웃 행으로 초점을 옮기는 표식(WP-3566) — 추가 단추의 data-focus-add 도 같다
+        <div
+          key={tag.id}
+          data-testid={`calendar-tag-item-${tag.id}`}
+          data-focus-row={`tag-${tag.id}`}
+          className="group flex min-h-8 items-center gap-2 text-sm"
+        >
           {/* 점은 위 캘린더 행의 체크박스 칸(16px)에 맞춰 세로줄을 정렬한다 */}
           <span className="flex size-4 shrink-0 items-center justify-center" aria-hidden="true">
             <span className={`size-2.5 rounded-full ${resolvePalette(tag.color).dotClass}`} />

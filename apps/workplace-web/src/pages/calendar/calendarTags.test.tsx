@@ -631,3 +631,38 @@ describe('수정 창 — Outlook 제약(WP-2176)', () => {
     expect(screen.getByTestId('calendar-form-calendar-outlook-hint')).toHaveTextContent(EDIT_HINT_RECURRING_TO_OUTLOOK)
   })
 })
+
+describe('태그를 지운 뒤 초점(WP-3566)', () => {
+  test.each([
+    { label: '다음 태그의 ⋯', tags: TAGS, next: 'calendar-tag-menu-2', late: false },
+    { label: '다음 태그의 ⋯', tags: TAGS, next: 'calendar-tag-menu-2', late: true },
+    { label: '「태그 추가」', tags: TAGS.slice(0, 1), next: 'calendar-tag-add', late: false },
+    { label: '「태그 추가」', tags: TAGS.slice(0, 1), next: 'calendar-tag-add', late: true },
+  ])('키보드로 지우면 $label 로 초점이 간다 (응답이 창 닫힘보다 늦음: $late)', async ({ tags, next, late }) => {
+    let list = tags
+    const gate = createGate()
+    const handlers = [
+      http.get('/api/v1/calendar/tags', () => HttpResponse.json(list)),
+      http.delete('/api/v1/calendar/tags/1', async () => {
+        if (late) await gate.opened
+        list = list.filter((t) => t.id !== 1)
+        return new HttpResponse(null, { status: 204 })
+      }),
+      ...calendarHandlers({ calendars: CALENDARS, tags }),
+    ]
+    const { user } = renderCalendarPage('/calendar', handlers)
+    await user.click(await screen.findByTestId('calendar-tag-menu-1'))
+    await user.click(await screen.findByTestId('calendar-tag-delete-1'))
+    const confirm = await screen.findByTestId('calendar-tag-delete-confirm')
+    within(confirm).getByTestId('calendar-tag-delete-submit').focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.queryByTestId('calendar-tag-delete-confirm')).not.toBeInTheDocument())
+    if (late) {
+      // 응답 전에는 기본 복귀대로 지울 행의 ⋯ 에 있다
+      await waitFor(() => expect(screen.getByTestId('calendar-tag-menu-1')).toHaveFocus())
+      await gate.release()
+    }
+    await waitFor(() => expect(screen.queryByTestId('calendar-tag-item-1')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId(next)).toHaveFocus())
+  })
+})

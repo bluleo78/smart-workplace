@@ -1,6 +1,6 @@
 /**
  * 일정 삭제 확인창의 data-testid — 페이지(AlertDialogContent)와 아래 판정이 같은 값을 쓰도록 한 곳에 둔다.
- * 닫힘 뒤 초점을 다시 돌려주는 계기(onCloseAutoFocus)를 가진 확인창은 이것뿐이라, 다른 확인창(캘린더 삭제·끌어 옮긴 회차 범위)
+ * 일정 초점을 돌려주는 계기를 가진 확인창은 이것뿐이라, 다른 확인창(캘린더 삭제·끌어 옮긴 회차 범위)
  * 안의 초점까지 기억을 붙들면 돌려줄 계기 없이 기억만 남아 뒤늦은 재조회가 낡은 칸으로 초점을 끌어갈 수 있다(WP-2874).
  */
 export const CONFIRM_DELETE_DIALOG_TESTID = 'calendar-confirm-delete-dialog'

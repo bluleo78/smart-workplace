@@ -108,3 +108,43 @@ test('확인창 퇴장 애니메이션보다 목록 재조회가 먼저 와도 �
   await expect(page.getByTestId('calendar-confirm-delete-dialog')).toBeHidden({ timeout: 10_000 })
   await expect(page.getByTestId(cellTestId!)).toBeFocused()
 })
+
+// WP-3566 — 태그 지우기 확인 뒤 지운 행과 함께 초점이 body 로 사라졌다. 응답이 확인창 퇴장 애니메이션보다 먼저·늦게 오는 두 순서를 실제 브라우저로 본다.
+for (const late of [false, true]) {
+  test(`태그를 키보드로 지우면 초점이 다음 태그의 ⋯ 로 간다 — 응답이 확인창 닫힘보다 ${late ? '늦음' : '빠름'} (WP-3566)`, { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    let tags = [1, 2].map((id) => ({ id, name: `태그 ${id}`, color: 'pink', eventCount: 0, hasFeed: false, fromOutlook: false }))
+    let respond = () => {}
+    const gate = new Promise<void>((resolve) => { respond = resolve })
+    await stubEvents(page, [])
+    await page.route(
+      (url) => url.pathname.startsWith('/api/v1/calendar/tags'),
+      async (route) => {
+        if (route.request().method() !== 'DELETE') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(tags) })
+        if (late) await gate
+        tags = tags.filter((t) => t.id !== 1)
+        return route.fulfill({ status: 204 })
+      },
+    )
+    await page.goto('/calendar')
+
+    await page.getByTestId('calendar-tag-menu-1').focus()
+    await page.keyboard.press('Enter')
+    await page.getByTestId('calendar-tag-delete-1').press('Enter')
+    const confirm = page.getByTestId('calendar-tag-delete-confirm')
+    await expect(confirm).toBeVisible()
+    if (!late) {
+      await restoreAnimations(page)
+      await page.addStyleTag({
+        content: '[data-testid="calendar-tag-delete-confirm"][data-state="closed"] { animation-duration: 1.5s !important; }',
+      })
+    }
+    await page.getByTestId('calendar-tag-delete-submit').press('Enter')
+    await expect(confirm).toBeHidden({ timeout: 10_000 })
+    if (late) {
+      await expect(page.getByTestId('calendar-tag-menu-1')).toBeFocused()
+      respond()
+    }
+    await expect(page.getByTestId('calendar-tag-item-1')).toHaveCount(0)
+    await expect(page.getByTestId('calendar-tag-menu-2')).toBeFocused()
+  })
+}
