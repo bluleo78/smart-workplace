@@ -4,7 +4,9 @@ import { toast } from 'sonner'
 
 import { calendarApi, type ScopeParams } from '../../api/calendar'
 import { extractApiError, handleApiError } from '../../lib/api-error'
+import { withSameLength } from '../../lib/calendarMove'
 import { isEventConflict } from '../../lib/eventConflict'
+import { isSameRRule } from '../../lib/recurrence'
 import type { CalendarEvent, CalendarEventRequest, EditScope, RsvpStatus } from '../../types/calendar'
 import { calendarKeys } from './calendarKeys'
 
@@ -42,28 +44,73 @@ function scopeParams(
   return Object.keys(params).length ? params : undefined
 }
 
+/** useUpdateEvent 의 변수 */
+export interface UpdateEventVars {
+  id: number
+  body: CalendarEventRequest
+  scope?: EditScope
+  occurrenceDate?: string | null
+  // 연 때 본 일정의 updatedAt — 그 사이 다른 사람이 고쳤으면 서버가 409 로 막는다.
+  expectedUpdatedAt: string
+  /** 연 일정의 시작 — 저장이 시작을 옮겼는지 가른다. 요청에는 싣지 않는다 */
+  openedStartsAt: string
+}
+
+// 시각은 표기(초 유무 등)가 달라도 같은 순간이면 같게 본다.
+const time = (iso: string) => new Date(iso).getTime()
+
+/** 캐시 항목 하나에 저장 결과를 합친다 — 합칠 수 없으면 받은 객체를 그대로 돌려준다. */
+function mergeSaved(e: CalendarEvent, updated: CalendarEvent, sent: UpdateEventVars): CalendarEvent {
+  // 그사이 재조회가 같거나 더 새 내용을 넣었으면 옛 응답으로 덮지 않는다.
+  if (time(e.updatedAt) >= time(updated.updatedAt)) return e
+  // 「이 일정만」의 응답은 떼어 낸 일정(다른 id)이다 — 재조회 결과처럼 그 회차 자리를 바꾼다.
+  if (sent.scope === 'THIS' && updated.id !== sent.id && e.id === sent.id) {
+    if (e.occurrenceDate != null && sent.occurrenceDate != null && time(e.occurrenceDate) === time(sent.occurrenceDate))
+      return updated
+    // 이때 태그는 서버가 시리즈 마스터에 붙이고 마스터 버전은 올리지 않는다 — 다른 회차·마스터에는 태그만 옮긴다.
+    return sent.body.tagIds !== undefined && updated.tags ? { ...e, tags: updated.tags } : e
+  }
+  if (e.id !== updated.id) return e
+  if (e.occurrenceDate == null) return { ...e, ...updated }
+  // 회차가 이 저장이 딛고 선 버전이 아니면 앞 저장이 건너뛴(시각이 낡은) 회차일 수 있다 — 새 버전을 주지 않는다.
+  if (time(e.updatedAt) !== time(sent.expectedUpdatedAt)) return e
+  // 회차: 규칙을 바꾸거나 시작을 옮긴 저장은 이 회차의 시각을 알 수 없다 — 버전도 두어 다음 저장이 409 로 막히게 한다.
+  if (time(sent.body.startsAt) !== time(sent.occurrenceDate ?? sent.openedStartsAt)) return e
+  // 폼은 저장마다 규칙을 다시 쓰므로 글자가 아니라 뜻으로 비교한다.
+  if (!isSameRRule(e.recurrenceRule, updated.recurrenceRule, e.startsAt)) return e
+  // 응답의 시각은 시리즈 첫 회차의 것이라 시작은 회차 것을 두고 길이만 옮긴다.
+  return {
+    ...e,
+    ...updated,
+    startsAt: e.startsAt,
+    endsAt: withSameLength(updated, new Date(e.startsAt)).endsAt,
+    occurrenceDate: e.occurrenceDate,
+    masterEventId: e.masterEventId,
+    note: e.note,
+    attendees: e.attendees,
+  }
+}
+
 /**
- * 수정 응답의 새 updatedAt 을 캐시된 일정(범위 목록·상세)에 반영한다.
- * - 응답과 id 가 같은 항목만 반영한다. 가상 회차도 id 가 마스터 id 와 같아서(masterEventId 는 따로 가진다) 마스터를 고친 응답(scope 없음·ALL)은
- *   같은 id 비교로 가상 회차까지 함께 갱신된다.
- * - THIS·THIS_AND_FOLLOWING 의 응답은 예외 행·새 시리즈(다른 id)일 수 있어, 응답 id 와 같은 행만 고치면 다른 행의 버전을 잘못 덮을 일이 없다.
- *   나머지는 이어지는 재조회에 맡긴다.
+ * 수정 응답의 저장된 내용과 새 updatedAt 을 캐시된 일정(범위 목록·상세)에 합친다.
+ * 버전은 그 버전의 내용과 함께만 올린다 — 버전만 올리면 재조회 전에 다시 연 창이 옛 내용으로 저장해 앞 저장을 되돌린다(WP-3511).
+ * 가상 회차도 id 가 마스터 id 와 같아서 마스터를 고친 응답(scope 없음·ALL)은 회차까지 닿는다.
+ * 여기서 합치지 않은 항목은 이어지는 재조회에 맡긴다.
  */
-export function applyFreshVersion(qc: QueryClient, updated: CalendarEvent | undefined) {
+export function applySavedEvent(qc: QueryClient, updated: CalendarEvent | undefined, sent: UpdateEventVars) {
   if (!updated?.id || !updated.updatedAt) return
-  const patch = (e: CalendarEvent): CalendarEvent =>
-    e.id === updated.id ? { ...e, updatedAt: updated.updatedAt } : e
   // 바뀐 항목이 없으면 원래 data 를 그대로 돌려준다 — 새 참조를 만들면 구독 중인 화면이 쓸데없이 다시 그려진다.
   const patchData = (data: unknown) => {
     if (Array.isArray(data)) {
-      const next = data.map((e) => (e && typeof e === 'object' && 'id' in e ? patch(e as CalendarEvent) : e))
+      const next = data.map((e) => (e && typeof e === 'object' && 'id' in e ? mergeSaved(e as CalendarEvent, updated, sent) : e))
       return next.some((e, i) => e !== data[i]) ? next : data
     }
-    if (data && typeof data === 'object' && 'id' in data && 'updatedAt' in data) return patch(data as CalendarEvent)
+    if (data && typeof data === 'object' && 'id' in data && 'updatedAt' in data)
+      return mergeSaved(data as CalendarEvent, updated, sent)
     return data
   }
   // calendarKeys.all 한 번으로 묶지 않는다 — 그 아래에는 캘린더 목록·태그처럼 id 가 겹칠 수 있는 다른 데이터도 있어
-  // 엉뚱한 항목의 updatedAt 을 덮을 수 있다. 일정 목록·상세 두 접두만 고친다.
+  // 엉뚱한 항목을 덮을 수 있다. 일정 목록·상세 두 접두만 고친다.
   qc.setQueriesData({ queryKey: calendarKeys.events }, patchData)
   qc.setQueriesData({ queryKey: calendarKeys.eventDetails }, patchData)
 }
@@ -87,25 +134,12 @@ export function useUpdateEvent() {
   return useMutation({
     mutationKey: CALENDAR_MUTATION_KEY,
     // scope/occurrenceDate 미지정 시 단일 일정 수정(서버 기본 scope=ALL).
-    mutationFn: ({
-      id,
-      body,
-      scope,
-      occurrenceDate,
-      expectedUpdatedAt,
-    }: {
-      id: number
-      body: CalendarEventRequest
-      scope?: EditScope
-      occurrenceDate?: string | null
-      // 연 때 본 일정의 updatedAt — 그 사이 다른 사람이 고쳤으면 서버가 409 로 막는다.
-      expectedUpdatedAt?: string
-    }) =>
+    mutationFn: ({ id, body, scope, occurrenceDate, expectedUpdatedAt }: UpdateEventVars) =>
       calendarApi.update(id, body, scopeParams(scope, occurrenceDate, expectedUpdatedAt)).then((r) => r.data),
-    onSuccess: (updated) => {
-      // 재조회가 끝나기 전에 같은 일정을 또 저장하면 낡은 updatedAt 을 보내 자기 변경과 충돌(409)한다 —
-      // 응답의 새 updatedAt 을 캐시에 먼저 써 둔다(WP-1920). 무효화는 그대로 두어 나머지 필드는 재조회로 맞춘다.
-      applyFreshVersion(qc, updated)
+    onSuccess: (updated, vars) => {
+      // 재조회가 끝나기 전에 같은 일정을 또 저장하면 낡은 updatedAt 을 보내 자기 변경과 충돌(409)한다(WP-1920) —
+      // 응답의 내용과 새 updatedAt 을 캐시에 먼저 합쳐 둔다(WP-3511). 무효화는 그대로 두어 나머지는 재조회로 맞춘다.
+      applySavedEvent(qc, updated, vars)
       qc.invalidateQueries({ queryKey: calendarKeys.all })
       toast.success('일정을 수정했습니다')
     },

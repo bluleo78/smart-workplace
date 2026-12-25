@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 
-import { buildRRule, isFormEditableRRule, parseRRule } from './recurrence'
+import { buildRRule, isFormEditableRRule, isSameRRule, parseRRule } from './recurrence'
 
 test('build weekly interval2 until', () => {
   expect(
@@ -130,4 +130,26 @@ test('isFormEditableRRule — 반복 없음·폼이 만드는 규칙만 true', (
   expect(isFormEditableRRule('FREQ=WEEKLY;')).toBe(true)
   expect(isFormEditableRRule('FREQ=WEEKLY;COUNT=10;UNTIL=20261231T145959Z')).toBe(false)
   expect(isFormEditableRRule('FREQ=DAILY;FREQ=WEEKLY')).toBe(false)
+})
+
+// 일정 저장 응답을 회차에 합칠 때 쓰는 규칙 비교(WP-3511) — 폼이 다시 쓴 표기 차이는 같은 규칙이다.
+const AT_10_KST = '2026-11-21T01:00:00Z'
+
+test.each([
+  ['분할이 남긴 UNTIL 과 그날 끝 UNTIL', 'FREQ=DAILY;UNTIL=20261123T005959Z', 'FREQ=DAILY;UNTIL=20261122T145959Z'],
+  ['INTERVAL=1 생략', 'FREQ=DAILY;INTERVAL=1', 'FREQ=DAILY'],
+  ['WKST 생략', 'FREQ=WEEKLY;WKST=MO', 'FREQ=WEEKLY'],
+  ['없음의 두 표기', null, ''],
+  ['폼이 못 담아도 글자가 같음', 'FREQ=WEEKLY;BYDAY=MO,WE', 'FREQ=WEEKLY;BYDAY=MO,WE'],
+])('같은 규칙: %s', (_, a, b) => {
+  expect(isSameRRule(a, b, AT_10_KST)).toBe(true)
+})
+
+test.each([
+  ['COUNT 가 다름', 'FREQ=DAILY;COUNT=3', 'FREQ=DAILY;COUNT=4'],
+  ['FREQ 가 다름', 'FREQ=DAILY', 'FREQ=WEEKLY'],
+  ['폼이 못 담는 규칙끼리 글자가 다름', 'FREQ=WEEKLY;BYDAY=MO,WE', 'FREQ=WEEKLY;BYDAY=MO,FR'],
+  ['한쪽만 없음', null, 'FREQ=DAILY'],
+])('다른 규칙: %s', (_, a, b) => {
+  expect(isSameRRule(a, b, AT_10_KST)).toBe(false)
 })

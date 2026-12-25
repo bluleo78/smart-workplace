@@ -156,3 +156,14 @@ export function isFormEditableRRule(rrule: string | null | undefined): boolean {
     (until === undefined || /^\d{8}(T\d{6}Z)?$/.test(until))
   )
 }
+
+/**
+ * 두 규칙이 같은 반복을 뜻하는가(WP-3511) — 폼은 저장마다 규칙을 parseRRule→buildRRule 로 다시 써서 글자가 바뀔 수 있다.
+ * 폼이 못 담는 규칙은 다시 쓰면 내용이 빠지므로 글자가 같을 때만 같다고 본다.
+ */
+export function isSameRRule(a: string | null | undefined, b: string | null | undefined, startsAt: string): boolean {
+  if ((a || null) === (b || null)) return true
+  if (!isFormEditableRRule(a) || !isFormEditableRRule(b)) return false
+  const rewrite = (rrule: string | null | undefined) => buildRRule(parseRRule(rrule ?? null, startsAt))
+  return rewrite(a) === rewrite(b)
+}
