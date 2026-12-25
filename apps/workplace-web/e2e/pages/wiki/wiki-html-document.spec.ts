@@ -13,7 +13,7 @@ import { wikiHtmlLock, wikiHtmlPageDetail, wikiPageSummary, wikiSpace } from '..
 import { expect, test } from '../../fixtures/auth.fixture'
 import { pushHeldEvents } from '../../fixtures/gatedEvents'
 import { historyKey } from '../../fixtures/history'
-import { resizeAndAwaitReload, retryOnNavigation } from '../../fixtures/wait'
+import { gate, resizeAndAwaitReload, retryOnNavigation } from '../../fixtures/wait'
 import { mockHtmlScriptsCheck, turnOnNoteScripts } from '../../fixtures/wiki-mock'
 
 const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
@@ -149,9 +149,9 @@ test('A 가 편집하면 B 화면에 「편집 중」 띠가 바로 뜨고 편�
 
 /**
  * 「편집」 E2E 공용 목 — 노트 공간·트리·HTML 페이지 조회·편집 잠금·저장(PUT html)을 흉내 낸다.
- * 돌려준 배열에는 저장 요청의 html 이 순서대로 쌓인다.
+ * 돌려준 배열에는 저장 요청의 html 이 순서대로 쌓인다. hold 를 주면 저장 응답을 그것이 풀릴 때까지 붙잡는다.
  */
-async function mockHtmlEditPage(page: Page, html: string): Promise<string[]> {
+async function mockHtmlEditPage(page: Page, html: string, hold?: Promise<void>): Promise<string[]> {
   const saves: string[] = []
   const lock = wikiHtmlLock({ locked: true, mine: true, holderId: 1, holderName: '테스트 사용자' })
   await page.route('**/api/v1/wiki/spaces', (r) => r.fulfill(json([wikiSpace({ id: 1, name: '팀 노트', role: 'EDITOR' })])))
@@ -163,9 +163,10 @@ async function mockHtmlEditPage(page: Page, html: string): Promise<string[]> {
     if (method === 'DELETE') return r.fulfill({ status: 204, body: '' })
     return r.fulfill(json(method === 'PUT' ? lock : wikiHtmlLock()))
   })
-  await page.route((u) => u.pathname === '/api/v1/wiki/pages/9/html', (r) => {
+  await page.route((u) => u.pathname === '/api/v1/wiki/pages/9/html', async (r) => {
     const body = r.request().postDataJSON() as { html: string }
     saves.push(body.html)
+    await hold
     return r.fulfill(json(wikiHtmlPageDetail({ id: 9, title: '회고', html: body.html, version: 4 })))
   })
   await mockHtmlScriptsCheck(page)
@@ -342,6 +343,41 @@ test('편집 중 창을 휴대폰 폭으로 줄였다 늘려도 고친 글자가
   expect(saves[0]).toContain('<h1 id="t">3분기 회고 (넓게) (좁게)</h1>')
   expect(saves[0]).toContain('<p id="p">출시 요약</p><p>새 문단</p>')
   expect(saves[0]).not.toContain('data-wp-')
+})
+
+// WP-3593: 저장 요청이 도는 동안의 입력은 저장에 담기지 않고 편집이 닫히며 사라진다 — inert 가 실제 마우스·키를 막는지는 브라우저만 안다(@input).
+test('저장하는 동안에는 보이는 화면에 쳐도 바뀌지 않고, 저장이 끝나면 편집이 닫힌다', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
+  const html = '<!doctype html><html><head><title>회고</title></head><body><h1 id="t">3분기 회고</h1><p id="p">출시 요약</p></body></html>'
+  // 저장 응답은 테스트가 풀 때까지 붙잡는다.
+  const held = gate()
+  const saves = await mockHtmlEditPage(page, html, held.p)
+  await page.goto('/wiki/spaces/1/pages/9')
+  await page.getByTestId('wiki-html-mode-edit').click()
+  const frame = page.frameLocator('[data-testid="wiki-html-visual-frame"]')
+  await frame.locator('#t').click()
+  await page.keyboard.press('End')
+  await page.keyboard.type(' (고침)')
+  // inert 인 곳은 locator.click 이 누를 수 없다고 기다리므로, 저장 전에 자리를 재 두고 마우스로 누른다.
+  const textBox = (await frame.locator('#p').boundingBox())!
+  const aiBox = (await page.getByTestId('wiki-html-visual-ai').boundingBox())!
+
+  await page.getByTestId('wiki-html-source-save').click()
+  await expect.poll(() => saves.length).toBe(1)
+  await expect(page.getByTestId('wiki-html-source-save')).toHaveText('저장 중…')
+
+  await page.mouse.click(textBox.x + textBox.width - 2, textBox.y + textBox.height / 2)
+  await page.keyboard.type('뒤에 친 글자')
+  await expect(frame.locator('#p')).toHaveText('출시 요약')
+  await expect(frame.locator('#p')).not.toHaveAttribute('contenteditable', 'true')
+  await page.mouse.click(aiBox.x + aiBox.width / 2, aiBox.y + aiBox.height / 2)
+  await expect(page.getByTestId('wiki-html-embed-ai-input')).toHaveCount(0)
+
+  held.release()
+  await expect(page.getByTestId('wiki-html-source-save')).toHaveCount(0)
+  await expect(page.getByTestId('wiki-html-frame')).toBeVisible()
+  expect(saves).toHaveLength(1)
+  expect(saves[0]).toContain('<h1 id="t">3분기 회고 (고침)</h1>')
+  expect(saves[0]).not.toContain('뒤에 친 글자')
 })
 
 // WP-3454: 본문 iframe 안 `#` 이동은 브라우저 뒤로 가기 기록에 칸을 쌓는다 — ‹ 가 그 칸만 되돌리면 노트에 남는다.

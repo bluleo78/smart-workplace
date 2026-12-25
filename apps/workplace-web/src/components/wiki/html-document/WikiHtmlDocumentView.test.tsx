@@ -2739,10 +2739,14 @@ test('문서가 답하지 않으면 「저장」은 보내지 않고 알리며, 
     editHeading('받은 글자')
     const frame = muteFrame()
     await user.click(screen.getByTestId('wiki-html-source-save'))
+    // 답을 기다리는 동안은 입력을 막고, 저장을 보내지 않고 끝나면 푼다(WP-3593).
+    expect(screen.getByTestId('wiki-html-visual-guard')).toHaveAttribute('inert')
     await advance(HTML_TEXT_EDIT_FLUSH_GIVE_UP_MS)
     expect(await screen.findByText(SAVE_UNANSWERED_TEXT)).toBeInTheDocument()
     expect(saves).toHaveLength(0)
     expect(screen.getByTestId('wiki-html-visual')).toBeInTheDocument()
+    expect(screen.getByTestId('wiki-html-visual-guard')).not.toHaveAttribute('inert')
+    expect(screen.getByTestId('wiki-html-source-save')).not.toHaveAttribute('aria-disabled')
     // 되풀이해 눌러도 같은 경고를 쌓지 않는다.
     await user.click(screen.getByTestId('wiki-html-source-save'))
     await advance(HTML_TEXT_EDIT_FLUSH_GIVE_UP_MS)
@@ -2869,3 +2873,99 @@ test('문서가 뜨기 전에 잠금이 풀리면 평소처럼 편집을 끝낸�
     expect(screen.queryByTestId('wiki-html-visual')).not.toBeInTheDocument()
     expect(screen.queryByTestId('wiki-html-lock-lost')).not.toBeInTheDocument()
   }))
+
+/** 「저장」(PUT html) 응답을 테스트가 풀 때까지 붙잡는 핸들러 — 저장 요청이 도는 동안의 화면을 본다(WP-3593). */
+function heldSave(reply: () => Response = () => HttpResponse.json(wikiHtmlPageDetail({ id: PAGE_ID, version: 4 }))) {
+  const { opened, release } = createGate()
+  const saves: string[] = []
+  const handler = http.put(`/api/v1/wiki/pages/${PAGE_ID}/html`, async ({ request }) => {
+    saves.push(((await request.json()) as { html: string }).html)
+    await opened
+    return reply()
+  })
+  return { saves, handler, answer: release }
+}
+
+const saveButton = () => screen.getByTestId('wiki-html-source-save')
+
+test('「저장」 요청이 도는 동안 소스 칸은 읽기 전용이고 단추는 「저장 중…」이며, 성공하면 편집이 끝난다(WP-3593)', async () => {
+  const { saves, handler, answer } = heldSave()
+  const { user } = open({ handlers: [handler] })
+  const source = await editSource(user, '<p>남길 내용</p>')
+  await user.click(saveButton())
+  await waitFor(() => expect(saves).toHaveLength(1))
+  expect(source).toHaveAttribute('readonly')
+  expect(saveButton()).toHaveAttribute('aria-disabled', 'true')
+  expect(saveButton()).toHaveTextContent('저장 중…')
+  answer()
+  await waitFor(() => expect(screen.queryByTestId('wiki-html-source')).not.toBeInTheDocument())
+  expect(screen.queryByTestId('wiki-html-source-save')).not.toBeInTheDocument()
+})
+
+test('「저장」이 도는 동안 보이는 화면(AI 「적용」 포함)은 inert 다 — flush 를 기다리는 동안부터(WP-3593)', async () => {
+  const { saves, handler, answer } = heldSave()
+  const { user } = open({ handlers: [handler, aiStartHandler()] })
+  await openVisual(user)
+  const apply = await readyToApplyAi(user)
+  const frame = muteFrame()
+  expect(screen.getByTestId('wiki-html-visual-guard')).not.toHaveAttribute('inert')
+  await user.click(saveButton())
+  // 문서의 답을 기다리는 중 — 아직 PUT 은 가지 않았다.
+  expect(saves).toHaveLength(0)
+  expect(screen.getByTestId('wiki-html-visual-guard')).toHaveAttribute('inert')
+  frame.respond()
+  await waitFor(() => expect(saves).toHaveLength(1))
+  expect(screen.getByTestId('wiki-html-visual-guard')).toHaveAttribute('inert')
+  expect(screen.getByTestId('wiki-html-visual-guard')).toContainElement(apply)
+  answer()
+  await waitFor(() => expect(screen.queryByTestId('wiki-html-visual-guard')).not.toBeInTheDocument())
+})
+
+test('편집 화면에 초점이 남은 채 「저장」하면 초점을 빼낸다 — inert 만으로는 초점을 쥔 iframe 의 타자가 막히지 않는다(WP-3593)', async () => {
+  const { handler } = heldSave()
+  const { user } = open({ handlers: [handler] })
+  await openVisual(user)
+  muteFrame()
+  const editor = screen.getByTestId('wiki-html-visual-frame')
+  act(() => editor.focus())
+  expect(editor).toHaveFocus()
+  // 단추를 눌러도 초점이 옮겨 가지 않는 브라우저(Safari)처럼 — fireEvent 는 초점을 옮기지 않는다.
+  fireEvent.click(saveButton())
+  expect(editor).not.toHaveFocus()
+})
+
+test('「저장」이 실패하면 막힘이 풀리고 소스가 남는다(WP-3593)', async () => {
+  const { saves, handler, answer } = heldSave(() => rejected(409))
+  const { user } = open({ handlers: [handler] })
+  const source = await editSource(user, '<p>남길 내용</p>')
+  await user.click(saveButton())
+  await waitFor(() => expect(saves).toHaveLength(1))
+  expect(source).toHaveAttribute('readonly')
+  answer()
+  await waitFor(() => expect(source).not.toHaveAttribute('readonly'))
+  expect(sourceValue()).toContain('<p>남길 내용</p>')
+  expect(saveButton()).toBeEnabled()
+  expect(saveButton()).not.toHaveTextContent('저장 중…')
+})
+
+test('저장이 도는 중 「취소」하고 다시 「편집」하면 새 편집은 막히지 않는다(WP-3593)', async () => {
+  const { saves, handler, answer } = heldSave()
+  // 서버처럼 편집마다 새 세션 표지를 준다 — 늦은 저장 응답을 새 편집과 가리는 기준이다.
+  let edits = 0
+  const freshToken = http.post(`/api/v1/wiki/pages/${PAGE_ID}/html-lock`, () =>
+    HttpResponse.json({ token: `tok-${++edits}`, lock: MY_LOCK, draft: null }),
+  )
+  const { user } = open({ handlers: [handler, freshToken] })
+  await editSource(user, '<p>버릴 내용</p>')
+  await user.click(saveButton())
+  await waitFor(() => expect(saves).toHaveLength(1))
+  await user.click(screen.getByTestId('wiki-html-source-cancel'))
+  await openVisual(user)
+  expect(screen.getByTestId('wiki-html-visual-guard')).not.toHaveAttribute('inert')
+  expect(saveButton()).not.toHaveTextContent('저장 중…')
+  expect(await toSource(user)).not.toHaveAttribute('readonly')
+  answer()
+  // 늦은 성공 응답은 새 편집을 닫지 않는다.
+  await waitFor(() => expect(saveButton()).toBeEnabled())
+  expect(screen.getByTestId('wiki-html-source')).not.toHaveAttribute('readonly')
+})
