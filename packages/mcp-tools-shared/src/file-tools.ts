@@ -49,9 +49,13 @@ export const uploadFileInput = z
  * WP-1634: 이슈 본문·댓글에는 fileIds 대신 `![설명](file:<fileId>)` 자리표시로 원하는 자리에 넣을 수 있다(서버가 저장 때 이미지는 본문 이미지로,
  * 그 밖은 이슈 첨부로 옮긴다). WP-3447: 옮기는 게시글(새 글을 바로 등록할 때) 본문에도 넣을 수 있고 그림만 된다. WP-1755: 같은 번호를 fileIds 와 자리표시에 함께 써도 한 번만 붙는다(생성·수정 모두 자리표시 번호는 fileIds 에서 뺀다). 정의 크기 상한(tool-naming.test.ts) 여유가 10토큰뿐이라 본문 도구 4종 설명에는 싣지 않고 여기 한 곳에만 둔다.
  */
-export const UPLOAD_FILE_CONTENT_DESCRIPTION =
-  'Stages a file to attach within 24h (fileIds of issue, message, wiki, board tools; ![alt](file:<fileId>) in issue/comment/imported board post body). With content: saves ' +
+const uploadFileContentDescription = (tools: string, bodies: string) =>
+  `Stages a file to attach within 24h (fileIds of ${tools} tools; ![alt](file:<fileId>) in ${bodies} body). With content: saves ` +
   'that text (md, txt, csv, json; else plain text).';
+/** 외부 연결용 — 옮기는 게시글(import_board_post)에도 붙일 수 있다. */
+export const UPLOAD_FILE_CONTENT_DESCRIPTION = uploadFileContentDescription('issue, message, wiki, board', 'issue/comment/imported board post');
+/** 앱 안 AI 용 — 게시글을 옮기는 도구가 없어 게시판은 말하지 않는다(WP-3447). */
+export const UPLOAD_FILE_IN_APP_CONTENT_DESCRIPTION = uploadFileContentDescription('issue, message, wiki', 'issue/comment');
 /**
  * upload_file 설명의 source 부분(WP-1705) — 두 판 모두 한 번 싣는다. 식별자는 read_file 과 같다고만 말한다(같은 앱 도구라 교차 참조 규칙에
  * 걸리지 않는다) — 식별자마다 설명을 다는 것보다 정의 크기가 작다.
@@ -108,7 +112,7 @@ export function buildFileTools(client: FileToolClient, { allowUploadLink = true 
       hints: { destructive: false, idempotent: false },
       description: allowUploadLink
         ? `${UPLOAD_FILE_CONTENT_DESCRIPTION} ${UPLOAD_FILE_SOURCE_DESCRIPTION} ${UPLOAD_FILE_LINK_DESCRIPTION}`
-        : `${UPLOAD_FILE_CONTENT_ONLY_PREFIX}${UPLOAD_FILE_CONTENT_DESCRIPTION} ${UPLOAD_FILE_SOURCE_DESCRIPTION}`,
+        : `${UPLOAD_FILE_CONTENT_ONLY_PREFIX}${UPLOAD_FILE_IN_APP_CONTENT_DESCRIPTION} ${UPLOAD_FILE_SOURCE_DESCRIPTION}`,
       inputSchema: uploadFileInput,
       async handler(args) {
         // 링크를 쓸 수 없는 판은 content·source 가 둘 다 없으면(링크 요청) API 를 부르지 않고(입력 검사보다 먼저) 안내 오류를 낸다.

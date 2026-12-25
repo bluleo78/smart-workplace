@@ -148,7 +148,7 @@ public class BoardImageService {
             body,
             found,
             // 링크 꼴도 그림으로 넣는다 — 그림 주소는 인증 헤더가 있어야 열려 링크로는 쓸 수 없다.
-            p -> "![" + p.alt() + "](" + urlOf(boardId, Long.parseLong(p.rawId())) + ")");
+            p -> p.asImage(urlOf(boardId, Long.parseLong(p.rawId()))));
     // 주소가 자리표시보다 길어 요청 검증을 지난 본문이 상한을 넘을 수 있다.
     if (resolved.length() > SavePostRequest.BODY_MAX) {
       throw new IllegalArgumentException(

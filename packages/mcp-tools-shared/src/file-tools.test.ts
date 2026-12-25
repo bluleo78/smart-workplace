@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { buildFileTools, UPLOAD_FILE_CONTENT_DESCRIPTION, UPLOAD_FILE_SOURCE_DESCRIPTION } from './file-tools.js';
+import { buildFileTools, UPLOAD_FILE_CONTENT_DESCRIPTION, UPLOAD_FILE_IN_APP_CONTENT_DESCRIPTION, UPLOAD_FILE_SOURCE_DESCRIPTION } from './file-tools.js';
 import { resultText } from './mcp-content.js';
 import type { FileToolClient } from './tool-client.js';
 
@@ -101,7 +101,9 @@ describe('buildFileTools (WP-421)', () => {
     expect(c.createStagedUploadLink).not.toHaveBeenCalled();
     expect(t.description).toMatch(/^AI Chat 에서는/);
     // WP-1705: content 부분 뒤에 source 부분이 붙는다(복사 갈래는 AI Chat 에서도 쓸 수 있다).
-    expect(t.description.endsWith(`${UPLOAD_FILE_CONTENT_DESCRIPTION} ${UPLOAD_FILE_SOURCE_DESCRIPTION}`)).toBe(true);
+    expect(t.description.endsWith(`${UPLOAD_FILE_IN_APP_CONTENT_DESCRIPTION} ${UPLOAD_FILE_SOURCE_DESCRIPTION}`)).toBe(true);
+    // 앱 안 AI 에는 게시글을 옮기는 도구가 없어 게시판에 쓸 수 있다고 말하지 않는다(WP-3447).
+    expect(t.description).not.toContain('board');
     expect(t.description).not.toMatch(/curl|uploadUrl|one-time upload link|maxBytes/);
   });
 

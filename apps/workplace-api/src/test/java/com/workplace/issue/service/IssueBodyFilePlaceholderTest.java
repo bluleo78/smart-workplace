@@ -117,7 +117,7 @@ class IssueBodyFilePlaceholderTest extends IntegrationTestBase {
     long png = seedStaged(ownerId, "shot.png", PNG, "image/png", PNG.length);
 
     var created =
-        issueService.create(ownerId, projectKey, createReq("앞 ![화면](file:" + png + ") 뒤"));
+        issueService.create(ownerId, projectKey, createReq("앞 ![화면](file:" + png + " \"홈\") 뒤"));
 
     String body = bodyOf(created.id());
     assertThat(body).isEqualTo("앞 ![화면](" + imageUrl(png) + ") 뒤");
