@@ -20,6 +20,8 @@ import com.workplace.wiki.dto.CreatePageRequest;
 import com.workplace.wiki.dto.WikiPageShareRequest;
 import com.workplace.wiki.exception.WikiForbiddenException;
 import com.workplace.wiki.exception.WikiSpaceNotFoundException;
+import com.workplace.wiki.repository.WikiSpaceMemberRepository;
+import com.workplace.wiki.repository.WikiSpaceRepository;
 import com.workplace.wiki.service.WikiPageService;
 import com.workplace.wiki.service.WikiShareService;
 import com.workplace.wiki.service.WikiSpaceMemberGroupService;
@@ -47,6 +49,8 @@ import org.springframework.beans.factory.annotation.Autowired;
  */
 class WikiMemberChangeRaceTest extends IntegrationTestBase {
 
+  @Autowired WikiSpaceRepository spaceRepository;
+  @Autowired WikiSpaceMemberRepository memberRepository;
   @Autowired UserGroupService userGroups;
   @Autowired WikiSpaceService spaceService;
   @Autowired WikiSpaceMemberGroupService groupService;
@@ -223,6 +227,47 @@ class WikiMemberChangeRaceTest extends IntegrationTestBase {
     assertThat(shareCount()).isEqualTo(1);
   }
 
+  /** 막 강등·제거된 소유자가 기다리던 이름 바꾸기를 끝까지 하지 못한다(WP-3571). */
+  @ParameterizedTest(name = "강등: {0}")
+  @ValueSource(booleans = {true, false})
+  void 소유자의_강등_제거와_겹친_이름_바꾸기는_거절된다(boolean demote) throws Exception {
+    long owner2 = user();
+    spaceService.addMember(owner, spaceId, owner2, "OWNER");
+    String before = spaceName();
+
+    Object result =
+        race(
+            () -> {
+              if (demote) spaceService.changeRole(owner, spaceId, owner2, "VIEWER");
+              else spaceService.removeMember(owner, spaceId, owner2);
+            },
+            () -> spaceService.renameTeamSpace(spaceId, owner2, "바뀐이름-" + UUID.randomUUID()));
+
+    assertThat(result)
+        .isInstanceOf(demote ? WikiForbiddenException.class : WikiSpaceNotFoundException.class);
+    assertThat(spaceName()).isEqualTo(before);
+  }
+
+  /** 트리 락 없이 역할을 내리는 쪽(프로젝트 멤버 맞추기)과 공간 행에서 겹쳐도 막 강등된 소유자의 이름 바꾸기는 거절된다(WP-3571). */
+  @Test
+  void 공간_행을_기다리는_사이_강등되면_이름_바꾸기가_거절된다() throws Exception {
+    long owner2 = user();
+    spaceService.addMember(owner, spaceId, owner2, "OWNER");
+    String before = spaceName();
+
+    Object result =
+        race(
+            () -> {
+              // 맞추기처럼 공간 행을 KEY SHARE 로만 쥐고 멤버 행을 바꾼다.
+              spaceRepository.lockForKeyShare(spaceId);
+              memberRepository.changeRole(spaceId, owner2, "VIEWER");
+            },
+            () -> spaceService.renameTeamSpace(spaceId, owner2, "바뀐이름-" + UUID.randomUUID()));
+
+    assertThat(result).isInstanceOf(WikiForbiddenException.class);
+    assertThat(spaceName()).isEqualTo(before);
+  }
+
   @Test
   void 공간_삭제가_먼저면_기다리던_멤버_변경은_없는_공간으로_끝난다() throws Exception {
     Object result =
@@ -245,6 +290,34 @@ class WikiMemberChangeRaceTest extends IntegrationTestBase {
 
     assertThat(result).isInstanceOf(WikiSpaceNotFoundException.class);
     assertThat(spaceCount()).isZero();
+  }
+
+  /** 공동 소유자의 삭제를 기다리던 이름 바꾸기는 교착 없이 없는 공간으로 끝난다(WP-3571). */
+  @Test
+  void 공간_삭제가_먼저면_기다리던_이름_바꾸기는_없는_공간으로_끝난다() throws Exception {
+    long owner2 = user();
+    spaceService.addMember(owner, spaceId, owner2, "OWNER");
+
+    Object result =
+        race(
+            () -> spaceService.deleteTeamSpace(owner, spaceId),
+            () -> spaceService.renameTeamSpace(spaceId, owner2, "바뀐이름-" + UUID.randomUUID()));
+
+    assertThat(result).isInstanceOf(WikiSpaceNotFoundException.class);
+    assertThat(spaceCount()).isZero();
+  }
+
+  /** 소유자가 아닌 사람의 이름 바꾸기는 락 대기열에 서지 않는다(WP-3571). */
+  @Test
+  void 소유자가_아니면_기다리지_않고_이름_바꾸기가_거절된다() throws Exception {
+    Object result =
+        RowLockWaits.whileHolding(
+            txManager,
+            1L,
+            () -> apply(Department.부서에서_빼기),
+            () -> spaceService.renameTeamSpace(spaceId, editor, "바뀐이름-" + UUID.randomUUID()));
+
+    assertThat(result).isInstanceOf(WikiForbiddenException.class);
   }
 
   @Test
@@ -308,6 +381,10 @@ class WikiMemberChangeRaceTest extends IntegrationTestBase {
 
   private int spaceCount() {
     return callInTenant(1L, () -> baseDsl.fetchCount(WIKI_SPACE, WIKI_SPACE.ID.eq(spaceId)));
+  }
+
+  private String spaceName() {
+    return callInTenant(1L, () -> spaceService.getSpace(owner, spaceId).name());
   }
 
   private int directRows(long userId) {

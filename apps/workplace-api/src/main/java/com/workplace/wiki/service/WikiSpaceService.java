@@ -105,14 +105,13 @@ public class WikiSpaceService {
     if (TenantContext.get() == null) {
       throw new WikiForbiddenException("워크스페이스를 고른 뒤에 노트 공간 이름을 바꿀 수 있습니다");
     }
-    // WP-2271 리뷰 후속: 잠금 순서를 삭제·프로젝트 연결과 같게 한다 — 공간 행(FOR UPDATE) 먼저, 부서 행 → 멤버 행(FOR SHARE,
-    // WP-3489) 나중.
-    // 멤버 행을 먼저 잠그면 공동 소유자가 동시에 이름 바꾸기·삭제할 때 서로 반대 순서로 잡아 교착(한쪽 500)이 난다.
-    perms.requireRole(spaceId, callerId, "OWNER");
+    // 공간 삭제와 같은 잠금(WP-3571) — 겹친 정지·강등·제거의 커밋을 기다린 뒤 아직 소유자인지 다시 봐, 막 소유자가 아니게 된 사람의
+    // 이름 바꾸기가 통과하지 않게 한다. 공간 행보다 먼저 잡아야 한다 — 공간 행을 쥔 채 기다리면 정지의 커밋 직전 정리·멤버 변경과 교착한다.
+    locks.lockForMemberChange(callerId, spaceId);
     spaces.lockForDelete(spaceId);
-    // 소유자 판정을 잠가 다시 한다(FOR SHARE) — 판정과 이름 쓰기 사이에 같은 사람이 강등·제거되면 그 커밋을 기다린 뒤 다시 판정해,
-    // 막 강등된 사람이 이름을 바꾸는 틈을 막는다. 공간 행 잠금 아래라 순서가 안전하다.
-    perms.requireRoleLocked(spaceId, callerId, "OWNER");
+    // 공간 행을 기다리는 사이 프로젝트 멤버 맞추기가 역할을 내리고 프로젝트가 지워져 연결까지 풀렸을 수 있다 — 둘 다 트리 락을 잡지 않으므로
+    // 행을 쥔 뒤의 역할로 다시 본다.
+    perms.requireRole(spaceId, callerId, "OWNER");
     var typeAndLink =
         spaces
             .findTypeAndLinkForShare(spaceId)
@@ -282,7 +281,7 @@ public class WikiSpaceService {
     // 겹친 강등·제거·정지의 커밋을 기다린 뒤 아직 소유자인지 다시 본다(WP-3512) — 막 소유자가 아니게 된 사람의 삭제가 통과하지 않게. 공간 행보다
     // 먼저 잡아야 멤버 변경·노트 쓰기와 교착하지 않는다.
     locks.lockForMemberChange(callerId, spaceId);
-    // 삭제 잠금(FOR UPDATE)을 가드(FOR SHARE)보다 먼저 잡는다 — 트리 락 없이 공간 행을 잠그는 이름 바꾸기·저장과 겹칠 때 SHARE 를 쥔 채
+    // 삭제 잠금(FOR UPDATE)을 가드(FOR SHARE)보다 먼저 잡는다 — 트리 락 없이 공간 행을 잠그는 저장과 겹칠 때 SHARE 를 쥔 채
     // UPDATE 로 올리려다 교착하지 않게. 같은 트랜잭션이 이미 쥔 FOR UPDATE 아래의 FOR SHARE 는 바로 통과한다.
     spaces.lockForDelete(spaceId);
     teamSpaceGuard.requireEditableTeamSpace(spaceId);
