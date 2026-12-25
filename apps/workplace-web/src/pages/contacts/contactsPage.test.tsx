@@ -11,6 +11,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { ContactModuleLayout } from '@/components/contacts/ContactModuleLayout'
 import { ContactsPage } from '@/pages/contacts/ContactsPage'
+import { goBack } from '@/test/history'
 import { emptyTree, record, type Recorded, renderContacts } from '@/test/kits/contacts/testkit-b8'
 import { renderMobileModule } from '@/test/kits/mobile/mobileScreen'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
@@ -27,6 +28,10 @@ import {
 import { contactKeys } from '../../hooks/queries/contactKeys'
 import type { ContactSummary } from '../../types/contact'
 
+// 터치 기기 판정(WP-3567) — 아래 뷰포트 목은 포인터를 바꿀 수 없어 훅을 목으로 둔다. 기본 false 는 'fine' 뷰포트의 실제 값과 같다.
+const touch = vi.hoisted(() => ({ coarse: false }))
+vi.mock('@/hooks/useIsCoarsePointer', () => ({ useIsCoarsePointer: () => touch.coarse }))
+
 // 좁은 폭 상세 헤더(WP-3070) — 이 파일의 나머지 테스트는 데스크톱 폭 판정이라 폭을 바꿀 수 있는 뷰포트를 쓴다
 // (mailAccountsError 와 같은 방식). 파일 맨 위(첫 렌더 전)에서 한 번 — mediaQueryStore 가 이 스텁의 mql 을
 // 캐시하므로 그 뒤로 폭 변경이 이 객체를 통해 흐른다.
@@ -34,6 +39,7 @@ const DESKTOP_WIDTH = 1280
 const viewport = mockResizableViewport({ width: DESKTOP_WIDTH, height: 900, pointer: 'fine' })
 
 afterEach(() => {
+  touch.coarse = false
   // 스크롤 연동 테스트가 넣은 가짜 IntersectionObserver 가 다음 테스트에 새지 않게(setup 의 빈 구현으로 되돌림).
   vi.unstubAllGlobals()
   // 좁은 폭으로 끝난 테스트가 다음(데스크톱 판정) 테스트에 새지 않게 되돌린다 — 화면이 아직 떠 있어도 act 로 감싼다.
@@ -259,6 +265,310 @@ test('즐겨찾기 필터 — 즐겨찾기가 없으면 「즐겨찾기한 연�
   await screen.findByTestId('contact-row-MEMBER-1')
   await user.click(screen.getByTestId('contact-filter-FAVORITE'))
   expect(await screen.findByTestId('contact-empty')).toHaveTextContent('즐겨찾기한 연락처가 없습니다')
+})
+
+// WP-3567: 「즐겨찾기」 목록에서 키보드로 별을 해제해 행이 사라져도 초점이 BODY 로 떨어지지 않는다.
+/**
+ * 즐겨찾기한 외부 연락처 ids 를 서버 상태로 든 화면. DELETE 가 그 상태를 바꾼다.
+ * hold 를 주면 첫 해제 뒤의 즐겨찾기 목록 응답을 release 까지 붙잡는다. fail 이면 해제가 500 이다.
+ */
+async function renderFavorites(ids: number[], { hold = false, fail = false } = {}) {
+  const off = new Set<number>()
+  const held = gate()
+  const counts = { deletes: 0, favoriteLists: 0 }
+  const view = renderContacts('/contacts?type=FAVORITE', {
+    handlers: [
+      emptyTree(),
+      http.get('/api/v1/contacts', async ({ request }) => {
+        const favorite = new URL(request.url).searchParams.get('favorite') === 'true'
+        if (favorite) counts.favoriteLists++
+        if (favorite && hold && counts.deletes > 0) await held.promise
+        const all = ids.map((id) => external({ id, name: `연락처${id}`, isFavorite: !off.has(id) }))
+        return HttpResponse.json(makePage(favorite ? all.filter((c) => c.isFavorite) : all))
+      }),
+      http.delete('/api/v1/contacts/favorites', async ({ request }) => {
+        const body = (await request.json()) as { targetId: number }
+        counts.deletes++
+        if (fail) return new HttpResponse(null, { status: 500 })
+        off.add(body.targetId)
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ],
+  })
+  await screen.findByTestId(`contact-row-EXTERNAL-${ids[0]}`)
+  return { ...view, off, counts, release: held.release }
+}
+
+const favStar = (id: number) => screen.getByTestId(`contact-fav-EXTERNAL-${id}`)
+const rowName = (id: number) => within(screen.getByTestId(`contact-row-EXTERNAL-${id}`)).getAllByRole('button')[0]
+const rowGone = (id: number) => waitFor(() => expect(screen.queryByTestId(`contact-row-EXTERNAL-${id}`)).not.toBeInTheDocument())
+
+/** 별에 초점을 두고 Enter — 키보드로 낸 click(detail 0). */
+async function unfavoriteByKeyboard(user: Awaited<ReturnType<typeof renderFavorites>>['user'], id: number) {
+  act(() => favStar(id).focus())
+  await user.keyboard('{Enter}')
+}
+
+test('키보드로 가운데 별을 해제하면 초점이 다음 행으로 간다(WP-3567)', async () => {
+  const { user } = await renderFavorites([100, 101, 102])
+  await unfavoriteByKeyboard(user, 101)
+  await rowGone(101)
+  await waitFor(() => expect(rowName(102)).toHaveFocus())
+})
+
+test('키보드로 끝 별을 해제하면 초점이 앞 행으로 간다(WP-3567)', async () => {
+  const { user } = await renderFavorites([100, 101, 102])
+  await unfavoriteByKeyboard(user, 102)
+  await rowGone(102)
+  await waitFor(() => expect(rowName(101)).toHaveFocus())
+})
+
+test('하나뿐인 별을 해제하면 빈 안내가 보이고 초점이 검색 칸으로 간다(WP-3567)', async () => {
+  const { user } = await renderFavorites([100])
+  await unfavoriteByKeyboard(user, 100)
+  expect(await screen.findByTestId('contact-empty')).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByTestId('contact-search')).toHaveFocus())
+})
+
+test('해제가 실패하면 행이 남고 초점은 그 별에 있다(WP-3567)', async () => {
+  const { user, counts } = await renderFavorites([100, 101], { fail: true })
+  await unfavoriteByKeyboard(user, 100)
+  // 실패 뒤에도 목록을 다시 확인한다 — 그 응답까지 받고 본다.
+  await waitFor(() => expect(counts.favoriteLists).toBe(2))
+  await waitFor(() => expect(favStar(100)).toHaveAttribute('aria-disabled', 'false'))
+  expect(screen.getByTestId('contact-row-EXTERNAL-100')).toBeInTheDocument()
+  expect(favStar(100)).toHaveFocus()
+})
+
+test('목록을 기다리는 사이 검색 칸으로 옮겼으면 초점을 빼앗지 않는다(WP-3567)', async () => {
+  const { user, counts, release } = await renderFavorites([100, 101, 102], { hold: true })
+  await unfavoriteByKeyboard(user, 101)
+  await waitFor(() => expect(counts.favoriteLists).toBe(2))
+  act(() => screen.getByTestId('contact-search').focus())
+  release()
+  await rowGone(101)
+  // 늦게 도는 초점 옮김이 있었다면 끝났을 만큼 기다린 뒤 본다.
+  await nextFrames()
+  expect(screen.getByTestId('contact-search')).toHaveFocus()
+})
+
+test('목록이 오기 전에 옆 별도 해제하면 바로 뒤의 남은 행으로 간다(WP-3567)', async () => {
+  const { user, counts, release } = await renderFavorites([100, 101, 102, 103], { hold: true })
+  await unfavoriteByKeyboard(user, 100)
+  await waitFor(() => expect(counts.favoriteLists).toBe(2))
+  await unfavoriteByKeyboard(user, 101)
+  await waitFor(() => expect(counts.favoriteLists).toBe(3))
+  release()
+  await rowGone(101)
+  await rowGone(100)
+  await waitFor(() => expect(rowName(102)).toHaveFocus())
+})
+
+test('터치 기기에서 하나뿐인 별을 누르면 초점이 검색 칸이 아니라 빈 안내의 단추로 간다(WP-3567)', async () => {
+  touch.coarse = true
+  const { user } = await renderFavorites([100])
+  await user.click(favStar(100))
+  await waitFor(() => expect(screen.getByTestId('contact-empty-show-all')).toHaveFocus())
+})
+
+test('다른 탭에서 해제돼 초점 있던 행이 빠지면 다음 행으로 간다(WP-3567)', async () => {
+  const { off, queryClient } = await renderFavorites([100, 101, 102])
+  act(() => favStar(101).focus())
+  // 별을 누르지 않는다 — 서버 상태만 바뀌고, 연락처 갱신 이벤트처럼 목록 조회를 무효화해 다시 받는다.
+  off.add(101)
+  await act(() => queryClient.invalidateQueries({ queryKey: contactKeys.all }))
+  await rowGone(101)
+  await waitFor(() => expect(rowName(102)).toHaveFocus())
+})
+
+test('빈 안내의 「전체 연락처 보기」를 누르면 초점이 검색 칸이 아니라 전체 목록의 첫 행으로 간다(WP-3567)', async () => {
+  const { user } = renderContacts('/contacts?type=FAVORITE', { handlers: [emptyTree(), listHandler([], () => [external()])] })
+  const showAll = await screen.findByTestId('contact-empty-show-all')
+  act(() => showAll.focus())
+  await user.keyboard('{Enter}')
+  await screen.findByTestId('contact-row-EXTERNAL-100')
+  await waitFor(() => expect(rowName(100)).toHaveFocus())
+  expect(screen.getByTestId('contact-search')).not.toHaveFocus()
+})
+
+test('빈 결과의 「검색어 지우기」를 누르면 초점이 검색 칸으로 간다(WP-3567)', async () => {
+  const { user } = renderContacts('/contacts?q=없는사람', { handlers: [emptyTree(), listHandler([], () => [external()])] })
+  const clear = await screen.findByTestId('contact-empty-clear-search')
+  act(() => clear.focus())
+  await user.keyboard('{Enter}')
+  await screen.findByTestId('contact-row-EXTERNAL-100')
+  expect(screen.getByTestId('contact-search')).toHaveFocus()
+  expect(screen.getByTestId('contact-search')).toHaveValue('')
+})
+
+test('터치 기기에서 「검색어 지우기」를 누르면 화면 키보드가 뜨는 검색 칸 대신 첫 행으로 간다(WP-3567)', async () => {
+  touch.coarse = true
+  const { user } = renderContacts('/contacts?q=없는사람', { handlers: [emptyTree(), listHandler([], () => [external()])] })
+  await user.click(await screen.findByTestId('contact-empty-clear-search'))
+  await screen.findByTestId('contact-row-EXTERNAL-100')
+  await waitFor(() => expect(rowName(100)).toHaveFocus())
+  expect(screen.getByTestId('contact-search')).toHaveValue('')
+})
+
+test('터치 기기에서 「검색어 지우기」 뒤에도 소속 조건으로 0건이면 빈 안내의 「필터 지우기」로 간다(WP-3567)', async () => {
+  touch.coarse = true
+  const { user } = renderContacts('/contacts?type=EXTERNAL&organization=Gone&q=없는사람', {
+    handlers: [emptyTree(), facetsHandler(), listHandler([], () => [external()])],
+  })
+  await user.click(await screen.findByTestId('contact-empty-clear-search'))
+  await waitFor(() => expect(screen.getByTestId('contact-empty-reset-filters')).toHaveFocus())
+})
+
+test('터치 기기에서 소속을 모두 접어 둔 채 「검색어 지우기」를 누르면 첫 소속 제목으로 간다(WP-3567)', async () => {
+  touch.coarse = true
+  const { user } = renderContacts('/contacts?type=EXTERNAL', {
+    handlers: [emptyTree(), facetsHandler(), listHandler([], () => [external({ organization: 'Corp' })])],
+  })
+  await user.click(await screen.findByRole('button', { name: '소속별' }))
+  const heading = () => within(within(screen.getByTestId('contact-list')).getByRole('heading', { level: 3, name: /Corp/ })).getByRole('button')
+  await screen.findByRole('list', { name: 'Corp' })
+  await user.click(heading())
+  fireEvent.change(screen.getByTestId('contact-search'), { target: { value: '없는사람' } })
+  await user.click(await screen.findByTestId('contact-empty-clear-search'))
+  await waitFor(() => expect(heading()).toHaveFocus())
+  expect(heading()).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('이미 받아 둔 전체 목록이 0건이어도 「전체 연락처 보기」 뒤 빈 안내의 단추로 간다(WP-3567)', async () => {
+  const { user } = renderContacts('/contacts', { handlers: [emptyTree(), listHandler([], () => [])] })
+  await screen.findByTestId('contact-empty-create')
+  await user.click(screen.getByTestId('contact-filter-FAVORITE'))
+  const showAll = await screen.findByTestId('contact-empty-show-all')
+  act(() => showAll.focus())
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(screen.getByTestId('contact-empty-create')).toHaveFocus())
+  expect(screen.getByTestId('contact-search')).not.toHaveFocus()
+})
+
+test('검색어를 친 직후 「전체 연락처 보기」를 누르면 남은 검색을 버리고 전체 목록의 첫 행으로 간다(WP-3567)', async () => {
+  const lists: Recorded[] = []
+  const { user, location } = renderContacts('/contacts?type=FAVORITE', { handlers: [emptyTree(), listHandler(lists, () => [external()])] })
+  const showAll = await screen.findByTestId('contact-empty-show-all')
+  fireEvent.change(screen.getByTestId('contact-search'), { target: { value: '없는사람' } })
+  act(() => showAll.focus())
+  await user.keyboard('{Enter}')
+  await screen.findByTestId('contact-row-EXTERNAL-100')
+  await waitFor(() => expect(rowName(100)).toHaveFocus())
+  // 검색 debounce(300ms)가 살아 있었다면 요청이 나갔을 만큼 기다린다.
+  await act(() => delay(400))
+  expect(location()).not.toContain('q=')
+  expect(lists.some((l) => l.url.searchParams.get('search') === '없는사람')).toBe(false)
+})
+
+/**
+ * 즐겨찾기 0건 화면에서 「전체 연락처 보기」를 키보드로 누른다. 전체 목록 응답은 all 이 정한다(호출 번호는 1부터).
+ */
+async function pressShowAll(all: (call: number) => Response | Promise<Response>) {
+  let calls = 0
+  const view = renderContacts('/contacts?type=FAVORITE', {
+    handlers: [
+      emptyTree(),
+      facetsHandler(),
+      http.get('/api/v1/contacts', ({ request }) => {
+        const params = new URL(request.url).searchParams
+        if (params.get('favorite') === 'true' || params.get('type') !== 'ALL') return HttpResponse.json(makePage([]))
+        return all(++calls)
+      }),
+    ],
+  })
+  const showAll = await screen.findByTestId('contact-empty-show-all')
+  act(() => showAll.focus())
+  await view.user.keyboard('{Enter}')
+  await waitFor(() => expect(calls).toBe(1))
+  return view
+}
+
+/** 전체 목록 응답을 release 까지 붙잡은 채 「전체 연락처 보기」를 누른다. */
+async function pressShowAllHeld() {
+  const held = gate()
+  const view = await pressShowAll(async () => {
+    await held.promise
+    return HttpResponse.json(makePage([external()]))
+  })
+  return { ...view, release: held.release }
+}
+
+test('전체 목록을 기다리는 사이 검색 칸으로 옮겼으면 첫 행이 초점을 빼앗지 않는다(WP-3567)', async () => {
+  const { release } = await pressShowAllHeld()
+  act(() => screen.getByTestId('contact-search').focus())
+  release()
+  await screen.findByTestId('contact-row-EXTERNAL-100')
+  await nextFrames()
+  expect(screen.getByTestId('contact-search')).toHaveFocus()
+})
+
+test('전체 목록이 실패했다 다시 시도로 오면 첫 행으로 간다(WP-3567)', async () => {
+  const { user } = await pressShowAll((call) =>
+    call === 1 ? HttpResponse.json({ message: 'x' }, { status: 500 }) : HttpResponse.json(makePage([external()])),
+  )
+  const retry = within(await screen.findByTestId('contact-list-error')).getByRole('button', { name: /다시 시도/ })
+  act(() => retry.focus())
+  await user.keyboard('{Enter}')
+  await screen.findByTestId('contact-row-EXTERNAL-100')
+  await waitFor(() => expect(rowName(100)).toHaveFocus())
+})
+
+test('전체 연락처도 0건이면 빈 안내의 단추에 초점이 있다(WP-3567)', async () => {
+  await pressShowAll(() => HttpResponse.json(makePage([])))
+  await waitFor(() => expect(screen.getByTestId('contact-empty-create')).toHaveFocus())
+})
+
+test.each([
+  ['다른 보기로 떠나면', 'contact-filter-EXTERNAL'],
+  ['누른 보기로 되돌아가면', 'contact-filter-FAVORITE'],
+])('전체 목록을 기다리는 사이 %s 예약을 버린다(WP-3567)', async (_, filter) => {
+  const { user, release } = await pressShowAllHeld()
+  await user.click(screen.getByTestId(filter))
+  await user.click(screen.getByTestId('contact-filter-ALL'))
+  // 사이드바에 초점이 남아 있으면 예약이 살아 있어도 옮기지 않는다 — 초점을 비워 예약이 버려졌는지만 본다.
+  act(() => (document.activeElement as HTMLElement).blur())
+  release()
+  await screen.findByTestId('contact-row-EXTERNAL-100')
+  await nextFrames()
+  expect(document.activeElement?.closest('[data-contact-row]') ?? null).toBeNull()
+})
+
+test('전체 목록이 실패했다 다시 시도로 0건이 오면 검색 칸이 아니라 빈 안내의 단추로 간다(WP-3567)', async () => {
+  const { user } = await pressShowAll((call) =>
+    call === 1 ? HttpResponse.json({ message: 'x' }, { status: 500 }) : HttpResponse.json(makePage([])),
+  )
+  const retry = within(await screen.findByTestId('contact-list-error')).getByRole('button', { name: /다시 시도/ })
+  act(() => retry.focus())
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(screen.getByTestId('contact-empty-create')).toHaveFocus())
+  expect(screen.getByTestId('contact-search')).not.toHaveFocus()
+})
+
+test.each([
+  ['보기', '/contacts?type=FAVORITE', (p: URLSearchParams) => p.get('favorite') === 'true'],
+  ['검색어', '/contacts?q=a', (p: URLSearchParams) => p.get('search') === 'a'],
+])('뒤로 가기로 %s만 달라진 아직 받지 않은 목록에 가면 같은 자리 사람에게 초점을 주지 않는다(WP-3567)', async (_, path, isFirst) => {
+  // 뒤로 가면 조건 없는 「전체」 목록이 되게 앞 항목을 깔아 둔다 — renderScreen 은 지금 항목만 바꾼다.
+  window.history.replaceState(null, '', '/contacts')
+  window.history.pushState(null, '', path)
+  // 두 목록에 겹치는 사람이 없어 행 요소가 이어지지 않는다.
+  const people = (ids: number[]) => ids.map((id) => external({ id, name: `연락처${id}`, isFavorite: id < 200 }))
+  renderContacts(path, {
+    handlers: [
+      emptyTree(),
+      http.get('/api/v1/contacts', ({ request }) => {
+        const first = isFirst(new URL(request.url).searchParams)
+        return HttpResponse.json(makePage(people(first ? [100, 101, 102] : [200, 201, 202])))
+      }),
+    ],
+  })
+  await screen.findByTestId('contact-row-EXTERNAL-102')
+  act(() => rowName(102).focus())
+  await goBack()
+  await screen.findByTestId('contact-row-EXTERNAL-202')
+  // 늦게 도는 초점 옮김이 있었다면 끝났을 만큼 기다린 뒤 본다.
+  await nextFrames()
+  expect(document.activeElement?.closest('[data-contact-row]') ?? null).toBeNull()
 })
 
 // WP-555: 없거나 볼 수 없는 연락처(404)를 주소로 열면 「다시 시도」 대신 안내 + 목록으로만 보인다(데스크톱 2단). 모바일은 backContacts.test.tsx.

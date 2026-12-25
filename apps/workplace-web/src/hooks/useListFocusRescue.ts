@@ -19,11 +19,12 @@ const DEFAULT_ROW_SELECTOR = '[data-message-id]';
 const TRANSIENT_OVERLAY_SELECTOR =
   '[role="dialog"], [role="alertdialog"], [data-radix-popper-content-wrapper], [data-sonner-toaster]';
 
-/** 마지막에 포커스된 요소와 그 행, 행의 순서. */
+/** 마지막에 포커스된 요소와 그 행, 행의 순번, 그때의 행 목록. */
 interface LastFocus {
   el: HTMLElement;
   row: HTMLElement | null;
   index: number;
+  rows: HTMLElement[];
 }
 
 function rowsOf(list: HTMLElement, rowSelector: string): HTMLElement[] {
@@ -33,7 +34,20 @@ function rowsOf(list: HTMLElement, rowSelector: string): HTMLElement[] {
 /** 지금 그 요소가 있는 행과 자리. */
 function snapshot(list: HTMLElement, el: HTMLElement, rowSelector: string): LastFocus {
   const row = el.closest<HTMLElement>(rowSelector);
-  return { el, row, index: row ? rowsOf(list, rowSelector).indexOf(row) : -1 };
+  const rows = row ? rowsOf(list, rowSelector) : [];
+  return { el, row, index: row ? rows.indexOf(row) : -1, rows };
+}
+
+/**
+ * 빠진 행 대신 갈 순번 — 살아남은 가장 가까운 앞 행의 바로 다음 자리다. 원래 순번을 그대로 쓰면 앞쪽 행이 함께 빠지거나 더해졌을 때
+ * 다른 행으로 어긋난다(WP-3567). 앞 행이 하나도 남지 않았으면 살아남은 뒤 행의 자리를 넘지 않는 원래 순번,
+ * 모두 끊겼으면 목록이 통째로 다시 만들어진 것이라 원래 순번을 쓴다.
+ */
+function landingIndex({ index, rows: before }: LastFocus, rows: HTMLElement[]): number {
+  const prev = before.slice(0, index).reverse().find((row) => rows.includes(row));
+  if (prev) return rows.indexOf(prev) + 1;
+  const next = before.slice(index + 1).find((row) => rows.includes(row));
+  return next ? Math.min(index, rows.indexOf(next)) : index;
 }
 
 /**
@@ -79,6 +93,8 @@ export function focusRow(row: HTMLElement) {
  * 두 번째 인자는 잃은 컨트롤이다 — 화면이 통째로 다시 만들어져 같은 컨트롤이 새로 생겼으면 그것을 고를 수 있다(WP-3423).
  * forgetOnLeave 를 켜면 컨트롤이 남아 있는데 초점만 body 로 떠났을 때(빈 곳을 누름) 잊는다 — 나중에 그 컨트롤이 지워지면 지워져서 잃은 것과 구분되지 않아서다(WP-3423).
  * 사용자가 지우지 않아도 주기 갱신으로 행이 빠지는 목록용이고, 메뉴·확인창을 거쳐 지우는 목록은 켜지 않는다(여닫는 사이 초점이 잠깐 body 로 가면 잊어 복구하지 못한다).
+ * scope 는 지금 목록이 무엇의 목록인지(보기·검색 조건)를 나타낸다 — 바뀐 커밋에서 기억한 컨트롤이 이미 사라졌으면 옮기지 않고 잊는다.
+ * 다른 목록의 같은 자리는 상관없는 항목이라서다(WP-3567). 컨트롤이 남아 있으면 기억을 잇고, 주지 않으면 늘 같은 목록으로 본다.
  * 목록 요소는 상태로 들고 있다 — 빈 목록이면 다른 화면을 그리다 첫 메시지가 오면 목록을 그리는 곳(이슈 채팅)에서도 그때 리스너를 단다
  * (ref 객체를 효과 의존성으로 두면 마운트 때 목록이 없을 경우 영영 달지 못한다).
  */
@@ -88,6 +104,7 @@ export function useListFocusRescue(
   rowSelector: string = DEFAULT_ROW_SELECTOR,
   rowTarget?: (row: HTMLElement, lost: HTMLElement) => HTMLElement | null,
   forgetOnLeave = false,
+  scope?: string,
 ) {
   const [list, setList] = useState<HTMLElement | null>(null);
   const last = useRef<LastFocus | null>(null);
@@ -138,6 +155,12 @@ export function useListFocusRescue(
     return () => list.removeEventListener('focusout', onFocusOut);
   }, [list, forgetOnLeave]);
 
+  // 조건이 바뀌며 사라진 컨트롤은 지운 것이 아니다 — 새 목록이 나중에 와도 끌어가지 않게 잊는다(WP-3567).
+  // 같은 커밋의 복구보다 먼저 돌아야 해 아래 복구 효과 앞에 둔다.
+  useEffect(() => {
+    if (last.current && !last.current.el.isConnected) last.current = null;
+  }, [scope]);
+
   // 행 안의 더 좁은 복구가 먼저 돌게 일반 효과로 둔다 — 반응 컨트롤(useReactionFocusRestore, 레이아웃 효과)과 수정 종료 뒤
   // 「수정」 버튼 복귀(useRestoreFocusOnExit, 자식의 일반 효과)가 먼저 포커스를 잡으면 body 가 아니어서 여기선 손대지 않는다.
   useEffect(() => {
@@ -161,7 +184,7 @@ export function useListFocusRescue(
       return;
     }
     const rows = rowsOf(list, rowSelector);
-    const row = prev.index >= 0 ? rows[Math.min(prev.index, rows.length - 1)] : undefined;
+    const row = prev.index >= 0 ? rows[Math.min(landingIndex(prev, rows), rows.length - 1)] : undefined;
     if (row) focusIn(row);
     else fallback?.()?.focus({ preventScroll: true });
   }, [list, items, fallback, rowSelector, rowTarget]);

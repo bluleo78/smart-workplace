@@ -35,6 +35,8 @@ export const ContactRow = memo(function ContactRow({
     // WP-3179: 연락처 목록 list 의 항목 — 화면 읽기가 행 경계·순서·전체 개수를 알린다.
     <div
       role="listitem"
+      // 초점이 있던 행이 빠지면 이웃 행으로 잇는 데 쓰는 표식(useListFocusRescue, WP-3567).
+      data-contact-row
       data-testid={`contact-row-${c.type}-${c.id}`}
       className={cn(
         'group flex w-full items-center gap-3 border-b px-4 py-3 text-left transition-colors',

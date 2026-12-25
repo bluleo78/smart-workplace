@@ -7,13 +7,23 @@ import { describe, expect, test } from 'vitest'
 import { focusRow, useListFocusRescue } from '@/hooks/useListFocusRescue'
 import { MESSAGE_ROW_COLLAPSE_EVENT } from '@/lib/messageRowWindow'
 
+interface ListProps {
+  ids: (number | string)[]
+  attr: string
+  selector?: string
+  /** 행의 key — 바꾸면 같은 항목도 새 요소로 그린다. */
+  keyOf?: (id: number | string) => string
+  /** 목록이 무엇의 목록인지 — 훅에 그대로 준다. */
+  scope?: string
+}
+
 /** 행마다 지우기 버튼이 있는 목록 — attr 이름으로 행 표식을 달고, selector 를 넘기면 훅에 그대로 준다. */
-function List({ ids, attr, selector }: { ids: number[]; attr: string; selector?: string }) {
-  const ref = useListFocusRescue(ids, undefined, selector)
+function List({ ids, attr, selector, keyOf = String, scope }: ListProps) {
+  const ref = useListFocusRescue(ids, undefined, selector, undefined, false, scope)
   return (
     <div ref={ref}>
       {ids.map((id) => (
-        <div key={id} {...{ [attr]: id }}>
+        <div key={keyOf(id)} {...{ [attr]: id }}>
           <button type="button">지우기 {id}</button>
         </div>
       ))}
@@ -175,5 +185,68 @@ describe('focusRow 의 tabindex', () => {
     act(() => screen.getByText('밖').focus())
     await act(async () => {})
     expect(row).not.toHaveAttribute('tabindex')
+  })
+})
+
+describe('useListFocusRescue 여러 행이 함께 바뀔 때', () => {
+  test('앞 행과 함께 빠지면 바로 뒤 행으로 옮긴다', () => {
+    const { rerender } = render(<List ids={[1, 2, 3, 4]} attr="data-row-id" selector="[data-row-id]" />)
+    act(() => screen.getByText('지우기 2').focus())
+    rerender(<List ids={[3, 4]} attr="data-row-id" selector="[data-row-id]" />)
+    expect(document.activeElement).toHaveAttribute('data-row-id', '3')
+  })
+
+  test('앞 행이 새 요소로 바뀌며 함께 빠져도 바로 뒤 행으로 옮긴다(WP-3567)', () => {
+    const { rerender } = render(<List ids={[1, 2, 3, 4]} keyOf={(id) => `a-${id}`} attr="data-row-id" selector="[data-row-id]" />)
+    act(() => screen.getByText('지우기 3').focus())
+    rerender(<List ids={[1, 2, 4]} keyOf={(id) => (id === 1 ? 'b-1' : `a-${id}`)} attr="data-row-id" selector="[data-row-id]" />)
+    expect(document.activeElement).toHaveAttribute('data-row-id', '4')
+  })
+
+  test('앞에 새 행이 더해지며 빠져도 바로 뒤 행으로 옮긴다(WP-3567)', () => {
+    const { rerender } = render(<List ids={[1, 2, 3]} attr="data-row-id" selector="[data-row-id]" />)
+    act(() => screen.getByText('지우기 2').focus())
+    rerender(<List ids={[9, 1, 3]} attr="data-row-id" selector="[data-row-id]" />)
+    expect(document.activeElement).toHaveAttribute('data-row-id', '3')
+  })
+
+  test('목록이 통째로 다시 만들어지면 같은 순번의 행으로 옮긴다', () => {
+    const { rerender } = render(<List ids={[1, 2, 3]} keyOf={(id) => `a-${id}`} attr="data-row-id" selector="[data-row-id]" />)
+    act(() => screen.getByText('지우기 2').focus())
+    rerender(<List ids={[1, 2, 3]} keyOf={(id) => `b-${id}`} attr="data-row-id" selector="[data-row-id]" />)
+    expect(document.activeElement).toHaveAttribute('data-row-id', '2')
+  })
+
+  test('같은 자리에서 그 행만 새 요소로 바뀌면 그 새 행으로 옮긴다', () => {
+    const { rerender } = render(<List ids={[1, 2, 3]} keyOf={(id) => `a-${id}`} attr="data-row-id" selector="[data-row-id]" />)
+    act(() => screen.getByText('지우기 2').focus())
+    rerender(<List ids={[1, 2, 3]} keyOf={(id) => (id === 2 ? 'b-2' : `a-${id}`)} attr="data-row-id" selector="[data-row-id]" />)
+    expect(document.activeElement).toHaveAttribute('data-row-id', '2')
+  })
+})
+
+describe('useListFocusRescue scope(WP-3567)', () => {
+  test('scope 가 바뀌며 초점 있던 행이 사라지면 새 목록의 같은 자리 행으로 옮기지 않는다', () => {
+    const { rerender } = render(<List ids={['a', 'b', 'c']} scope="1" attr="data-row-id" selector="[data-row-id]" />)
+    act(() => screen.getByText('지우기 b').focus())
+    rerender(<List ids={[]} scope="2" attr="data-row-id" selector="[data-row-id]" />)
+    rerender(<List ids={['x', 'y', 'z']} scope="2" attr="data-row-id" selector="[data-row-id]" />)
+    expect(document.body).toHaveFocus()
+  })
+
+  test('scope 가 바뀐 바로 그 그리기에 새 행이 와도 옮기지 않는다', () => {
+    const { rerender } = render(<List ids={['a', 'b', 'c']} scope="1" attr="data-row-id" selector="[data-row-id]" />)
+    act(() => screen.getByText('지우기 b').focus())
+    rerender(<List ids={['x', 'y', 'z']} scope="2" attr="data-row-id" selector="[data-row-id]" />)
+    expect(document.body).toHaveFocus()
+  })
+
+  test('scope 가 바뀌어도 행이 남으면 기억을 이어 간다', () => {
+    const ids = ['a', 'b', 'c']
+    const { rerender } = render(<List ids={ids} scope="1" attr="data-row-id" selector="[data-row-id]" />)
+    act(() => screen.getByText('지우기 b').focus())
+    rerender(<List ids={ids} scope="2" attr="data-row-id" selector="[data-row-id]" />)
+    rerender(<List ids={['a', 'c']} scope="2" attr="data-row-id" selector="[data-row-id]" />)
+    expect(document.activeElement).toHaveAttribute('data-row-id', 'c')
   })
 })

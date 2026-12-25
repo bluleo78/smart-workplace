@@ -23,8 +23,10 @@ import { useContactFacets } from '@/hooks/queries/useContactFacets'
 import { useUserGroupDetail } from '@/hooks/queries/useUserGroupDetail'
 import { useAuth } from '@/hooks/useAuth'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
+import { useIsCoarsePointer } from '@/hooks/useIsCoarsePointer'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useLatest } from '@/hooks/useLatest'
+import { useListFocusRescue } from '@/hooks/useListFocusRescue'
 import { focusLostOrDetached } from '@/hooks/useRestoreFocusOnExit'
 import { useSearchDraft } from '@/hooks/useSearchDraft'
 import { buildContactsContext } from '@/lib/aiScreenContext/builders/contacts'
@@ -364,12 +366,62 @@ const DELETE_FOCUS_MAX_WAITS = 40
 // 옮긴 뒤 초점이 그대로인지 지켜보는 횟수 — 닫히는 확인 창이 늦게 트리거로 돌리는 초점을 다시 잡는다.
 const DELETE_FOCUS_HOLD_CHECKS = 3
 
+// 목록에서 빠진 행 대신 초점을 받을 자리(WP-3567) — 연락처 삭제와 같은 이름 단추(행 안 첫 button).
+// 별에 두면 Enter 를 이어 누를 때 뒤 사람까지 해제된다.
+const contactRowName = (row: HTMLElement) => row.querySelector<HTMLElement>('button')
+
+// 빈 안내의 첫 단추(WP-3567) — 0건이라 행이 없을 때 초점을 받을 자리.
+const emptyActionButton = () => document.querySelector<HTMLElement>('[data-testid="contact-empty"] button')
+// 첫 소속 제목 단추(WP-3567) — 소속별 보기에서 모두 접어 두면 연락처가 있어도 행이 없다.
+const groupHeadingButton = () => document.querySelector<HTMLElement>('[data-testid="contact-list"] h3 button')
+
+// 지금 목록이 무엇의 목록인지(WP-3567) — 보기·검색어·소속·직책·그룹. 열린 상세와 보기 방식은 같은 목록이라 넣지 않는다.
+const contactListScope = (groupId: number | null, type: ContactTypeFilter, search: string, organizations: string[], title: string) =>
+  JSON.stringify([groupId, type, search.trim(), organizations, title])
+
+/**
+ * 빈 안내의 단추를 눌러 갈 목록의 첫 행으로 초점을 옮기는 예약(WP-3567) — 누른 단추가 사라지므로 돌려준 함수를 부르면,
+ * 그 뒤 처음 바뀐 목록이 왔을 때 초점을 잃은 채면 첫 행 이름 단추(0건이면 빈 안내의 단추, 소속을 모두 접어 두었으면 첫 소속 제목)로 옮긴다.
+ * useListFocusRescue 보다 먼저 부른다 — 예약이 먼저 초점을 잡아야 0건 복구가 검색 칸으로 끌고 가지 않는다.
+ */
+function useFirstRowFocus(listScope: string, data: unknown): () => void {
+  // from 은 누른 때의 목록, to 는 그 뒤 처음 바뀐 목록(주소가 바뀌기 전에는 null).
+  const reserved = useRef<{ from: string; to: string | null } | null>(null)
+  useEffect(() => {
+    const pending = reserved.current
+    if (!pending) return
+    if (pending.to == null) {
+      // 주소가 아직 바뀌지 않았다.
+      if (listScope === pending.from) return
+      pending.to = listScope
+    } else if (listScope !== pending.to) {
+      // 목록이 오기 전에 다른 보기·조건으로 떠났으면(누른 보기로 되돌아간 것도) 버린다.
+      reserved.current = null
+      return
+    }
+    // 아직 받는 중이거나 실패 — 「다시 시도」로 올 때까지 기다린다.
+    if (data == null) return
+    reserved.current = null
+    // 그사이 사용자가 초점을 옮겼으면 빼앗지 않는다.
+    if (!focusLostOrDetached()) return
+    const row = document.querySelector<HTMLElement>('[data-contact-row]')
+    const target = row ? contactRowName(row) : (emptyActionButton() ?? groupHeadingButton())
+    target?.focus()
+  }, [listScope, data])
+  return () => {
+    reserved.current = { from: listScope, to: null }
+  }
+}
+
 export function ContactsPage() {
   const [params, setParams] = useSearchParams()
   // 목록 필터 읽기는 첫 진입 미리 요청과 같은 함수(WP-3217) — 쿼리 키가 같아야 미리 받은 목록을 그대로 쓴다
   const { search, type, organizations, title } = readContactsListFilters(params)
   const groupParam = params.get('group')
   const groupId = parseGroupId(groupParam)
+  // WP-3567: 목록 조건이 바뀌면 목록이 기억한 초점을 잊는다.
+  // 주소에서 읽은 자리에서 만든다 — 아래에서 만들면 React Compiler 가 organizations 를 뒤에 바뀔 수 있는 값으로 봐 메모를 버린다.
+  const listScope = contactListScope(groupId, type, search, organizations, title)
   // WP-3320: 보기 전환(이름순·소속별)은 외부 보기에만 있고, 고른 값은 사용자·워크스페이스별로 남는다.
   const { user, activeTenant } = useAuth()
   const externalView = isExternalView(groupId, type)
@@ -451,10 +503,6 @@ export function ContactsPage() {
       { replace: true },
     )
 
-  // 검색어 지우기 — URL 의 q 만 writeQuery 로 지운다(통합 목록이라 열린 상세도 같은 항목에서 닫힌다, WP-1869).
-  // 입력칸 draft 는 ContactSearchInput 안의 useSearchDraft 가 바깥 변경(내가 쓴 값이 아님)으로 보고 바로 비운다(WP-1948).
-  const clearSearch = (): void => writeQuery('')
-
   // 「필터 지우기」를 누르면 그 단추가 사라져 초점이 body 로 떨어진다 — 검색 칸으로 돌려준다(WP-3320).
   const searchInputRef = useRef<HTMLInputElement>(null)
 
@@ -498,6 +546,7 @@ export function ContactsPage() {
   })
   // 오류 화면은 첫 페이지 실패만(failedWithoutData) — LoadMoreFooter 참조. 다시 시도 중(pending)에도 안내를 남긴다(WP-1820).
   const { data, isLoading, hasNextPage } = contactsQuery
+  const reserveFirstRow = useFirstRowFocus(listScope, data)
   // 목록 스크롤 요소 — 무한 스크롤 sentinel 의 root(WP-182). 콜백 ref 라 마운트 후 재부착된다.
   const [listScrollEl, setListScrollEl] = useState<HTMLDivElement | null>(null)
 
@@ -517,6 +566,17 @@ export function ContactsPage() {
   const groups = grouped ? groupByOrganization(items) : []
   // 인원 수는 서버의 소속 전체 수라 검색어·직책으로 좁힌 목록에는 붙이지 않는다.
   const showGroupCount = search.trim() === '' && title === ''
+  // WP-3567: 초점 있던 행이 빠지면(즐겨찾기 해제 등) 같은 자리 행의 이름 단추로, 통합 목록이 0건이면 검색 칸으로 잇는다.
+  // 빈 안내의 단추는 검색 칸으로 끌고 가지 않고 누를 때 갈 곳을 정한다(clearSearch·showAllContacts).
+  const listEmpty = groupId == null && data != null && items.length === 0
+  // 터치 기기는 검색 칸에 초점을 주면 화면 키보드가 빈 안내를 가려, 빈 안내의 단추로 보낸다.
+  const coarse = useIsCoarsePointer()
+  const emptyListFallback = useCallback(() => {
+    if (!listEmpty) return null
+    return coarse ? emptyActionButton() : searchInputRef.current
+  }, [listEmpty, coarse])
+  const setRescueList = useListFocusRescue(data, emptyListFallback, '[data-contact-row]', contactRowName, true, listScope)
+
   const renderRow = (c: ContactSummary) => (
     <ContactRow
       key={contactRowKey(c)}
@@ -606,12 +666,28 @@ export function ContactsPage() {
   const shownQuery = search.trim()
   const hasFilter = organizations.length > 0 || title !== ''
   const searching = shownQuery !== '' || hasFilter
+  // 검색어 지우기 — URL 의 q 만 writeQuery 로 지운다(통합 목록이라 열린 상세도 같은 항목에서 닫힌다, WP-1869).
+  // 입력칸 draft 는 ContactSearchInput 안의 useSearchDraft 가 바깥 변경(내가 쓴 값이 아님)으로 보고 바로 비운다(WP-1948).
+  // 빈 결과의 그 단추는 누르면 사라지므로 검색 칸으로 먼저 옮기고 남은 검색 debounce 도 접는다(WP-3567).
+  // 터치 기기는 화면 키보드가 돌아온 목록을 가려, 검색 칸 대신 목록이 온 뒤 첫 행으로 간다.
+  // ref 대신 test id 로 찾는다 — 빈 안내에 객체로 넘기는 처리기가 ref 를 읽으면 react-hooks/refs 가 렌더 중 읽기로 본다.
+  const clearSearch = (): void => {
+    if (coarse) reserveFirstRow()
+    else document.querySelector<HTMLElement>('[data-testid="contact-search"]')?.focus()
+    setSearchCancel((n) => n + 1)
+    writeQuery('')
+  }
+
   // 복구 버튼 — 걸린 조건에 해당하는 것만 둔다. 둘 다면 검색어 지우기가 앞, 필터 지우기가 옆(WP-1869).
   const clearAction = shownQuery !== '' ? { label: '검색어 지우기', onClick: clearSearch, testId: 'contact-empty-clear-search' } : undefined
   const resetAction = hasFilter ? { label: '필터 지우기', onClick: clearFilters, testId: 'contact-empty-reset-filters' } : undefined
 
   // 즐겨찾기 빈 상태의 「전체 연락처 보기」 — 타입만 풀어 전체(ALL) 목록으로 돌아간다(WP-2467). 검색·소속·직책 조건은 없는 분기에서만 쓴다.
-  const showAllContacts = (): void =>
+  // 누른 단추가 사라지므로 전체 목록이 오면 첫 행으로 옮기도록 예약한다(WP-3567).
+  // 치던 검색어의 남은 debounce 도 접는다 — 늦게 쓰이면 전체 대신 검색 결과가 보이고 예약도 버려진다.
+  const showAllContacts = (): void => {
+    reserveFirstRow()
+    setSearchCancel((n) => n + 1)
     setParams(
       (prev) => {
         const sp = new URLSearchParams(prev)
@@ -621,6 +697,7 @@ export function ContactsPage() {
       },
       { replace: true },
     )
+  }
   // 검색 조건이 없는 빈 상태의 설명·다음 행동(WP-2467, DS 06 §B 「빈 상태는 항상 생산적인 액션을 포함한다」) —
   // 즐겨찾기는 채우는 법 + 전체 보기, 전체 0건은 이유 + 헤더와 같은 「새 외부 연락처」.
   const plainEmptyDescription =
@@ -718,6 +795,8 @@ export function ContactsPage() {
           />
           {/* 목록 (마스터) — 좁은 화면 + 선택 시 숨김 */}
           <div
+            // 0건이 돼도 남는 칸에 단다 — 행만 담은 목록에 달면 마지막 행과 함께 사라진다(WP-3567).
+            ref={setRescueList}
             className={cn(
               // 우측 구분선은 목록·상세가 나란히 있는 데스크톱(lg+)에서만 — 모바일 전체폭 목록 끝에 선이 남지 않게(U3-R14).
               'flex min-w-0 flex-1 flex-col lg:border-r',
