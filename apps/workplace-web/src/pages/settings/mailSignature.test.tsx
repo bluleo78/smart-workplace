@@ -732,3 +732,130 @@ describe('붙여넣기 뒤의 초점(WP-3562)', () => {
     expect(button).toHaveFocus()
   })
 })
+
+describe('연 뒤 새로 받은 서명(WP-3612 리뷰 후속)', () => {
+  type Fields = Partial<MailSignature>
+  const A: Fields = { html: '<p>옛 서명</p>', autoNew: true, autoReply: false }
+  const B: Fields = { html: '<p>새 서명</p>', autoNew: true, autoReply: false }
+  const table = (text: string) => `<table><tbody><tr><td>${text}</td></tr></tbody></table>`
+
+  /** 처음에는 first 를 주고, refetch() 부터는 다른 기기에서 바꾼 것처럼 next 를 준다. */
+  async function openThenChange(first: Fields, next: Fields) {
+    let current = createMailSignature(first)
+    const put = record<UpdateMailSignatureRequest>('put', `${API}/mail/signature`, ({ body }) =>
+      HttpResponse.json(createMailSignature({ ...body })),
+    )
+    const view = renderScreen(<MailSignatureCard />, {
+      handlers: [http.get(`${API}/mail/signature`, () => HttpResponse.json(current)), put.handler],
+    })
+    await screen.findByRole('switch', { name: '새 메일' })
+    const refetch = async () => {
+      current = createMailSignature(next)
+      await act(() => view.queryClient.refetchQueries({ queryKey: ['mail', 'signature'] }))
+      await act(() => delay(20))
+    }
+    return { ...view, puts: put.calls, refetch }
+  }
+
+  const shows = async (text: string) => expect(await within(editor()).findByText(text)).toBeInTheDocument()
+
+  test('고친 것이 없으면 새 서명으로 다시 채우고, 스위치만 바꿔 저장해도 새 서명이 간다', async () => {
+    const { user, puts, refetch } = await openThenChange(A, B)
+    await shows('옛 서명')
+    await refetch()
+    await shows('새 서명')
+    expect(saveButton()).toHaveAttribute('aria-disabled', 'true')
+    await user.click(screen.getByRole('switch', { name: '답장·전달' }))
+    await user.click(saveButton())
+    await waitFor(() => expect(puts).toHaveLength(1))
+    expect(puts[0].body).toEqual({ html: '<p>새 서명</p>', autoNew: true, autoReply: true, pasted: false })
+  })
+
+  test('스위치를 먼저 바꿨어도 손대지 않은 서명은 새 값으로 채우고 바꾼 스위치는 남긴다', async () => {
+    const { user, puts, refetch } = await openThenChange(A, { ...B, autoNew: false })
+    await shows('옛 서명')
+    await user.click(screen.getByRole('switch', { name: '답장·전달' }))
+    await refetch()
+    await shows('새 서명')
+    await user.click(saveButton())
+    await waitFor(() => expect(puts).toHaveLength(1))
+    expect(puts[0].body).toEqual({ html: '<p>새 서명</p>', autoNew: false, autoReply: true, pasted: false })
+  })
+
+  test('고친 서명은 덮지 않고, 옛 내용으로 되돌려도 새 값을 끼워 넣지 않고 저장할 것으로 남긴다', async () => {
+    const { user, refetch } = await openThenChange(A, { ...B, autoReply: true })
+    await shows('옛 서명')
+    await user.click(clearButton())
+    await waitFor(() => expect(within(editor()).queryByText('옛 서명')).not.toBeInTheDocument())
+    await refetch()
+    expect(within(editor()).queryByText('새 서명')).not.toBeInTheDocument()
+    // 고치지 않은 스위치는 서버를 따른다.
+    expect(screen.getByRole('switch', { name: '답장·전달' })).toBeChecked()
+    expect(saveButton()).not.toHaveAttribute('aria-disabled')
+    // 되돌리기(Ctrl+Z)로 옛 내용이 돼도 새 서명이 끼어들지 않는다.
+    await user.click(editor())
+    await user.keyboard('{Control>}z{/Control}')
+    await shows('옛 서명')
+    await act(() => delay(20))
+    expect(within(editor()).queryByText('새 서명')).not.toBeInTheDocument()
+    expect(saveButton()).not.toHaveAttribute('aria-disabled')
+  })
+
+  test('저장 중에 시작된 재조회가 늦게 와도 저장한 서명이 남는다', async () => {
+    const getHeld = gate()
+    const putHeld = gate()
+    let gets = 0
+    const view = renderScreen(<MailSignatureCard />, {
+      handlers: [
+        http.get(`${API}/mail/signature`, async () => {
+          if (++gets > 1) await getHeld.promise
+          return HttpResponse.json(createMailSignature(A))
+        }),
+        http.put(`${API}/mail/signature`, async () => {
+          await putHeld.promise
+          return HttpResponse.json(createMailSignature(B))
+        }),
+      ],
+    })
+    await screen.findByTestId('mail-signature-editor')
+    await shows('옛 서명')
+    await view.user.click(screen.getByRole('switch', { name: '새 메일' }))
+    await view.user.click(saveButton())
+    act(() => void view.queryClient.refetchQueries({ queryKey: ['mail', 'signature'] }))
+    await waitFor(() => expect(gets).toBe(2))
+    putHeld.release()
+    expect(await screen.findByText('서명을 저장했습니다')).toBeInTheDocument()
+    getHeld.release()
+    await act(() => delay(50))
+    await shows('새 서명')
+  })
+
+  test('붙여넣은 서명이 바뀌면 미리 보기를 새로 그리고 초점을 가져가지 않는다', async () => {
+    const { refetch } = await openThenChange({ html: table('옛 서명'), pasted: true }, { html: table('새 서명'), pasted: true })
+    await screen.findByText(PREVIEW_LABEL)
+    await refetch()
+    await waitFor(() => expect(previewFrame().getAttribute('srcdoc')).toContain('새 서명'))
+    expect(document.body).toHaveFocus()
+    expect(saveButton()).toHaveAttribute('aria-disabled', 'true')
+  })
+
+  test('다른 기기에서 붙여넣은 서명으로 바꿨으면 미리 보기로 바뀐다', async () => {
+    const { refetch } = await openThenChange(A, { html: table('새 서명'), pasted: true })
+    await shows('옛 서명')
+    await refetch()
+    expect(await screen.findByText(PREVIEW_LABEL)).toBeInTheDocument()
+    expect(document.body).toHaveFocus()
+    expect(saveButton()).toHaveAttribute('aria-disabled', 'true')
+  })
+
+  test('다른 기기에서 편집기 서명으로 바꿨으면 편집기로 열고, 미리 보기에 있던 초점을 잇는다', async () => {
+    const { refetch } = await openThenChange({ html: table('옛 서명'), pasted: true }, B)
+    await screen.findByText(PREVIEW_LABEL)
+    screen.getByRole('button', { name: '다시 붙여넣기' }).focus()
+    await refetch()
+    await screen.findByTestId('mail-signature-editor')
+    await shows('새 서명')
+    await waitFor(() => expect(editor()).toHaveFocus())
+    expect(saveButton()).toHaveAttribute('aria-disabled', 'true')
+  })
+})
