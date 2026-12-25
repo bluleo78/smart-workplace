@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { CONFIRM_DELETE_DIALOG_TESTID, keepPendingWhileFocused } from './calendarFocusRestore'
+import { CONFIRM_DELETE_DIALOG_TESTID, EVENT_DIALOG_TESTID, keepPendingWhileFocused } from './calendarFocusRestore'
 
 /** 테스트용 DOM 을 만들고 body 에 붙인다 — afterEach 에서 비운다. */
 function mount(html: string): HTMLElement {
@@ -38,7 +38,12 @@ describe('keepPendingWhileFocused (WP-2874)', () => {
     expect(keepPendingWhileFocused(host.querySelector('#b'), null)).toBe(false)
   })
 
-  it('role=dialog(일정 창) 안의 button 이고 given 과 다르면 false', () => {
+  it('일정 창 안의 button 이면 given 이 null 이어도 true (WP-3559)', () => {
+    const host = mount(`<div role="dialog" data-testid="${EVENT_DIALOG_TESTID}"><button id="b">저장</button></div>`)
+    expect(keepPendingWhileFocused(host.querySelector('#b'), null)).toBe(true)
+  })
+
+  it('일정 창이 아닌 role=dialog 안의 button 이고 given 과 다르면 false', () => {
     const host = mount('<div role="dialog"><button id="b">저장</button></div>')
     expect(keepPendingWhileFocused(host.querySelector('#b'), null)).toBe(false)
   })

@@ -7,6 +7,7 @@ import type { CalendarEvent } from '../../../src/types/calendar'
 import { calendarEvent } from '../../factories/calendar.factory'
 import { restoreAnimations } from '../../fixtures/animations'
 import { expect, test } from '../../fixtures/auth.fixture'
+import { gate } from '../../fixtures/wait'
 
 // GET 은 store 를 돌려주고, DELETE 는 store 에서 그 일정을 빼 204 로 답한다(WP-2606 — 삭제 뒤 목록 재조회가 칩을 뺀다). 그 밖은 통과.
 async function stubEvents(page: Page, store: CalendarEvent[]) {
@@ -107,4 +108,68 @@ test('확인창 퇴장 애니메이션보다 목록 재조회가 먼저 와도 �
 
   await expect(page.getByTestId('calendar-confirm-delete-dialog')).toBeHidden({ timeout: 10_000 })
   await expect(page.getByTestId(cellTestId!)).toBeFocused()
+})
+
+// WP-3559 — 단일 일정을 반복으로 바꿔 저장하면 저장 응답이 캐시에서 첫 회차 모양으로 바뀌어 연 칩이 창보다 먼저 DOM 에서 빠지고,
+// 초점이 body 로 떨어졌다. PATCH 는 요청 본문을 합쳐 새 버전으로 답하고, 그 뒤 목록은 첫 회차 모양을 release 를 부를 때까지 붙들었다 준다.
+// 회차 표기는 캐시가 만드는 것(2026-06-10T01:00Z)과 다르게 초까지 적어, 재조회에서 칩이 한 번 더 바뀌게 한다.
+const CACHED_CHIP = 'calendar-event-1-2026-06-10T01:00Z'
+const REFETCHED_CHIP = 'calendar-event-1-2026-06-10T01:00:00Z'
+
+async function openAndChooseDaily(page: Page) {
+  await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
+  let saved: CalendarEvent | null = null
+  const held = gate()
+  await page.route(
+    (url) => url.pathname === '/api/v1/calendar/events' || url.pathname === '/api/v1/calendar/events/1',
+    async (route) => {
+      const method = route.request().method()
+      const isList = new URL(route.request().url()).pathname === '/api/v1/calendar/events'
+      if (method === 'PATCH') {
+        saved = calendarEvent({ ...route.request().postDataJSON(), id: 1, updatedAt: '2026-06-10T03:00:00Z' })
+        return route.fulfill({ json: saved })
+      }
+      if (method !== 'GET') return route.fallback()
+      if (!isList) return route.fulfill({ json: saved ?? calendarEvent() })
+      if (!saved) return route.fulfill({ json: [calendarEvent()] })
+      await held.p
+      return route.fulfill({ json: [{ ...saved, masterEventId: 1, occurrenceDate: '2026-06-10T01:00:00Z' }] })
+    },
+  )
+  await page.goto('/calendar')
+
+  const chip = page.getByTestId('calendar-event-1').first()
+  await chip.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('calendar-event-dialog')).toBeVisible()
+  await page.getByTestId('calendar-form-recurrence-freq').click()
+  await page.getByRole('option', { name: '매일' }).click()
+  return held.release
+}
+
+test('단일 일정을 반복으로 바꿔 저장하면 초점이 body 가 아니라 첫 회차 칩에 있고, 늦은 재조회 뒤에도 남는다 (WP-3559)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  const release = await openAndChooseDaily(page)
+  await page.getByTestId('calendar-form-submit').click()
+
+  await expect(page.getByTestId('calendar-event-dialog')).toBeHidden()
+  await expect(page.getByTestId(CACHED_CHIP)).toBeFocused()
+
+  release()
+  await expect(page.getByTestId(CACHED_CHIP)).toHaveCount(0)
+  await expect(page.getByTestId(REFETCHED_CHIP)).toBeFocused()
+})
+
+// 재조회가 일정 창 퇴장 애니메이션 중에 오면, 그 효과가 「초점이 이미 창 안에 있다」며 복귀 기억을 비우지 않아야 한다.
+test('일정 창 퇴장 애니메이션보다 재조회가 먼저 와도 반복으로 바꿔 저장한 뒤 초점이 첫 회차 칩으로 간다 (WP-3559)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  const release = await openAndChooseDaily(page)
+  release()
+  await restoreAnimations(page)
+  await page.addStyleTag({
+    content: '[data-testid="calendar-event-dialog"][data-state="closed"] { animation-duration: 1.5s !important; }',
+  })
+  // 제목 칸에서 Enter 로 저장한다 — 저장 단추는 누르면 꺼져 초점이 창 밖으로 먼저 나가므로 「초점이 창 안에 있는 채 닫히는」 상황이 되지 않는다.
+  await page.getByTestId('calendar-form-title').press('Enter')
+
+  await expect(page.getByTestId('calendar-event-dialog')).toBeHidden({ timeout: 10_000 })
+  await expect(page.getByTestId(REFETCHED_CHIP)).toBeFocused()
 })

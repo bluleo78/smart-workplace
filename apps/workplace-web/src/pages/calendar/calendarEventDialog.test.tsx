@@ -393,6 +393,104 @@ describe('일정 만들기·수정·삭제', () => {
     await waitFor(() => expect(agenda).toHaveFocus())
   })
 
+  // WP-3559 — 단일 일정을 반복으로 바꿔 저장하면 저장 응답이 캐시에서 첫 회차 모양으로 바뀌어, 연 칩이 창보다 먼저 사라진다.
+  describe('단일 일정을 반복으로 바꿔 저장 (WP-3559)', () => {
+    // 저장 응답이 캐시에 만드는 회차 표기(0초 생략)와, 재조회가 줄 다른 표기(초까지) — 다르면 칩이 한 번 더 바뀐다.
+    const CACHED_CHIP = 'calendar-event-1-2026-06-10T01:00Z'
+    const REFETCHED_OCC = '2026-06-10T01:00:00Z'
+    const refetchedOccurrence = () =>
+      calendarEvent({
+        id: 1,
+        masterEventId: 1,
+        occurrenceDate: REFETCHED_OCC,
+        recurrenceRule: 'FREQ=DAILY',
+        updatedAt: '2026-06-10T03:00:00Z',
+      })
+
+    /**
+     * 화면을 띄우고 키보드로 칩을 열어 「매일」로 저장한다. 저장 뒤 목록 재조회는 release 를 부를 때까지 붙들고,
+     * 그때 돌려줄 목록은 release 에 넘긴다. cell 은 처음 칩을 품었던 날짜 칸이다.
+     */
+    async function saveAsDaily() {
+      let patched = false
+      let release!: (events: CalendarEvent[]) => void
+      const refetch = new Promise<CalendarEvent[]>((r) => (release = r))
+      const view = await renderCalendar(
+        { events: [calendarEvent({ id: 1 })] },
+        {
+          handlers: [
+            http.patch('/api/v1/calendar/events/:id', async ({ request }) => {
+              patched = true
+              const body = (await request.json()) as Partial<CalendarEvent>
+              // 서버는 마스터 모양(회차 날짜 없음)에 새 버전을 돌려준다 — 새 버전이어야 캐시에 합쳐진다.
+              return HttpResponse.json(calendarEvent({ ...body, id: 1, updatedAt: '2026-06-10T03:00:00Z' }))
+            }),
+            http.get('/api/v1/calendar/events', async () =>
+              HttpResponse.json(patched ? await refetch : [calendarEvent({ id: 1 })]),
+            ),
+          ],
+        },
+      )
+      const chip = (await screen.findAllByTestId('calendar-event-1'))[0]
+      const cell = chip.closest<HTMLElement>('[role="gridcell"]')!
+      chip.focus()
+      await view.user.keyboard('{Enter}')
+      await screen.findByTestId('calendar-form-recurrence-freq')
+      await pick(view.user, 'calendar-form-recurrence-freq', '매일')
+      await view.user.click(screen.getByTestId('calendar-form-submit'))
+      await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+      return { ...view, cell, release }
+    }
+
+    test('단일 일정을 반복으로 바꿔 저장하면 초점이 새로 그려진 첫 회차 칩으로 가고, 재조회로 칩이 또 바뀌어도 남는다 (WP-3559)', async () => {
+      const { release } = await saveAsDaily()
+      await waitFor(() => expect(screen.getByTestId(CACHED_CHIP)).toHaveFocus())
+
+      release([refetchedOccurrence()])
+      await waitFor(() => expect(screen.queryByTestId(CACHED_CHIP)).not.toBeInTheDocument())
+      await waitFor(() => expect(screen.getByTestId(`calendar-event-1-${REFETCHED_OCC}`)).toHaveFocus())
+    })
+
+    test('단일 일정을 반복으로 바꿔 저장한 뒤 재조회에서 그 날짜의 회차가 없어지면 초점이 날짜 칸으로 간다 (WP-3559)', async () => {
+      const { cell, release } = await saveAsDaily()
+      await waitFor(() => expect(screen.getByTestId(CACHED_CHIP)).toHaveFocus())
+
+      release([])
+      await waitFor(() => expect(screen.queryByTestId(CACHED_CHIP)).not.toBeInTheDocument())
+      await waitFor(() => expect(cell).toHaveFocus())
+    })
+
+    test('단일 일정을 반복으로 바꿔 저장한 뒤 사용자가 초점을 옮기면 늦은 재조회가 빼앗지 않는다 (WP-3559)', async () => {
+      const { user, release } = await saveAsDaily()
+      await waitFor(() => expect(screen.getByTestId(CACHED_CHIP)).toHaveFocus())
+
+      const monthButton = screen.getByTestId('calendar-view-month-btn')
+      await user.click(monthButton)
+      release([refetchedOccurrence()])
+      await screen.findByTestId(`calendar-event-1-${REFETCHED_OCC}`)
+      await settle()
+      expect(monthButton).toHaveFocus()
+    })
+
+    test('제목만 바꾼 단일 저장은 초점이 연 칩으로 돌아간다 (WP-3559)', async () => {
+      const { user, requests } = await renderCalendar({ events: [calendarEvent({ id: 1 })] })
+      const chip = (await screen.findAllByTestId('calendar-event-1'))[0]
+      chip.focus()
+      await user.keyboard('{Enter}')
+      await screen.findByTestId('calendar-event-dialog')
+      const title = screen.getByTestId('calendar-form-title')
+      await user.clear(title)
+      await user.paste('제목만 바꿈')
+      const lists = requests.eventLists
+      await user.click(screen.getByTestId('calendar-form-submit'))
+      await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+      await waitFor(() => expect(requests.eventLists).toBeGreaterThan(lists))
+      await settle()
+
+      expect(screen.getAllByTestId('calendar-event-1')[0]).toHaveFocus()
+    })
+  })
+
   // WP-2606 수정 요청(#2501) 2 — 「+N」 단추가 없어(그 사이 일정이 줄어 사라짐) 연 요소가 날짜 칸 자신으로 폴백하면, 칸 찾기가 칸의 부모에서 시작해 그 칸이 빠졌다.
   test('「+N」 단추가 없어 날짜 칸으로 폴백한 일정을 삭제해도 초점이 body 가 아니라 그 날짜 칸으로 간다 (WP-2606 수정 요청)', async () => {
     const DAY = '2026-06-12'
