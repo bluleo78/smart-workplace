@@ -151,6 +151,8 @@ export const CalendarSidebar = memo(function CalendarSidebar({
               <div
                 key={c.id}
                 data-testid={`calendar-list-item-${c.id}`}
+                // 삭제 뒤 이웃 행으로 초점을 옮기는 표식(WP-3566) — 추가 단추의 data-focus-add 도 같다
+                data-focus-row={`calendar-${c.id}`}
                 // WP-3142: 행 높이 32px(label·⋮ 모두 32px 이상) — 아래 간격 mb-1 은 행 높이에 흡수한다.
                 className="group flex min-h-8 items-center gap-2 text-sm"
               >
@@ -288,6 +290,7 @@ export const CalendarSidebar = memo(function CalendarSidebar({
                     // 32px 버튼(WP-3142, icon-sm = size-8) — 제목 줄 높이는 음수 마진으로 유지. 터치에서는 눌림 영역만 넓힌다(WP-734).
                     className={`-my-1.5 -mr-1 ${HIT_AREA_COARSE}`}
                     data-testid="calendar-add"
+                    data-focus-add
                     aria-label="캘린더 추가"
                     data-sheet-dismiss
                     onClick={onAddCalendar}

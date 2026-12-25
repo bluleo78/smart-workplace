@@ -56,7 +56,7 @@ export function currentRestoreTarget(): HTMLElement | null {
  * 통째로 숨긴 영역은 data-focus-fallback="<선택자>" 로 대신 받을 곳을 정한다(WP-3398) — el 이 그 안에 있으면 그곳으로 돌린다.
  * keyboard: 대화상자가 열려 있던 동안 마지막 입력 수단이 키보드였는지. true 일 때만 막힌 버튼의 이유 감싸개로 초점을 옮긴다.
  */
-function focusNearest(el: HTMLElement, keyboard: boolean, preventScroll: boolean) {
+export function focusNearest(el: HTMLElement, keyboard: boolean, preventScroll: boolean) {
   const fallbackSelector = el.closest('[data-focus-fallback]')?.getAttribute('data-focus-fallback');
   const fallback = fallbackSelector ? document.querySelector<HTMLElement>(fallbackSelector) : null;
   if (fallback) {

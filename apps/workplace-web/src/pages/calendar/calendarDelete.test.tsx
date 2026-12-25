@@ -168,3 +168,33 @@ describe('캘린더 삭제·모든 일정 삭제의 늦은 응답과 실패(WP-3
     expect(await screen.findByText(/일정을 삭제하지 못했습니다/)).toBeInTheDocument()
   })
 })
+
+describe('캘린더를 지운 뒤 초점(WP-3566)', () => {
+  const OWN = calendar({ id: 6, name: '개인', color: 'blue', isDefault: false })
+
+  /** 삭제하면 목록에서 빠지는 서버 — 확인 창까지 연다. */
+  async function openWith(initial: typeof CALENDARS) {
+    let list = initial
+    const handlers = [
+      http.get('/api/v1/calendars', () => HttpResponse.json(list)),
+      http.delete('/api/v1/calendars/5', () => {
+        list = list.filter((c) => c.id !== 5)
+        return new HttpResponse(null, { status: 204 })
+      }),
+      ...calendarHandlers({ calendars: initial }),
+    ]
+    const { user } = renderCalendarPage('/calendar', handlers)
+    return { user, confirm: await openDeleteConfirm(user) }
+  }
+
+  test.each([
+    { label: '다음 행', calendars: [...CALENDARS, OWN], next: 'calendar-menu-6' },
+    { label: '마지막 행이면 이전 행', calendars: CALENDARS, next: 'calendar-menu-1' },
+  ])('키보드로 지우면 $label의 ⋯ 로 초점이 간다', async ({ calendars, next }) => {
+    const { user, confirm } = await openWith(calendars)
+    within(confirm).getByTestId('calendar-delete-confirm-submit').focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.queryByTestId('calendar-list-item-5')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId(next)).toHaveFocus())
+  })
+})
