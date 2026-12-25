@@ -136,26 +136,43 @@ final class HtmlAttrCounter {
     boolean test(int i, int state, int to);
   }
 
-  /** 찾던 걸음이 하나라도 있는지 — 상태를 비트로 모아 한 번에 따라가 길이에 비례한다. */
+  /** 찾던 걸음이 하나라도 있는지. */
   private static boolean anyStep(String html, IntPredicate tagStart, StepTest found) {
-    int states = 0; // 상태마다 비트 하나
-    for (int i = 0; i < html.length(); i++) {
+    return follow(html, 0, html.length(), tagStart, found) == FOUND;
+  }
+
+  /** {@code from} 부터 {@code to} 앞까지에서 시작한 태그 가운데 {@code to} 에서도 끝나지 않은 것이 있는지. */
+  static boolean staysOpen(String html, int from, int to, IntPredicate tagStart) {
+    return follow(html, from, to, tagStart, (i, state, moved) -> false) != 0;
+  }
+
+  /** 찾던 걸음을 만났다는 {@link #follow} 의 답 — 상태 비트와 겹치지 않는 값. */
+  private static final int FOUND = -1;
+
+  /**
+   * 상태를 비트로 모아 한 번에 따라가 길이에 비례한다.
+   *
+   * @return 찾던 걸음을 만나면 {@link #FOUND}, 아니면 {@code to} 에 남은 상태들(상태마다 비트 하나)
+   */
+  private static int follow(String html, int from, int to, IntPredicate tagStart, StepTest found) {
+    int states = 0;
+    for (int i = from; i < to; i++) {
       if (states == 0) {
         i = html.indexOf('<', i);
-        if (i < 0) return false;
+        if (i < 0 || i >= to) return 0;
       }
       char c = html.charAt(i);
       int next = 0;
       for (int state = 0; state < STATES; state++) {
         if ((states & 1 << state) == 0) continue;
-        int to = step(state, c);
-        if (found.test(i, state, to)) return true;
-        if (to != END) next |= 1 << to;
+        int moved = step(state, c);
+        if (found.test(i, state, moved)) return FOUND;
+        if (moved != END) next |= 1 << moved;
       }
       if (c == '<' && tagStart.test(i)) next |= 1 << OPEN;
       states = next;
     }
-    return false;
+    return states;
   }
 
   /** 상태 하나를 글자 하나만큼 옮긴다 — {@code HtmlEventAttrScanner.step} 과 같은 규칙이라 고칠 때 함께 고친다. */
