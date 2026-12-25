@@ -20,6 +20,7 @@ import com.workplace.wiki.dto.CreatePageRequest;
 import com.workplace.wiki.dto.WikiPageShareRequest;
 import com.workplace.wiki.exception.WikiForbiddenException;
 import com.workplace.wiki.exception.WikiSpaceNotFoundException;
+import com.workplace.wiki.repository.WikiSpaceMemberGroupRepository;
 import com.workplace.wiki.repository.WikiSpaceMemberRepository;
 import com.workplace.wiki.repository.WikiSpaceRepository;
 import com.workplace.wiki.service.WikiPageService;
@@ -29,6 +30,7 @@ import com.workplace.wiki.service.WikiSpaceService;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.stream.Stream;
@@ -37,6 +39,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -51,6 +54,7 @@ class WikiMemberChangeRaceTest extends IntegrationTestBase {
 
   @Autowired WikiSpaceRepository spaceRepository;
   @Autowired WikiSpaceMemberRepository memberRepository;
+  @Autowired WikiSpaceMemberGroupRepository groupRepository;
   @Autowired UserGroupService userGroups;
   @Autowired WikiSpaceService spaceService;
   @Autowired WikiSpaceMemberGroupService groupService;
@@ -268,6 +272,45 @@ class WikiMemberChangeRaceTest extends IntegrationTestBase {
     assertThat(spaceName()).isEqualTo(before);
   }
 
+  /** 소유자만 할 수 있는 공간 삭제·멤버 변경. */
+  enum OwnerChange {
+    공간_삭제,
+    사람_추가,
+    사람_역할_변경,
+    사람_제거,
+    부서_추가,
+    부서_역할_변경,
+    부서_제거
+  }
+
+  /**
+   * 트리 락 없이 역할을 내리는 쪽(프로젝트 멤버 맞추기 뒤 프로젝트 삭제로 연결까지 풀린 공간)과 공간 행에서 겹쳐도 막 강등된 소유자의 변경은 거절된다(WP-3571).
+   */
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(OwnerChange.class)
+  void 공간_행을_기다리는_사이_강등되면_소유자만의_변경이_거절된다(OwnerChange change) throws Exception {
+    long owner2 = user();
+    spaceService.addMember(owner, spaceId, owner2, "OWNER");
+    long newcomer = user();
+    long deptB = department("변경부서B");
+
+    Object result =
+        race(
+            () -> {
+              // 실제 연결 풀기와 같은 갱신으로 공간 행을 쥐고, 맞추기처럼 멤버 행만 바꾼다.
+              spaceRepository.setLinkedProject(spaceId, null);
+              memberRepository.changeRole(spaceId, owner2, "VIEWER");
+            },
+            () -> done(() -> apply(change, owner2, newcomer, deptB)));
+
+    assertThat(result).isInstanceOf(WikiForbiddenException.class);
+    assertThat(spaceCount()).isEqualTo(1);
+    assertThat(memberRoles())
+        .containsExactlyInAnyOrderEntriesOf(
+            Map.of(owner, "OWNER", editor, "EDITOR", owner2, "VIEWER"));
+    assertThat(departmentRoles()).containsExactlyInAnyOrderEntriesOf(Map.of(deptA, "EDITOR"));
+  }
+
   @Test
   void 공간_삭제가_먼저면_기다리던_멤버_변경은_없는_공간으로_끝난다() throws Exception {
     Object result =
@@ -364,6 +407,18 @@ class WikiMemberChangeRaceTest extends IntegrationTestBase {
     }
   }
 
+  private void apply(OwnerChange change, long callerId, long newcomer, long newDepartment) {
+    switch (change) {
+      case 공간_삭제 -> spaceService.deleteTeamSpace(callerId, spaceId);
+      case 사람_추가 -> spaceService.addMember(callerId, spaceId, newcomer, "EDITOR");
+      case 사람_역할_변경 -> spaceService.changeRole(callerId, spaceId, editor, "VIEWER");
+      case 사람_제거 -> spaceService.removeMember(callerId, spaceId, editor);
+      case 부서_추가 -> groupService.add(callerId, spaceId, newDepartment, "EDITOR");
+      case 부서_역할_변경 -> groupService.changeRole(callerId, spaceId, deptA, "VIEWER");
+      case 부서_제거 -> groupService.remove(callerId, spaceId, deptA);
+    }
+  }
+
   /** 겹쳐 보내는 뒤 변경 — 성공하면 「바뀜」. */
   private static Object done(Runnable change) {
     change.run();
@@ -385,6 +440,14 @@ class WikiMemberChangeRaceTest extends IntegrationTestBase {
 
   private String spaceName() {
     return callInTenant(1L, () -> spaceService.getSpace(owner, spaceId).name());
+  }
+
+  private Map<Long, String> memberRoles() {
+    return callInTenant(1L, () -> memberRepository.findDirectRoles(spaceId));
+  }
+
+  private Map<Long, String> departmentRoles() {
+    return callInTenant(1L, () -> groupRepository.findRoles(spaceId));
   }
 
   private int directRows(long userId) {

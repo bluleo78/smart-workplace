@@ -63,7 +63,7 @@ public class WikiSpaceMemberGroupService {
   @Transactional
   public WikiMemberGroupResponse add(long callerId, long spaceId, long groupId, String role) {
     locks.lockForMemberChange(callerId, spaceId);
-    teamSpaceGuard.requireEditableTeamSpace(spaceId);
+    teamSpaceGuard.requireEditableTeamSpace(callerId, spaceId);
     validateGroupRole(role);
     // 노트 공유의 부서 지정과 같은 검증·문구 — 개인 그룹은 조건으로, 다른 워크스페이스 그룹은 RLS 로 빠진다.
     if (groups.findDepartmentName(groupId).isEmpty()) {
@@ -84,7 +84,7 @@ public class WikiSpaceMemberGroupService {
   public WikiMemberGroupResponse changeRole(
       long callerId, long spaceId, long groupId, String role) {
     locks.lockForMemberChange(callerId, spaceId);
-    teamSpaceGuard.requireEditableTeamSpace(spaceId);
+    teamSpaceGuard.requireEditableTeamSpace(callerId, spaceId);
     validateGroupRole(role);
     if (groups.findRole(spaceId, groupId).isEmpty()) {
       throw new WikiSpaceMemberNotFoundException();
@@ -103,7 +103,7 @@ public class WikiSpaceMemberGroupService {
   @Transactional
   public void remove(long callerId, long spaceId, long groupId) {
     locks.lockForMemberChange(callerId, spaceId);
-    teamSpaceGuard.requireEditableTeamSpace(spaceId);
+    teamSpaceGuard.requireEditableTeamSpace(callerId, spaceId);
     if (groups.findRole(spaceId, groupId).isEmpty()) {
       throw new WikiSpaceMemberNotFoundException();
     }
