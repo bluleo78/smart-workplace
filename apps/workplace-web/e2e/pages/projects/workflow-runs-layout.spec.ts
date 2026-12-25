@@ -4,6 +4,9 @@ import type { Locator, Page } from '@playwright/test'
 
 import { createProject } from '../../factories/project.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
+import { expectInside, expectStartAligned } from '../../fixtures/layout'
+import { expectNoHorizontalOverflow } from '../../fixtures/mobile.fixture'
+import { measureBox } from '../../fixtures/wait'
 
 const runUser = { id: 3, username: 'kim', name: '김', kind: 'HUMAN' }
 const runNode = (key: string, type: string, extra: object = {}) => ({
@@ -235,3 +238,67 @@ test('workflowRuns_narrow_listThenDetail_backButtonAndHistoryBack', { tag: '@lay
   await expect(row).toBeVisible()
   await expect(detail).toHaveCount(0)
 })
+
+/** 이동 기록이 긴 실행 — 개발·리뷰를 여러 번 오가 기록이 10줄 넘게 쌓인 상세(WP-3546). mockRunsView 뒤에 부르면 나중 라우트가 이긴다. */
+async function mockLongMoves(page: Page) {
+  const at = (hour: number) => new Date(Date.UTC(2026, 10, 20, hour)).toISOString()
+  // 개발·리뷰를 번갈아 10번 떠난 방문 — id 2~11, 한 시간씩 뒤로 간다
+  const loops = Array.from({ length: 10 }, (_, i) => {
+    const dev = i % 2 === 0
+    return runVisit(i + 2, dev ? 'dev' : 'review', dev ? '개발' : '리뷰', {
+      visitNo: Math.floor(i / 2) + 1, outcome: dev ? 'done' : 'rework', actor: runUser, enteredAt: at(i + 1), leftAt: at(i + 2),
+    })
+  })
+  const body = runDetailBody(1)
+  await page.route('**/api/v1/workflow-runs/*', (route) => route.fulfill({
+    json: {
+      ...body,
+      nodeRuns: [
+        body.nodeRuns[0],
+        ...loops,
+        runVisit(12, 'review', '리뷰', { visitNo: 6, status: 'ACTIVE', assignees: [runUser], enteredAt: at(11), leftAt: null }),
+      ],
+    },
+  }))
+}
+
+// 좁은 폭은 칸이 위아래로 쌓인다 — 칸이 내용보다 줄면 이동 기록이 그래프 위에 겹치고, 남는 높이를 행에 나눠 주면 사이가 벌어진다(WP-3546).
+for (const { width, height, kind } of [
+  { width: 1024, height: 768, kind: 'long' }, { width: 1024, height: 768, kind: 'short' },
+  // 390 짧은 기록은 844 에선 겹치지 않아(18.8px 벌어질 뿐) 높이를 640 으로 줄여 겹침을 잡는다
+  { width: 390, height: 844, kind: 'long' }, { width: 390, height: 640, kind: 'short' },
+  // 남는 높이가 행에 나뉘는 경우 — 800px 창은 실행 영역이 768px(= @3xl)이라 넓은 배치가 되므로 768px 창을 쓴다
+  { width: 768, height: 1200, kind: 'short' },
+] as const) {
+  test(`workflowRuns_narrow_movesBelowCanvas_${width}x${height}_${kind}`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await mockRunsView(page)
+    if (kind === 'long') await mockLongMoves(page)
+    await page.setViewportSize({ width, height })
+    await page.goto('/projects/WP/workflow?view=runs&run=1')
+    const frame = page.getByTestId('workflow-canvas').locator('..')
+    const detail = page.getByTestId('run-detail')
+    const moves = page.getByTestId('run-moves')
+    const grid = page.getByTestId('runs-grid')
+    await expect(page.getByTestId('workflow-canvas')).toBeVisible()
+    // 긴 기록 목이 실제로 먹혔는지 — 시작 방문은 첫 이동 줄에 합쳐져 방문 12건이 11줄이다
+    if (kind === 'long') await expect(moves.locator('li')).toHaveCount(11)
+
+    // 이동 기록은 그래프 바로 아래(grid gap-4 = 16px) — 음수면 겹침, 크면 벌어짐
+    await expect(async () => {
+      const [f, m] = await Promise.all([measureBox(frame), measureBox(moves)])
+      const gap = m.y - (f.y + f.height)
+      expect(gap).toBeGreaterThanOrEqual(14)
+      expect(gap).toBeLessThanOrEqual(18)
+    }).toPass({ timeout: 5000 })
+
+    // 한 열 배치(좁은 폭)임을 확인
+    await expectStartAligned(moves, detail)
+
+    // 끝까지 스크롤하면 마지막 이동 기록까지 상자 안에 들어온다
+    await grid.evaluate((el) => { el.scrollTop = el.scrollHeight })
+    await expectInside(moves.locator('li').last(), grid)
+    // 가로 넘침이 없다 — 실행 영역이 스스로 스크롤하는 상자라 문서 폭만 보면 안쪽 넘침을 놓친다
+    expect(await grid.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+    await expectNoHorizontalOverflow(page, width)
+  })
+}
