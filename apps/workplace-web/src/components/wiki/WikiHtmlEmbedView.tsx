@@ -208,6 +208,9 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
   // iframe 만 다시 띄운다. 동료가 고쳤으면 다시 띄우지 않고 끝낸다 — 켤 때 굳힌 pageScripts 가 동료가 더한 스크립트에 번지면 안 된다.
   // 글자 고치기를 켠 동안만 듣는다 — 고르기만 켠 블록은 아래 onAttach 가 잇는다.
   const onFrameReload = () => {
+    // 모으던 입력을 소스에 먼저 넣는다(WP-3505). 넣다가 동료 편집을 알아채 끝냈으면(writtenRef 가 빈다) 여기서 멈춘다.
+    textEditor.emitPending()
+    if (writtenRef.current == null) return
     const current = ownSource()
     if (current == null) return
     // 고친 것은 이미 소스에 들어 있다 — 새 기준에서 다시 모은다.

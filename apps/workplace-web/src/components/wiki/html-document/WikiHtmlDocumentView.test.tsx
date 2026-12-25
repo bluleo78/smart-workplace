@@ -6,7 +6,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { delay, http, HttpResponse, type RequestHandler } from 'msw'
-import { expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { emitAiStreamEvent } from '@/lib/aiEventBus'
 import { createGate, expectClosingWith, keepClosingDialogContent, settle } from '@/test/dialogSubmit'
@@ -14,11 +14,13 @@ import { expectToggleLook } from '@/test/kits/projects/listBoard'
 import { moveIframe, sendPickerMessage } from '@/test/kits/wiki/htmlEditFrame'
 import { htmlScriptsCheckHandlers } from '@/test/kits/wiki/htmlScriptsCheck'
 import { wikiOpenHandlers } from '@/test/msw/baseHandlers'
+import { settleAbsence } from '@/test/nextFrames'
 import { renderScreen, type ScreenUser } from '@/test/renderScreen'
 import type { WikiHtmlDraftInfo, WikiHtmlLockStatus, WikiPageDetail, WikiRevisionDetail, WikiRevisionList, WikiRole } from '@/types/wiki'
 
 import { wikiHtmlLock, wikiHtmlPageDetail, wikiPageSummary, wikiSpace } from '../../../../e2e/factories/wiki.factory'
 import { wikiKeys } from '../../../hooks/queries/wikiKeys'
+import { HTML_TEXT_EDIT_FLUSH_GIVE_UP_MS } from '../../../hooks/useHtmlTextEdit'
 import { handleWikiEvent } from '../../../hooks/useWikiStream'
 import { hasUnsavedInput } from '../../../lib/unsavedInput'
 import { WikiPageView } from '../WikiPageView'
@@ -29,6 +31,56 @@ const PAGE_ID = 9
 const TOKEN = 'tok-1'
 /** 내 잠금(테스트 사용자 id 1) — 「편집」 응답과 신호 응답의 시작 시각이 같아야 이 세션으로 본다. */
 const MY_LOCK = wikiHtmlLock({ locked: true, mine: true, holderId: 1, holderName: '나' })
+
+/** 편집 iframe 이 「flush」에 보내는 답 — items 는 아직 부모에 닿지 않았던 글자. */
+type FlushReply = (items?: { ref: string; html: string }[]) => void
+/** 편집 iframe 이 「flush」를 어떻게 다루나 — 기본은 남은 것 없이 바로 답한다(jsdom 은 iframe 스크립트를 돌리지 않는다, WP-3505). */
+let onFlush: (reply: FlushReply) => void
+let frameWindowSpy: { mockRestore: () => void }
+
+beforeEach(() => {
+  onFlush = (reply) => reply()
+  const original = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow')!.get!
+  const patched = new WeakSet<Window>()
+  // iframe 창은 화면이 만들 때마다 새로 생긴다 — 처음 꺼낼 때 그 창의 postMessage 를 바꿔 둔다.
+  frameWindowSpy = vi.spyOn(HTMLIFrameElement.prototype, 'contentWindow', 'get').mockImplementation(function (this: HTMLIFrameElement) {
+    const win = original.call(this) as Window | null
+    if (win && !patched.has(win)) {
+      patched.add(win)
+      win.postMessage = ((message: { type?: string; token?: string; cmd?: string; id?: number }) => {
+        if (message.type !== 'wp-html-edit' || message.cmd !== 'flush') return
+        onFlush((items = []) => {
+          const data = { type: 'wp-html-edit', token: message.token, event: 'edits', items, flushed: message.id }
+          act(() => {
+            window.dispatchEvent(new MessageEvent('message', { source: win, data }))
+          })
+        })
+      }) as Window['postMessage']
+    }
+    return win
+  })
+})
+
+afterEach(() => {
+  frameWindowSpy.mockRestore()
+})
+
+/**
+ * 문서 스크립트가 iframe 을 붙잡은 것처럼 「flush」에 답하지 않는다. respond 를 부르면 밀린 물음에 차례로 답하고 그 뒤로는 바로 답한다 —
+ * html 을 주면 밀린 답에 제목의 고친 글자를 싣는다.
+ */
+function muteFrame() {
+  // 문서가 뜬 뒤라야 답 없음이 「못 받았다」가 된다 — 뜨기 전에는 잃을 입력이 없다.
+  visualFrame().send({ event: 'ready' })
+  const held: FlushReply[] = []
+  onFlush = (reply) => held.push(reply)
+  const respond = (html?: string) => {
+    onFlush = (reply) => reply()
+    const items = html == null ? [] : [{ ref: `s:${visualFrame().index('h1')}`, html }]
+    held.splice(0).forEach((reply) => reply(items))
+  }
+  return { held, respond }
+}
 
 /** 잠금 요청 기록 — 편집 시작(POST)·끝내기(DELETE 쿼리) 순서를 본다. */
 type LockCall = { method: string; query?: string }
@@ -1303,12 +1355,10 @@ async function openVisual(user: ScreenUser) {
   await screen.findByTestId('wiki-html-visual-frame')
 }
 
-/** iframe 이 「flush」를 받아야 돌려주는 입력을 둔다(쉬기 전이라 아직 부모에 알리지 않은 글자) — html 이 null 이면 남은 입력 없이 답한다. */
+/** iframe 이 「flush」를 받아야 돌려주는 입력을 둔다(아직 부모에 닿지 않은 글자) — html 이 null 이면 남은 입력 없이 답한다. */
 function holdInFrame(html: string | null) {
   const v = visualFrame()
-  vi.spyOn(v.frame.contentWindow!, 'postMessage').mockImplementation((message: unknown) => {
-    if ((message as { cmd?: string }).cmd === 'flush') v.send({ event: 'edits', items: html == null ? [] : [{ ref: `s:${v.index('h1')}`, html }] })
-  })
+  onFlush = (reply) => reply(html == null ? [] : [{ ref: `s:${v.index('h1')}`, html }])
 }
 
 test('보이는 화면에서 첫 글자를 친 직후 잠금이 풀리면 iframe 에 남은 입력을 받아 닫지 않는다', async () => {
@@ -2000,11 +2050,81 @@ test('「저장」이 iframe 의 답을 기다리는 사이 폭이 바뀌어도 
   await screen.findByTestId('wiki-html-visual-frame')
   editHeading('기다리는 사이')
   // flush 답은 보내지 않는다.
+  muteFrame()
   await user.click(screen.getByTestId('wiki-html-source-save'))
   moveFrame()
   visualFrame().send({ event: 'ready' })
   await waitFor(() => expect(saves).toHaveLength(1))
   expect(saves[0]).toContain('<h1>기다리는 사이</h1>')
+})
+
+/** 지금 iframe 의 제목을 1초 안에 두 번 이어 고친 것으로 알린다 — 뒤 글자는 부모 훅이 아직 모으는 중이다(WP-3505). */
+function typeHeadingTwice(first: string, second: string) {
+  editHeading(first)
+  editHeading(second)
+}
+
+test('보이는 화면에서 친 직후 화면을 떠나도 마지막 글자까지 임시 저장본으로 보낸 뒤 잠금을 푼다(WP-3505)', async () => {
+  const { beats, handler } = recordBeats()
+  const { user, lockCalls, unmount } = open({ handlers: [handler] })
+  await openVisual(user)
+  typeHeadingTwice('매출 가', '매출 가나다')
+  unmount()
+  await waitFor(() => expect(lockCalls).toEqual([{ method: 'POST' }, { method: 'DELETE', query: `?force=false&keepDraft=true&token=${TOKEN}` }]))
+  expect(beats.at(-1)?.html).toContain('<h1>매출 가나다</h1>')
+})
+
+test('친 직후 「취소」하면 임시 저장본을 보내지 않는다(WP-3505)', async () => {
+  const { beats, handler } = recordBeats()
+  const { user, lockCalls } = open({ handlers: [handler] })
+  await openVisual(user)
+  typeHeadingTwice('버릴 가', '버릴 가나다')
+  fireEvent.click(screen.getByTestId('wiki-html-source-cancel'))
+  await waitFor(() => expect(lockCalls.map((c) => c.method)).toEqual(['POST', 'DELETE']))
+  expect(lockCalls[1].query).toContain('keepDraft=false')
+  await settleAbsence(400)
+  expect(beats).toHaveLength(0)
+})
+
+test('친 직후 AI 「적용」 결과를 옛 글자가 덮지 않는다(WP-3505)', async () => {
+  const fixed = '<!doctype html><html><head><title>분기 대시보드</title></head><body><h1>AI 결과</h1></body></html>'
+  const { beats, handler } = recordBeats()
+  let asked = 0
+  const { user, unmount } = open({
+    handlers: [
+      handler,
+      http.post(`/api/v1/wiki/pages/${PAGE_ID}/ai`, () => {
+        asked += 1
+        return HttpResponse.json({ correlationId: 'corr-late' })
+      }),
+    ],
+  })
+  await openVisual(user)
+  await user.click(screen.getByTestId('wiki-html-visual-ai'))
+  await user.click(screen.getByTestId('wiki-html-embed-ai-input'))
+  await user.paste('제목을 바꿔 줘')
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(asked).toBe(1))
+  act(() => {
+    emitAiStreamEvent('wiki.ai.delta', { correlationId: 'corr-late', text: fixed })
+    emitAiStreamEvent('wiki.ai.done', { correlationId: 'corr-late' })
+  })
+  const apply = await screen.findByTestId('wiki-html-embed-ai-apply')
+  typeHeadingTwice('옛 가', '옛 가나다')
+  fireEvent.click(apply)
+  await waitFor(() => expect(visualFrame().srcdoc).toContain('AI 결과</h1>'))
+  // 「저장」은 새 화면에 소스를 다시 물어 덮인 것을 가린다 — 떠날 때 임시 저장본으로 가는 편집 세션의 소스를 본다.
+  unmount()
+  await waitFor(() => expect(beats.at(-1)?.html).toBe(fixed))
+})
+
+test('친 직후 폭이 바뀌어도 방금 친 글자가 새 화면에 있다(WP-3505)', async () => {
+  const { user } = open()
+  await openVisual(user)
+  typeHeadingTwice('폭 가', '폭 가나다')
+  moveFrame()
+  visualFrame().send({ event: 'ready' })
+  expect(visualFrame().srcdoc).toContain('폭 가나다</h1>')
 })
 
 test('「편집」은 원본 화면 위에서 글자를 고치는 화면이다 — 노트 스크립트가 멈춰 있으면 우리 스크립트만(CSP nonce) 돌린다(WP-1290)', async () => {
@@ -2466,3 +2586,188 @@ test('앞 임시 저장이 응답하지 않은 채 화면을 떠나면 마지막
     vi.useRealTimers()
   }
 })
+
+/** 문서가 답하지 않을 때의 「저장」 안내(WP-3505). */
+const SAVE_UNANSWERED_TEXT = /마지막으로 고친 내용을 받지 못해 저장하지 않았습니다/
+
+/** 가짜 타이머를 켜고 run 을 돌린다. */
+async function withFakeTimers(run: () => Promise<void>) {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    await run()
+  } finally {
+    vi.useRealTimers()
+  }
+}
+
+test('문서가 답하지 않는 동안 잠금이 풀리면 편집을 닫지 않고 저장되지 않았다고 알린다(WP-3505)', () =>
+  withFakeTimers(async () => {
+    const { user, queryClient, lockCalls } = open({ handlers: [releasedBeat()] })
+    await openVisual(user)
+    muteFrame()
+    unlockBySse(queryClient)
+    await advance(HTML_EDIT_END_WAIT_MS + 100)
+    expect(await screen.findByTestId('wiki-html-lock-lost')).toHaveTextContent(LOCK_RELEASED_TEXT)
+    expect(screen.getByTestId('wiki-html-visual')).toBeInTheDocument()
+    expect(screen.queryByText(/이어서 고칠 수 있어요/)).not.toBeInTheDocument()
+    expect(lockCalls.map((c) => c.method)).toEqual(['POST'])
+  }))
+
+test('문서가 3초 뒤 답하면 그 입력까지 받아, 남지 않은 글자를 두고 닫지 않는다(WP-3505)', () =>
+  withFakeTimers(async () => {
+    const { user, queryClient } = open({ handlers: [releasedBeat()] })
+    await openVisual(user)
+    const frame = muteFrame()
+    unlockBySse(queryClient)
+    await advance(3000)
+    expect(screen.queryByTestId('wiki-html-lock-lost')).not.toBeInTheDocument()
+    frame.respond('늦게 받은 글자')
+    expect(await screen.findByTestId('wiki-html-lock-lost')).toBeInTheDocument()
+    expect((await toSource(user)).value).toContain('<h1>늦게 받은 글자</h1>')
+  }))
+
+test('문서가 3초 뒤 답했는데 고친 것이 없으면 평소처럼 편집을 끝낸다(WP-3505)', () =>
+  withFakeTimers(async () => {
+    const { user, queryClient } = open({ handlers: [releasedBeat()] })
+    await openVisual(user)
+    const frame = muteFrame()
+    unlockBySse(queryClient)
+    await advance(3000)
+    expect(screen.getByTestId('wiki-html-visual')).toBeInTheDocument()
+    frame.respond()
+    expect(await screen.findByText(/편집 잠금이 풀려 내 편집이 끝났습니다/)).toBeInTheDocument()
+    expect(screen.queryByTestId('wiki-html-visual')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('wiki-html-lock-lost')).not.toBeInTheDocument()
+  }))
+
+test('10분 무입력으로 끝내려는데 문서가 답하지 않으면 끝내지 않고, 다음 간격에 답하면 끝낸다(WP-3505)', () =>
+  withFakeTimers(async () => {
+    const { user, lockCalls } = open()
+    await openVisual(user)
+    const frame = muteFrame()
+    await advance(HTML_EDIT_IDLE_MS)
+    await waitFor(() => expect(frame.held).toHaveLength(1))
+    await advance(HTML_EDIT_END_WAIT_MS + 100)
+    expect(screen.getByTestId('wiki-html-visual')).toBeInTheDocument()
+    expect(screen.getByTestId('wiki-html-visual-guard')).not.toHaveAttribute('inert')
+    expect(screen.queryByText(/편집을 마쳤습니다/)).not.toBeInTheDocument()
+    expect(screen.queryByTestId('wiki-html-lock-lost')).not.toBeInTheDocument()
+    expect(lockCalls.map((c) => c.method)).toEqual(['POST'])
+    frame.respond()
+    // 다음 간격까지만 보낸다 — 더 보내면 안내(토스트)가 사라진다.
+    await advance(HTML_EDIT_HEARTBEAT_MS - HTML_EDIT_END_WAIT_MS)
+    expect(await screen.findByText(/편집을 마쳤습니다/)).toBeInTheDocument()
+    expect(screen.queryByTestId('wiki-html-visual')).not.toBeInTheDocument()
+  }))
+
+test('문서가 답하지 않으면 「저장」은 보내지 않고 알리며, 답하면 다시 눌러 저장된다(WP-3505)', () =>
+  withFakeTimers(async () => {
+    const { saves, handler } = captureSaves()
+    const { user } = open({ handlers: [handler] })
+    await openVisual(user)
+    editHeading('받은 글자')
+    const frame = muteFrame()
+    await user.click(screen.getByTestId('wiki-html-source-save'))
+    await advance(HTML_TEXT_EDIT_FLUSH_GIVE_UP_MS)
+    expect(await screen.findByText(SAVE_UNANSWERED_TEXT)).toBeInTheDocument()
+    expect(saves).toHaveLength(0)
+    expect(screen.getByTestId('wiki-html-visual')).toBeInTheDocument()
+    // 되풀이해 눌러도 같은 경고를 쌓지 않는다.
+    await user.click(screen.getByTestId('wiki-html-source-save'))
+    await advance(HTML_TEXT_EDIT_FLUSH_GIVE_UP_MS)
+    expect(screen.getAllByText(SAVE_UNANSWERED_TEXT)).toHaveLength(1)
+    frame.respond()
+    await user.click(screen.getByTestId('wiki-html-source-save'))
+    await waitFor(() => expect(saves).toHaveLength(1))
+    expect(saves[0]).toContain('<h1>받은 글자</h1>')
+  }))
+
+test('문서가 답하지 않을 때 「소스」로 옮기면 마지막 글자가 빠졌을 수 있다고 알리고, 거기서 저장할 수 있다(WP-3505)', () =>
+  withFakeTimers(async () => {
+    const { saves, handler } = captureSaves()
+    const { user } = open({ handlers: [handler] })
+    await openVisual(user)
+    editHeading('받은 글자')
+    muteFrame()
+    await user.click(screen.getByTestId('wiki-html-mode-source'))
+    await advance(HTML_TEXT_EDIT_FLUSH_GIVE_UP_MS)
+    expect(await screen.findByText(/마지막으로 고친 내용이 빠졌을 수 있습니다\. 소스를 확인해 주세요/)).toBeInTheDocument()
+    expect(sourceValue()).toContain('<h1>받은 글자</h1>')
+    await user.click(screen.getByTestId('wiki-html-source-save'))
+    await waitFor(() => expect(saves).toHaveLength(1))
+    expect(saves[0]).toContain('<h1>받은 글자</h1>')
+  }))
+
+test('문서가 답하지 않을 때 「소스 복사」는 받은 것까지 복사하고 빠졌을 수 있다고 알린다(WP-3505)', () =>
+  withFakeTimers(async () => {
+    const { user } = open({ handlers: [http.put(`/api/v1/wiki/pages/${PAGE_ID}/html`, () => rejected(403))] })
+    await openVisual(user)
+    editHeading('받은 글자')
+    await user.click(screen.getByTestId('wiki-html-source-save'))
+    const copy = await screen.findByTestId('wiki-html-access-lost-copy')
+    muteFrame()
+    await user.click(copy)
+    await advance(HTML_TEXT_EDIT_FLUSH_GIVE_UP_MS)
+    expect(await screen.findByText(/고치던 소스를 복사했습니다\. 문서가 응답하지 않아 마지막으로 고친 내용은 빠졌을 수 있습니다/)).toBeInTheDocument()
+    expect(await navigator.clipboard.readText()).toContain('<h1>받은 글자</h1>')
+  }))
+
+// 저장 중에는 저장 결과가 편집을 끝낼지 정한다 — 그사이 답을 못 받은 끝내기 판정이 잠금 상실로 두지 않는다.
+test('「저장」을 받는 중에 문서가 답하지 않은 끝내기 판정이 와도 닫지도 잠금 상실로 두지도 않는다(WP-3505)', () =>
+  withFakeTimers(async () => {
+    const { promise: held, resolve: answer } = deferred()
+    let saves = 0
+    const { user, queryClient } = open({
+      handlers: [
+        releasedBeat(),
+        http.put(`/api/v1/wiki/pages/${PAGE_ID}/html`, async () => {
+          saves++
+          await held
+          return rejected(503)
+        }),
+      ],
+    })
+    await openVisual(user)
+    editHeading('받은 글자')
+    const frame = muteFrame()
+    // 끝내기 판정의 flush 는 답 없이 두고, 뒤이은 「저장」의 flush 에만 답한다.
+    unlockBySse(queryClient)
+    await waitFor(() => expect(frame.held).toHaveLength(1))
+    fireEvent.click(screen.getByTestId('wiki-html-source-save'))
+    await waitFor(() => expect(frame.held).toHaveLength(2))
+    frame.held[1]()
+    await waitFor(() => expect(saves).toBe(1))
+    await advance(HTML_EDIT_END_WAIT_MS + 100)
+    expect(screen.getByTestId('wiki-html-visual')).toBeInTheDocument()
+    expect(screen.queryByTestId('wiki-html-lock-lost')).not.toBeInTheDocument()
+    expect(screen.queryByText(/내 편집이 끝났습니다/)).not.toBeInTheDocument()
+    // 저장이 실패하면 그때 다시 판정한다.
+    frame.respond()
+    answer()
+    expect(await screen.findByTestId('wiki-html-lock-lost')).toBeInTheDocument()
+  }))
+
+// 글자 고치기 스크립트는 문서 맨 뒤에 있다 — 문서가 뜨기 전(느린 CDN 스크립트 등)에는 고칠 수 없어 잃을 입력도 없다.
+test('문서가 뜨기 전에 누른 「저장」은 답이 없어도 보낸다(WP-3505)', () =>
+  withFakeTimers(async () => {
+    const { saves, handler } = captureSaves()
+    const { user } = open({ handlers: [handler] })
+    onFlush = () => {}
+    await openVisual(user)
+    await user.click(screen.getByTestId('wiki-html-source-save'))
+    await advance(HTML_TEXT_EDIT_FLUSH_GIVE_UP_MS)
+    await waitFor(() => expect(saves).toHaveLength(1))
+    expect(screen.queryByText(SAVE_UNANSWERED_TEXT)).not.toBeInTheDocument()
+  }))
+
+test('문서가 뜨기 전에 잠금이 풀리면 평소처럼 편집을 끝낸다(WP-3505)', () =>
+  withFakeTimers(async () => {
+    const { user, queryClient } = open({ handlers: [releasedBeat()] })
+    onFlush = () => {}
+    await openVisual(user)
+    unlockBySse(queryClient)
+    await advance(HTML_EDIT_END_WAIT_MS + 100)
+    expect(await screen.findByText(/편집 잠금이 풀려 내 편집이 끝났습니다/)).toBeInTheDocument()
+    expect(screen.queryByTestId('wiki-html-visual')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('wiki-html-lock-lost')).not.toBeInTheDocument()
+  }))

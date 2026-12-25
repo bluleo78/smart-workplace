@@ -723,7 +723,7 @@ describe('HTML 블록 글자 고치기', () => {
     // 완료 — iframe 에 남은 입력을 받고(flush), 평소 문서(고친 소스·번호 없음)로 돌아간다.
     const postSpy = vi.spyOn(iframe.contentWindow!, 'postMessage')
     fireEvent.click(screen.getByTestId('wiki-html-embed-text-edit'))
-    expect(postSpy).toHaveBeenCalledWith({ type: 'wp-html-edit', token: editTokenOf(iframe), cmd: 'flush' }, '*')
+    expect(postSpy).toHaveBeenCalledWith({ type: 'wp-html-edit', token: editTokenOf(iframe), cmd: 'flush', id: expect.any(Number) }, '*')
     sendEdit(iframe, { event: 'edits', items: [{ ref: `s:${indexOf(iframe, 'h1')}`, html: '3분기 회고 <b>(최종)</b>' }] })
     await waitFor(() => expect(screen.getByTestId('wiki-html-embed-text-edit')).toHaveAttribute('aria-pressed', 'false'))
     await waitFor(() => expect(frame().getAttribute('srcdoc')).toContain('3분기 회고 <b>(최종)</b></h1>'))
@@ -774,6 +774,31 @@ describe('HTML 블록 글자 고치기', () => {
     editHeading('회고 (1) (2) (3)')
     expect(embedSources(ed)).toEqual([headingReplaced('회고 (1) (2) (3)')])
     expect(embedSources(ed)[0]).not.toContain('data-wp-')
+  })
+
+  it('친 직후 폭이 바뀌어도 방금 친 글자가 새 화면과 소스에 있다(WP-3505)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await startTextEdit()
+    editHeading('회고 가')
+    // 1초 안에 이어 친 글자 — 부모 훅이 아직 모으는 중이라 소스에는 없다.
+    editHeading('회고 가나다')
+    resize()
+    expect(frame().getAttribute('srcdoc')).toContain('회고 가나다</h1>')
+    expect(embedSources(ed)).toEqual([headingReplaced('회고 가나다')])
+  })
+
+  it('모으는 중에 동료가 고치고 폭이 바뀌면 덮지 않고 한 번만 알린다(WP-3505)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await startTextEdit()
+    editHeading('내 가')
+    editHeading('내 가나다')
+    vi.mocked(toast.info).mockClear()
+    act(() => {
+      ed.view.dispatch(ed.state.tr.insertText('<p>동료</p>', embedTextPos(ed) + headingReplaced('내 가').length))
+    })
+    resize()
+    expect(toast.info).toHaveBeenCalledTimes(1)
+    expect(embedSources(ed)).toEqual([headingReplaced('내 가') + '<p>동료</p>'])
   })
 
   it('한 자도 고치지 않고 폭이 바뀌어도 iframe 을 다시 띄우고 그 뒤 고친 글자가 들어간다(WP-3488)', async () => {
