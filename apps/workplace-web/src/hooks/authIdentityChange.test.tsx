@@ -18,6 +18,7 @@ import { DriveUploadProvider } from '@/components/drive/upload/DriveUploadProvid
 import type { AuthContextValue } from '@/hooks/auth-context-value'
 import { useAuth } from '@/hooks/useAuth'
 import { onIdentityChange } from '@/lib/auth/identityChange'
+import { issueBodyDraftKey, readIssueBodyDraft, writeIssueBodyDraftEntries } from '@/lib/issueBodyDraft'
 import { beginPushLogout } from '@/lib/push/subscription'
 import { files } from '@/pages/drive/uploadTestUtils'
 import { gate } from '@/test/loadErrorRetry'
@@ -67,7 +68,7 @@ function setup() {
 /** 푸시 정리를 가짜로 둔다 — cleared 가 끝나는 때와 end() 가 돌려줄 endpoint 를 테스트가 정한다 (WP-3461). */
 function fakePushLogout(cleared: Promise<void> = Promise.resolve(), endpoint?: string) {
   const end = vi.fn(() => endpoint)
-  vi.mocked(beginPushLogout).mockReturnValue({ cleared, end })
+  vi.mocked(beginPushLogout).mockReturnValue({ cleared, end, finish: vi.fn() })
   return end
 }
 
@@ -157,15 +158,41 @@ describe('로그아웃 때 푸시 정리 (WP-410)', () => {
         order.push('end')
         return undefined
       },
+      // 그 사이 시작된 요청이 다음 사용자의 토큰으로 나가지 않게, 토큰을 비우기 전에 부른다 (WP-3461).
+      finish: () => void order.push(`finish:${getAccessToken()}`),
     }))
     vi.mocked(authApi.logout).mockImplementation(async () => {
       order.push('logout')
       return undefined as never
     })
+    const token = `h.${btoa(JSON.stringify({ sub: '7' }))}.s`
+    setAccessToken(token)
     await act(async () => {
       await t.auth.current!.logout()
     })
-    expect(order).toEqual(['unsubscribe', 'end', 'logout'])
+    expect(order).toEqual(['unsubscribe', 'end', 'logout', `finish:${token}`])
+    // user 를 아직 모르면 토큰의 사용자로 알린다 (WP-3461).
+    expect(beginPushLogout).toHaveBeenCalledWith(7)
+  })
+
+  test('서버 로그아웃이 끝나지 않아도 저장 안 한 이슈 초안은 이미 지워져 있다 (WP-3461)', async () => {
+    const t = setup()
+    await flush()
+    fakePushLogout()
+    const key = issueBodyDraftKey({ userId: 7, tenantId: 1 }, 'WP', 1)
+    writeIssueBodyDraftEntries(key, [{ text: '쓰던 본문' }])
+    expect(readIssueBodyDraft(key)).toBe('쓰던 본문')
+    const { promise, release } = gate()
+    vi.mocked(authApi.logout).mockReturnValue(promise as never)
+    let done!: Promise<void>
+    act(() => {
+      done = t.auth.current!.logout()
+    })
+    expect(readIssueBodyDraft(key)).toBeNull()
+    release()
+    await act(async () => {
+      await done
+    })
   })
 
   test('푸시 정리 요청이 멈춰도 3초 뒤 서버 로그아웃이 진행된다', async () => {

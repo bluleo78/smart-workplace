@@ -36,6 +36,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -151,16 +152,20 @@ class PushLogoutRaceTest extends IntegrationTestBase {
     return mvc.perform(request).andReturn().getResponse().getStatus();
   }
 
+  /** 워크스페이스 1 선택을 호출한 응답. */
+  private MockHttpServletResponse requestSelectTenant(Session session) throws Exception {
+    return mvc.perform(
+            post("/api/v1/auth/select-tenant")
+                .header("Authorization", "Bearer " + session.access())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"tenantId\":1}"))
+        .andReturn()
+        .getResponse();
+  }
+
   /** 워크스페이스 1 을 다시 고르고 새 access·refresh 토큰(쿠키)을 돌려준다. */
   private Session selectTenant(Session session) throws Exception {
-    var response =
-        mvc.perform(
-                post("/api/v1/auth/select-tenant")
-                    .header("Authorization", "Bearer " + session.access())
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"tenantId\":1}"))
-            .andReturn()
-            .getResponse();
+    var response = requestSelectTenant(session);
     assertThat(response.getStatus()).isEqualTo(200);
     return new Session(
         session.user(),
@@ -258,15 +263,15 @@ class PushLogoutRaceTest extends IntegrationTestBase {
     assertThat(register(after.access(), endpoint())).isEqualTo(204);
   }
 
-  /** 끝난 세션의 토큰으로 워크스페이스를 골라도 그 세션은 되살아나지 않는다. */
+  /** 끝난 세션의 토큰으로는 워크스페이스를 골라 새 로그인을 열 수 없다. */
   @Test
-  void selectTenant_afterLogout_doesNotReviveSession() throws Exception {
+  void selectTenant_afterLogout_isRejected() throws Exception {
     Session a = login(userA);
     assertThat(logout(a.access(), a.refresh(), null)).isEqualTo(204);
-    Session switched = selectTenant(a);
 
-    assertThat(register(a.access(), endpoint())).isEqualTo(401);
-    assertThat(register(switched.access(), endpoint())).isEqualTo(204);
+    var response = requestSelectTenant(a);
+    assertThat(response.getStatus()).isEqualTo(401);
+    assertThat(response.getCookie(RefreshTokenCookies.NAME)).isNull();
   }
 
   /** 같은 사용자가 다시 로그인해 등록한 행도 앞 세션의 늦은 삭제가 지우지 못한다. */
@@ -313,7 +318,34 @@ class PushLogoutRaceTest extends IntegrationTestBase {
     assertThat(subs.findOwner(ep)).contains(userB.id());
   }
 
-  /** 끝난 세션의 토큰이라도 로그아웃은 이 사용자의 이 기기 등록을 지운다. */
+  /** 이미 끝난 세션의 늦은 로그아웃은 같은 사용자가 다시 로그인해 만든 등록을 지우지 않는다. */
+  @Test
+  void lateLogout_afterSameUserLoggedInAgain_keepsRow() throws Exception {
+    Session first = login(userA);
+    String ep = endpoint();
+    assertThat(register(first.access(), ep)).isEqualTo(204);
+    assertThat(logout(first.access(), first.refresh(), ep)).isEqualTo(204);
+    Session second = login(userA);
+    assertThat(register(second.access(), ep)).isEqualTo(204);
+
+    assertThat(logout(first.access(), first.refresh(), ep)).isEqualTo(204);
+    assertThat(subs.findOwner(ep)).contains(userA.id());
+  }
+
+  /** 토큰의 세션은 끝났어도 쿠키의 세션이 살아 있으면 지금 로그인을 끝내는 것이라 등록을 지운다. */
+  @Test
+  void logout_ofEndedTokenWithLiveCookie_deletesRow() throws Exception {
+    Session first = login(userA);
+    assertThat(logout(first.access(), first.refresh(), null)).isEqualTo(204);
+    Session second = login(userA);
+    String ep = endpoint();
+    assertThat(register(second.access(), ep)).isEqualTo(204);
+
+    assertThat(logout(first.access(), second.refresh(), ep)).isEqualTo(204);
+    assertThat(subs.findOwner(ep)).isEmpty();
+  }
+
+  /** 비밀번호 변경으로 끝난 세션이라도 로그아웃은 그 전에 한 이 기기 등록을 지운다. */
   @Test
   void logout_ofEndedSession_stillDeletesOwnPushRow() throws Exception {
     Session a = login(userA);
@@ -455,6 +487,32 @@ class PushLogoutRaceTest extends IntegrationTestBase {
           int[] status = race.run(() -> refresh(a.refresh()), () -> refresh(a.refresh()));
 
           assertThat(status).as("round %d", round).containsExactly(200, 200);
+        });
+  }
+
+  /** 비밀번호 변경과 겹친 등록은 거절되거나, 끊긴 때보다 앞선 등록으로 남아 그 기기의 로그아웃이 지운다. */
+  @Test
+  void concurrentRegisterAndPasswordChange_logoutStillDeletesRow() throws Exception {
+    repeatRace(
+        (round, race) -> {
+          Session a = login(userA);
+          String ep = endpoint();
+          int[] status =
+              race.run(
+                  () -> register(a.access(), ep),
+                  () -> {
+                    // 비밀번호를 바꾼 뒤의 세션 정리만 겹친다 — 해시 계산을 되풀이하지 않게.
+                    callInTenant(
+                        1L,
+                        () ->
+                            authService.revokeSessionsAfterPasswordChange(
+                                userA.id(), 1L, AuthDetails.PASSWORD));
+                    return 0;
+                  });
+
+          assertThat(status[0]).isIn(204, 401);
+          assertThat(logout(a.access(), null, ep)).isEqualTo(204);
+          assertThat(subs.findOwner(ep)).as("round %d", round).isEmpty();
         });
   }
 

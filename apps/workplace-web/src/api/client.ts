@@ -1,13 +1,17 @@
 import axios, { type InternalAxiosRequestConfig } from 'axios';
+import { toast } from 'sonner';
 
-import { markTenantChanged, readActiveTenant, tenantChangedSince } from '@/lib/activeTenant';
+import { markTenantChanged, readActiveTenant, tenantChangedSince, userIdClaimOf } from '@/lib/activeTenant';
 import { isTransientRequestError } from '@/lib/api-error';
 import { AUTH_FLAG_KEY } from '@/lib/auth/sessionFlag';
 
 let accessToken: string | null = null;
+/** 이 탭이 마지막으로 쓴 토큰의 사용자 — 갱신이 일시 실패해 토큰을 비운 뒤에도 남겨, 다음 갱신이 다른 사용자의 것인지 가린다(WP-3461). */
+let lastUserId: number | undefined;
 
 export function setAccessToken(token: string | null) {
   accessToken = token;
+  if (token) lastUserId = userIdClaimOf(token);
 }
 
 export function getAccessToken(): string | null {
@@ -15,12 +19,12 @@ export function getAccessToken(): string | null {
 }
 
 /**
- * 테넌트 변경을 감지해 전체 리로드를 시작했는가. 한 번 서면 언로드까지 내려가지 않는다.
+ * 테넌트 또는 사용자 변경을 감지해 전체 리로드를 시작했는가. 한 번 서면 언로드까지 내려가지 않는다.
  * 리로드 전에 나가는 요청은 메모리 토큰이 비어 401 을 받는데, 그때 다시 refresh 하면 직전 토큰이 없어 판정 기준이 공유
  * localStorage 로 떨어진다 — 다른 탭이 이미 새 테넌트를 기록해 뒀다면 "변화 없음" 으로 판정돼 새 테넌트 토큰을 설치하고 이전
  * 화면의 요청을 새 테넌트로 재시도하게 된다. 그래서 이 플래그가 서 있으면 요청·401·refresh 경로 모두 refresh 없이 멈춘다.
  */
-let tenantReloadPending = false;
+let reloadPending = false;
 
 /**
  * 리로드 대기 중 요청에 돌려주는 "끝나지 않는" 약속. reject 하면 리로드 직전 뮤테이션·쿼리 onError 가 에러 토스트를 띄우므로
@@ -28,6 +32,13 @@ let tenantReloadPending = false;
  */
 function pendingForever<T>(): Promise<T> {
   return new Promise<T>(() => {});
+}
+
+/** 요청을 모두 멈추고 메모리 토큰을 비운 뒤 전체 리로드한다. 새 토큰은 설치하지 않는다. */
+function startReload(url: string): void {
+  reloadPending = true;
+  setAccessToken(null);
+  window.location.assign(url);
 }
 
 /**
@@ -40,10 +51,32 @@ function pendingForever<T>(): Promise<T> {
  */
 function reloadIfTenantChanged(newAccessToken: string, previousToken: string | null): boolean {
   if (!tenantChangedSince(newAccessToken, previousToken, readActiveTenant())) return false;
-  tenantReloadPending = true;
-  setAccessToken(null);
   markTenantChanged();
-  window.location.assign('/');
+  startReload('/');
+  return true;
+}
+
+/** 사용자 변경 새로고침이 이만큼 지나도 끝나지 않으면(떠나기를 취소함) 안내한다. */
+const USER_CHANGED_NOTICE_MS = 3000;
+
+/** 공유 링크 화면의 주소 — 드라이브(/s/…)·노트(/wiki/share/…). 사용자가 바뀌어도 같은 주소로 다시 연다(WP-3461). */
+const SHARE_PATH_PREFIXES = ['/s/', '/wiki/share/'];
+
+/**
+ * refresh 결과 토큰의 사용자가 이 탭이 쓰던 사용자와 다르면(다른 탭에서 다른 사람이 로그인해 공유 쿠키가 바뀜) 새 토큰을 설치하지 않고
+ * 전체 리로드하고 true 를 돌려준다 — 이 화면의 요청(로그아웃·삭제 포함)이 그 사람의 것으로 다시 나가지 않게(WP-3461). 테넌트를 잃은 것이
+ * 아니라 테넌트 변경 안내는 남기지 않는다. 어느 한쪽의 사용자를 읽을 수 없으면 변화 없음으로 본다.
+ * 공유 링크 화면(SHARE_PATH_PREFIXES)은 누가 로그인했든 여는 화면이라 주소를 잃지 않게 그 자리에서 다시 연다.
+ */
+function reloadIfUserChanged(newAccessToken: string): boolean {
+  const next = userIdClaimOf(newAccessToken);
+  if (next === undefined || lastUserId === undefined || next === lastUserId) return false;
+  const { pathname, search } = window.location;
+  startReload(SHARE_PATH_PREFIXES.some((prefix) => pathname.startsWith(prefix)) ? pathname + search : '/');
+  // 저장 안 한 입력이 있는 화면은 브라우저가 떠날지 묻는다. 머무르면 이 탭의 요청이 모두 멈춰 있으므로 까닭을 알린다.
+  setTimeout(() => {
+    toast.error('다른 계정으로 로그인되어 이 화면은 더 쓸 수 없습니다. 필요한 내용을 복사한 뒤 새로고침해 주세요.', { duration: Infinity });
+  }, USER_CHANGED_NOTICE_MS);
   return true;
 }
 
@@ -71,11 +104,11 @@ type RefreshResult =
 
 /**
  * refresh 의 유일한 구현: 직전 토큰 포착·리로드 대기 검사·테넌트 변경 판정·토큰 설치가 여기 한곳에 있다.
- * 인터셉터와 refreshAccessTokenOutcome(SSE·동시 편집) 둘 다 이 함수를 쓴다. 리로드 대기 여부는 호출부가 tenantReloadPending 으로 구분한다.
+ * 인터셉터와 refreshAccessTokenOutcome(SSE·동시 편집) 둘 다 이 함수를 쓴다. 리로드 대기 여부는 호출부가 reloadPending 으로 구분한다.
  */
 async function refreshOnce(): Promise<RefreshResult> {
-  // 테넌트 변경으로 리로드가 이미 시작됐으면 refresh·토큰 설치 없이 끝낸다.
-  if (tenantReloadPending) return { outcome: 'error', error: null };
+  // 테넌트·사용자 변경으로 리로드가 이미 시작됐으면 refresh·토큰 설치 없이 끝낸다.
+  if (reloadPending) return { outcome: 'error', error: null };
   // 이 탭이 쓰던 테넌트 판정 기준 — refresh 가 메모리 토큰을 바꾸기 전에 잡아 둔다.
   const previousToken = accessToken;
   try {
@@ -87,7 +120,10 @@ async function refreshOnce(): Promise<RefreshResult> {
     });
     // 테넌트가 바뀌었으면(쓰던 테넌트 정지·삭제) 새 토큰을 설치하지 않고 전체 리로드한다. refresh 를 기다리는 사이 다른 경로가
     // 리로드를 시작했어도 토큰을 설치하지 않는다.
-    if (tenantReloadPending || reloadIfTenantChanged(data.accessToken, previousToken)) return { outcome: 'error', error: null };
+    // 사용자가 바뀌었는지 먼저 본다 — 사람이 바뀌면 테넌트도 다를 수 있는데, 그때는 테넌트 변경 안내가 맞지 않는다(WP-3461).
+    if (reloadPending || reloadIfUserChanged(data.accessToken) || reloadIfTenantChanged(data.accessToken, previousToken)) {
+      return { outcome: 'error', error: null };
+    }
     setAccessToken(data.accessToken);
     return { outcome: 'ok', token: data.accessToken };
   } catch (e) {
@@ -110,8 +146,8 @@ export const client = axios.create({
 });
 
 client.interceptors.request.use((config) => {
-  // 테넌트 변경 리로드 대기 중 — 이전 화면의 요청을 내보내지 않고 결과도 미룬다(에러 UI 없음, 무토큰 401 → refresh 연쇄도 막힘).
-  if (tenantReloadPending) return pendingForever<typeof config>();
+  // 리로드 대기 중 — 이전 화면의 요청을 내보내지 않고 결과도 미룬다(에러 UI 없음, 무토큰 401 → refresh 연쇄도 막힘).
+  if (reloadPending) return pendingForever<typeof config>();
   if (accessToken) {
     config.headers.Authorization = `Bearer ${accessToken}`;
   }
@@ -145,8 +181,8 @@ client.interceptors.response.use(
     const originalRequest = error.config;
 
     if (error.response?.status === 401 && !originalRequest._retry) {
-      // 테넌트 변경 리로드 대기 중이면 refresh 를 다시 하지 않고 결과를 미룬다(새 토큰 설치·재시도·에러 UI 없음).
-      if (tenantReloadPending) return pendingForever();
+      // 리로드 대기 중이면 refresh 를 다시 하지 않고 결과를 미룬다(새 토큰 설치·재시도·에러 UI 없음).
+      if (reloadPending) return pendingForever();
       // 이미 끊긴 요청(로그아웃이 끊은 푸시 요청 등)의 늦은 401 은 갱신·재시도·로그인 이동 없이 끝낸다(WP-3461).
       if (originalRequest.signal?.aborted) return Promise.reject(error);
       // /auth/login 또는 /auth/refresh 요청의 401은 토큰 갱신 시도 없이 그대로 reject
@@ -163,8 +199,8 @@ client.interceptors.response.use(
         return new Promise<string>((resolve, reject) => {
           failedQueue.push({ resolve, reject, signal: originalRequest.signal });
         }).then((token) => {
-          // 대기 중 다른 경로가 테넌트 변경 리로드를 시작했으면 재시도하지 않는다.
-          if (tenantReloadPending) return pendingForever();
+          // 대기 중 다른 경로가 리로드를 시작했으면 재시도하지 않는다.
+          if (reloadPending) return pendingForever();
           originalRequest.headers.Authorization = `Bearer ${token}`;
           return client(originalRequest);
         });
@@ -174,8 +210,8 @@ client.interceptors.response.use(
       isRefreshing = true;
       try {
         const result = await refreshOnce();
-        if (tenantReloadPending) {
-          // 테넌트가 바뀌어 리로드 중 — 원래 요청·대기 요청을 새 테넌트로 재시도하지 않는다(이전 화면에서 시작한 쓰기가 다른
+        if (reloadPending) {
+          // 테넌트나 사용자가 바뀌어 리로드 중 — 원래 요청·대기 요청을 새 토큰으로 재시도하지 않는다(이전 화면에서 시작한 쓰기가 다른
           // 워크스페이스에 반영되거나 다른 테넌트 데이터가 이전 화면 캐시에 섞이지 않게). 대기 요청도 settle 하지 않고 버린다.
           failedQueue = [];
           return pendingForever();

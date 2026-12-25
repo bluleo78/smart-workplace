@@ -50,8 +50,8 @@ public class PushSubscriptionService {
 
   /**
    * 본인 구독 해제(타인 endpoint 는 조용히 무시). sessionId 가 있으면 등록과 같이 세션을 잠그고 확인해, 끝난 세션의 늦은 삭제는 아무것도 지우지 않고
-   * 끝낸다 — 다시 로그인해 만든 등록을 지우지 못하게(WP-3461). 401 로 거절하지 않는다: 웹이 공유 쿠키로 갱신해 다른 탭에 로그인한 다음 사용자의 토큰으로
-   * 삭제와 로그아웃을 다시 보낸다. 세션 표식이 없는 인증(null)은 확인 없이 지운다.
+   * 끝낸다 — 다시 로그인해 만든 등록을 지우지 못하게(WP-3461). 401 로 거절하지 않는다: 웹이 공유 쿠키로 갱신해 다른 탭에서 다시 로그인한 세션의 토큰으로
+   * 삭제를 다시 보낸다. 세션 표식이 없는 인증(null)은 확인 없이 지운다.
    */
   @Transactional
   public void unregister(long userId, UUID sessionId, String endpoint) {
