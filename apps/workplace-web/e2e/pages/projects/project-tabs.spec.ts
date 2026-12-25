@@ -57,11 +57,11 @@ test.describe('프로젝트 탭 줄 — 활성 탭 보이기(WP-3532)', { tag: '
   test.use({ viewport: { width: 390, height: 844 } })
 
   /** 탭 일곱이 모두 보이는 프로젝트 — OWNER 라 워크플로우 탭이, 노트 공간이 있어 노트 탭이 낀다. */
-  async function mockSevenTabProject(page: Page, noteSpaceGate: Promise<void> = Promise.resolve()) {
-    await page.route(`**/api/v1/projects/${KEY}`, (r) => r.fulfill({ json: createProject({ id: 7, key: KEY, viewerRole: 'OWNER' }) }))
-    await page.route(`**/api/v1/wiki/project-spaces/${KEY}`, async (r) => {
+  async function mockSevenTabProject(page: Page, noteSpaceGate: Promise<void> = Promise.resolve(), { id, key } = { id: 7, key: KEY }) {
+    await page.route(`**/api/v1/projects/${key}`, (r) => r.fulfill({ json: createProject({ id, key, viewerRole: 'OWNER' }) }))
+    await page.route(`**/api/v1/wiki/project-spaces/${key}`, async (r) => {
       await noteSpaceGate
-      await r.fulfill({ json: { id: 9, name: '워크플레이스', projectKey: KEY } })
+      await r.fulfill({ json: { id: id + 2, name: '워크플레이스', projectKey: key } })
     })
   }
 
@@ -118,6 +118,36 @@ test.describe('프로젝트 탭 줄 — 활성 탭 보이기(WP-3532)', { tag: '
     expect(await overview.evaluate((el) => el.getBoundingClientRect().left < el.closest('nav')!.getBoundingClientRect().left)).toBe(true)
     await overview.dispatchEvent('click')
     await expectActiveTabInView(nav, '개요')
+  })
+
+  test('탭 줄을 민 채 앞서 연 다른 프로젝트의 같은 탭으로 옮기면 활성 탭을 다시 보인다', async ({ authenticatedPage: page }) => {
+    const OTHER = 'OTHER'
+    await mockSevenTabProject(page)
+    await mockSevenTabProject(page, undefined, { id: 8, key: OTHER })
+    const nav = page.getByRole('navigation', { name: '프로젝트 탭' })
+    const versions = nav.getByRole('link', { name: '버전', exact: true })
+    /** 앱 안에서 주소만 바꿔 옮긴다 — 새로 열면(goto) 캐시와 탭 줄이 모두 새로 만들어진다. */
+    const moveTo = async (key: string) => {
+      await page.evaluate((to) => {
+        window.history.pushState(window.history.state, '', to)
+        window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }))
+      }, `/projects/${key}/versions`)
+      await expect(versions).toHaveAttribute('href', `/projects/${key}/versions`)
+      await expect(nav.getByRole('link')).toHaveCount(7)
+      await expectActiveTabInView(nav, '버전')
+    }
+    // 옮겨 갈 프로젝트를 먼저 연다 — 처음 여는 프로젝트는 「로딩 중…」을 거치며 탭 줄이 새로 그려져, 민 자리가 남는 경우가 아니다.
+    await page.goto(`/projects/${OTHER}/versions`)
+    await expect(nav.getByRole('link')).toHaveCount(7)
+    await moveTo(KEY)
+
+    await nav.evaluate((el) => (el.scrollLeft = 0))
+    await waitTwoFrames(page)
+    expect(await nav.evaluate((el) => el.scrollLeft)).toBe(0)
+    const before = await nav.elementHandle()
+    await moveTo(OTHER)
+    // 같은 탭 줄이 남아 있어야 한다 — 새로 그려졌으면 처음 맞추기만으로 통과해 이 테스트가 아무것도 지키지 못한다.
+    expect(await nav.evaluate((el, prev) => el === prev, before)).toBe(true)
   })
 
   test('사람이 민 뒤에 노트 탭이 끼면 민 자리를 둔다', async ({ authenticatedPage: page }) => {
