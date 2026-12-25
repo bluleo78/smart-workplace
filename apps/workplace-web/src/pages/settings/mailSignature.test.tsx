@@ -4,7 +4,8 @@
 // 실제 브라우저 붙여넣기와 화면 배선은 e2e/pages/mail/mail-signature.spec.ts(@input·@wiring)가 본다.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
-import { describe, expect, test } from 'vitest'
+import { toast } from 'sonner'
+import { describe, expect, test, vi } from 'vitest'
 
 import { expectBusyButton, expectReadyButton } from '@/test/dialogSubmit'
 import { record } from '@/test/kits/mail/testkit-b4'
@@ -39,6 +40,7 @@ function openCard({ saved = createMailSignature(), reply }: Opts = {}) {
 
 const editor = () => screen.getByTestId('mail-signature-editor')
 const saveButton = () => screen.getByRole('button', { name: '저장' })
+const clearButton = () => screen.getByRole('button', { name: '비우기' })
 
 describe('서명 카드', () => {
   test('안내문과 스위치 기본값이 보인다', async () => {
@@ -52,7 +54,7 @@ describe('서명 카드', () => {
     expect(screen.getByRole('switch', { name: '새 메일' })).toBeChecked()
     expect(screen.getByRole('switch', { name: '답장·전달' })).not.toBeChecked()
     // 빈 서명이면 비울 것도, 저장할 것도 없다.
-    expect(screen.getByRole('button', { name: '비우기' })).toBeDisabled()
+    expect(clearButton()).toHaveAttribute('aria-disabled', 'true')
     expect(saveButton()).toHaveAttribute('aria-disabled', 'true')
   })
 
@@ -81,7 +83,7 @@ describe('서명 카드', () => {
     expect(await within(await screen.findByTestId('mail-signature-editor')).findByText('홍길동')).toBeInTheDocument()
     expect(screen.getByRole('switch', { name: '새 메일' })).not.toBeChecked()
     expect(screen.getByRole('switch', { name: '답장·전달' })).toBeChecked()
-    expect(screen.getByRole('button', { name: '비우기' })).toBeEnabled()
+    expect(clearButton()).not.toHaveAttribute('aria-disabled')
     expect(saveButton()).toHaveAttribute('aria-disabled', 'true')
   })
 
@@ -156,7 +158,7 @@ describe('서명 카드', () => {
     await user.click(screen.getByRole('button', { name: '비우기' }))
     await waitFor(() => expect(within(editor()).queryByText('홍길동')).not.toBeInTheDocument())
     expect(puts).toHaveLength(0)
-    expect(screen.getByRole('button', { name: '비우기' })).toBeDisabled()
+    expect(clearButton()).toHaveAttribute('aria-disabled', 'true')
     await user.click(saveButton())
     await waitFor(() => expect(puts).toHaveLength(1))
     // 편집기의 빈 문서(<p></p>)는 서버의 「서명 없음」과 같은 '' 로 보낸다.
@@ -555,6 +557,109 @@ describe('저장과 초점(WP-3562)', () => {
     expect(await screen.findByText('서명을 저장했습니다')).toBeInTheDocument()
     await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
     expect(button).not.toHaveAttribute('disabled')
+    expect(button).toHaveFocus()
+  })
+
+  test('저장이 끝난 직후 다시 그리기 전에 눌러도 한 번만 저장한다', async () => {
+    const held = gate()
+    const { user, puts } = openCard({
+      saved: createMailSignature({ html: '<table><tbody><tr><td>홍길동</td></tr></tbody></table>', pasted: true }),
+      reply: async (body) => { await held.promise; return ok(body) },
+    })
+    await screen.findByText(PREVIEW_LABEL)
+    await user.click(toggle())
+    const button = saveButton()
+    // 저장 알림은 저장이 끝난 바로 그때 뜬다 — 그 틱이 끝나자마자(화면은 아직 저장 중) 한 번 더 누른다.
+    const pressed = vi.fn()
+    const success = vi.spyOn(toast, 'success').mockImplementationOnce(() => {
+      queueMicrotask(() => {
+        pressed(button.textContent)
+        button.click()
+      })
+      return 0
+    })
+    try {
+      await user.click(button)
+      await waitFor(() => expect(button).toHaveTextContent('저장 중…'))
+      held.release()
+      await waitFor(() => expect(pressed).toHaveBeenCalledWith('저장 중…'))
+      await waitFor(() => expect(button).toHaveAccessibleName('저장'))
+      expect(puts).toHaveLength(1)
+    } finally {
+      success.mockRestore()
+    }
+  })
+
+  test('키보드로 비워도 비우기에 초점이 남고, 비울 것이 없으면 눌러도 그대로다', async () => {
+    const { user } = await openSaved()
+    const button = clearButton()
+    button.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+    // jsdom 은 disabled 가 되어도 초점을 옮기지 않는다 — 끄지 않았는지를 함께 본다.
+    expect(button).not.toHaveAttribute('disabled')
+    expect(button).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(editor()).toHaveTextContent('')
+    expect(button).toHaveFocus()
+  })
+})
+
+describe('붙여넣기 뒤의 초점(WP-3562)', () => {
+  const PASTED = createMailSignature({ html: '<table><tbody><tr><td>옛 서명</td></tr></tbody></table>', pasted: true })
+  const repasteButton = () => screen.getByRole('button', { name: '다시 붙여넣기' })
+  const pasteZone = () => screen.getByRole('textbox', { name: '여기에 서명을 붙여 넣으세요' })
+
+  /** 저장된 붙여넣은 서명을 열고 키보드로 「다시 붙여넣기」 칸을 연다. */
+  async function openPasteZone() {
+    const view = openCard({ saved: PASTED })
+    await screen.findByText(PREVIEW_LABEL)
+    // 처음 열 때는 초점을 가져오지 않는다.
+    expect(document.body).toHaveFocus()
+    repasteButton().focus()
+    await view.user.keyboard('{Enter}')
+    expect(pasteZone()).toHaveFocus()
+    return view
+  }
+
+  test('편집기에 서식 있는 서명을 붙여 넣으면 「다시 붙여넣기」로 간다', async () => {
+    const { user } = openCard()
+    await user.click(await screen.findByTestId('mail-signature-editor'))
+    paste(editor(), { html: OUTLOOK_PASTE, text: '홍길동' })
+    await screen.findByText(PREVIEW_LABEL)
+    expect(repasteButton()).toHaveFocus()
+  })
+
+  test('다시 붙여넣기 칸에 붙이거나 Esc 로 닫으면 「다시 붙여넣기」로 돌아온다', async () => {
+    const { user } = await openPasteZone()
+    paste(pasteZone(), { html: OUTLOOK_PASTE })
+    await waitFor(() => expect(previewFrame().getAttribute('srcdoc')).toContain('홍길동'))
+    expect(repasteButton()).toHaveFocus()
+
+    await user.keyboard('{Enter}')
+    expect(pasteZone()).toHaveFocus()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('textbox', { name: '여기에 서명을 붙여 넣으세요' })).not.toBeInTheDocument()
+    expect(repasteButton()).toHaveFocus()
+  })
+
+  test('다시 붙여넣기에 서식 없는 글을 붙이면 열린 편집기가 초점을 받는다', async () => {
+    await openPasteZone()
+    paste(pasteZone(), { text: '홍길동' })
+    await screen.findByTestId('mail-signature-editor')
+    await waitFor(() => expect(editor()).toHaveFocus())
+  })
+
+  test('붙여넣은 서명을 비우면 초점이 비우기에 남는다', async () => {
+    const { user } = openCard()
+    paste(await screen.findByTestId('mail-signature-editor'), { html: OUTLOOK_PASTE })
+    await screen.findByText(PREVIEW_LABEL)
+    const button = clearButton()
+    button.focus()
+    await user.keyboard('{Enter}')
+    await screen.findByTestId('mail-signature-editor')
+    // 편집기의 초점 잡기는 다음 프레임에 일어난다 — 가져가지 않는지 지난 뒤에 본다.
+    await act(() => delay(50))
     expect(button).toHaveFocus()
   })
 })

@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { useMailSignature, useUpdateMailSignature } from '@/hooks/queries/useMailSignature';
-import { BUSY_PRIMARY_CLASS, busyPrimaryProps } from '@/lib/busyControl';
+import { BUSY_OUTLINE_CLASS, busyPrimaryProps } from '@/lib/busyControl';
 import { plainTextToMailHtml } from '@/lib/mailQuote';
 import { toPastedSignatureHtml } from '@/lib/mailSignaturePaste';
 import type { MailSignature } from '@/types/mailSignature';
@@ -73,6 +73,9 @@ function SignatureForm({ saved }: { saved: MailSignature }) {
   const seedIsServer = useRef(!saved.pasted);
   // 미리 보기 모드: 그리는 HTML.
   const [pastedHtml, setPastedHtml] = useState(saved.pasted ? saved.html : '');
+  // 붙여넣기로 편집기↔미리 보기가 바뀌면 붙여 넣던 칸이 사라져 초점을 잃는다 — 새로 열린 쪽이 초점을 받게 한다(WP-3562).
+  // 처음 열 때와 「비우기」·저장 응답으로 바뀔 때는 받지 않는다(누른 단추에 초점이 남는다).
+  const [focusOnOpen, setFocusOnOpen] = useState(false);
   const [autoNew, setAutoNew] = useState(saved.autoNew);
   const [autoReply, setAutoReply] = useState(saved.autoReply);
   const [savedFlags, setSavedFlags] = useState({ autoNew: saved.autoNew, autoReply: saved.autoReply });
@@ -80,6 +83,7 @@ function SignatureForm({ saved }: { saved: MailSignature }) {
   const isPasted = mode === 'pasted';
   // 지금 모드의 서명 값 — 저장 payload·「비우기」 판정에 쓴다.
   const current = isPasted ? pastedHtml : html;
+  const isEmpty = current === '';
 
   // 저장 응답이 올 때 「저장을 누른 뒤 더 고쳤는가」를 보려면 지금 값이 필요하다 — onSuccess 클로저의 state 는 누른 순간 값이라 ref 로 둔다.
   const latest = useRef({ html: current, pasted: isPasted, autoNew: saved.autoNew, autoReply: saved.autoReply });
@@ -104,19 +108,22 @@ function SignatureForm({ saved }: { saved: MailSignature }) {
   const showPasted = (next: string) => {
     setPastedHtml(next);
     setMode('pasted');
+    setFocusOnOpen(true);
     latest.current = { ...latest.current, html: next, pasted: true };
   };
 
   /**
    * 편집기 모드로 바꾸고 next 로 편집기를 연다. 그 내용이 서버 상태(편집기 서명 + 같은 HTML)와 같으면 「바뀌지 않음」 기준이 된다 —
-   * 예: 빈 서명에 붙여넣은 서명을 넣었다가 「비우기」, 편집기 서명으로 같은 내용을 되돌림. fromServer 는 저장 응답으로 여는 경우.
+   * 예: 빈 서명에 붙여넣은 서명을 넣었다가 「비우기」, 편집기 서명으로 같은 내용을 되돌림. fromServer 는 저장 응답으로 여는 경우,
+   * focus 는 열린 편집기가 초점을 받는 경우.
    */
-  const showEditor = (next: string, fromServer = false) => {
+  const showEditor = (next: string, { fromServer = false, focus = false } = {}) => {
     seedIsServer.current = fromServer || (!savedPasted && next === savedHtml);
     setEditorSeed(next);
     setHtml(next);
     setBaseline(null);
     setMode('editor');
+    setFocusOnOpen(focus);
     latest.current = { ...latest.current, html: next, pasted: false };
   };
 
@@ -124,23 +131,24 @@ function SignatureForm({ saved }: { saved: MailSignature }) {
   const onRepaste = ({ html: pastedRaw, text }: SignatureClipboard) => {
     const pasted = toPastedSignatureHtml(pastedRaw);
     if (pasted !== null) showPasted(pasted);
-    else showEditor(pastedRaw.trim() ? pastedRaw : plainTextToMailHtml(text));
+    else showEditor(pastedRaw.trim() ? pastedRaw : plainTextToMailHtml(text), { focus: true });
   };
 
   /** 「비우기」 — 편집기 모드면 편집기만 비우고, 미리 보기면 빈 편집기로 돌아간다. 서버 반영은 「저장」이 한다. */
   const clear = () => {
+    // 단추를 끄지 않으므로 비울 것이 없을 때의 누름은 여기서 무시한다.
+    if (isEmpty) return;
     if (isPasted) showEditor('');
     else editorRef.current?.clear();
   };
 
   // 저장 중의 두 번째 누름을 막는다 — isPending 은 다시 그려야 바뀌어 같은 틱의 누름을 놓친다.
   const savingRef = useRef(false);
-  const canSave = isDirty && !update.isPending;
-  const busy = busyPrimaryProps(update.isPending);
 
   const save = () => {
     // 단추를 끄지 않으므로 저장할 수 없는 때의 누름은 여기서 무시한다.
-    if (!isDirty || savingRef.current) return;
+    // isPending 도 본다 — 저장이 끝난 직후 다시 그리기 전에는 savingRef 만 풀려 있어, 같은 값을 한 번 더 저장하게 된다.
+    if (!isDirty || update.isPending || savingRef.current) return;
     const sent = { html: current, autoNew, autoReply, pasted: isPasted };
     savingRef.current = true;
     update.mutate(sent, {
@@ -155,7 +163,7 @@ function SignatureForm({ saved }: { saved: MailSignature }) {
             setPastedHtml(res.html);
           } else if (sent.pasted) {
             // 원본 모드로 보냈지만 서버가 편집기 서명으로 저장했다(빈 서명) — 편집기로 연다.
-            showEditor(res.html, true);
+            showEditor(res.html, { fromServer: true });
           } else {
             // 새 baseline 은 편집기가 initial 로 알린다.
             seedIsServer.current = true;
@@ -191,9 +199,20 @@ function SignatureForm({ saved }: { saved: MailSignature }) {
         모두 선택해 복사(Ctrl+C)한 뒤 아래에 붙여 넣으세요. 글꼴·색·로고 이미지·링크가 그대로 들어옵니다.
       </p>
       {isPasted ? (
-        <PastedSignaturePreview html={pastedHtml} onRepaste={onRepaste} onSwitchToEditor={() => showEditor(pastedHtml)} />
+        <PastedSignaturePreview
+          html={pastedHtml}
+          autoFocus={focusOnOpen}
+          onRepaste={onRepaste}
+          onSwitchToEditor={() => showEditor(pastedHtml)}
+        />
       ) : (
-        <MailSignatureEditor ref={editorRef} initialHtml={editorSeed} onChange={onEditorChange} onRichPaste={showPasted} />
+        <MailSignatureEditor
+          ref={editorRef}
+          initialHtml={editorSeed}
+          autoFocus={focusOnOpen}
+          onChange={onEditorChange}
+          onRichPaste={showPasted}
+        />
       )}
 
       <div className="space-y-3">
@@ -211,17 +230,16 @@ function SignatureForm({ saved }: { saved: MailSignature }) {
       </div>
 
       <div className="flex justify-end gap-2">
-        <Button variant="outline" disabled={current === ''} onClick={clear}>
-          비우기
-        </Button>
         {/* disabled 로 끄면 방금 누른 단추의 초점이 본문으로 떨어진다(WP-3562) — aria-disabled 와 옅은 모양으로 알린다. */}
         <Button
-          {...busy}
-          aria-disabled={!canSave || undefined}
-          // 고친 것이 없을 때(저장 중 아님)도 옅게 — 저장 중 모양은 busyPrimaryProps 의 것 그대로.
-          className={!isDirty && !update.isPending ? `cursor-default ${BUSY_PRIMARY_CLASS}` : busy.className}
-          onClick={save}
+          variant="outline"
+          aria-disabled={isEmpty || undefined}
+          className={isEmpty ? `cursor-not-allowed ${BUSY_OUTLINE_CLASS}` : undefined}
+          onClick={clear}
         >
+          비우기
+        </Button>
+        <Button {...busyPrimaryProps(update.isPending, !isDirty)} onClick={save}>
           {update.isPending ? '저장 중…' : '저장'}
         </Button>
       </div>
