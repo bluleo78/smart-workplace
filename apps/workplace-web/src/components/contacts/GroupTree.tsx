@@ -27,6 +27,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { useIsCoarsePointer } from '@/hooks/useIsCoarsePointer'
 import { failedWithoutData } from '@/lib/queryFailure'
 import { SELECTED_ROW_CLASS } from '@/lib/selectionStyles'
+import { treeIndentPx } from '@/lib/treeIndent'
 import { cn } from '@/lib/utils'
 import type { UserGroupDetail, UserGroupNode, UserGroupVisibility } from '@/types/userGroup'
 
@@ -102,7 +103,8 @@ function TreeNode({ node, depth, selectedId, onSelect, actionsFor, testPrefix }:
           // 앞에 접기 chevron 버튼만 있고 항목 아이콘이 없어 행용(SELECTED_ROW_CLASS).
           selectedId === node.id ? SELECTED_ROW_CLASS : 'hover:bg-accent/50',
         )}
-        style={{ paddingLeft: `${depth * 12 + 8}px` }}
+        // 깊게 겹쳐도 이름 칸이 남게 들여쓰기는 상한까지만(WP-3541) — 실제 단계는 위 aria-level 이 알린다.
+        style={{ paddingLeft: treeIndentPx(depth, 8) }}
       >
         {/* 접기 버튼은 하위 그룹이 있을 때만 둔다(WP-923). 이름에 그룹 이름을 넣고 상태는 aria-expanded 로 전한다. */}
         {/* 타깃은 32px(WP-3181)이되 음수 여백으로 행 높이와 가로 점유(20px)는 작게 둔다. ::after 확장은 이웃을 덮으므로 쓰지 않는다. */}

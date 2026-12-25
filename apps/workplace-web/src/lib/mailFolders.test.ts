@@ -9,11 +9,11 @@ import {
   folderIndentPx,
   folderNamePath,
   folderRangeDays,
-  MAX_INDENT_DEPTH,
   readCollapsed,
   visibleFolderRows,
   writeCollapsed,
 } from './mailFolders'
+import { MAX_INDENT_DEPTH } from './treeIndent'
 
 /** 서버 메일함 한 개(기본: 열 수 있는 USER 최상위). */
 const f = (o: Partial<MailServerFolder> & { id: number }): MailServerFolder => ({
@@ -93,6 +93,8 @@ describe('경로·조상·들여쓰기·기간', () => {
     expect(folderAncestorIds([f({ id: 2, parentId: 3 }), f({ id: 3, parentId: 2 })], 2)).toEqual([3])
   })
   it('들여쓰기는 상한 깊이에서 멈춘다', () => {
+    expect(folderIndentPx(0)).toBe(6)
+    expect(folderIndentPx(4)).toBe(54)
     expect(folderIndentPx(1)).toBeGreaterThan(folderIndentPx(0))
     expect(folderIndentPx(MAX_INDENT_DEPTH + 5)).toBe(folderIndentPx(MAX_INDENT_DEPTH))
   })

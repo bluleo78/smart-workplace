@@ -2,6 +2,8 @@
 // 화면(MailSidebar)·보기 해석(mailView)·메일함 화면(MailInboxPage)이 같은 규칙을 쓰도록 여기 한 곳에 둔다.
 import type { MailServerFolder } from '@/types/mailFolder'
 
+import { treeIndentPx } from './treeIndent'
+
 /** 트리 노드 — 메일함 한 개와 그 하위 메일함. */
 export interface MailFolderNode {
   folder: MailServerFolder
@@ -16,12 +18,9 @@ export interface MailFolderRow {
   expanded: boolean
 }
 
-/** 들여쓰기 상한 — 깊은 계층에서도 이름 칸이 사이드바 폭을 넘치지 않게 이 깊이부터는 더 들이지 않는다. */
-export const MAX_INDENT_DEPTH = 4
-
-/** 깊이 → 왼쪽 여백(px). 상한 이후는 같은 여백. */
+/** 깊이 → 왼쪽 여백(px). 상한은 트리 공용 규칙(treeIndent)을 따른다. */
 export function folderIndentPx(depth: number): number {
-  return 6 + Math.min(depth, MAX_INDENT_DEPTH) * 12
+  return treeIndentPx(depth, 6)
 }
 
 /** 메일함 이름 비교 — 한국어 사전순, 숫자는 크기순(「2월」 < 「10월」). */
