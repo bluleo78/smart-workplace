@@ -30,6 +30,7 @@ import {
   parseTimelineZoom,
   periodDisplayLabel,
   periodEmptyCopy,
+  periodLabelParts,
   periodParamToString,
   prepareTimelineIssues,
   resolvePeriod,
@@ -45,7 +46,7 @@ import {
   weekMonthStart,
   weeksInWeekMonth,
 } from './timelineData';
-import type { TimelineBar } from './timelineTypes';
+import type { PeriodParam, TimelineBar } from './timelineTypes';
 
 function issue(overrides: Partial<IssueResponse> = {}): IssueResponse {
   const now = '2026-07-01T00:00:00Z';
@@ -734,14 +735,14 @@ describe('resolvePeriod (WP-247)', () => {
 
   it('활성 사이클 하나 — 그 기간과 이름', () => {
     expect(resolvePeriod({ kind: 'active' }, [gw1, gw2, gw3], TODAY_P)).toEqual({
-      from: '2026-10-01', to: '2026-10-14', label: 'GW-2 · 10/1–10/14', fallbackNote: null,
+      from: '2026-10-01', to: '2026-10-14', label: 'GW-2 · 10/1–10/14', labelTail: ' · 10/1–10/14', fallbackNote: null,
     });
   });
 
   it('활성 사이클 여럿 — 합친 기간', () => {
     const other = cycle({ id: 4, name: 'B팀', status: 'ACTIVE', startDate: '2026-09-28', endDate: '2026-10-10' });
     expect(resolvePeriod({ kind: 'active' }, [gw2, other], TODAY_P)).toEqual({
-      from: '2026-09-28', to: '2026-10-14', label: '활성 사이클 2개 · 9/28–10/14', fallbackNote: null,
+      from: '2026-09-28', to: '2026-10-14', label: '활성 사이클 2개 · 9/28–10/14', labelTail: ' · 9/28–10/14', fallbackNote: null,
     });
   });
 
@@ -773,17 +774,17 @@ describe('resolvePeriod (WP-247)', () => {
 
   it('지정 사이클 — 그 기간, 없거나 날짜가 비면 활성 규칙으로 대체하고 알린다', () => {
     expect(resolvePeriod({ kind: 'cycle', id: 1 }, [gw1, gw2], TODAY_P)).toEqual({
-      from: '2026-09-17', to: '2026-09-30', label: 'GW-1 · 9/17–9/30', fallbackNote: null,
+      from: '2026-09-17', to: '2026-09-30', label: 'GW-1 · 9/17–9/30', labelTail: ' · 9/17–9/30', fallbackNote: null,
     });
     expect(resolvePeriod({ kind: 'cycle', id: 99 }, [gw1, gw2], TODAY_P)).toEqual({
-      from: '2026-10-01', to: '2026-10-14', label: 'GW-2 · 10/1–10/14',
+      from: '2026-10-01', to: '2026-10-14', label: 'GW-2 · 10/1–10/14', labelTail: ' · 10/1–10/14',
       fallbackNote: '선택한 사이클을 찾을 수 없거나 날짜가 없어 활성 사이클 기준으로 봅니다',
     });
   });
 
   it('이번 분기·직접 지정·전체', () => {
     expect(resolvePeriod({ kind: 'quarter' }, [], TODAY_P)).toEqual({
-      from: '2026-10-01', to: '2026-12-31', label: '이번 분기 · 10/1–12/31', fallbackNote: null,
+      from: '2026-10-01', to: '2026-12-31', label: '이번 분기 · 10/1–12/31', labelTail: ' · 10/1–12/31', fallbackNote: null,
     });
     expect(resolvePeriod({ kind: 'range', from: '2026-10-03', to: '2026-11-02' }, [], TODAY_P)).toEqual({
       from: '2026-10-03', to: '2026-11-02', label: '10/3–11/2', fallbackNote: null,
@@ -1553,4 +1554,28 @@ describe('isEpicDelayed', () => {
   it('에픽이 CANCELED 면 지연 아님', () => expect(isEpicDelayed(g({ status: 'CANCELED' }), today)).toBe(false));
   it('하위가 전부 완료면 지연 아님', () => expect(isEpicDelayed(g({ total: 4, done: 4 }), today)).toBe(false));
   it('range 가 null 이면 지연 아님', () => expect(isEpicDelayed(g({ range: null }), today)).toBe(false));
+});
+
+// 기간 단추는 이름과 기간 꼬리를 따로 줄인다 — 이름 안의 「 · 」·날짜 꼴 글자는 이름에 남고, 이름 + 꼬리는 라벨 전체다(WP-3533).
+describe('periodLabelParts (WP-3533)', () => {
+  const NOW = new Date(2026, 9, 5);
+  const cyc = (name: string, o: Partial<CycleResponse> = {}) =>
+    cycle({ id: 2, name, status: 'ACTIVE', startDate: '2026-10-01', endDate: '2026-10-14', ...o });
+  const undated = { startDate: null, endDate: null };
+  const ACTIVE = { kind: 'active' } as const;
+  it.each<[string, PeriodParam, CycleResponse[], string, string]>([
+    ['활성 사이클', ACTIVE, [cyc('GW-2')], 'GW-2', ' · 10/1–10/14'],
+    ['예정 표시는 꼬리에', ACTIVE, [cyc('GW-3', { status: 'PLANNED' })], 'GW-3', ' (예정) · 10/1–10/14'],
+    ['이름 안의 가운뎃점', { kind: 'cycle', id: 2 }, [cyc('고객 · 지원')], '고객 · 지원', ' · 10/1–10/14'],
+    ['해를 넘는 기간', ACTIVE, [cyc('GW-13', { startDate: '2026-12-22', endDate: '2027-01-04' })], 'GW-13', ' · 2026/12/22–2027/1/4'],
+    ['날짜 없는 사이클의 날짜 꼴 이름', ACTIVE, [cyc('회고 · 1/4–2/4', undated)], '회고 · 1/4–2/4', ''],
+    ['분기', { kind: 'quarter' }, [], '이번 분기', ' · 10/1–12/31'],
+    ['직접 지정', { kind: 'range', from: '2026-10-03', to: '2026-11-02' }, [], '10/3–11/2', ''],
+    ['전체', { kind: 'all' }, [], '전체', ''],
+    ['사이클 없음', { kind: 'no-cycle' }, [], '사이클 없음', ''],
+  ])('%s', (_, param, cycles, name, span) => {
+    const period = resolvePeriod(param, cycles, NOW);
+    expect(periodLabelParts(param, period)).toEqual({ name, span });
+    expect(name + span).toBe(periodDisplayLabel(param, period));
+  });
 });

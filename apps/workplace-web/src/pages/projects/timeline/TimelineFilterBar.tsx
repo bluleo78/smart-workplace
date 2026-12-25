@@ -23,7 +23,11 @@ export function TimelineFilterBar({ projectKey, leading }: { projectKey: string;
         onToggleUnassigned={t.toggleUnassigned}
       />
       <div className="h-5 w-px bg-border" aria-hidden="true" />
-      <FacetFilter facets={t.facets} value={t.filterValue} onChange={t.onFilterChange} />
+      {/* 칩이 많아 줄이 좁으면 칩 묶음이 기간 단추보다 먼저 줄어 줄바꿈한다 — 짧은 기간 이름이 줄지 않게.
+          min-w-0 은 달지 않는다 — 「필터」 단추 폭보다 더 줄어 단추가 줄 밖으로 밀린다(WP-3533). */}
+      <div className="shrink-[9999]">
+        <FacetFilter facets={t.facets} value={t.filterValue} onChange={t.onFilterChange} />
+      </div>
     </div>
   );
 }
