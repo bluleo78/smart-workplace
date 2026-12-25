@@ -106,8 +106,9 @@ export function WorkflowRuns({ workflowId, projectKey, activeVersionNo, canManag
         conditionKey={String(runId ?? '')} ready={runQuery.isSuccess && runQuery.data.run.workflowId === workflowId}
         text={runQuery.data ? runDetailOpenedText(runQuery.data.run.issueKey) : ''} testId="run-detail-status"
       />
-      {/* 넓은 폭은 세 칸이 남은 높이를 채우고 칸마다 따로 스크롤한다. 좁은 폭은 한 칸씩 위아래로 쌓여 이 상자가 스크롤한다. */}
-      <div data-testid="runs-grid" className="grid min-h-0 min-w-0 flex-1 gap-4 overflow-y-auto @3xl/runs:grid-cols-[300px_minmax(0,1fr)_260px] @3xl/runs:grid-rows-[minmax(0,1fr)] @3xl/runs:gap-0 @3xl/runs:overflow-hidden">
+      {/* 넓은 폭은 세 칸이 남은 높이를 채우고 칸마다 따로 스크롤한다. 좁은 폭은 한 칸씩 위아래로 쌓여 이 상자가 스크롤한다.
+          auto-rows-max — 쌓인 행을 내용 높이로 둔다. 기본값(auto)이면 min-h-0 인 칸의 행이 내용보다 줄어 다음 칸이 겹치고, 높이가 남으면 행이 늘어나 칸 사이가 벌어진다(WP-3546). */}
+      <div data-testid="runs-grid" className="grid min-h-0 min-w-0 flex-1 auto-rows-max gap-4 overflow-y-auto @3xl/runs:grid-cols-[300px_minmax(0,1fr)_260px] @3xl/runs:grid-rows-[minmax(0,1fr)] @3xl/runs:gap-0 @3xl/runs:overflow-hidden">
         <div data-testid="runs-list-pane" className={cn('min-h-0 min-w-0 space-y-2 @3xl/runs:overflow-y-auto @3xl/runs:pr-4', runId !== null && 'hidden @3xl/runs:block')}>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
             {([['ACTIVE', activeCount === null ? '진행 중' : `진행 중 ${activeCount}`],
