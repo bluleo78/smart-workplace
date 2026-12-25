@@ -122,7 +122,7 @@ class MemberAdminAuditTest extends IntegrationTestBase {
 
   @Test
   void changePassword_isRecordedAsSelf() {
-    userService.changePassword(targetId, "Password123", "Password456", AuthDetails.PASSWORD);
+    userService.changePassword(targetId, "Password123", "Password456", AuthDetails.PASSWORD, null);
 
     List<AuditLogResponse> logs = logs("PASSWORD_CHANGED", "user", targetId);
     assertThat(logs).hasSize(1);

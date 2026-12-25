@@ -123,7 +123,9 @@ public class UserController {
             userId,
             request.currentPassword(),
             request.newPassword(),
-            AuthDetails.methodOf(authentication));
+            AuthDetails.methodOf(authentication),
+            // WP-3542: 끊긴 로그인의 최초 설정을 서비스가 가려낼 수 있게 세션 id 를 넘긴다.
+            AuthDetails.sessionIdOf(authentication));
     if (refreshToken != null) {
       response.addHeader(
           HttpHeaders.SET_COOKIE, refreshTokenCookies.issue(refreshToken).toString());

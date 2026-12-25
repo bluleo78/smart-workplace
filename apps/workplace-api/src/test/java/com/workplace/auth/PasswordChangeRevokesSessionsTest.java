@@ -65,7 +65,7 @@ class PasswordChangeRevokesSessionsTest extends IntegrationTestBase {
     // 바꾸는 요청은 tenant 토큰으로 온다 — 필터가 TenantContext 를 그 테넌트로 맞춘 상태를 재현한다.
     TenantContext.set(tenantId);
     String reissued =
-        userService.changePassword(user.id(), PASSWORD, NEW_PASSWORD, AuthDetails.PASSWORD);
+        userService.changePassword(user.id(), PASSWORD, NEW_PASSWORD, AuthDetails.PASSWORD, null);
 
     // 다른 기기 세션: refresh 가 막혀야 한다(비밀번호 변경 전 발급분).
     assertThatThrownBy(() -> authService.refresh(otherSession))
@@ -84,7 +84,7 @@ class PasswordChangeRevokesSessionsTest extends IntegrationTestBase {
 
     // PAT·Internal 호출은 인증 수단(details)이 없다 — 이어 줄 브라우저 세션이 없으므로 새 토큰을 내지 않는다.
     TenantContext.set(tenantId);
-    String reissued = userService.changePassword(user.id(), PASSWORD, NEW_PASSWORD, null);
+    String reissued = userService.changePassword(user.id(), PASSWORD, NEW_PASSWORD, null, null);
 
     assertThat(reissued).isNull();
     assertThatThrownBy(() -> authService.refresh(session))

@@ -185,7 +185,8 @@ class UserApiTokenEndedSessionTest extends IntegrationTestBase {
 
   /** 비밀번호를 바꿔 모든 세션을 끊고, 바꾼 브라우저가 이어 쓸 새 refresh 토큰을 돌려준다. */
   private String changePassword() {
-    return userService.changePassword(user.id(), PASSWORD, NEW_PASSWORD, AuthDetails.PASSWORD);
+    return userService.changePassword(
+        user.id(), PASSWORD, NEW_PASSWORD, AuthDetails.PASSWORD, null);
   }
 
   /** 그 access 토큰의 로그인 세션을 로그아웃한다. */

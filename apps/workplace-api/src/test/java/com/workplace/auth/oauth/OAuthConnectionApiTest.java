@@ -269,7 +269,7 @@ class OAuthConnectionApiTest extends IntegrationTestBase {
 
     TenantContext.set(TENANT_ID);
     try {
-      userService.changePassword(human.id(), PASSWORD, "Password456", AuthDetails.PASSWORD);
+      userService.changePassword(human.id(), PASSWORD, "Password456", AuthDetails.PASSWORD, null);
     } finally {
       TenantContext.clear();
     }

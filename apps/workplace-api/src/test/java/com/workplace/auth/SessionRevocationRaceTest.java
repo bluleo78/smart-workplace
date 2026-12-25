@@ -377,7 +377,7 @@ class SessionRevocationRaceTest extends IntegrationTestBase {
             () -> reissued.set(changePassword()),
             () ->
                 userService.changePassword(
-                    user.id(), PASSWORD, OTHER_PASSWORD, AuthDetails.PASSWORD));
+                    user.id(), PASSWORD, OTHER_PASSWORD, AuthDetails.PASSWORD, null));
 
     assertThat(result).isInstanceOf(CurrentPasswordMismatchException.class);
     assertStoredPasswordIsFirst();
@@ -429,8 +429,9 @@ class SessionRevocationRaceTest extends IntegrationTestBase {
         RowLockWaits.race(
             txManager,
             1L,
-            () -> userService.changePassword(user.id(), null, NEW_PASSWORD, AuthDetails.SSO),
-            () -> userService.changePassword(user.id(), null, OTHER_PASSWORD, AuthDetails.SSO));
+            () -> userService.changePassword(user.id(), null, NEW_PASSWORD, AuthDetails.SSO, null),
+            () ->
+                userService.changePassword(user.id(), null, OTHER_PASSWORD, AuthDetails.SSO, null));
 
     assertThat(result).isInstanceOf(CurrentPasswordMismatchException.class);
     assertStoredPasswordIsFirst();
@@ -516,7 +517,8 @@ class SessionRevocationRaceTest extends IntegrationTestBase {
 
   /** 비밀번호를 바꿔 모든 세션을 끊고, 바꾼 브라우저가 이어 쓸 새 refresh 토큰을 돌려준다. */
   private String changePassword() {
-    return userService.changePassword(user.id(), PASSWORD, NEW_PASSWORD, AuthDetails.PASSWORD);
+    return userService.changePassword(
+        user.id(), PASSWORD, NEW_PASSWORD, AuthDetails.PASSWORD, null);
   }
 
   /** 살아 있는 토큰은 비밀번호 변경이 재발급한 것 하나뿐이고, 그 토큰으로 갱신할 수 있다. */
