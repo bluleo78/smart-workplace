@@ -143,7 +143,12 @@ export function recipientAddressLabel(r: MailRecipient): string {
 
 /** 주소 문법 글자가 든 이름만 따옴표로 감싼다. */
 function quoteName(name: string): string {
-  return /[,;<>"():\\@[\]]/.test(name) ? `"${name.replace(/["\\]/g, '')}"` : name
+  return /[,;<>"():\\@[\]]/.test(name) ? `"${unquotable(name)}"` : name
+}
+
+/** 따옴표 안에 그대로 둘 수 없는 따옴표·역슬래시를 뺀다. */
+function unquotable(name: string): string {
+  return name.replace(/["\\]/g, '')
 }
 
 /**
@@ -152,12 +157,25 @@ function quoteName(name: string): string {
  * 푼 이름에 쉼표 등이 있으면 따옴표로 감싸 한 사람으로 읽히게 한다(이미 따옴표 안이면 감싸지 않는다).
  */
 export function decodeAddressHeader(raw: string): string {
-  return raw.replace(ENCODED_RUN, (run: string, ...rest: unknown[]) => {
+  return raw.replace(HEADER_PART, (part) => {
+    if (part.startsWith('\\')) return part
+    return part.startsWith('"') ? decodeRuns(part, unquotable) : decodeRuns(part, quoteName)
+  })
+}
+
+/**
+ * 주소 헤더에서 따로 읽을 토막 — 이스케이프된 따옴표·역슬래시, 따옴표로 감싼 이름, 인코딩된 이름. 앞에서부터 한 번만 훑어 받는 사람이 수천 명이어도
+ * 느려지지 않는다. 다음 따옴표가 구분자 바로 뒤에서 새 이름을 열면(`"Lee <lee@x>, "Park"`) 앞의 것은 닫히지 않은 따옴표다 — 뒷사람의 이름까지
+ * 감싼 것으로 보지 않는다. 구분자 뒤라도 주소나 다음 구분자가 이어지면 닫는 따옴표다(`"Kim, " <kim@x>`).
+ */
+const CLOSING_QUOTE = String.raw`(?:"(?=\s*(?:[<,;:]|$))|(?<![,;:]\s*)")`
+const HEADER_PART = new RegExp(String.raw`\\["\\]|"(?:\\[^]|[^"\\])*${CLOSING_QUOTE}|${ENCODED_RUN.source}`, 'gi')
+
+/** 글자 속 인코딩된 이름을 풀고, 푼 이름만 `wrap` 으로 다듬는다(풀지 못한 것은 원문 그대로). */
+function decodeRuns(text: string, wrap: (name: string) => string): string {
+  return text.replace(ENCODED_RUN, (run) => {
     const name = decodeEncodedName(run)
-    if (name === run) return run
-    const before = raw.slice(0, rest.at(-2) as number).replace(/\\./g, '')
-    const inQuotes = before.split('"').length % 2 === 0
-    return inQuotes ? name.replace(/["\\]/g, '') : quoteName(name)
+    return name === run ? run : wrap(name)
   })
 }
 

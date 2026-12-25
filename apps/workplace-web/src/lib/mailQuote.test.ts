@@ -563,6 +563,43 @@ describe('buildQuote — 받는 사람·참조 이름 풀기 (WP-3580)', () => {
     expect(lineOf(q.text, '받는 사람')).toBe('받는 사람: "김, 철수 (영업)" <kim@example.com>');
   });
 
+  // base64("김, 철수")
+  const kim = '=?UTF-8?B?6rmALCDssqDsiJg=?=';
+
+  it.each([
+    ['뒤에 따옴표 없음', `"Lee <lee@example.com>, ${kim} <kim@example.com>`, '"Lee <lee@example.com>, "김, 철수" <kim@example.com>'],
+    [
+      '뒤에 다른 사람의 따옴표',
+      `"Lee <lee@example.com>, ${kim} <kim@example.com>, "Park" <park@example.com>`,
+      '"Lee <lee@example.com>, "김, 철수" <kim@example.com>, "Park" <park@example.com>',
+    ],
+    [
+      '닫히지 않은 따옴표가 뒤에 옴',
+      `"${kim} (영업)" <kim@example.com>, "Lee <lee@example.com>`,
+      '"김, 철수 (영업)" <kim@example.com>, "Lee <lee@example.com>',
+    ],
+    [
+      '닫히지 않은 따옴표 뒤가 주소만 있는 사람',
+      `"lee@example.com, "${kim} (영업)" <kim@example.com>`,
+      '"lee@example.com, "김, 철수 (영업)" <kim@example.com>',
+    ],
+    ['이름에 자기 주소가 든 따옴표', `"${kim} <kim@example.com>" <kim@example.com>`, '"김, 철수 <kim@example.com>" <kim@example.com>'],
+    ['쉼표로 끝나는 따옴표 이름', `"${kim}, " <kim@example.com>`, '"김, 철수, " <kim@example.com>'],
+    ['따옴표 밖 역슬래시 바로 뒤', `SALES\\${encoded} <hong@example.com>`, 'SALES\\홍길동 <hong@example.com>'],
+    ['따옴표 안의 꺾쇠', `"${kim} <영업>" <kim@example.com>`, '"김, 철수 <영업>" <kim@example.com>'],
+  ])('따옴표는 그 이름만 감싼 것으로 본다(%s)', (_, raw, shown) => {
+    expect(lineOf(headerOf({ toAddresses: raw }).text, '받는 사람')).toBe(`받는 사람: ${shown}`);
+  });
+
+  // 이름마다 앞을 다시 훑으면 4만 명에 수십 초가 든다(지금은 1초 안) — 기계가 바빠도 걸리지 않게 상한을 넉넉히 둔다
+  it('받는 사람이 아주 많아도 금방 푼다', { timeout: 120_000 }, () => {
+    const raw = Array.from({ length: 40_000 }, (_, i) => `${kim} <kim${i}@example.com>`).join(', ');
+    const started = performance.now();
+    const line = lineOf(headerOf({ toAddresses: raw }).text, '받는 사람');
+    expect(performance.now() - started).toBeLessThan(15_000);
+    expect(line).toContain('"김, 철수" <kim39999@example.com>');
+  });
+
   it('모르는 문자셋 이름은 원문 그대로 둔다', () => {
     const q = headerOf({ toAddresses: '=?x-unknown?B?YWJj?= <a@example.com>' });
     expect(lineOf(q.text, '받는 사람')).toBe('받는 사람: =?x-unknown?B?YWJj?= <a@example.com>');
