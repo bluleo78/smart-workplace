@@ -531,7 +531,7 @@ describe('메일 수신인 칩 메뉴(WP-2150)', () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     const { user } = renderScreen(
       withDnd(
-        <MailRecipientInput label="받는사람" mobile={false} testId="mail-compose-to" field="to" value="홍 <hong@x.test>" onChange={vi.fn()} onRestChange={() => {}} chipOpSeq={0} />,
+        <MailRecipientInput label="받는사람" mobile={false} testId="mail-compose-to" field="to" value="=?utf-8?Q?Kim=2C_Lee?= <kim@x.test>" onChange={vi.fn()} onRestChange={() => {}} chipOpSeq={0} />,
       ),
     )
     // jsdom 에 클립보드가 없어 navigator.clipboard 만 가짜로 잇는다(나머지 navigator 는 그대로).
@@ -539,8 +539,8 @@ describe('메일 수신인 칩 메뉴(WP-2150)', () => {
     vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }))
     await user.click(screen.getByTestId('mail-compose-to-chip-menu'))
     await user.click(screen.getByRole('menuitem', { name: '주소 복사' }))
-    // 칩에 보이는 짧은 이름이 아니라 저장·발송에 쓰는 전체 표기(라벨)를 복사한다.
-    expect(writeText).toHaveBeenCalledWith('홍 <hong@x.test>')
+    // 짧은 이름이 아니라 전체 표기를, 인코딩된 이름은 풀어서 복사한다 — 쉼표가 든 이름은 다시 붙여 넣어도 한 사람이게 감싼다(WP-3537).
+    expect(writeText).toHaveBeenCalledWith('"Kim, Lee" <kim@x.test>')
     expect(await screen.findByText('주소를 복사했습니다')).toBeInTheDocument()
   })
 

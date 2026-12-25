@@ -19,6 +19,14 @@ describe('parseAddressList', () => {
     ])
   })
 
+  it('주소 없는 그룹 표기는 받는 사람이 아니다', () => {
+    expect(parseAddressList('undisclosed-recipients:;')).toEqual([])
+    expect(parseAddressList('"Undisclosed recipients": ;, a@b.c')).toEqual([{ name: null, address: 'a@b.c' }])
+    expect(parseAddressList('"list@corp":;')).toEqual([])
+    // 그룹 표기(세미콜론으로 닫음)가 아니면 잘못 쓴 주소로 남겨 오류 칩으로 알린다
+    expect(parseAddressList('foo:, a@b.c').map((r) => r.address)).toEqual(['foo:', 'a@b.c'])
+  })
+
   it('닫히지 않은 꺾쇠 뒤의 구분자도 나눈다 — 여러 주소가 한 수신인으로 묶이지 않게 (WP-945)', () => {
     expect(parseAddressList('Kim <kim@x.com, lee@y.com').map((r) => r.address)).toEqual(['Kim <kim@x.com', 'lee@y.com'])
   })
@@ -61,6 +69,10 @@ describe('recipientDisplayName', () => {
   it('여러 조각으로 나뉜 이름은 이어 붙이고, 글자 중간에서 잘린 조각도 푼다', () => {
     // 「홍길동」 9바이트를 4 + 5 바이트로 나눈 조각
     expect(shown('=?UTF-8?B?7ZmN6g==?= =?UTF-8?B?uLjrj5k=?=')).toBe('홍길동')
+    // ISO-2022-JP 는 조각마다 문자 모드를 켜고 끈다 — 바이트를 먼저 합치면 풀리지 않는다
+    expect(shown('=?ISO-2022-JP?B?GyRCOzNFRBsoQg==?= =?ISO-2022-JP?B?GyRCQkBPOhsoQg==?=')).toBe('山田太郎')
+    // 글자 모드를 켠 채로 조각을 나누는 발신기도 있다 — 둘째 조각만 풀면 오류 없이 영문자로 읽힌다
+    expect(shown('=?ISO-2022-JP?B?GyRCOzNFRA==?= =?ISO-2022-JP?B?QkBPOhsoQg==?=')).toBe('山田太郎')
     // 공백 없이 붙여 쓰는 발신기도 있다
     expect(shown('=?UTF-8?B?7ZmN6g==?==?UTF-8?B?uLjrj5k=?=')).toBe('홍길동')
   })
@@ -117,6 +129,12 @@ describe('replyAllCc', () => {
     expect(parseRecipientInput(out.join(', '))).toEqual(out)
   })
 
+  it('따옴표가 필요한 이름은 감싼 채 넘기고, 주소 없는 그룹은 넣지 않는다', () => {
+    const out = replyAllCc('undisclosed-recipients:;', '"Team: Sales" <a@b.com>')
+    expect(out).toEqual(['"Team: Sales" <a@b.com>'])
+    expect(parseRecipientInput(out.join(', '))).toEqual(out)
+  })
+
   it('받는사람·참조가 없으면 빈 목록', () => {
     expect(replyAllCc(null, null, 'me@example.com')).toEqual([])
   })
@@ -128,6 +146,15 @@ describe('recipientAddressLabel', () => {
     expect(recipientAddressLabel({ name: '홍길동', address: 'hong@x.com' })).toBe('홍길동 <hong@x.com>')
     expect(recipientAddressLabel({ name: '김, 철수', address: 'kim@x.com' })).toBe('"김, 철수" <kim@x.com>')
     expect(recipientAddressLabel({ name: 'A "B" C', address: 'abc@x.com' })).toBe('"A B C" <abc@x.com>')
+  })
+
+  // 서버의 주소 검사는 따옴표 없는 이름의 콜론·괄호 등을 문법으로 읽어 발송을 거절한다(WP-3537).
+  it.each(['Team: Sales', 'Kim (Sales', 'Kim) Sales', 'a@b', '[공지] 총무'])('이름 「%s」 는 따옴표로 감싼다', (name) => {
+    expect(recipientAddressLabel({ name, address: 'a@b.com' })).toBe(`"${name}" <a@b.com>`)
+  })
+
+  it('이름 안의 역슬래시는 닫는 따옴표를 깨므로 뺀다', () => {
+    expect(recipientAddressLabel({ name: 'Kim\\', address: 'a@b.com' })).toBe('"Kim" <a@b.com>')
   })
 })
 
