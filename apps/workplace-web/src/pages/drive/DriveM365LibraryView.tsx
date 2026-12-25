@@ -4,7 +4,7 @@
 // Office 파일은 Office 웹을 새 창으로 열어 편집한다(WP-3355) — 저장은 Microsoft 쪽이라 Works 서버를 거치지 않는다.
 // 목록 줄은 권한을 주지 않는다 — 볼 수 있는지는 늘 서버가 사용자의 Microsoft 권한으로 다시 판정한다.
 
-import { Copy, Download, ExternalLink, Folder, FolderInput, MoreHorizontal, Pencil, SquarePen, Trash2 } from 'lucide-react'
+import { Copy, Download, ExternalLink, Folder, FolderInput, MoreHorizontal, Pencil, SquarePen, Trash2, Upload } from 'lucide-react'
 import { type ChangeEvent, type DragEvent, useCallback, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -31,6 +31,7 @@ import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useM365Connect } from '@/hooks/useM365Connect'
+import { useNarrowWidth } from '@/hooks/useNarrowWidth'
 import { useWindowReturn } from '@/hooks/useWindowReturn'
 import { appUrl } from '@/lib/appUrl'
 import { droppedFilesWithoutFolders, isFileDrag } from '@/lib/clipboardFiles'
@@ -54,6 +55,7 @@ import {
 import { cn } from '@/lib/utils'
 import type { SharePointItem } from '@/types/m365Drive'
 
+import { DriveHeaderButton } from './DriveHeaderButton'
 import { M365EditDialogs, type M365EditDialogsHandle } from './m365/M365EditDialogs'
 import { M365QueryState } from './m365/M365QueryState'
 import { M365TransferDialog, type M365TransferDialogHandle } from './m365/M365TransferDialog'
@@ -83,6 +85,12 @@ const SOURCE_COPY = {
     table: 'SharePoint 파일',
   },
 } as const
+
+/**
+ * 머리 줄이 이보다 좁으면(px) 아이콘으로 줄인 「업로드」도 ⋯ 안으로 옮긴다(WP-3429) — AI 패널을 600px 로 넓힌 1024px 창(221px)에서는 들어갈 자리가 없다.
+ * 좌우 여백 32 + 좌측 묶음 사이 8 + AI·검색·「?」 112 + 액션 앞 16 + ⋯ 44 + 사이 8 + 아이콘 단추 32 = 252px 에, 폴더 이름이 읽힐 40px 를 더한 값.
+ */
+const UPLOAD_IN_MENU_WIDTH = 292
 
 /** 원본 서비스 배지 — 헤더 경로 뒤(데스크톱)와 본문 첫 줄(모바일)이 같은 모양을 쓴다. */
 function SourceBadge({ name }: { name: string }) {
@@ -204,6 +212,14 @@ export function DriveM365LibraryView() {
   const uploadButton = useRef<HTMLButtonElement>(null)
   const newFolderButton = useRef<HTMLButtonElement>(null)
   const dropzone = useRef<HTMLDivElement>(null)
+  // 놓는 곳은 머리 줄 바로 아래 같은 칸이라 그 폭으로 「업로드」를 ⋯ 로 옮길지 정한다. 단추를 옮겨도 폭이 바뀌지 않아 판정이 오가지 않는다.
+  // 스크롤바가 자리를 차지하면 그만큼(15px 안팎) 좁게 재어 조금 일찍 옮긴다 — 잘리지 않는 쪽이라 그대로 둔다.
+  const [listEl, setListEl] = useState<HTMLDivElement | null>(null)
+  const setDropzone = useCallback((el: HTMLDivElement | null) => {
+    dropzone.current = el
+    setListEl(el)
+  }, [])
+  const uploadInMenu = useNarrowWidth(listEl, UPLOAD_IN_MENU_WIDTH) === true && !isMobile
   const [dragOver, setDragOver] = useState(false)
   const panelHeight = useDriveUploadFloatingPanelHeight()
   const startUpload = (picked: File[]) => {
@@ -339,7 +355,7 @@ export function DriveM365LibraryView() {
   }
 
   // ── 머리 줄 단추(WP-3429) ── 셋을 모두 actions 에 두면 AI 옆 패널을 연 좁은 화면에서 잘린다. 보조 단추(새 폴더·원본 열기)는
-  // auxiliaryActions 로 넘겨 제목 자리가 모자랄 때 ⋯ 로 접고, 주 단추 「업로드」만 늘 보인다.
+  // auxiliaryActions 로 넘겨 제목 자리가 모자랄 때 ⋯ 로 접고, 주 단추 「업로드」는 아이콘으로 줄여 남긴다. 그 자리도 없으면 ⋯ 안으로 옮긴다.
   // data-keep-menu — 원본 주소가 없어 보조 단추가 「새 폴더」 하나뿐이어도 접히면 헤더 글자 단추가 아니라 ⋯ 안에 둔다.
   const newFolderAction = data && (
     <Button
@@ -354,19 +370,24 @@ export function DriveM365LibraryView() {
       새 폴더
     </Button>
   )
+  const uploadBusy = upload.busy || upload.checking
+  const uploadLabel = upload.busy ? '업로드 중…' : upload.checking ? '확인 중…' : '업로드'
+  const uploadProps = {
+    ref: uploadButton,
+    disabled: uploadBusy,
+    onClick: () => fileInput.current?.click(),
+    'data-testid': 'drive-m365-upload',
+  }
+  // ⋯ 메뉴 항목 — 줄어드는 단추(DriveHeaderButton)는 머리 줄 안의 메뉴에서도 아이콘이 되므로 글자 단추를 쓴다.
+  const uploadMenuItem = (
+    <Button type="button" size="sm" {...uploadProps}>
+      {uploadLabel}
+    </Button>
+  )
   const uploadAction = data && (
     <>
-      <Button
-        ref={uploadButton}
-        type="button"
-        size="sm"
-        disabled={upload.busy || upload.checking}
-        onClick={() => fileInput.current?.click()}
-        data-testid="drive-m365-upload"
-      >
-        {upload.busy ? '업로드 중…' : upload.checking ? '확인 중…' : '업로드'}
-      </Button>
-      {/* 입력은 접히지 않는 업로드 쪽에 둔다 — 접고 펼 때 다시 마운트되면 고르던 파일이 사라진다. 모바일 ⋯ 메뉴는 패널을 늘 마운트해 둔다. */}
+      {!uploadInMenu && <DriveHeaderButton icon={Upload} label={uploadLabel} busy={uploadBusy} {...uploadProps} />}
+      {/* 입력은 단추가 ⋯ 로 옮겨 가도 늘 머리 줄 쪽에 둔다 — 접고 펼 때 다시 마운트되면 고르던 파일이 사라진다. 모바일 ⋯ 메뉴는 패널을 늘 마운트해 둔다. */}
       <input ref={fileInput} type="file" multiple hidden onChange={onFilesPicked} data-testid="drive-m365-file-input" />
     </>
   )
@@ -383,6 +404,8 @@ export function DriveM365LibraryView() {
       <Page.Header
         srTitle={source ? `Microsoft 365 — ${currentName}` : currentName}
         title={isMobile ? currentName : undefined}
+        // 머리 줄이 좁으면 「업로드」가 아이콘으로 줄어드는 기준(DriveHeaderButton). 모바일은 ⋯ 메뉴의 글자를 그대로 둔다.
+        className={isMobile ? undefined : '@container/drive-header'}
         leadingGrow
         // 가장 좁은 단계에서는 줄지 않는 배지가 자리를 다 차지해 폴더 이름이 사라진다 — 배지를 숨기고 이름을 남긴다(WP-3429).
         leading={<Breadcrumb {...crumbProps} trailing={!docked && source ? <SourceBadge name={source} /> : undefined} />}
@@ -392,6 +415,7 @@ export function DriveM365LibraryView() {
           data ? (
             <>
               {newFolderAction}
+              {uploadInMenu && uploadMenuItem}
               {openAction}
             </>
           ) : undefined
@@ -410,7 +434,7 @@ export function DriveM365LibraryView() {
       {/* 빈 폴더에서도 화면 전체가 놓는 곳이 되게 Body 의 스크롤 칸을 직접 둔다. */}
       <Page.Body padded={false}>
         <div
-          ref={dropzone}
+          ref={setDropzone}
           tabIndex={-1}
           className="min-w-0 flex-1 overflow-y-auto outline-none"
           data-testid="drive-m365-dropzone"
