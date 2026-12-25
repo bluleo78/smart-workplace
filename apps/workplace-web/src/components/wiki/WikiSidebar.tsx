@@ -57,7 +57,7 @@ import { pickFocusAfterDelete } from '@/lib/wikiDeleteFocus'
 import { readWikiLastVisited } from '@/lib/wikiLastVisited'
 import { groupWikiSpaces, isProjectWikiSpace } from '@/lib/wikiSpaceGroups'
 import { canDeleteWikiSpace, canRenameWikiSpace } from '@/lib/wikiSpaces'
-import { childrenByParent, groupDateChildren, INITIAL_VISIBLE_CHILDREN, SHOW_MORE_STEP, TREE_INDENT, visibleChildLimit } from '@/lib/wikiTree'
+import { childrenByParent, groupDateChildren, INITIAL_VISIBLE_CHILDREN, isTreeIndentCapped, SHOW_MORE_STEP, TREE_INDENT, visibleChildLimit } from '@/lib/wikiTree'
 
 import { useDeletePage, useDeleteSpace, useMovePage } from '../../hooks/queries/useWikiMutations'
 import { useWikiSpaces } from '../../hooks/queries/useWikiSpaces'
@@ -237,6 +237,11 @@ function flattenTree(
   }
   walk(null, 0, 0)
   return { items, rows, groupedParents }
+}
+
+/** 트리 안내(스크린리더·놓일 부모 표시)에 쓰는 페이지 제목 — 비어 있거나 트리에 없으면 「제목 없음」. */
+function titleInTree(items: FlatItem[], id: number): string {
+  return items.find((i) => i.id === id)?.title || '제목 없음'
 }
 
 // #760 드래그 중인 노드의 후손을 평면 배열에서 제거한다(dnd-kit SortableTree 예제의 removeChildrenOf).
@@ -557,7 +562,7 @@ export function WikiSidebar({
 
   // 스크린리더 안내(WP-838) — 제목·놓을 자리·들어갈 부모를 한국어로. 자리는 드롭과 같은 투영(현재 가로 오프셋)으로 구한다.
   const accessibility = useMemo(() => {
-    const titleOf = (id: number) => flatItems.find((i) => i.id === id)?.title || '제목 없음'
+    const titleOf = (id: number) => titleInTree(flatItems, id)
     return {
       announcements: wikiDndAnnouncements(
         (id) => titleOf(Number(id)),
@@ -1079,7 +1084,8 @@ export function WikiSidebar({
           data-tree-scroller
           // 끄는 동안의 Esc 를 잠깐 연 메뉴가 가로채지 않게 알린다(SidebarProvider).
           data-sidebar-dragging={activeId != null ? '' : undefined}
-          className="min-h-0 flex-1 overflow-y-auto px-1 pb-4 outline-none"
+          // pb-8: 맨 아래 행을 끌 때 그 밑에 뜨는 놓일 부모 안내(약 26px)가 잘리지 않는 여백(WP-3534 리뷰 후속).
+          className="min-h-0 flex-1 overflow-y-auto px-1 pb-8 outline-none"
         >
           <DndContext
             sensors={sensors}
@@ -1125,6 +1131,9 @@ export function WikiSidebar({
                     )
                   }
                   const item = row.item
+                  // 드래그 중 active 는 투영 부모가 같으면 제자리 화면 depth, 다르면 투영 부모의 화면 depth 기준으로 그린다.
+                  const dragging = activeId === item.id
+                  const depth = dragging ? dragPreviewDepth(item, projected, flat.items, flat.groupedParents) : item.displayDepth
                   return (
                     <WikiTreeRow
                       key={item.id}
@@ -1133,8 +1142,11 @@ export function WikiSidebar({
                       aiAttributed={item.aiLastUsedAt != null}
                       htmlDocument={item.html}
                       shareMark={shareMarks.get(item.id)}
-                      // 드래그 중 active 는 투영 부모가 같으면 제자리 화면 depth, 다르면 투영 부모의 화면 depth 기준으로 그린다.
-                      depth={activeId === item.id ? dragPreviewDepth(item, projected, flat.items, flat.groupedParents) : item.displayDepth}
+                      depth={depth}
+                      // 들여쓰기 상한에 닿은 곳부터는 단계 차이가 보이지 않아, 놓일 부모의 제목을 끄는 행에 띄운다(WP-3534 리뷰 후속).
+                      dropParentTitle={
+                        dragging && projected?.parentId != null && isTreeIndentCapped(depth) ? titleInTree(flatItems, projected.parentId) : undefined
+                      }
                       hasChildren={item.hasChildren}
                       collapsed={collapsed.has(item.id)}
                       selected={item.id === activePageId}

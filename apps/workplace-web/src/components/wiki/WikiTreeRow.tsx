@@ -35,6 +35,8 @@ type WikiTreeRowProps = {
   /** 링크 공유 표시(WP-579) — own 은 이 페이지 공유(진한 아이콘), inherited 는 상위 페이지 공유에 포함(흐린 아이콘). */
   shareMark?: TreeShareMark
   depth: number
+  /** 끄는 중 놓일 부모의 제목 — 들여쓰기 상한에 닿아 어느 부모 아래인지 보이지 않을 때만 받는다(WP-3534 리뷰 후속). */
+  dropParentTitle?: string
   hasChildren: boolean
   collapsed: boolean
   selected: boolean
@@ -58,8 +60,8 @@ type WikiTreeRowProps = {
  * 폭 <1024(휴대폰)는 액션 시트, ≥1024(태블릿)는 드롭다운. 마우스 데스크톱은 기존 hover 클러스터 그대로.
  * WP-2882: 이 컴포넌트는 껍데기(useSortable·루트 div·키 처리)만 맡고, 그 안은 memo 된 WikiTreeRowBody 가 그린다.
  */
-export function WikiTreeRow(props: WikiTreeRowProps) {
-  // 껍데기가 쓰는 값만 꺼낸다 — 나머지는 본문에 그대로 넘긴다(WP-2882).
+export function WikiTreeRow({ dropParentTitle, ...props }: WikiTreeRowProps) {
+  // 껍데기가 쓰는 값만 꺼낸다 — 나머지는 본문에 그대로 넘긴다(WP-2882). dropParentTitle 은 껍데기만 그려 본문이 다시 그려지지 않는다.
   const { id, title, depth, canEdit, onOpen } = props
   // role: 'listitem' — dnd-kit 기본값(role="button")을 쓰면 행 안에 실제 button 3개(열기/자식추가/메뉴)가
   // 중첩되어 무효한 interactive-in-interactive 구조가 되고, accname 계산 시 세 버튼 이름이 하나로
@@ -111,10 +113,24 @@ export function WikiTreeRow(props: WikiTreeRowProps) {
       aria-level={depth + 1}
       aria-label={title || '제목 없음'}
       data-testid={`wiki-tree-row-${id}`}
-      className={`group relative flex items-center ${isDragging ? 'opacity-50' : ''}`}
+      // 끄는 동안의 흐림은 본문(첫 자식)에만 준다 — 행 전체에 주면 놓일 부모 안내까지 흐려진다. z-10 은 자리를 비키는 이웃 행이 안내를 덮지 않게 한다.
+      className={cn('group relative flex items-center', isDragging && 'z-10 *:first:opacity-50')}
     >
       {/* 본문은 memo — 접기·펼치기로 dnd-kit 문맥이 바뀌어 이 껍데기가 다시 그려져도 props 가 같으면 건너뛴다(WP-2882). style·listeners 는 본문에 넘기지 않는다. */}
       <WikiTreeRowBody {...props} />
+      {/* 놓일 부모 안내(WP-3534 리뷰 후속) — 들여쓰기 상한에 닿으면 단계가 보이지 않아 제목으로 알린다. 눈으로 보는 보조라 숨긴다 — 스크린리더에는 dnd-kit 안내(live region)가 자리를 옮길 때 부모를 읽어 준다. */}
+      {dropParentTitle != null && (
+        <div
+          // 행은 포인터를 따라 좌우로도 움직인다 — 그만큼 되돌려 안내가 사이드바 밖으로 잘려 나가지 않게 한다.
+          style={{ transform: `translateX(${-(transform?.x ?? 0)}px)` }}
+          aria-hidden="true"
+          data-testid="wiki-tree-drop-parent"
+          className="pointer-events-none absolute top-full left-2 flex max-w-[calc(100%-0.5rem)] rounded-md border bg-popover px-2 py-1 text-xs whitespace-nowrap text-popover-foreground shadow-md"
+        >
+          <span className="truncate">「{dropParentTitle}</span>
+          <span className="shrink-0">」 하위로</span>
+        </div>
+      )}
     </div>
   )
 }
@@ -206,11 +222,18 @@ const WikiTreeRowBody = memo(function WikiTreeRowBody({
         className={cn(
           // 행 최소 높이를 32px 이상(min-h-8 py-1.5)으로 맞춰 세로 클릭 타깃을 확보한다(WP-3096).
           // overflow-hidden: 제목 최소 폭 때문에 넘친 표시가 옆 ⋯ 단추를 덮지 않고 단추 안에서 잘리게 한다(WP-3534).
-          'flex min-h-8 min-w-0 flex-1 items-center gap-1 overflow-hidden rounded px-2 py-1.5 text-left text-sm hover:bg-accent',
+          // @container: 아래 문서 아이콘이 이 단추의 폭으로 숨을지 정한다.
+          '@container flex min-h-8 min-w-0 flex-1 items-center gap-1 overflow-hidden rounded px-2 py-1.5 text-left text-sm hover:bg-accent',
           selected && SELECTED_ROW_CLASS,
         )}
       >
-        {htmlDocument && <FileCode className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
+        {/* 공유 표시까지 있는 좁은 행(아이콘 18 + 제목 40 + 공유 18 = 76px 미만)에서는 장식인 문서 아이콘이 자리를 내준다(WP-3534 리뷰 후속). */}
+        {htmlDocument && (
+          <FileCode
+            className={cn('size-3.5 shrink-0 text-muted-foreground', shareMark && '@max-[4.75rem]:hidden')}
+            aria-hidden="true"
+          />
+        )}
         {/* WP-1440 — 깊은 단계에서 잘린 제목을 마우스로 확인. 버튼 이름과 같은 문자열이라 접근 이름은 바뀌지 않는다. */}
         {/* WP-3534 — 뒤에 붙는 표시(HTML·AI·공유)가 자리를 다 가져가 제목이 사라지지 않게, 최소 40px(더 짧은 제목은 글자 폭)을 지킨다. */}
         {/* 기준 폭 w-10 에서 글자 폭(max-w-max)까지만 늘린다 — min-w-10 은 짧은 제목의 칸까지 늘려 표시와 벌어진다. */}
@@ -218,6 +241,8 @@ const WikiTreeRowBody = memo(function WikiTreeRowBody({
         <span className="w-10 max-w-max grow overflow-clip text-ellipsis whitespace-nowrap" title={label}>
           {label}
         </span>
+        {/* 공유 표시는 HTML·AI 표시보다 앞 — 넘친 표시는 뒤에서부터 잘리는데, 링크로 공유 중인지는 늘 보여야 한다(WP-3534 리뷰 후속). */}
+        {shareMark && <ShareMarkIcon id={id} mark={shareMark} />}
         {htmlDocument && <WikiHtmlBadge testId={`wiki-tree-html-badge-${id}`} />}
         {aiAttributed && (
           <AiSignalBadge
@@ -229,7 +254,6 @@ const WikiTreeRowBody = memo(function WikiTreeRowBody({
             AI
           </AiSignalBadge>
         )}
-        {shareMark && <ShareMarkIcon id={id} mark={shareMark} />}
       </button>
       {!canEdit ? null : coarse ? (
         // 터치: 제목 옆 제자리(absolute 아님)에 ⋯ 하나 — 제목을 덮지 않는다(WP-237).

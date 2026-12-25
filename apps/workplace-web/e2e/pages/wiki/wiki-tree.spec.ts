@@ -339,22 +339,26 @@ test.describe('페이지 삭제 뒤 포커스 — 빠른 응답(WP-3156)', { tag
 
 // WP-3534: 단계가 깊어지면 들여쓰기가 제목 자리를 다 먹어 제목 폭이 0 이 되던 버그 — 폭은 jsdom 이 못 재므로 E2E(@layout).
 test.describe('깊은 트리의 제목 폭(WP-3534)', { tag: '@layout' }, () => {
-  /** 14단계로 겹친 페이지 + 그 아래 15단계 HTML 문서(HTML·AI 표시가 함께 붙는 가장 좁은 행). */
+  /** 14단계로 겹친 페이지 + 그 아래 15단계 HTML 문서(HTML·AI·공유 표시가 함께 붙는 가장 좁은 행). */
   const deepTree: WikiPageSummary[] = Array.from({ length: 15 }, (_, i) => ({
     id: i + 1,
     parentId: i === 0 ? null : i,
     title: i === 14 ? '15단계 HTML 대시보드' : `${i + 1}단계 회의 기록`,
     position: 0,
-    ...(i === 14 ? { kind: 'HTML' as const, aiLastUsedAt: '2026-06-01T00:00:00Z' } : { aiLastUsedAt: null }),
+    ...(i === 14 ? { kind: 'HTML' as const, aiLastUsedAt: '2026-06-01T00:00:00Z', share: { audience: 'WORKSPACE' as const, includeChildren: false } } : { aiLastUsedAt: null }),
   }))
 
-  /** 모든 행의 제목 칸이 40px(제목이 더 짧으면 제 폭) 이상인지 본다. */
-  async function expectTitlesVisible(page: Page) {
+  async function openDeepTree(page: Page) {
     await routeCommon(page)
     await page.route(`**/api/v1/wiki/spaces/${SPACE_ID}/pages`, (r) => r.fulfill({ json: deepTree }))
     await page.route('**/api/v1/wiki/pages/*', (r) => r.fulfill({ json: detail(1, '1단계 회의 기록', null) }))
     await page.goto(`/wiki/spaces/${SPACE_ID}`)
     await expect(page.getByTestId('wiki-tree-row-15')).toBeAttached()
+  }
+
+  /** 모든 행의 제목 칸이 40px(제목이 더 짧으면 제 폭) 이상이고, 가장 좁은 행의 공유 표시가 잘리지 않는지 본다. */
+  async function expectTitlesVisible(page: Page) {
+    await openDeepTree(page)
     // 제목 단추가 넘친 내용을 자르므로(overflow-hidden) 칸 폭이 아니라 단추 안에서 실제로 보이는 폭을 잰다.
     const titles = await page.locator('[data-testid^="wiki-tree-open-"]').evaluateAll((buttons) =>
       buttons.map((button) => {
@@ -367,6 +371,13 @@ test.describe('깊은 트리의 제목 폭(WP-3534)', { tag: '@layout' }, () => 
     titles.forEach(({ visible, full }, i) => {
       expect(visible, `${i + 1}단계 제목 폭`).toBeGreaterThanOrEqual(Math.min(40, full))
     })
+    // 공유 중이라는 표시는 HTML·AI 표시보다 먼저 자리를 얻는다(리뷰 후속) — 잘리는 것은 단추라 단추 오른쪽 끝과 견준다.
+    const share = await page.getByTestId('wiki-tree-open-15').evaluate((button) => {
+      const mark = button.querySelector('[data-testid="wiki-tree-shared-15"]')!.getBoundingClientRect()
+      return { overflow: mark.right - button.getBoundingClientRect().right, width: mark.width }
+    })
+    expect(share.width, '공유 표시 폭').toBe(14)
+    expect(share.overflow, '공유 표시가 단추 밖으로 넘친 폭').toBeLessThanOrEqual(0)
   }
 
   test('표시가 붙어도 짧은 제목은 글자 폭만 차지하고, 긴 제목은 말줄임표로 잘린다', async ({ authenticatedPage: page }) => {
@@ -403,15 +414,48 @@ test.describe('깊은 트리의 제목 폭(WP-3534)', { tag: '@layout' }, () => 
     expect(long.ellipsis).toBe('ellipsis')
   })
 
-  test('마우스(1440×900) — 깊은 단계의 제목이 보인다', async ({ authenticatedPage: page }) => {
+  test('마우스(1440×900) — 깊은 단계의 제목과 공유 표시가 보인다', async ({ authenticatedPage: page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await expectTitlesVisible(page)
+  })
+
+  // 들여쓰기가 멈춘 단계에서는 가로로 끌어도 행이 움직이지 않아, 놓일 부모의 제목을 띄운다(리뷰 후속).
+  test('깊은 단계에서 끌면 놓일 부모의 제목이 보이고, 들여쓰기로 보이는 단계에서는 사라진다', { tag: '@input' }, async ({
+    authenticatedPage: page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await openDeepTree(page)
+    const hint = page.getByTestId('wiki-tree-drop-parent')
+    const box = await measureBox(page.getByTestId('wiki-tree-open-15'))
+    // 끌기 전 행 자리 — 끄는 행은 포인터를 따라 좌우로 움직이지만 안내는 이 폭 안에 머문다.
+    const row = await measureBox(page.getByTestId('wiki-tree-row-15'))
+    const x = box.x + 20
+    const y = box.y + box.height / 2
+    await page.mouse.move(x, y)
+    await expect(hint).toHaveCount(0)
+    await page.mouse.down()
+    await page.mouse.move(x + 8, y, { steps: 4 })
+    await expect(hint).toHaveText('「14단계 회의 기록」 하위로')
+    await page.mouse.move(x - 48, y, { steps: 4 })
+    await expect(hint).toHaveText('「11단계 회의 기록」 하위로')
+    const label = await measureBox(hint)
+    expect(label.y).toBeGreaterThanOrEqual(row.y + row.height - 1)
+    expect(label.x).toBeGreaterThanOrEqual(row.x)
+    expect(label.x + label.width).toBeLessThanOrEqual(row.x + row.width + 1)
+    // 흐려지는 것은 끄는 행의 본문뿐이고 안내는 또렷하다.
+    await expect(page.getByTestId('wiki-tree-row-15').locator(':scope > div').first()).toHaveCSS('opacity', '0.5')
+    await expect(page.getByTestId('wiki-tree-row-15')).toHaveCSS('opacity', '1')
+    // 4단계(depth 3)부터는 들여쓰기로 보인다 — depth 14 에서 열한 칸 왼쪽.
+    await page.mouse.move(x - 176, y, { steps: 8 })
+    await expect(hint).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
   })
 
   test.describe('터치(1180×820)', () => {
     test.use({ viewport: { width: 1180, height: 820 }, hasTouch: true, isMobile: true })
 
-    test('터치 태블릿 — 44px ⋯ 단추가 있어도 깊은 단계의 제목이 보인다', async ({ authenticatedPage: page }) => {
+    test('터치 태블릿 — 44px ⋯ 단추가 있어도 깊은 단계의 제목과 공유 표시가 보인다', async ({ authenticatedPage: page }) => {
       await expectTitlesVisible(page)
     })
   })

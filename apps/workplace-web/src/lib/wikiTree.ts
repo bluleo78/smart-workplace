@@ -14,6 +14,11 @@ export function treeIndentPx(depth: number): number {
   return Math.min(depth, TREE_MAX_INDENT_DEPTH) * TREE_INDENT
 }
 
+/** 들여쓰기가 상한에 닿아 화면만으로는 단계를 알 수 없는 depth 인지(상한 자신도 더 깊은 행과 같은 자리라 넣는다) — 끄는 행에 놓일 부모 안내를 띄울지 정한다(WP-3534 리뷰 후속). */
+export function isTreeIndentCapped(depth: number): boolean {
+  return depth >= TREE_MAX_INDENT_DEPTH
+}
+
 /**
  * 부모별 자식 목록(형제는 position 순). 키 null 이 최상위다.
  * parentId 가 목록에 없는(고아) 페이지는 최상위로 취급한다 — 사이드바가 보여 주는 루트와 같다.

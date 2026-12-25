@@ -6,6 +6,7 @@ import {
   DATE_GROUP_MIN_RATIO,
   groupDateChildren,
   INITIAL_VISIBLE_CHILDREN,
+  isTreeIndentCapped,
   parseDateTitle,
   SHOW_MORE_STEP,
   topLevelPages,
@@ -24,6 +25,14 @@ describe('treeIndentPx', () => {
   ])('depth %i 는 %ipx', (depth, px) => {
     expect(treeIndentPx(depth)).toBe(px)
   })
+})
+
+// WP-3534 리뷰 후속: 들여쓰기가 다른 단계와 같아 보이는 depth 부터만 놓일 부모 안내를 띄운다.
+test.each([
+  [3, false],
+  [4, true],
+])('isTreeIndentCapped — depth %i 는 %s', (depth, capped) => {
+  expect(isTreeIndentCapped(depth)).toBe(capped)
 })
 
 describe('topLevelPages', () => {
