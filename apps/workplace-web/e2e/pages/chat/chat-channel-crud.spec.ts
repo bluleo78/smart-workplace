@@ -41,6 +41,16 @@ async function stubChannelView(
   )
 }
 
+// 서랍이 쓰는 파일 공간 라우트 — 채널 id 별로 공간을 하나씩 내준다.
+async function stubDrawer(page: Page, channelId: number, spaceId: number) {
+  await page.route((u) => u.pathname === `/api/v1/messaging/channels/${channelId}/drive-space`, (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ spaceId, archived: false }) }))
+  await page.route((u) => u.pathname === `/api/v1/drive/spaces/${spaceId}`, (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: spaceId, type: 'CHANNEL', name: '공간', ownerId: 1, role: 'EDITOR', archived: false, createdAt: '2026-06-01T00:00:00Z' }) }))
+  await page.route((u) => u.pathname === `/api/v1/drive/spaces/${spaceId}/items`, (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ folders: [], files: [] }) }))
+}
+
 test.describe('messaging 채널 헤더·아카이브', () => {
   // WP-621: 보관된 공개 채널은 멤버가 아니어도(나간 사람) 메시지를 읽기 전용으로 본다 — 읽음 표시 요청은 보내지 않는다(멤버 전용 API).
   test('보관된 공개 채널 비멤버 → 메시지가 보이고 입력 대신 보관 안내, 읽음 요청은 없음', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
@@ -117,15 +127,6 @@ test.describe('messaging 채널 헤더·아카이브', () => {
   // WP-3141: 채널 이름이 길면 파일 서랍 헤더의 「전체에서 열기」 단추가 줄바꿈돼 두 줄로 찌그러졌다.
   // 단추는 한 줄·제 크기로 남고 제목만 말줄임돼야 한다 — 실제 렌더 기하를 잰다(jsdom 은 못 잰다).
   test('파일 서랍 헤더 — 긴 채널명에서도 「전체에서 열기」 단추가 한 줄로 남고 제목만 말줄임 (WP-3141)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-    // 서랍이 쓰는 파일 공간 라우트 — 채널 id 별로 공간을 하나씩 내준다.
-    async function stubDrawer(channelId: number, spaceId: number) {
-      await page.route((u) => u.pathname === `/api/v1/messaging/channels/${channelId}/drive-space`, (r) =>
-        r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ spaceId, archived: false }) }))
-      await page.route((u) => u.pathname === `/api/v1/drive/spaces/${spaceId}`, (r) =>
-        r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: spaceId, type: 'CHANNEL', name: '공간', ownerId: 1, role: 'EDITOR', archived: false, createdAt: '2026-06-01T00:00:00Z' }) }))
-      await page.route((u) => u.pathname === `/api/v1/drive/spaces/${spaceId}/items`, (r) =>
-        r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ folders: [], files: [] }) }))
-    }
     // 서랍을 열어 「전체에서 열기」 단추의 높이와, 제목이 말줄임인지(scrollWidth > clientWidth)를 돌려준다.
     async function measureDrawer(channelId: number) {
       await page.goto(`/chat/channels/${channelId}`)
@@ -142,8 +143,8 @@ test.describe('messaging 채널 헤더·아카이브', () => {
     const shortChannel = createChannel({ id: 49, name: '짧은채널', role: 'OWNER', member: true })
     await stubChannelView(page, longChannel)
     await stubChannelView(page, shortChannel)
-    await stubDrawer(48, 8801)
-    await stubDrawer(49, 8802)
+    await stubDrawer(page, 48, 8801)
+    await stubDrawer(page, 49, 8802)
 
     const short = await measureDrawer(49)
     const long = await measureDrawer(48)
@@ -153,5 +154,24 @@ test.describe('messaging 채널 헤더·아카이브', () => {
     // 줄어드는 쪽은 제목이다 — 긴 이름은 말줄임, 짧은 이름은 아니다.
     expect(long.truncated).toBe(true)
     expect(short.truncated).toBe(false)
+  })
+
+  // WP-3563: 서랍은 SheetTrigger 없이 상태로 열려, 닫으면 초점이 문서 처음으로 떨어졌다. 닫힘 애니메이션·브라우저 초점은 jsdom 이 못 본다
+  // (닫기 단추·폴더 진입·다시 열기 경우는 src/pages/chat/channelPage.test.tsx).
+  test('파일 서랍을 키보드로 닫으면 초점이 「파일」 단추로 돌아온다 (WP-3563)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    await stubChannelView(page, createChannel({ id: 50, name: '초점', role: 'OWNER', member: true }))
+    await stubDrawer(page, 50, 8803)
+    await page.goto('/chat/channels/50')
+    const files = page.getByTestId('channel-files-button')
+    const drawer = page.getByTestId('drive-space-drawer')
+    for (const close of [() => page.keyboard.press('Escape'), () => page.goBack()]) {
+      await files.focus()
+      await page.keyboard.press('Enter')
+      await expect(drawer).toBeVisible()
+      await expect(files).not.toBeFocused()
+      await close()
+      await expect(drawer).toHaveCount(0)
+      await expect(files).toBeFocused()
+    }
   })
 })
