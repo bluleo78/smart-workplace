@@ -69,6 +69,7 @@ import { useResetOnChange } from '@/hooks/useResetOnChange'
 import { focusLostOrDetached } from '@/hooks/useRestoreFocusOnExit'
 import { buildCalendarContext } from '@/lib/aiScreenContext/builders/calendar'
 import { isNotFoundOrForbiddenError } from '@/lib/api-error'
+import { busyDestructiveProps } from '@/lib/busyControl'
 import {
   CALENDAR_VIEWS,
   type CalendarLayers,
@@ -593,6 +594,9 @@ export function CalendarPage() {
   const deleteCal = useDeleteCalendar()
   // 캘린더·태그를 지운 뒤 초점을 이웃 행에 남긴다(WP-3566)
   const calDeleteFocus = useNeighborFocusAfterDelete()
+  // 처리 중인 삭제 — 같은 요청을 두 번 보내지 않게 한다
+  const calDeleteBusy = useRef(false)
+  const tagDeletes = useRef(new Set<number>())
   const tagDeleteFocus = useNeighborFocusAfterDelete()
   const resetCal = useResetCalendarEvents()
   // 리셋 확인 다이얼로그에 표시할 캘린더(null=닫힘).
@@ -1344,17 +1348,21 @@ export function CalendarPage() {
   // 확인 → 삭제. 실패하면 확인 창을 남겨 다시 시도하거나 취소할 수 있게 한다(오류는 훅이 토스트로 알린다).
   const confirmDeleteCalendar = (e: React.MouseEvent) => {
     e.preventDefault()
-    if (!deletingCal) return
+    // 단추를 disabled 로 끄지 않으므로 처리 중의 누름은 여기서 무시한다
+    if (!deletingCal || calDeleteBusy.current) return
+    calDeleteBusy.current = true
     const { id } = deletingCal
     // 그사이 다른 캘린더의 확인 창을 열었으면 그 창은 닫지 않는다(WP-3479). 아래 모든 일정 삭제·태그 지우기도 같다.
     const focus = calDeleteFocus.begin(`calendar-${id}`)
-    deleteCal.mutate(id, {
-      onSuccess: () => {
+    void deleteCal
+      .mutateAsync(id)
+      .then(() => {
         setDeletingCal((cur) => (cur?.id === id ? null : cur))
         focus.succeeded()
-      },
-      onError: focus.failed,
-    })
+      }, focus.failed)
+      .finally(() => {
+        calDeleteBusy.current = false
+      })
   }
 
   // 케밥 "모든 일정 삭제" → 확인 다이얼로그 오픈 — 사이드바 prop 참조 고정(WP-2799).
@@ -1378,14 +1386,18 @@ export function CalendarPage() {
   const confirmDeleteTag = () => {
     if (!deletingTag) return
     const { id } = deletingTag
+    // 응답 전에 창을 다시 열어 또 확인하면 보내지 않는다 — 없는 태그를 지우다 실패하고 앞 삭제의 초점 기억도 덮는다
+    if (tagDeletes.current.has(id)) return
+    tagDeletes.current.add(id)
     const focus = tagDeleteFocus.begin(`tag-${id}`)
-    deleteTag.mutate(id, {
-      onSuccess: () => {
+    // mutate 에 넘긴 콜백은 뒤에 보낸 삭제가 있으면 불리지 않는다 — 잇달아 지워도 요청마다 끝을 받는다
+    void deleteTag
+      .mutateAsync(id)
+      .then(() => {
         setDeletingTag((cur) => (cur?.id === id ? null : cur))
         focus.succeeded()
-      },
-      onError: focus.failed,
-    })
+      }, focus.failed)
+      .finally(() => tagDeletes.current.delete(id))
   }
 
   // 사이드바 태그 행이 여는 창들 — 인라인 화살표 대신 참조를 고정한 함수(WP-2799, setState 만 쓴다).
@@ -1717,7 +1729,10 @@ export function CalendarPage() {
 
       {/* 캘린더 삭제 확인 다이얼로그 — 소속 일정이 어디로 가는지 알린다(WP-1140) */}
       <AlertDialog open={deletingCal != null} onOpenChange={(o) => !o && setDeletingCal(null)}>
-        <AlertDialogContent data-testid="calendar-delete-confirm" onCloseAutoFocus={calDeleteFocus.onCloseAutoFocus}>
+        <AlertDialogContent
+          data-testid="calendar-delete-confirm"
+          onCloseAutoFocus={(e) => calDeleteFocus.onCloseAutoFocus(e, `calendar-${shownDeletingCal?.id}`)}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>캘린더 삭제</AlertDialogTitle>
             <AlertDialogDescription>
@@ -1730,7 +1745,7 @@ export function CalendarPage() {
             <AlertDialogAction
               data-testid="calendar-delete-confirm-submit"
               variant="destructive"
-              disabled={deleteCal.isPending}
+              {...busyDestructiveProps(deleteCal.isPending)}
               onClick={confirmDeleteCalendar}
             >
               삭제

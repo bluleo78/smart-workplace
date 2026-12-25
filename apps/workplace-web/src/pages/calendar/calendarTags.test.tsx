@@ -665,4 +665,77 @@ describe('태그를 지운 뒤 초점(WP-3566)', () => {
     await waitFor(() => expect(screen.queryByTestId('calendar-tag-item-1')).not.toBeInTheDocument())
     await waitFor(() => expect(screen.getByTestId(next)).toHaveFocus())
   })
+
+  const THREE = [...TAGS, { id: 3, name: '기획', color: 'pink', eventCount: 0, hasFeed: false, fromOutlook: false } satisfies CalendarTag]
+
+  /** 삭제 응답을 태그마다 붙들어 두는 서버. */
+  function openGated(tags: CalendarTag[], failing: number[] = []) {
+    let list = tags
+    const sent: number[] = []
+    const gates = new Map(tags.map((t) => [t.id, createGate()]))
+    const handlers = [
+      http.get('/api/v1/calendar/tags', () => HttpResponse.json(list)),
+      http.delete('/api/v1/calendar/tags/:id', async ({ params }) => {
+        const id = Number(params.id)
+        sent.push(id)
+        await gates.get(id)!.opened
+        if (failing.includes(id)) return HttpResponse.json({ message: '서버 오류' }, { status: 500 })
+        list = list.filter((t) => t.id !== id)
+        return new HttpResponse(null, { status: 204 })
+      }),
+      ...calendarHandlers({ calendars: CALENDARS, tags }),
+    ]
+    const { user } = renderCalendarPage('/calendar', handlers)
+    const openConfirm = async (id: number) => {
+      await user.click(await screen.findByTestId(`calendar-tag-menu-${id}`))
+      await user.click(await screen.findByTestId(`calendar-tag-delete-${id}`))
+      return screen.findByTestId('calendar-tag-delete-confirm')
+    }
+    const remove = async (id: number) => {
+      within(await openConfirm(id)).getByTestId('calendar-tag-delete-submit').focus()
+      await user.keyboard('{Enter}')
+      await waitFor(() => expect(screen.getByTestId(`calendar-tag-menu-${id}`)).toHaveFocus())
+    }
+    return { user, openConfirm, remove, sent, release: (id: number) => gates.get(id)!.release() }
+  }
+
+  test.each(['⋯ 메뉴', '확인 창', '확인 창에서 또 확인한 뒤'])('응답 전에 같은 태그를 다시 다루어도(%s) 초점이 다음 태그의 ⋯ 로 간다', async (what) => {
+    const { user, openConfirm, remove, release, sent } = openGated(TAGS)
+    await remove(1)
+    if (what === '확인 창') await openConfirm(1)
+    else if (what === '확인 창에서 또 확인한 뒤') await remove(1)
+    else {
+      await user.click(screen.getByTestId('calendar-tag-menu-1'))
+      await screen.findByTestId('calendar-tag-delete-1')
+    }
+    await release(1)
+    await waitFor(() => expect(screen.queryByTestId('calendar-tag-item-1')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('calendar-tag-menu-2')).toHaveFocus())
+    expect(sent).toEqual([1])
+  })
+
+  test('응답 전에 다른 태그의 창을 열어 두면 초점을 빼앗지 않고, 닫으면 그 태그의 ⋯ 로 돌아온다', async () => {
+    const { user, openConfirm, remove, release } = openGated(THREE)
+    await remove(1)
+    const confirm = await openConfirm(3)
+    await release(1)
+    await waitFor(() => expect(screen.queryByTestId('calendar-tag-item-1')).not.toBeInTheDocument())
+    await settle()
+    expect(confirm).toContainElement(document.activeElement as HTMLElement)
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.getByTestId('calendar-tag-menu-3')).toHaveFocus())
+    await settle()
+    expect(screen.getByTestId('calendar-tag-menu-3')).toHaveFocus()
+  })
+
+  test('태그 둘을 잇달아 지우다 첫째가 실패하면, 둘째를 지운 뒤 초점이 남은 첫째의 ⋯ 로 간다', async () => {
+    const { remove, release } = openGated(TAGS, [1])
+    await remove(1)
+    await remove(2)
+    await release(1)
+    expect(await screen.findByText(/태그를 지우지 못했습니다|서버 오류/)).toBeInTheDocument()
+    await release(2)
+    await waitFor(() => expect(screen.queryByTestId('calendar-tag-item-2')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('calendar-tag-menu-1')).toHaveFocus())
+  })
 })

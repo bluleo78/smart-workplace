@@ -108,4 +108,20 @@ describe('useNeighborFocusAfterDelete', () => {
     deleteThenClose(focus, 'r-3')
     expect(menu(1)).toHaveFocus()
   })
+
+  test('창을 취소하면 넘긴 행의 메뉴 단추로 돌아간다', () => {
+    const focus = setup()
+    const e = closeEvent()
+    focus.onCloseAutoFocus(e, 'r-2')
+    expect(menu(2)).toHaveFocus()
+    expect(e.defaultPrevented).toBe(true)
+  })
+
+  test('화면을 떠난 뒤 늦게 불린 창 닫힘은 다른 화면의 ☰ 로 초점을 옮기지 않는다', () => {
+    render(<button data-mobile-sidebar-trigger>다른 화면 ☰</button>)
+    const { result, unmount } = renderHook(() => useNeighborFocusAfterDelete())
+    unmount()
+    result.current.onCloseAutoFocus(closeEvent(), 'r-1')
+    expect(document.body).toHaveFocus()
+  })
 })
