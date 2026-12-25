@@ -7,11 +7,12 @@
 import { format } from 'date-fns';
 import { ko } from 'date-fns/locale';
 import { CalendarIcon, X } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/overlay/popover';
 import { Button } from '@/components/ui/button';
 import { Calendar } from '@/components/ui/calendar';
+import { useRestoreFocusAfterPick } from '@/hooks/useRestoreFocusOnExit';
 import { parseValidDateKey } from '@/lib/formatters';
 import { labelWithValue } from '@/lib/labelWithValue';
 
@@ -54,6 +55,9 @@ export function DatePickerPopover({
   overdueText,
 }: DatePickerPopoverProps) {
   const [open, setOpen] = useState(false);
+  // 고르거나 지운 뒤 저장 중 잠금(disabled)으로 초점이 body 로 빠지면 날짜 단추로 되돌린다(WP-3551).
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const markPicked = useRestoreFocusAfterPick(disabled ?? false, triggerRef);
 
   // YYYY-MM-DD 문자열 → Date 객체 변환 (로컬 타임존 기준으로 파싱). 해석할 수 없는 값(API 로 들어간 +10000-01-01 등)은
   // 화면 전체를 깨뜨리지 않고 「잘못된 날짜」로 보여 지울 수 있게 한다(WP-725).
@@ -64,6 +68,7 @@ export function DatePickerPopover({
 
   function handleSelect(date: Date | undefined) {
     if (date) {
+      markPicked();
       onChange(format(date, 'yyyy-MM-dd'));
     }
     setOpen(false);
@@ -71,6 +76,9 @@ export function DatePickerPopover({
 
   function handleClear(e: React.MouseEvent) {
     e.stopPropagation();
+    // 지우기 단추는 값이 비면 사라지고 저장 중엔 잠기므로, 값을 알리기 전에 날짜 단추로 초점을 옮긴다(WP-3551).
+    markPicked();
+    triggerRef.current?.focus({ preventScroll: true });
     onChange(undefined);
   }
 
@@ -86,6 +94,7 @@ export function DatePickerPopover({
               disabled={disabled}
               aria-label={labelWithValue(ariaLabel, shownText, overdueText)}
               data-testid={`${testIdPrefix}-trigger`}
+              ref={triggerRef}
             >
               <CalendarIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
               {selected ? (
