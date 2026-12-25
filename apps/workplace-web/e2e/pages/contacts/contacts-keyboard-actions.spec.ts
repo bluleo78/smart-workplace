@@ -107,6 +107,50 @@ test('연락처 목록 — ☆ 는 키보드 초점을 받으면 보이고 Enter
   await expect(fav).toBeFocused()
 })
 
+// WP-3567 — 「즐겨찾기」 목록에서 별을 끄면 그 행이 사라진다. 초점이 body 로 빠지지 않고 남은 행 이름 → (비면) 찾기 칸으로 간다.
+// 초점을 가진 요소가 지워질 때의 동작과 Tab 순서는 실제 브라우저로 본다.
+test('즐겨찾기 목록 — 키보드로 별을 끄면 초점이 다음 행으로, 마지막이면 찾기 칸으로 간다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await stub(page)
+  const off = new Set<number>()
+  const contacts = () =>
+    [100, 101].filter((id) => !off.has(id)).map((id) => external({ id, name: `연락처${id}`, isFavorite: true }))
+  await page.route((u) => u.pathname === '/api/v1/contacts', (r) => r.fulfill(json(makePage(contacts()))))
+  await page.route((u) => u.pathname === '/api/v1/contacts/favorites', (r) => {
+    if (r.request().method() !== 'DELETE') return r.fallback()
+    off.add((r.request().postDataJSON() as { targetId: number }).targetId)
+    return r.fulfill({ status: 204, body: '' })
+  })
+  await page.goto('/contacts?type=FAVORITE')
+
+  await page.getByTestId('contact-fav-EXTERNAL-100').focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('contact-row-EXTERNAL-100')).toHaveCount(0)
+  await expect(page.getByTestId('contact-row-EXTERNAL-101').locator('button').first()).toBeFocused()
+
+  await page.keyboard.press('Tab')
+  await expect(page.getByTestId('contact-fav-EXTERNAL-101')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('contact-empty')).toBeVisible()
+  await expect(page.getByTestId('contact-search')).toBeFocused()
+})
+
+// WP-3567 — 빈 안내의 단추는 누르는 순간 사라진다. 초점이 body 로 빠지지 않고 전체 목록의 첫 행으로 가는지와 이어지는 Tab 순서를 실제 브라우저로 본다.
+test('즐겨찾기 빈 안내 — 「전체 연락처 보기」를 키보드로 누르면 초점이 전체 목록의 첫 행으로 간다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await stub(page)
+  await page.route((u) => u.pathname === '/api/v1/contacts', (r) => {
+    const favorite = new URL(r.request().url()).searchParams.get('favorite') === 'true'
+    return r.fulfill(json(makePage(favorite ? [] : [external()])))
+  })
+  await page.goto('/contacts?type=FAVORITE')
+
+  await page.getByTestId('contact-empty-show-all').focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('contact-row-EXTERNAL-100').locator('button').first()).toBeFocused()
+
+  await page.keyboard.press('Tab')
+  await expect(page.getByTestId('contact-fav-EXTERNAL-100')).toBeFocused()
+})
+
 // WP-1085 — 저장 중 「저장」을 disabled 로 끄면 초점이 body 로 빠져, 이어 뜬 중복 경고를 닫거나 강행 저장이 실패한 뒤 돌아올 곳이 없었다.
 // 경고를 취소·Esc 로 닫아도, 「그래도 추가」가 실패해도 열린 채 남는 폼의 「저장」에 초점이 있어야 한다.
 // 꺼진 버튼에서 초점이 빠지는 것은 실제 브라우저만 재현한다(jsdom 은 초점을 그대로 둔다).
