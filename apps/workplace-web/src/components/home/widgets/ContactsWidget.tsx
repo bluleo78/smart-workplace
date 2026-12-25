@@ -7,6 +7,7 @@ import { useContacts } from '@/hooks/queries/useContacts'
 import { contactRowKey } from '@/lib/contactRows'
 import { parseContactTypeFilter } from '@/lib/contactTypeFilter'
 import { showsLoadError } from '@/lib/queryFailure'
+import { cn } from '@/lib/utils'
 import type { ContactSummary } from '@/types/contact'
 
 import { WidgetError } from './WidgetError'
@@ -72,14 +73,18 @@ export default function ContactsWidget({
                   className="flex items-center gap-2 py-2 text-sm hover:text-ai-accent"
                 >
                   <Contact className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-                  {/* 세 칸은 9:7:10 비율로 폭을 나눠 좁은 위젯에서도 이메일 자리가 남는다. 이메일이 가장 길어 몫도 가장 크다. 빈 칸은 그리지 않아 남은 칸이 폭을 쓴다(WP-3528). */}
+                  {/* 세 칸은 9:7:10 비율로 폭을 나눠 좁은 위젯에서도 이메일 자리가 남는다. 이메일이 가장 길어 몫도 가장 크다. 넓은 위젯에서는 이름·조직 칸을 상한에서 멈춰 남는 폭을 뒤의 이메일이 쓴다(조직이 없는 행의 이름은 막지 않는다). 빈 칸은 그리지 않아 남은 칸이 폭을 쓴다(WP-3528). */}
                   {/* 잘린 값은 title 로 읽게 한다(WP-2754). */}
-                  <span className="min-w-0 flex-9 truncate font-medium" title={c.name} data-testid="contacts-item-name">
+                  <span
+                    className={cn('flex-9 truncate font-medium', orgTitle && c.email && 'max-w-24')}
+                    title={c.name}
+                    data-testid="contacts-item-name"
+                  >
                     {c.name}
                   </span>
                   {orgTitle && (
                     <span
-                      className="min-w-0 flex-7 truncate text-xs text-muted-foreground"
+                      className={cn('flex-7 truncate text-xs text-muted-foreground', c.email && 'max-w-28')}
                       title={orgTitle}
                       data-testid="contacts-item-org"
                     >
@@ -88,7 +93,7 @@ export default function ContactsWidget({
                   )}
                   {c.email && (
                     <span
-                      className="min-w-0 flex-10 truncate text-xs text-muted-foreground"
+                      className="flex-10 truncate text-xs text-muted-foreground"
                       title={c.email}
                       data-testid="contacts-item-email"
                     >

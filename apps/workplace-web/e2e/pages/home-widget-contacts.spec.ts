@@ -42,7 +42,14 @@ async function openContacts(page: Page, width: number) {
 /** 글자가 칸 밖으로 잘린 폭(px). */
 const overflow = (el: Element) => el.scrollWidth - el.clientWidth
 
-for (const width of [1024, 1440]) {
+/** fixedEmail — 이름 96px·조직 112px 고정 폭이던 때 세 값 행의 이메일 폭(px). 넓은 창에서 이보다 좁아지지 않아야 한다. */
+const CASES: { width: number; fixedEmail?: number }[] = [
+  { width: 1024 },
+  { width: 1440, fixedEmail: 124 },
+  { width: 1920, fixedEmail: 153 },
+]
+
+for (const { width, fixedEmail } of CASES) {
   test(`${width}px — 이메일 자리가 남고 조직·직책이 없는 행은 남은 폭을 다 쓴다 (WP-3528)`, { tag: '@layout' }, async ({
     authenticatedPage: page,
   }) => {
@@ -63,10 +70,14 @@ for (const width of [1024, 1440]) {
       expect(email.x - (name.x + name.width), '이름과 이메일 사이').toBeLessThanOrEqual(9)
 
       // 넓은 폭에서는 ② 의 이름·이메일이 온전히 보인다.
-      if (width === 1440) {
-        // 세 값이 모두 있는 행의 이메일도 고정 폭이던 때(124px)보다 좁아지지 않는다.
+      if (fixedEmail !== undefined) {
+        // 세 값이 모두 있는 행의 이메일도 고정 폭이던 때보다 좁아지지 않는다.
+        const fullName = rows.nth(0).getByTestId('contacts-item-name')
+        expect(await fullName.evaluate((el) => el.clientWidth), '세 값 행의 이름 폭').toBeGreaterThanOrEqual(96)
         const fullEmail = rows.nth(0).getByTestId('contacts-item-email')
-        expect(await fullEmail.evaluate((el) => el.clientWidth), '세 값 행의 이메일 폭').toBeGreaterThanOrEqual(124)
+        expect(await fullEmail.evaluate((el) => el.clientWidth), '세 값 행의 이메일 폭').toBeGreaterThanOrEqual(
+          fixedEmail,
+        )
         expect(await row.getByTestId('contacts-item-name').evaluate(overflow), '이름 잘림').toBeLessThanOrEqual(1)
         expect(await row.getByTestId('contacts-item-email').evaluate(overflow), '이메일 잘림').toBeLessThanOrEqual(1)
       }
