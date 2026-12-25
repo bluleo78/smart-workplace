@@ -200,7 +200,7 @@ public class UserGroupService {
     Long ownerId = shared ? null : callerId;
     if (req.parentId() != null) {
       // 잠근 뒤에 부모를 읽는다 — 먼저 온 삭제가 커밋됐으면 부모가 없어 거절된다.
-      repo.lockTree(TenantContext.require());
+      repo.lockTree(TenantContext.require(), req.visibility());
       validateParent(ownerId, req.visibility(), req.parentId());
     }
     if (repo.existsSiblingName(req.parentId(), req.visibility(), ownerId, req.name(), null)) {
@@ -227,15 +227,15 @@ public class UserGroupService {
     if (clearCode && req.code() != null) {
       throw new InvalidUserGroupException("code 와 clearCode 는 함께 지정할 수 없습니다");
     }
-    // 부모를 새로 지정하면 같은 테넌트의 다른 이동과 한 줄로 세운다(WP-790) — 순환 검사를 다른 이동이 커밋한 뒤의 트리로 하게, 그룹 행을 읽기 전에 잠근다.
-    if (req.parentId() != null) {
-      repo.lockTree(TenantContext.require());
-    }
+    // 부모가 바뀔 수 있으면 같은 테넌트의 다른 조직도 변경과 한 줄로 세운다 — 순환 검사를 다른 이동이 커밋한 뒤의 트리로 하게(WP-790), 최상위로 옮겨
+    // 상위 부서에서 빠지는 것은 겹친 노트 쓰기가 기다리게(WP-3497). 권한 없는 요청은 잠그기 전에 거절하고, 판정에 쓸 그룹 행은 잠근 뒤 다시 읽는다.
     FlatGroup g = requireWritable(callerId, id);
+    if (req.parentId() != null || moveToRoot) {
+      g = lockTreeAndReload(callerId, g);
+    }
     String name = req.name() != null ? req.name() : g.name();
     Long parentId = moveToRoot ? null : (req.parentId() != null ? req.parentId() : g.parentId());
     String code = clearCode ? null : (req.code() != null ? req.code() : g.code());
-    int sortOrder = req.sortOrder() != null ? req.sortOrder() : g.sortOrder();
 
     // 부모를 새로 지정할 때만 사이클·부모 검증 — 유지되는 부모는 이미 검증된 상태다.
     if (req.parentId() != null) {
@@ -268,7 +268,8 @@ public class UserGroupService {
     }
     // 줄어듦은 변경 전에 알린다 — 노트 부서 공유가 열린 화면을 다시 판정하게(WP-1042).
     publishMembersReduced(g, lost);
-    repo.update(id, name, parentId, code, sortOrder);
+    // 병합한 값은 검증에만 쓰고, 저장은 요청이 준 열과 실제로 바뀌는 부모만 한다 — 겹친 다른 수정을 되돌리지 않게(WP-3497).
+    repo.update(id, req, moved, parentId);
     // 늚은 변경 뒤에 알린다 — 부서를 멤버로 둔 공간이 새로 들어온 사람에게도 보이게(WP-1102), 부서 구성원을 펼쳐 두는 채널이 새로 들어올 사람을
     // 넣게(WP-1058). 누가 늘었는지는 특정하지 않는다(옮긴 부서 트리 전원 — userIds null).
     publishMembersGrown(g, gained, null);
@@ -286,10 +287,9 @@ public class UserGroupService {
   @Transactional
   public void delete(long callerId, long id, Collection<Long> knownSubgroupIds) {
     requireNoNullIds(knownSubgroupIds);
-    // 생성·이동과 한 줄로 세운 뒤에 읽는다 — 견줌과 삭제 사이에 하위가 끼지 않게(WP-3360).
-    repo.lockTree(TenantContext.require());
-    // 권한 판정이 견줌보다 먼저다 — 권한 없는 사람에게 하위 이름이 새지 않게.
-    FlatGroup g = requireWritable(callerId, id);
+    // 생성·이동과 한 줄로 세운 뒤에 하위를 견준다 — 견줌과 삭제 사이에 하위가 끼지 않게(WP-3360). 권한 판정이 견줌보다 먼저다 — 권한 없는 사람에게
+    // 하위 이름이 새지 않게.
+    FlatGroup g = lockTreeAndReload(callerId, requireWritable(callerId, id));
     List<Long> subtree = requireKnownSubtree(id, knownSubgroupIds);
     // 지울 부서·하위 부서와 그 상위 부서의 구성원이 줄어든다. 부서를 대상으로 한 공유 행은 지우면 사라지므로 지우기 전에 알린다(WP-1042).
     Set<Long> affected = new LinkedHashSet<>(ancestorIds(g.parentId()));
@@ -354,7 +354,12 @@ public class UserGroupService {
           "알 수 없는 대상 종류입니다: " + targetType + " (MEMBER 또는 EXTERNAL)");
     }
     FlatGroup g = requireWritable(callerId, id);
+    // 구성원을 빼면 부서로 받은 권한을 잃으므로 겹친 노트 쓰기가 이 커밋을 기다리게 한다(WP-3497). 잠근 뒤 그룹을 다시 읽어, 알릴 상위 부서
+    // 목록도 앞선 이동이 커밋된 뒤의 트리로 구한다. 외부 연락처와 개인 그룹은 권한을 주지 않아 잠그지 않는다.
     if ("MEMBER".equals(targetType)) {
+      if (Departments.SHARED.equals(g.visibility())) {
+        g = lockTreeAndReload(callerId, g);
+      }
       // 뺀 부서와 그 상위 부서는 하위 부서 구성원까지 열린다 — 이 사람이 다른 소속이 없으면 부서 공유 접근을 잃는다(WP-1042).
       publishMembersReduced(g, selfAndAncestorIds(g));
     }
@@ -416,6 +421,15 @@ public class UserGroupService {
   /** 구성원 증감을 알릴 변경인가 — 조직도 부서(개인 그룹은 부서 대상이 아니다)이고 영향받는 부서가 있을 때. */
   private static boolean isDepartmentChange(FlatGroup g, Collection<Long> groupIds) {
     return Departments.SHARED.equals(g.visibility()) && !groupIds.isEmpty();
+  }
+
+  /**
+   * 그룹 트리를 잠근 뒤 그룹을 다시 읽어 다시 판정한다. 권한 없는 요청이 잠금을 쥐거나 기다리지 않게(조직도 잠금은 노트 쓰기도 세운다, WP-3497) {@link
+   * #requireWritable} 로 먼저 거른 그룹만 받는다.
+   */
+  private FlatGroup lockTreeAndReload(long callerId, FlatGroup g) {
+    repo.lockTree(TenantContext.require(), g.visibility());
+    return requireWritable(callerId, g.id());
   }
 
   /** 쓰기 권한 판정 — 미존재→404, PERSONAL 비소유자(비-admin)→404, SHARED 비-manage(비-admin)→403. */

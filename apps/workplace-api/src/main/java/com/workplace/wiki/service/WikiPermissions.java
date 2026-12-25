@@ -48,8 +48,8 @@ public class WikiPermissions {
    * <p>잠그는 순서는 부서 행 → 사람 행이다. 프로젝트 멤버 맞추기({@code ProjectNoteSpaceService#syncMembers})가 이 순서로 바꾸므로
    * 거꾸로 잠그면 서로 기다린다.
    *
-   * <p>기다리는 것은 스페이스의 부서 행 변경까지다. 조직도에서 사람이 부서를 떠나는 변경(부서 구성원)은 기다리지 않는다 — 그 변경이 커밋 직전에 편집을 잃은 사람의
-   * 공유를 정리하지만(WikiSpaceMemberGroupService), 그때 아직 커밋되지 않은 공유는 남을 수 있다.
+   * <p>여기서 기다리는 것은 스페이스의 부서 행 변경까지다. 조직도에서 사람이 부서를 떠나는 변경(구성원 빼기·부서 옮기기·삭제)은 이 메서드가 기다리지 않으므로, 노트를
+   * 바꾸는 쪽은 조직도 트리 락을 먼저 잡는 {@code WikiEditorLocks} 를 거쳐 불러야 한다(WP-3497) — 그러지 않으면 겹친 공유가 남을 수 있다.
    */
   public String requireRoleLocked(long spaceId, long userId, String minRole) {
     // 잠금을 먼저 잡는다 — 진행 중인 강등·제거가 있으면 그 커밋을 기다린 뒤 아래 실효 역할을 읽는다.

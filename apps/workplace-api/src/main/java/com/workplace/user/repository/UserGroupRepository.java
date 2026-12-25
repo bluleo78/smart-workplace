@@ -9,9 +9,12 @@ import static com.workplace.jooq.Tables.USER_GROUP_MEMBER;
 import com.workplace.global.org.Departments;
 import com.workplace.global.util.NameOrder;
 import com.workplace.user.dto.CreateUserGroupRequest;
+import com.workplace.user.dto.UpdateUserGroupRequest;
 import com.workplace.user.dto.UserGroupMemberSummary;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -30,17 +33,23 @@ import org.springframework.stereotype.Repository;
 public class UserGroupRepository {
   private final DSLContext dsl;
 
-  /** 그룹 생성·이동·삭제 직렬화 잠금 classId — 2-인자 pg_advisory_xact_lock(classId, tenantId)(WP-790). */
-  private static final int TREE_LOCK_CLASS = 790;
+  /** 개인 그룹 트리 잠금 classId — 2-인자 pg_advisory_xact_lock(classId, tenantId)(WP-3497). */
+  private static final int PERSONAL_TREE_LOCK_CLASS = 3497;
 
   /**
-   * 이 테넌트에서 하위가 늘거나 지워지는 작업 — 하위 생성·다른 그룹 밑으로 이동·삭제 — 를 트랜잭션 끝까지 직렬화한다(자동 해제). 순환 검사(자손 집합)와 부모 변경
-   * 사이에 다른 이동이 끼면, 두 요청이 서로 커밋 전의 트리를 보고 둘 다 통과해 X→Y·Y→X 순환이 저장됐다(WP-790). 삭제의 하위 견줌과 실제 삭제 사이에
-   * 생성·이동이 끼면 모르는 하위가 함께 지워진다(WP-3360). 그룹은 테넌트 안에서만 이어지므로 테넌트 단위로 잠근다 — 드문 작업이라 넓은 범위로도 충분하다. 최상위로
-   * 옮기기와 이름 등만 바꾸는 수정은 잠그지 않는다.
+   * 이 테넌트의 그룹 트리를 바꾸는 작업 — 하위 생성·이동(최상위로 옮기기 포함)·삭제·부서 구성원 빼기 — 를 트랜잭션 끝까지 직렬화한다(자동 해제). 순환 검사(자손
+   * 집합)와 부모 변경 사이에 다른 이동이 끼면, 두 요청이 서로 커밋 전의 트리를 보고 둘 다 통과해 X→Y·Y→X 순환이 저장됐다(WP-790). 삭제의 하위 견줌과 실제
+   * 삭제 사이에 생성·이동이 끼면 모르는 하위가 함께 지워진다(WP-3360). 이름 등만 바꾸는 수정은 잠그지 않는다.
+   *
+   * <p>조직도(SHARED)와 개인 그룹은 서로 이어지지 않으므로 잠금을 나눈다. 구성원 빼기와 최상위로 옮기기는 부서로 받은 권한을 잃는 변경이라, 조직도 잠금은 겹친
+   * 노트 쓰기도 기다리게 한다({@link Departments#lockTree}). 개인 그룹은 권한을 주지 않으니 노트 쓰기를 세우지 않는다(WP-3497).
    */
-  public void lockTree(long tenantId) {
-    dsl.execute("SELECT pg_advisory_xact_lock(?, ?)", TREE_LOCK_CLASS, (int) tenantId);
+  public void lockTree(long tenantId, String visibility) {
+    if (Departments.SHARED.equals(visibility)) {
+      Departments.lockTree(dsl, tenantId);
+    } else {
+      dsl.execute("SELECT pg_advisory_xact_lock(?, ?)", PERSONAL_TREE_LOCK_CLASS, (int) tenantId);
+    }
   }
 
   /** 평면 그룹 레코드(트리 조립 전). */
@@ -268,17 +277,31 @@ public class UserGroupRepository {
   }
 
   /**
-   * 그룹 수정(name/parent/code/sort). visibility 는 불변. 서비스가 현재 값과 병합한 최종 값을 받아 전체 컬럼을 쓴다(부분 수정 해석은 서비스
-   * 책임, #839).
+   * 그룹 수정 — 요청이 준 열만 UPDATE 하나로 쓴다. 주지 않은 열은 겹친 다른 수정이 바꿨을 수 있어, 읽어 둔 값을 다시 쓰면 그 수정을 되돌린다(WP-3497).
+   * 이름과 부모는 한 문장에서 함께 바꿔야 한다 — 나눠 쓰면 새 이름이 옛 부모 밑에 잠깐 놓여 옛 형제와 유일 인덱스(V129)에 걸린다. visibility 는
+   * 불변이다.
+   *
+   * @param move 부모를 바꾸는가 — true 면 트리 잠금({@link #lockTree})을 쥔 채 부른다
+   * @param parentId 새 부모(null 이면 최상위). move 가 false 면 쓰지 않는다
    */
-  public void update(long id, String name, Long parentId, String code, int sortOrder) {
-    dsl.update(USER_GROUP)
-        .set(USER_GROUP.NAME, name.strip())
-        .set(USER_GROUP.PARENT_ID, parentId)
-        .set(USER_GROUP.CODE, nullIfBlank(code))
-        .set(USER_GROUP.SORT_ORDER, sortOrder)
-        .where(USER_GROUP.ID.eq(id))
-        .execute();
+  public void update(long id, UpdateUserGroupRequest req, boolean move, Long parentId) {
+    Map<Field<?>, Object> changes = new LinkedHashMap<>();
+    if (req.name() != null) {
+      changes.put(USER_GROUP.NAME, req.name().strip());
+    }
+    if (req.code() != null || Boolean.TRUE.equals(req.clearCode())) {
+      changes.put(USER_GROUP.CODE, nullIfBlank(req.code()));
+    }
+    if (req.sortOrder() != null) {
+      changes.put(USER_GROUP.SORT_ORDER, req.sortOrder());
+    }
+    if (move) {
+      changes.put(USER_GROUP.PARENT_ID, parentId);
+    }
+    if (changes.isEmpty()) {
+      return;
+    }
+    dsl.update(USER_GROUP).set(changes).where(USER_GROUP.ID.eq(id)).execute();
   }
 
   /** 그룹 삭제. parent_id·group_id ON DELETE CASCADE 로 서브트리·멤버십 함께 삭제. */

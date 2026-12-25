@@ -18,6 +18,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.workplace.file.storage.FileStore;
 import com.workplace.global.security.JwtTokenProvider;
+import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.wiki.dto.CreatePageRequest;
 import com.workplace.wiki.dto.SavePageRequest;
@@ -256,6 +257,8 @@ class WikiAttachmentIntegrationTest extends IntegrationTestBase {
   @Test
   void 다른_페이지의_pageId로_content_조회하면_바인딩_불일치_404() throws Exception {
     var res = upload(editorId, pageId, pngFile("a.png", 50));
+    // 요청이 끝나면 필터가 TenantContext 를 비운다 — 서비스를 바로 부르려면 다시 세운다(노트 만들기가 조직도 락의 테넌트를 읽는다, WP-3497).
+    TenantContext.set(1L);
     long otherPageId =
         pageService.create(ownerId, spaceId, new CreatePageRequest(null, "다른 페이지")).id();
     mvc.perform(

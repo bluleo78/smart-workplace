@@ -735,6 +735,38 @@ class UserGroupServiceTest extends IntegrationTestBase {
   }
 
   @Test
+  void update_renameAndMove_ignoresSameNameUnderOldParent() {
+    // 이름과 부모를 한 번에 바꾼다 — 새 이름이 옛 부모 밑의 형제와 같아도, 옛 이름이 새 부모 밑의 형제와 같아도 옮겨진다(WP-3497).
+    long admin = user();
+    makeAdmin(admin);
+    String t = UUID.randomUUID().toString();
+    long from = service.create(admin, req("옛부모" + t, null, "SHARED")).id();
+    long to = service.create(admin, req("새부모" + t, null, "SHARED")).id();
+    service.create(admin, req("운영", from, "SHARED"));
+    service.create(admin, req("개발", to, "SHARED"));
+    long target = service.create(admin, req("개발", from, "SHARED")).id();
+
+    UserGroupDetail moved =
+        service.update(admin, target, new UpdateUserGroupRequest("운영", to, null, null, null, null));
+
+    assertThat(moved.name()).isEqualTo("운영");
+    assertThat(moved.parentId()).isEqualTo(to);
+  }
+
+  @Test
+  void update_emptyRequest_keepsEverything() {
+    // 아무 열도 주지 않은 요청은 바꾸지 않고 그대로 돌려준다 — 빈 UPDATE 로 깨지지 않게(WP-3497).
+    long caller = user();
+    UserGroupDetail before = service.create(caller, req("그대로", null, "PERSONAL"));
+
+    UserGroupDetail after =
+        service.update(
+            caller, before.id(), new UpdateUserGroupRequest(null, null, null, null, null, null));
+
+    assertThat(after).isEqualTo(before);
+  }
+
+  @Test
   void update_renameOnly_checksSiblingNameUnderCurrentParent() {
     // 병합 후 값으로 유니크 검사 — 이름만 바꿔도 현재 부모 아래 형제와 겹치면 거절.
     long caller = user();
