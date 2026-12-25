@@ -152,6 +152,8 @@ describe('공용 메모리 목록', () => {
   ])('추가할 수 없는 빈 공간은 없다는 안내만 보인다 — %s', async (_, space, param) => {
     const { user } = await openShared({ spaces: [space] }, param)
     expect((await screen.findByTestId('shared-memory-empty')).textContent).toBe('아직 이 공간에 공용 메모리가 없습니다.')
+    // 바로 위 설명 줄도 적어 달라고 하지 않는다.
+    expect(screen.getByTestId('shared-space-hint')).not.toHaveTextContent('적어 주세요')
     expect(screen.queryByTestId('shared-memory-add')).not.toBeInTheDocument()
     await fill(user, screen.getByTestId('shared-memory-search'), '없는말')
     await screen.findByTestId('shared-memory-matched')
