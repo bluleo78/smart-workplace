@@ -620,6 +620,8 @@ test('메일이 일부 있는 서버 메일함을 연결이 끊긴 채 다시 �
   await waitFor(() => expect(records).toEqual([['메일 2건', 'polite']]))
   await user.click(screen.getByTestId('mail-folder-sent'))
   await screen.findByText('프로젝트 회의 안내')
+  // 보낸편지함의 안내는 행이 보인 뒤 한 틱 늦게 온다 — 읽은 것을 보고 비워야 다음 메일함의 기록에 섞이지 않는다(WP-3581).
+  await waitFor(() => expect(records.at(-1)).toEqual(['메일 1건 이상', 'polite']))
   records.length = 0
   goOffline()
   await user.click(screen.getByTestId('mail-box-5'))
