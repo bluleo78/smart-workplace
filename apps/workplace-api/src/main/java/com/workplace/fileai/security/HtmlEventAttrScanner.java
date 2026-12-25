@@ -60,7 +60,7 @@ final class HtmlEventAttrScanner {
     return next;
   }
 
-  /** 상태 하나를 글자 하나만큼 옮긴다 — 새 상태 비트, END 또는 FOUND. */
+  /** 상태 하나를 글자 하나만큼 옮긴다 — 새 상태 비트, END 또는 FOUND. {@link HtmlAttrCounter} 와 함께 고친다. */
   private static int step(int state, char c) {
     if (state == TAG_OPEN) return isLetter(c) ? NAME : END;
     // 따옴표 값은 닫는 따옴표만 본다.
@@ -91,12 +91,12 @@ final class HtmlEventAttrScanner {
   }
 
   /** 속성을 나누는 공백 — 탭·LF·FF·CR·스페이스 다섯뿐(세로 탭·NBSP 아님). */
-  private static boolean isSpace(char c) {
+  static boolean isSpace(char c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r';
   }
 
   /** ASCII 영문자 — 대소문자는 ASCII 만 접는다. */
-  private static boolean isLetter(char c) {
+  static boolean isLetter(char c) {
     int lower = c | 32;
     return lower >= 'a' && lower <= 'z';
   }

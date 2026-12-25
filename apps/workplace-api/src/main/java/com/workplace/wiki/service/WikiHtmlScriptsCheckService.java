@@ -136,9 +136,9 @@ public class WikiHtmlScriptsCheckService {
     return respond(pageId, hash, blockCount, row, true);
   }
 
-  /** 블록마다 따로 읽어 합친 요지. */
+  /** 블록마다 따로 읽어 합친 요지 — 트랜잭션 안이고 익명 공유 보기도 지나는 길이라 짧은 시간만 쓴다. */
   private static ScriptDigest.Result digestOf(List<String> sources) {
-    return ScriptDigest.build(WikiHtmlScriptSources.sorted(sources));
+    return ScriptDigest.buildForRequest(WikiHtmlScriptSources.sorted(sources));
   }
 
   /**
