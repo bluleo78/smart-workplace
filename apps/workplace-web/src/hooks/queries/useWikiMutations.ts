@@ -3,7 +3,7 @@ import { toast } from 'sonner'
 
 import { wikiApi } from '../../api/wiki'
 import { subtreeIds } from '../../components/wiki/wikiMoveTargets'
-import { extractApiErrorCode, handleApiError, isConflictError } from '../../lib/api-error'
+import { extractApiErrorCode, handleApiError, isVersionConflictError } from '../../lib/api-error'
 import { EDIT_LOCKED_REASON, PAGE_EDIT_LOCKED_CODE } from '../../lib/wiki/editLock'
 import type { WikiMovePreview, WikiPageDetail, WikiPageSummary, WikiShareResolved, WikiSpace } from '../../types/wiki'
 import { useAuth } from '../useAuth'
@@ -46,7 +46,7 @@ export const HTML_LOCKED_CODE = 'HTML_LOCKED'
  * 「HTML 문서」 원본 저장(WP-1307) — 소스 저장·다시 올리기가 쓴다. version 은 호출부가 고치기 시작할 때 잡아 둔 기준이다
  * (저장 순간의 캐시 version 을 쓰면 그사이 다시 받은 최신 version 으로 남의 저장을 조용히 덮는다).
  * 성공하면 열린 페이지 캐시를 응답으로 바꾸고 버전 기록·(제목이 바뀌면) 트리를 다시 받는다.
- * 409 는 안내 뒤 페이지를 다시 받는다(고치던 소스는 호출부가 그대로 둔다). 413 등 나머지는 서버 문구로 알린다.
+ * 코드 없는 409(판 충돌)는 안내 뒤 페이지를 다시 받는다(고치던 소스는 호출부가 그대로 둔다). 413 과 권한이 바뀌는 중인 409(PAGE_ACCESS_CHANGING, WP-3498) 등 나머지는 서버 문구로 알린다.
  * 남이 편집 중이라 막힌 409(errors.code HTML_LOCKED, WP-1308)는 서버 문구로 알리고 잠금 상태를 다시 받는다.
  */
 export function useSaveHtml(spaceId: number) {
@@ -74,7 +74,7 @@ export function useSaveHtml(spaceId: number) {
         void qc.invalidateQueries({ queryKey: wikiKeys.page(vars.pageId), exact: true })
         return
       }
-      if (isConflictError(e)) {
+      if (isVersionConflictError(e)) {
         toast.error(HTML_SAVE_CONFLICT_MESSAGE)
         void qc.invalidateQueries({ queryKey: wikiKeys.page(vars.pageId), exact: true })
         return
@@ -86,7 +86,8 @@ export function useSaveHtml(spaceId: number) {
 
 /**
  * 노트 제목 저장(WP-287) — 본문은 동기화 서버가 실시간으로 저장하므로 제목만 짧은 REST 로 보낸다(body:null = 본문 유지).
- * 제목은 버전 검사 없이 나중 값 우선이라 409 가 없다. 성공하면 열린 페이지 캐시의 제목만 바꾸고(본문은 Yjs 가 원본이라
+ * 제목은 버전 검사 없이 나중 값 우선이라 판 충돌 409 는 없다. 수정 잠금(PAGE_EDIT_LOCKED)과, 노트가 옮겨 간 스페이스의 권한이 바뀌는 중
+ * (PAGE_ACCESS_CHANGING, WP-3498 — WikiEditor 의 제목 저장 스케줄러는 다시 보낸다)이면 409 다. 성공하면 열린 페이지 캐시의 제목만 바꾸고(본문은 Yjs 가 원본이라
  * 캐시 본문을 덮지 않는다) 사이드바 트리를 갱신한다.
  * shareToken: 공유 화면(편집 링크, WP-579)이면 공유 토큰 헤더를 실어 보내고, 공유된 페이지 트리(링크 열기 캐시)의 제목도 바꾼다 —
  * 공유 화면의 트리는 스페이스 트리가 아니라 그 캐시에서 그린다.

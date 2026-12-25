@@ -251,6 +251,41 @@ test('저장이 수정 잠금(409 PAGE_EDIT_LOCKED)으로 막히면 version 충�
   expect(screen.getByTestId<HTMLTextAreaElement>('wiki-html-source').value).toContain('<p>내 수정</p>')
 })
 
+test('저장이 권한 변경 중(409 PAGE_ACCESS_CHANGING)으로 막히면 판 충돌이라 하지 않고, 같은 판으로 다시 저장할 수 있다(WP-3498)', async () => {
+  const saves: { version: number }[] = []
+  let details = 0
+  const { user } = open({
+    detail: () => {
+      details += 1
+      return wikiHtmlPageDetail({ id: PAGE_ID, version: 3 })
+    },
+    handlers: [
+      http.put(`/api/v1/wiki/pages/${PAGE_ID}/html`, async ({ request }) => {
+        const body = (await request.json()) as { html: string; version: number }
+        saves.push({ version: body.version })
+        if (saves.length > 1) return HttpResponse.json(wikiHtmlPageDetail({ id: PAGE_ID, version: 4, html: body.html }))
+        return HttpResponse.json(
+          { status: 409, message: '노트 권한이 바뀌는 중입니다. 잠시 뒤 다시 시도해 주세요', errors: { code: 'PAGE_ACCESS_CHANGING' } },
+          { status: 409 },
+        )
+      }),
+    ],
+  })
+  await user.click(await screen.findByTestId('wiki-html-mode-edit'))
+  await user.click(await toSource(user))
+  await user.paste('<p>내 수정</p>')
+  const before = details
+  await user.click(screen.getByTestId('wiki-html-source-save'))
+  expect(await screen.findByText('노트 권한이 바뀌는 중입니다. 잠시 뒤 다시 시도해 주세요')).toBeInTheDocument()
+  expect(screen.queryByText(/다른 사람이 먼저 저장했습니다/)).not.toBeInTheDocument()
+  expect(screen.getByTestId<HTMLTextAreaElement>('wiki-html-source').value).toContain('<p>내 수정</p>')
+  await waitFor(() => expect(screen.getByTestId('wiki-html-source-save')).toBeEnabled())
+  await user.click(screen.getByTestId('wiki-html-source-save'))
+  await waitFor(() => expect(saves).toEqual([{ version: 3 }, { version: 3 }]))
+  // 판이 바뀐 것이 아니라 상세를 다시 받지 않는다.
+  expect(details).toBe(before)
+})
+
 test('저장이 413 이면 서버 문구를 그대로 알린다', async () => {
   const { user } = open({
     handlers: [

@@ -18,6 +18,8 @@ import com.workplace.support.TestFixtures;
 import com.workplace.wiki.dto.SavePageRequest;
 import com.workplace.wiki.dto.WikiPageDetail;
 import com.workplace.wiki.dto.WikiProjectSpaceResponse;
+import com.workplace.wiki.exception.WikiForbiddenException;
+import com.workplace.wiki.exception.WikiSpaceNotFoundException;
 import com.workplace.wiki.repository.WikiSpaceRepository;
 import com.workplace.wiki.service.ProjectNoteSpaceService;
 import com.workplace.wiki.service.WikiPageService;
@@ -32,11 +34,13 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
  * 프로젝트 노트 공간 연결은 노트 공유와 같은 순서(트리 락 → 공간 행)로 잠근다(WP-3458). 거꾸로 공간 행을 쥔 채 트리 락을 기다리면, 트리 락을 쥐고 공간 행을
- * 기다리는 공유와 교착한다. 노트 삭제도 트리 락을 먼저 잡아 연결과 줄 선다(WP-3489).
+ * 기다리는 공유와 교착한다. 노트 삭제도 트리 락을 먼저 잡아 연결과 줄 선다(WP-3489). 공간 행을 기다린 뒤에는 대상 공간의 소유자인지 다시 본다(WP-3498).
  */
 class ProjectNoteSpaceLinkLockOrderTest extends IntegrationTestBase {
 
@@ -47,6 +51,10 @@ class ProjectNoteSpaceLinkLockOrderTest extends IntegrationTestBase {
   @Autowired WikiPageService pageService;
 
   private long owner;
+
+  /** 대상 공간의 다른 소유자 — 연결과 겹쳐 owner 의 역할을 바꾼다. */
+  private long coOwner;
+
   private String key;
   private long projectId;
   private long targetId;
@@ -57,6 +65,9 @@ class ProjectNoteSpaceLinkLockOrderTest extends IntegrationTestBase {
     owner = TestFixtures.createHuman(baseDsl);
     grantUserRole(owner);
     withMembership(owner);
+    coOwner = TestFixtures.createHuman(baseDsl);
+    grantUserRole(coOwner);
+    withMembership(coOwner);
     key = uniqueProjectKey("L");
     projectId =
         projectService
@@ -73,10 +84,10 @@ class ProjectNoteSpaceLinkLockOrderTest extends IntegrationTestBase {
           baseDsl.deleteFrom(PROJECT).where(PROJECT.ID.eq(projectId)).execute();
           // 프로젝트 생성이 만든 노트 공간도 소유자를 참조한다.
           baseDsl.deleteFrom(WIKI_SPACE).where(WIKI_SPACE.OWNER_ID.eq(owner)).execute();
-          baseDsl.deleteFrom(AUDIT_LOG).where(AUDIT_LOG.USER_ID.eq(owner)).execute();
+          baseDsl.deleteFrom(AUDIT_LOG).where(AUDIT_LOG.USER_ID.in(owner, coOwner)).execute();
         });
-    baseDsl.deleteFrom(USER_ROLE).where(USER_ROLE.USER_ID.eq(owner)).execute();
-    baseDsl.deleteFrom(USER).where(USER.ID.eq(owner)).execute();
+    baseDsl.deleteFrom(USER_ROLE).where(USER_ROLE.USER_ID.in(owner, coOwner)).execute();
+    baseDsl.deleteFrom(USER).where(USER.ID.in(owner, coOwner)).execute();
     TenantContext.clear();
   }
 
@@ -93,6 +104,11 @@ class ProjectNoteSpaceLinkLockOrderTest extends IntegrationTestBase {
                 .where(WIKI_SPACE.LINKED_PROJECT_ID.eq(projectId))
                 .and(WIKI_PAGE.TITLE.eq("리포트"))
                 .fetchSingle(WIKI_PAGE.ID));
+  }
+
+  /** 지금 프로젝트에 이어진 공간 id. */
+  private long linkedSpaceId() {
+    return callInTenant(1L, () -> spaceRepository.findIdByLinkedProject(projectId).orElseThrow());
   }
 
   /** 소유자의 연결 요청을 별도 스레드에서 보낸다. */
@@ -148,6 +164,31 @@ class ProjectNoteSpaceLinkLockOrderTest extends IntegrationTestBase {
         .isZero();
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void 대상_공간의_소유자에서_내려오는_커밋과_겹친_연결은_기다린_뒤_거절된다(boolean removed) throws Exception {
+    spaceService.addMember(owner, targetId, coOwner, "OWNER");
+    long autoId = linkedSpaceId();
+
+    // 연결은 아직 소유자일 때 시작해 공간 행을 기다린다.
+    Object result =
+        RowLockWaits.race(
+            txManager,
+            1L,
+            () -> {
+              if (removed) {
+                spaceService.removeMember(coOwner, targetId, owner);
+              } else {
+                spaceService.changeRole(coOwner, targetId, owner, "EDITOR");
+              }
+            },
+            () -> noteSpaces.link(owner, key, targetId));
+
+    assertThat(result)
+        .isInstanceOf(removed ? WikiSpaceNotFoundException.class : WikiForbiddenException.class);
+    assertThat(linkedSpaceId()).isEqualTo(autoId);
+  }
+
   @Test
   void 연결이_대상_공간의_트리_락을_기다리는_동안_공간_행은_쥐지_않는다() throws Exception {
     ExecutorService pool = Executors.newSingleThreadExecutor();
@@ -174,8 +215,7 @@ class ProjectNoteSpaceLinkLockOrderTest extends IntegrationTestBase {
   @Test
   void 연결은_자동_공간_행을_기다리는_동안_노트_행을_쥐지_않는다() throws Exception {
     long reportId = autoReportId();
-    long autoId =
-        callInTenant(1L, () -> spaceRepository.findIdByLinkedProject(projectId).orElseThrow());
+    long autoId = linkedSpaceId();
     ExecutorService pool = Executors.newSingleThreadExecutor();
     // 자동 공간의 노트를 저장하는 중인 요청 — 공간 행(KEY SHARE)을 먼저 쥔다.
     try (Connection saving =
