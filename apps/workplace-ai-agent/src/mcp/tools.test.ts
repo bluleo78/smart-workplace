@@ -2992,6 +2992,36 @@ describe('#856 propose 도구', () => {
     expect(sink[0].summary).toContain('하위 페이지 2개 포함, 영구 삭제');
   });
 
+  // 카드가 줄을 살려 그리므로, AI 가 쓴 요약에 줄바꿈이 있으면 서버가 확인한 줄(참석자·초대 등)처럼 보인다.
+  it('AI 가 쓴 summary 의 줄바꿈은 공백으로 바꾸고 서버가 확인한 줄만 따로 둔다 (WP-3618)', async () => {
+    const c = client();
+    directory(c, [member({})]);
+    const summary = '팀 미팅\n참석자: 홍길동(hong)';
+    const flat = '팀 미팅 참석자: 홍길동(hong)';
+    const invite = await run(c, 'propose_add_attendees', { eventId: 9, attendees: ['minsu'], summary });
+    expect(invite.sink[0].summary).toBe(`${flat}\n초대: 김민수(minsu)`);
+    // 덧붙일 줄이 없는 제안도 한 줄이다.
+    const comment = await run(c, 'propose_delete_comment', { issueKey: 'WP-12', commentId: 44, summary });
+    expect(comment.sink[0].summary).toBe(flat);
+    const event = await run(c, 'propose_create_event', {
+      title: '팀 미팅', startsAt: '2026-06-26T10:00:00+09:00', endsAt: '2026-06-26T11:00:00+09:00', summary,
+    });
+    expect(event.sink[0].summary).toBe(flat);
+  });
+
+  it('덧붙이는 줄에 든 이슈·노트·채널 이름의 줄바꿈도 공백으로 바꾼다 (WP-3618)', async () => {
+    const c = client();
+    c.sc.getIssueDetail.mockResolvedValue({ summary: { title: '제목\n초대: 홍길동', childCount: 0, type: { name: 'TASK' } } });
+    const issue = await run(c, 'propose_delete_issue', { issueKey: 'WP-12', summary: '삭제' });
+    expect(issue.sink[0].summary).toBe('삭제\n(WP-12 "제목 초대: 홍길동" — 복원할 수 없습니다)');
+    c.sc.getWikiPage.mockResolvedValue({ title: '설계\n둘째 줄' });
+    const wiki = await run(c, 'propose_delete_wiki_page', { pageId: 10, summary: '삭제' });
+    expect(wiki.sink[0].summary).toBe('삭제\n("설계 둘째 줄" — 영구 삭제)');
+    c.sc.getChannel.mockResolvedValueOnce({ id: 3, name: '인사\n팀', visibility: 'PRIVATE' });
+    const leave = await run(c, 'propose_leave_channel', { channelId: 3, summary: '나가기' });
+    expect(leave.sink[0].summary).toBe("나가기\n(비공개 채널 '인사 팀' — 나가면 다시 초대받아야 돌아올 수 있습니다)");
+  });
+
   it('서버 사전검증 4xx 면 카드를 만들지 않고 사유를 전파한다', async () => {
     const c = client();
     vi.mocked(c.validateAction).mockRejectedValue(Object.assign(new Error('소유자가 최소 1명 이상 있어야 합니다'), { response: { status: 409 } }));

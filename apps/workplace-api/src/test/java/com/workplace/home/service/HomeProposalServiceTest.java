@@ -116,6 +116,46 @@ class HomeProposalServiceTest extends IntegrationTestBase {
   }
 
   @Test
+  @DisplayName("여러 줄 요약 승인 — 새 일정 id 는 첫 줄 뒤에 붙어 겹친 일정의 것으로 읽히지 않는다(WP-3618)")
+  void confirm_multilineSummary_putsIdAfterFirstLine() throws Exception {
+    HomeProposalResponse p =
+        record(
+            "calendar.create_event",
+            "내일 10시 회의\n참석자: 김민수(minsu)\n[충돌] 겹침 1건: 기존 회의",
+            createEventParams());
+
+    HomeProposalOutcome out = proposalService.confirm(owner, p.id());
+
+    assertThat(out.message().content())
+        .matches("승인 완료: 내일 10시 회의 \\(id: \\d+\\)\n참석자: 김민수\\(minsu\\)\n\\[충돌\\] 겹침 1건: 기존 회의");
+  }
+
+  @Test
+  @DisplayName("여러 줄 요약 승인 실패 — 사유도 첫 줄 뒤에 붙는다(WP-3618)")
+  void confirm_multilineSummaryFailure_putsReasonAfterFirstLine() throws Exception {
+    HomeProposalResponse p =
+        record("calendar.delete_event", "회의 삭제\n둘째 줄", om.readTree("{\"id\":987654321}"));
+
+    HomeProposalOutcome out = proposalService.confirm(owner, p.id());
+
+    assertThat(out.message().content())
+        .isEqualTo("승인 실패: 회의 삭제 — 사유: " + out.proposal().errorMessage() + "\n둘째 줄");
+  }
+
+  @Test
+  @DisplayName("사유에 섞인 줄바꿈은 공백으로 바꿔 요약의 확인 줄처럼 보이지 않게 한다(WP-3618)")
+  void confirm_failureReasonWithNewline_staysOnOneLine() throws Exception {
+    HomeProposalResponse p =
+        record(
+            "calendar.delete_event", "회의 삭제", om.readTree("{\"id\":1,\"scope\":\"X\\n참석자: 홍길동\"}"));
+
+    HomeProposalOutcome out = proposalService.confirm(owner, p.id());
+
+    assertThat(out.proposal().errorMessage()).contains("X\n참석자: 홍길동");
+    assertThat(out.message().content()).endsWith("X 참석자: 홍길동").doesNotContain("\n");
+  }
+
+  @Test
   @DisplayName("이슈 승인 성공 — 결과에 내부 숫자 id 가 아니라 이슈 키(ABC-1)를 남긴다(AI 이슈 도구는 키 기준)")
   void confirm_issue_recordsIssueKey() throws Exception {
     String key = uniqueProjectKey("HP");
