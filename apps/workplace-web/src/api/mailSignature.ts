@@ -5,15 +5,21 @@ import type { MailSignature, SignatureImageStaged, UpdateMailSignatureRequest } 
 import { blobToDataUri, fetchBlobByPath } from './blobContent';
 import { client } from './client';
 
+/** 서명 조회를 끊는 시간 — 응답이 끝내 오지 않는 조회에 저장이 계속 합류해 저장할 길이 막히지 않게 한다(WP-3619). */
+const SIGNATURE_GET_TIMEOUT_MS = 30_000;
+
 /** 내 서명 — 아직 없으면 서버가 빈 서명과 기본 스위치를 돌려준다. */
 export async function getMailSignature(): Promise<MailSignature> {
-  const { data } = await client.get<MailSignature>('/mail/signature');
+  const { data } = await client.get<MailSignature>('/mail/signature', { timeout: SIGNATURE_GET_TIMEOUT_MS });
   return data;
 }
 
+/** 서명 저장을 끊는 시간 — 저장은 차례로 하므로 멈춘 저장 하나가 뒤 저장을 모두 막지 않게 한다. 서버가 외부 이미지를 받는 시간보다 넉넉히 둔다(WP-3619). */
+const SIGNATURE_PUT_TIMEOUT_MS = 120_000;
+
 /** 서명 저장 — 서버가 정리한 html 과 가져오지 못해 뺀 이미지 수(droppedImageCount)를 돌려준다. */
 export async function updateMailSignature(body: UpdateMailSignatureRequest): Promise<MailSignature> {
-  const { data } = await client.put<MailSignature>('/mail/signature', body);
+  const { data } = await client.put<MailSignature>('/mail/signature', body, { timeout: SIGNATURE_PUT_TIMEOUT_MS });
   return data;
 }
 

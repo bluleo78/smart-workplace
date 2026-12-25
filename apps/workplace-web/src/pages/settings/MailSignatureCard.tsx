@@ -83,7 +83,7 @@ function SignatureForm({ saved }: { saved: MailSignature }) {
   // 미리 보기 모드: 그리는 HTML.
   const [pastedHtml, setPastedHtml] = useState(saved.pasted ? saved.html : '');
   // 붙여넣기·「편집기로 바꾸기」로 편집기↔미리 보기가 바뀌면 초점이 있던 칸이 사라져 초점을 잃는다 — 새로 열린 쪽이 초점을 받게 한다(WP-3562·WP-3612).
-  // 처음 열 때와 「비우기」·저장 응답으로 바뀔 때는 받지 않는다(누른 단추에 초점이 남는다).
+  // 처음 열 때와 「비우기」로 바뀔 때는 받지 않고, 서버 값(재조회·저장 응답)으로 바뀔 때는 초점이 그 안에 있었을 때만 받는다(누른 단추에 초점이 남는다).
   const [focusOnOpen, setFocusOnOpen] = useState(false);
   const [autoNew, setAutoNew] = useState(saved.autoNew);
   const [autoReply, setAutoReply] = useState(saved.autoReply);
@@ -136,11 +136,14 @@ function SignatureForm({ saved }: { saved: MailSignature }) {
     latest.current = { ...latest.current, html: next, pasted: false };
   };
 
+  const contentRef = useRef<HTMLDivElement>(null);
   /**
-   * 서버 서명을 폼에 넣는다(저장 응답·재조회 공용) — wasPasted 는 지금 미리 보기인가, focus 는 바뀌어 새로 열린 쪽이 초점을 받는가.
+   * 서버 서명을 폼에 넣는다(저장 응답·재조회 공용) — wasPasted 는 지금 미리 보기인가.
+   * 편집기↔미리 보기가 바뀌면 그 안에 있던 초점이 사라지므로, 초점이 있었을 때만 새로 열린 쪽이 받는다.
    * 편집기는 처음 내용을 마운트 때만 읽어, 편집기끼리는 reset 으로 갈아 끼우고 새 baseline 은 편집기가 initial 로 알린다.
    */
-  const applyServerContent = (next: MailSignature, wasPasted: boolean, focus = false) => {
+  const applyServerContent = (next: MailSignature, wasPasted: boolean) => {
+    const focus = contentRef.current?.contains(document.activeElement) ?? false;
     if (next.pasted) {
       setPastedHtml(next.html);
       if (!wasPasted) {
@@ -157,7 +160,6 @@ function SignatureForm({ saved }: { saved: MailSignature }) {
 
   // 저장 중의 두 번째 누름을 막는다 — isPending 은 다시 그려야 바뀌어 같은 틱의 누름을 놓친다.
   const savingRef = useRef(false);
-  const contentRef = useRef<HTMLDivElement>(null);
 
   // 연 뒤 서버 값이 바뀌었다(staleTime 이 지난 캐시로 열어 재조회가 뒤늦게 온 경우 등). 저장 중에는 저장 응답 처리가 맡는다.
   // 새 값은 받은 그때 한 번만 반영한다(saved* 를 늘 새 값으로 옮긴다) — 고친 서명은 덮지 않고, 나중에 비우거나 되돌려도 끼워 넣지 않는다.
@@ -180,8 +182,7 @@ function SignatureForm({ saved }: { saved: MailSignature }) {
       setBaseline(null);
       return;
     }
-    // 편집기↔미리 보기가 바뀌면 그 안에 있던 초점이 사라지므로, 초점이 있었을 때만 새로 열린 쪽이 받는다.
-    applyServerContent(saved, isPasted, contentRef.current?.contains(document.activeElement) ?? false);
+    applyServerContent(saved, isPasted);
     // 다시 볼 때는 서버 값이 바뀌었거나 저장이 끝났을 때뿐이다(seenRef) — 나머지 값은 그때의 것을 읽으면 된다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saved, update.isPending]);
@@ -205,28 +206,36 @@ function SignatureForm({ saved }: { saved: MailSignature }) {
     // 단추를 끄지 않으므로 저장할 수 없는 때의 누름은 여기서 무시한다.
     // isPending 도 본다 — 저장이 끝난 직후 다시 그리기 전에는 savingRef 만 풀려 있어, 같은 값을 한 번 더 저장하게 된다.
     if (!isDirty || update.isPending || savingRef.current) return;
-    const sent = { html: current, autoNew, autoReply, pasted: isPasted };
+    const pressed = { html: current, autoNew, autoReply, pasted: isPasted };
+    // 손대지 않은 칸은 훅이 최신 서버 값으로 바꿔 보낼 수 있다(WP-3619).
+    const untouched = {
+      content: !contentDirty,
+      autoNew: autoNew === savedFlags.autoNew,
+      autoReply: autoReply === savedFlags.autoReply,
+    };
     savingRef.current = true;
-    update.mutate(sent, {
+    update.mutate({ body: pressed, untouched }, {
       onSettled: () => {
         savingRef.current = false;
       },
       onSuccess: (res) => {
         const now = latest.current;
-        if (now.html === sent.html && now.pasted === sent.pasted) {
+        if (now.html === pressed.html && now.pasted === pressed.pasted) {
           // 저장하는 동안 서명을 건드리지 않았다 — 서버가 정리한 HTML 로 갈아 끼운다.
-          // 원본 모드로 보냈지만 서버가 편집기 서명으로 저장했으면(빈 서명) 편집기로 연다.
-          applyServerContent(res, sent.pasted);
-        } else if (!sent.pasted) {
+          // 저장한 서명의 모드가 다르면(빈 서명, 다른 기기에서 바꾼 서명) 편집기↔미리 보기도 바뀐다.
+          applyServerContent(res, pressed.pasted);
+        } else if (!pressed.pasted) {
           // 저장하는 동안 더 고쳤다 — 고친 내용을 덮지 않는다. 기준은 보낸 값(=서버에 저장된 내용)이라 지금 값은 바뀜으로 남는다.
+          // 손대지 않은 채 눌러 폼이 모르던 최신 서명이 저장됐으면 기준을 없앤다 — 옛 내용으로 되돌려도 서버와 다르다(WP-3619).
           // (미리 보기는 아래 savedHtml 이 기준이라 따로 맞출 것이 없다.)
-          setBaseline(sent.html);
+          const serverMoved = untouched.content && (res.html !== savedHtml || res.pasted !== savedPasted);
+          setBaseline(serverMoved ? null : pressed.html);
         }
         setSavedPasted(res.pasted);
         setSavedHtml(res.html);
         // 스위치도 같은 규칙 — 그동안 바꾸지 않은 것만 서버 값으로 맞춘다. 저장값(savedFlags)은 언제나 서버 값.
-        if (now.autoNew === sent.autoNew) setAutoNew(res.autoNew);
-        if (now.autoReply === sent.autoReply) setAutoReply(res.autoReply);
+        if (now.autoNew === pressed.autoNew) setAutoNew(res.autoNew);
+        if (now.autoReply === pressed.autoReply) setAutoReply(res.autoReply);
         setSavedFlags({ autoNew: res.autoNew, autoReply: res.autoReply });
         if (res.droppedImageCount > 0) {
           // 서명은 저장됐지만 일부 이미지(file:·받기 실패·형식·크기 초과)는 빠졌다 — 직접 붙여 넣는 길을 알려 준다.
