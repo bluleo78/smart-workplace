@@ -27,6 +27,11 @@ vi.mock('@hocuspocus/provider', () => {
     }
     disconnect() {}
     async connect() {}
+    // 편집 역할이 돌아오면 세션이 동기화를 다시 맞춘다(WP-3588) — 부른 횟수만 센다.
+    forceSyncCalls = 0
+    forceSync() {
+      this.forceSyncCalls += 1
+    }
     destroyed = false
     destroy() {
       this.destroyed = true
@@ -41,7 +46,7 @@ import { type CollabSession, resetCollabSessionsForTest } from '@/lib/collab/col
 
 import { useCollabSession } from './useCollabSession'
 
-type Fake = { isAuthenticated: boolean; isSynced: boolean; emit: (e: string, ...a: unknown[]) => void }
+type Fake = { isAuthenticated: boolean; isSynced: boolean; forceSyncCalls: number; emit: (e: string, ...a: unknown[]) => void }
 const fake = (s: CollabSession) => s.provider as unknown as Fake
 
 type Result = ReturnType<typeof useCollabSession>
@@ -140,6 +145,7 @@ describe('useCollabSession', () => {
     expect(last).toMatchObject({ readOnly: true, status: 'readonly' })
     act(() => fake(s).emit('stateless', { payload: '{"type":"collab:role","role":"EDITOR"}' }))
     expect(last).toMatchObject({ readOnly: false, status: 'live' })
+    expect(fake(s).forceSyncCalls).toBe(1)
   })
 
   // 수정 잠금(WP-3210)만이 읽기 전용의 이유면 칩은 「읽기 전용」이 아니라 실제 연결 상태를 따른다 — 연결을 잃어도 live 로 보이면 안 된다.

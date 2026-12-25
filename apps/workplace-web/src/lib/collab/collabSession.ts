@@ -680,7 +680,11 @@ function createEntry(pageId: number, shareToken: string | null): Entry {
   // 세션 도중 역할 변경 알림 — Hocuspocus 는 연결 중 권한을 바꾸는 메시지가 없어 서버가 stateless 로 알린다.
   provider.on('stateless', ({ payload }: { payload: string }) => {
     const role = parseRoleMessage(payload)
-    if (role !== null) patch(entry, { serverReadOnly: !isEditRole(role) })
+    if (role === null) return
+    const regained = entry.state.serverReadOnly === true && isEditRole(role)
+    patch(entry, { serverReadOnly: !isEditRole(role) })
+    // 읽기 전용인 동안 보낸 입력은 서버가 버렸다 — 그 뒤 입력은 버려진 것에 이어져 있어 서버가 반영하지 못하므로, 다시 맞춰 빠진 것까지 보낸다(WP-3588).
+    if (regained) provider.forceSync()
   })
 
   entry.detachLifecycle = attachLifecycle(entry)
