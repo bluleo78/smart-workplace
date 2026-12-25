@@ -571,6 +571,15 @@ public class UserRepository {
         .fetchOptional(r -> r.get(USER.PASSWORD));
   }
 
+  /**
+   * 사용자 행을 {@code FOR NO KEY UPDATE} 로 트랜잭션 끝까지 잠근다(WP-3542) — 겹친 최초 비밀번호 설정을 차례로 돌린다. FOR UPDATE 가
+   * 아닌 까닭: 세션을 잠근 갱신이 토큰 행을 넣을 때 FK 검사가 이 행에 키 공유 잠금을 거는데, FOR UPDATE 는 그것까지 막아 「사용자 행 → 세션」으로 잠그는
+   * 이쪽과 교착한다. 트랜잭션 안에서만 부른다.
+   */
+  public void lockForPasswordChange(Long id) {
+    dsl.select(USER.ID).from(USER).where(USER.ID.eq(id)).forNoKeyUpdate().fetch();
+  }
+
   /** WP-48: 비밀번호 보유 여부(SSO 전용 계정이면 false). */
   public boolean hasPassword(Long id) {
     return dsl.fetchExists(

@@ -162,7 +162,7 @@ class LoginConnectionPoolTest extends IntegrationTestBase {
                 withOneConnectionLeft(
                     () ->
                         userService.changePassword(
-                            user.id(), "Wrong1", "Password456", AuthDetails.PASSWORD)))
+                            user.id(), "Wrong1", "Password456", AuthDetails.PASSWORD, null)))
         .isInstanceOf(CurrentPasswordMismatchException.class);
     assertThat(attempts(user.username())).isEqualTo(1);
   }

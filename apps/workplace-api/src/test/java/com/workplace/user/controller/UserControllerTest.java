@@ -23,6 +23,7 @@ import com.workplace.user.service.UserService;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -124,14 +125,40 @@ class UserControllerTest extends WebMvcSliceTestBase {
             1L,
             "oldpassword",
             "newPassword123",
-            com.workplace.global.security.AuthDetails.PASSWORD);
+            com.workplace.global.security.AuthDetails.PASSWORD,
+            null);
+  }
+
+  @Test
+  void changePassword_passesSessionIdOfAccessToken() throws Exception {
+    // WP-3542: 끊긴 로그인을 서비스가 가려낼 수 있게 access 토큰의 세션 id(sid)가 다섯째 인자로 넘어간다.
+    mockAuthentication("user:write:self");
+    UUID sessionId = UUID.randomUUID();
+    when(jwtTokenProvider.getSessionIdFromToken("valid-token")).thenReturn(sessionId);
+    ChangePasswordRequest request = new ChangePasswordRequest("oldpassword", "newPassword123");
+
+    mockMvc
+        .perform(
+            put("/api/v1/users/me/password")
+                .header("Authorization", "Bearer valid-token")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(request)))
+        .andExpect(status().isNoContent());
+
+    verify(userService)
+        .changePassword(
+            1L,
+            "oldpassword",
+            "newPassword123",
+            com.workplace.global.security.AuthDetails.PASSWORD,
+            sessionId);
   }
 
   @Test
   void changePassword_reissuedSession_setsNewRefreshCookie() throws Exception {
     // WP-566: 서비스가 옛 세션을 모두 폐기하고 새 refresh 토큰을 돌려주면, 바꾼 세션이 이어지도록 그 토큰을 쿠키로 싣는다.
     mockAuthentication("user:write:self");
-    when(userService.changePassword(eq(1L), anyString(), anyString(), any()))
+    when(userService.changePassword(eq(1L), anyString(), anyString(), any(), any()))
         .thenReturn("reissued-refresh");
     ChangePasswordRequest request = new ChangePasswordRequest("oldpassword", "newPassword123");
 

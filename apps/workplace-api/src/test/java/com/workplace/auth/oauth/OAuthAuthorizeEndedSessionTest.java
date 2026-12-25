@@ -206,7 +206,8 @@ class OAuthAuthorizeEndedSessionTest extends IntegrationTestBase {
 
   /** 비밀번호를 바꿔 모든 세션과 앱 연결을 끊는다. */
   private String changePassword() {
-    return userService.changePassword(user.id(), PASSWORD, NEW_PASSWORD, AuthDetails.PASSWORD);
+    return userService.changePassword(
+        user.id(), PASSWORD, NEW_PASSWORD, AuthDetails.PASSWORD, null);
   }
 
   /** 그 access 토큰의 로그인 세션을 로그아웃한다. */

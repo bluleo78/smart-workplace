@@ -66,13 +66,14 @@ class PasswordChangeGuessLockTest extends IntegrationTestBase {
   void five_wrong_current_passwords_lock_change_and_login_and_are_audited() {
     for (int i = 1; i <= 5; i++) {
       String guess = "Wrong" + i;
-      assertThatThrownBy(() -> userService.changePassword(userId, guess, "NewPassw0rd9", null))
+      assertThatThrownBy(
+              () -> userService.changePassword(userId, guess, "NewPassw0rd9", null, null))
           .isInstanceOf(CurrentPasswordMismatchException.class)
           .hasMessage("현재 비밀번호가 올바르지 않습니다");
     }
 
     // 6번째는 맞는 비밀번호여도 막힌다(429).
-    assertThatThrownBy(() -> userService.changePassword(userId, RIGHT, "NewPassw0rd9", null))
+    assertThatThrownBy(() -> userService.changePassword(userId, RIGHT, "NewPassw0rd9", null, null))
         .isInstanceOf(AccountLockedException.class)
         .hasMessage("비밀번호를 여러 번 틀려 잠시 막았습니다. 15분 뒤 다시 시도해 주세요.");
     // 같은 계정 카운터라 로그인도 잠긴다 — 로그인 잠금을 우회하는 추측 창구가 아니다.
@@ -98,10 +99,11 @@ class PasswordChangeGuessLockTest extends IntegrationTestBase {
   void success_clears_failed_count() {
     for (int i = 1; i <= 4; i++) {
       String guess = "Wrong" + i;
-      assertThatThrownBy(() -> userService.changePassword(userId, guess, "NewPassw0rd9", null))
+      assertThatThrownBy(
+              () -> userService.changePassword(userId, guess, "NewPassw0rd9", null, null))
           .isInstanceOf(CurrentPasswordMismatchException.class);
     }
-    userService.changePassword(userId, RIGHT, "NewPassw0rd9", null);
+    userService.changePassword(userId, RIGHT, "NewPassw0rd9", null, null);
 
     // 맞히면 실패 카운터를 지운다(로그인 성공과 같다). 같은 테스트 트랜잭션 안에서 다시 틀리게 하면 지운 행을 잡은 채 별도 트랜잭션 카운터가
     // 기다리게 되므로 여기서는 지워졌는지만 본다.

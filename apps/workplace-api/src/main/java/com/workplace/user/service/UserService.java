@@ -14,6 +14,7 @@ import com.workplace.global.ai.AgentToolLookup;
 import com.workplace.global.ai.ResolvedDifficulty;
 import com.workplace.global.dto.PageResponse;
 import com.workplace.global.security.AuthDetails;
+import com.workplace.global.share.LoginSessionPort;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.global.tenant.WorkspaceActive;
 import com.workplace.global.util.PersonNames;
@@ -61,6 +62,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
@@ -91,6 +93,8 @@ public class UserService {
   private final AssistantResolver assistantResolver;
   // WP-566: 비밀번호 변경 뒤 다른 세션 refresh 폐기·바꾼 세션 재발급.
   private final AuthService authService;
+  // WP-3542: 최초 비밀번호 설정 때 호출한 로그인 세션이 아직 살아 있는지 확인한다.
+  private final LoginSessionPort loginSessions;
 
   private final LoginAttemptService loginAttemptService;
   // WP-1058: 정지를 풀면 그 사람이 속한 조직도 부서의 구성원이 늘어난다 — 알릴 부서를 찾는다.
@@ -749,12 +753,15 @@ public class UserService {
   /**
    * 본인 비밀번호 변경·최초 설정.
    *
+   * @param sessionId 호출한 access 토큰의 세션 id({@code sid}). 최초 설정에서만 살아 있는 로그인인지 확인한다(WP-3542) — 끝난
+   *     세션이면 401. 세션 표식 없는 토큰(null)은 확인 없이 받는다. 일반 변경은 확인하지 않는다 — 현재 비밀번호가 본인 확인이다
    * @return 일반 변경이면 바꾼 브라우저 세션이 이어 쓸 새 refresh 토큰(WP-566 — 옛 세션은 모두 폐기된다), 브라우저 세션이 아니거나 SSO 전용 계정의
    *     최초 설정이면 null
+   * @throws IllegalStateException 겹친 다른 요청이 최초 비밀번호를 먼저 정했으면(409, WP-3542)
    */
   @Transactional(noRollbackFor = CurrentPasswordMismatchException.class)
   public String changePassword(
-      Long userId, String currentPassword, String newPassword, String authMethod) {
+      Long userId, String currentPassword, String newPassword, String authMethod, UUID sessionId) {
     if (!userRepository.existsById(userId)) throw UserNotFoundException.ofId(userId);
     Optional<String> storedPassword = userRepository.findPasswordById(userId);
 
@@ -764,7 +771,21 @@ public class UserService {
       if (!AuthDetails.SSO.equals(authMethod)) {
         throw new IllegalArgumentException("SSO 로 로그인한 상태에서만 비밀번호를 설정할 수 있습니다");
       }
-      userRepository.updatePassword(userId, passwordEncoder.encode(newPassword));
+      // 해시는 일부러 느린 계산이라 잠그기 전에 해 둔다 — 잠근 채 하면 겹친 로그아웃·갱신이 그만큼 더 기다린다.
+      String encodedPassword = passwordEncoder.encode(newPassword);
+      // WP-3542: 겹친 최초 설정을 차례로 돌리려고 사용자 행을 먼저 잠그고 다시 본다. 그사이 다른 요청이 정했으면 덮어쓰지 않고 거절한다.
+      // 아래 일반 변경으로 내려보내지 않는다 — 묻지도 않은 현재 비밀번호가 틀렸다고 알리며 실패 횟수를 올리고, 사용자 행을 쥔 채 실패 카운터 행을 고쳐
+      // 일반 변경(카운터 → 사용자 행)과 교착할 수 있다.
+      userRepository.lockForPasswordChange(userId);
+      if (userRepository.hasPassword(userId)) {
+        throw new IllegalStateException("비밀번호가 이미 설정되어 있습니다. 화면을 새로고침한 뒤 현재 비밀번호로 변경해 주세요.");
+      }
+      // WP-3542: 로그아웃으로 끊긴 SSO 로그인의 access 토큰은 만료 전이어도 최초 비밀번호를 정하지 못한다. 세션을 저장 트랜잭션 끝까지 잠가,
+      // 겹친 로그아웃과 차례로 돈다.
+      if (sessionId != null) {
+        loginSessions.lockAndRequireAlive(sessionId);
+      }
+      userRepository.updatePassword(userId, encodedPassword);
       auditLogService.log(
           userId,
           resolveUsername(userId),

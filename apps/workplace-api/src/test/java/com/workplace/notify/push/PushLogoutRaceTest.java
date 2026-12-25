@@ -394,7 +394,9 @@ class PushLogoutRaceTest extends IntegrationTestBase {
   private String changePassword(LoginableHuman user) {
     return callInTenant(
         1L,
-        () -> userService.changePassword(user.id(), PASSWORD, NEW_PASSWORD, AuthDetails.PASSWORD));
+        () ->
+            userService.changePassword(
+                user.id(), PASSWORD, NEW_PASSWORD, AuthDetails.PASSWORD, null));
   }
 
   @Test

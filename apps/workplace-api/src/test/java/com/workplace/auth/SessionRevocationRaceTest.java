@@ -430,7 +430,8 @@ class SessionRevocationRaceTest extends IntegrationTestBase {
 
   /** 비밀번호를 바꿔 모든 세션을 끊고, 바꾼 브라우저가 이어 쓸 새 refresh 토큰을 돌려준다. */
   private String changePassword() {
-    return userService.changePassword(user.id(), PASSWORD, NEW_PASSWORD, AuthDetails.PASSWORD);
+    return userService.changePassword(
+        user.id(), PASSWORD, NEW_PASSWORD, AuthDetails.PASSWORD, null);
   }
 
   /** 살아 있는 토큰은 비밀번호 변경이 재발급한 것 하나뿐이고, 그 토큰으로 갱신할 수 있다. */
