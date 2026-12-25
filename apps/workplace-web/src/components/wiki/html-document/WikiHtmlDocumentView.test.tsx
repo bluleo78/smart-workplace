@@ -3127,6 +3127,24 @@ function asksBeforeUnload() {
   return event.defaultPrevented
 }
 
+/** 「저장」을 누르고 응답 전에 떠난다 — 신호 응답은 beat, 저장 응답은 answer 를 부를 때 save 로 정한다. */
+async function leaveWhileSaving(beat: () => Response, save: () => Response = () => HttpResponse.json(wikiHtmlPageDetail({ id: PAGE_ID, version: 4 }))) {
+  const hold = deferred()
+  let saves = 0
+  const view = await editLeavable(beat, [
+    http.put(`/api/v1/wiki/pages/${PAGE_ID}/html`, async () => {
+      saves++
+      await hold.promise
+      return save()
+    }),
+  ])
+  fireEvent.click(screen.getByTestId('wiki-html-source-save'))
+  await waitFor(() => expect(saves).toBe(1))
+  leave()
+  await waitFor(() => expect(view.beats).toHaveLength(1))
+  return { ...view, answer: hold.resolve }
+}
+
 /** 신호 응답을 reply 로 정해 열고, 편집해 한 번 입력한다. */
 async function editLeavable(reply?: (n: number) => Response | Promise<Response>, handlers: RequestHandler[] = []) {
   const { beats, handler } = recordBeats(reply)
@@ -3258,30 +3276,107 @@ test('떠 있던 알림은 계정이 바뀌면 닫힌다', () =>
     await waitFor(() => expect(screen.queryByText(LEFT_UNSENT_TEXT)).not.toBeInTheDocument())
   }))
 
-test('「저장」 응답 전에 떠나 신호가 mine=false 면 그 저장이 푼 잠금으로 보고 알리지 않는다', () =>
+test.each([
+  ['mine=false 여', () => HttpResponse.json(wikiHtmlLock())],
+  ['거절(403)돼', () => rejected(403)],
+])('「저장」 응답 전에 떠나 신호가 %s도 저장이 성공하면 알리지 않는다', (_, beat) =>
   withSignedIn(async () => {
-    const hold = deferred()
+    const { beats, lockCalls, answer } = await leaveWhileSaving(beat)
     try {
-      let saves = 0
-      const { beats, lockCalls } = await editLeavable(
-        () => HttpResponse.json(wikiHtmlLock()),
-        [
-          http.put(`/api/v1/wiki/pages/${PAGE_ID}/html`, async () => {
-            saves++
-            await hold.promise
-            return HttpResponse.json(wikiHtmlPageDetail({ id: PAGE_ID, version: 4 }))
-          }),
-        ],
-      )
-      fireEvent.click(screen.getByTestId('wiki-html-source-save'))
-      await waitFor(() => expect(saves).toBe(1))
-      leave()
+      await advance(1000)
+      // 저장 결과를 받을 때까지 정하지 않는다.
+      expect(releases(lockCalls)).toHaveLength(0)
+      expect(screen.queryByText(LEFT_UNSENT_TEXT)).not.toBeInTheDocument()
+      answer()
       await waitFor(() => expect(releases(lockCalls)).toHaveLength(1))
       await advance(1000)
       expect(beats).toHaveLength(1)
       expect(screen.queryByText(LEFT_UNSENT_TEXT)).not.toBeInTheDocument()
+      expect(hasUnsavedInput()).toBe(false)
+    } finally {
+      answer()
+    }
+  }))
+
+test('「저장」 응답 전에 떠나 신호로 남았어도 저장이 끝난 뒤에 잠금을 푼다', () =>
+  withSignedIn(async () => {
+    const { lockCalls, answer } = await leaveWhileSaving(() => HttpResponse.json(MY_LOCK), () => rejected(409))
+    try {
+      await advance(1000)
+      expect(releases(lockCalls)).toHaveLength(0)
+      answer()
+      await waitFor(() => expect(releases(lockCalls)).toHaveLength(1))
+      await advance(1000)
+      // 저장은 거절됐지만 임시 저장본으로 남아 있다.
+      expect(screen.queryByText(LEFT_UNSENT_TEXT)).not.toBeInTheDocument()
+    } finally {
+      answer()
+    }
+  }))
+
+test('「저장」 응답 전에 떠난 뒤 저장이 성공하면 신호를 다시 보내지 않고 붙잡기를 푼다', () =>
+  withSignedIn(async () => {
+    const { beats, lockCalls, answer } = await leaveWhileSaving(() => rejected(503))
+    answer()
+    await waitFor(() => expect(releases(lockCalls)).toHaveLength(1))
+    expect(hasUnsavedInput()).toBe(false)
+    await advance(HTML_EDIT_END_WAIT_MS)
+    expect(beats).toHaveLength(1)
+    expect(screen.queryByText(LEFT_UNSENT_TEXT)).not.toBeInTheDocument()
+  }))
+
+test('마지막 신호의 응답을 기다리는 사이 계정이 바뀌면 바로 잠금을 푼다', () =>
+  withSignedIn(async () => {
+    const hold = deferred()
+    try {
+      const { beats, lockCalls } = await editLeavable(() => heldBeat(hold))
+      leave()
+      await waitFor(() => expect(beats).toHaveLength(1))
+      act(() => emitIdentityChange())
+      await waitFor(() => expect(releases(lockCalls)).toHaveLength(1))
+      await advance(1000)
+      expect(screen.queryByText(LEFT_UNSENT_TEXT)).not.toBeInTheDocument()
     } finally {
       hold.resolve()
+    }
+  }))
+
+test('「저장」 응답 전에 떠났는데 저장이 거절되고 신호로도 남지 않았으면 알리고 소스를 복사한다', () =>
+  withSignedIn(async () => {
+    const { typed, lockCalls, answer } = await leaveWhileSaving(() => HttpResponse.json(wikiHtmlLock()), () => rejected(409))
+    answer()
+    expect(await screen.findByText(LEFT_UNSENT_TEXT)).toBeInTheDocument()
+    expect(releases(lockCalls)).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: '소스 복사' }))
+    expect(await screen.findByText('고치던 소스를 복사했습니다')).toBeInTheDocument()
+    expect(await navigator.clipboard.readText()).toBe(typed)
+  }))
+
+test('「저장」의 응답이 끝내 오지 않으면 10초에 잠금을 풀고 알린다', () =>
+  withSignedIn(async () => {
+    const { lockCalls, answer } = await leaveWhileSaving(() => HttpResponse.json(wikiHtmlLock()))
+    try {
+      await advance(HTML_EDIT_END_WAIT_MS - 1000)
+      expect(releases(lockCalls)).toHaveLength(0)
+      await advance(1100)
+      await waitFor(() => expect(releases(lockCalls)).toHaveLength(1))
+      expect(await screen.findByText(LEFT_UNSENT_TEXT)).toBeInTheDocument()
+    } finally {
+      answer()
+    }
+  }))
+
+test('「저장」의 결과를 기다리는 사이 계정이 바뀌면 알리지 않고 바로 잠금을 푼다', () =>
+  withSignedIn(async () => {
+    const { lockCalls, answer } = await leaveWhileSaving(() => HttpResponse.json(wikiHtmlLock()))
+    try {
+      await advance(1000)
+      act(() => emitIdentityChange())
+      await waitFor(() => expect(releases(lockCalls)).toHaveLength(1))
+      await advance(1000)
+      expect(screen.queryByText(LEFT_UNSENT_TEXT)).not.toBeInTheDocument()
+    } finally {
+      answer()
     }
   }))
 
@@ -3314,16 +3409,39 @@ test('「저장」 뒤에 더 친 채 저장 응답 전에 떠나 신호가 mine
     }
   }))
 
-test('다시 보내기를 기다리는 사이 계정이 바뀌면 더 보내지도 알리지도 않고 잠금을 푼다', () =>
+test('떠난 뒤 로그인이 만료되면 로그인 화면으로 가는 것을 붙잡지 않는다', () =>
+  withSignedIn(async () => {
+    await editLeavable(() => rejected(503))
+    leave()
+    expect(asksBeforeUnload()).toBe(true)
+    // api/client 는 로그인 화면으로 보내기 직전에 흔적을 지운다.
+    localStorage.removeItem(AUTH_FLAG_KEY)
+    expect(asksBeforeUnload()).toBe(false)
+    expect(hasUnsavedInput()).toBe(false)
+  }))
+
+test('남지 않았다는 알림이 떠 있으면 로그인이 만료돼도 나가기 전에 묻는다', () =>
+  withSignedIn(async () => {
+    await editLeavable(() => rejected(403))
+    leave()
+    expect(await screen.findByText(LEFT_UNSENT_TEXT)).toBeInTheDocument()
+    localStorage.removeItem(AUTH_FLAG_KEY)
+    expect(asksBeforeUnload()).toBe(true)
+  }))
+
+test('다시 보내기를 기다리는 사이 계정이 바뀌면 더 보내지도 알리지도 않고 바로 잠금을 푼다', () =>
   withSignedIn(async () => {
     const { beats, lockCalls } = await editLeavable(() => rejected(503))
     leave()
     await waitFor(() => expect(beats).toHaveLength(1))
     await advance(HTML_LEAVE_RETRY_MS / 4)
+    const changedAt = Date.now()
     act(() => emitIdentityChange())
     expect(hasUnsavedInput()).toBe(false)
-    await advance(HTML_EDIT_END_WAIT_MS)
     await waitFor(() => expect(releases(lockCalls)).toHaveLength(1))
+    // 다음 다시 보내기를 기다리지 않았다 — 늦으면 토큰이 비어 잠금 풀기가 거절된다.
+    expect(Date.now() - changedAt).toBeLessThan(HTML_LEAVE_RETRY_MS / 2)
+    await advance(HTML_EDIT_END_WAIT_MS)
     expect(beats).toHaveLength(1)
     expect(screen.queryByText(LEFT_UNSENT_TEXT)).not.toBeInTheDocument()
   }))
@@ -3414,6 +3532,42 @@ test('「편집」 뒤 원본을 다시 받는 사이 떠나도 잠금을 돌려
       hold.resolve()
       await waitFor(() => expect(releases(lockCalls)).toHaveLength(1))
       expect(releases(lockCalls)[0].query).toBe(`?force=false&keepDraft=true&token=${TOKEN}`)
+    } finally {
+      hold.resolve()
+    }
+  }))
+
+test.each([
+  ['잠금 얻기가', 'lock'],
+  ['원본 다시 받기가', 'page'],
+])('「편집」을 누르고 떠난 뒤 %s 실패해도 다른 화면에 알리지 않는다(WP-3523)', (_, failing) =>
+  withSignedIn(async () => {
+    const hold = deferred()
+    let holding = false
+    let held = 0
+    const answer = async (kind: string, ok: () => Response) => {
+      if (!holding || kind !== failing) return ok()
+      held++
+      await hold.promise
+      return rejected(503)
+    }
+    const { user, lockCalls } = open({
+      leavable: true,
+      handlers: [
+        http.get(`/api/v1/wiki/pages/${PAGE_ID}`, () => answer('page', () => HttpResponse.json(wikiHtmlPageDetail({ id: PAGE_ID, version: 3 })))),
+        http.post(`/api/v1/wiki/pages/${PAGE_ID}/html-lock`, () => answer('lock', () => HttpResponse.json({ token: TOKEN, lock: MY_LOCK, draft: null }))),
+      ],
+    })
+    try {
+      await screen.findByTestId('wiki-html-frame')
+      holding = true
+      await user.click(screen.getByTestId('wiki-html-mode-edit'))
+      await waitFor(() => expect(held).toBe(1))
+      leave()
+      hold.resolve()
+      if (failing === 'page') await waitFor(() => expect(releases(lockCalls)).toHaveLength(1))
+      await advance(1000)
+      expect(document.querySelector('[data-sonner-toast]')).toBeNull()
     } finally {
       hold.resolve()
     }

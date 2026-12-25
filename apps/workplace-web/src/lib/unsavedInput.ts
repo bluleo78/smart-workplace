@@ -23,14 +23,16 @@ export function hasUnsavedInput(): boolean {
 /**
  * 저장 안 한 입력이 있다고 붙잡는다 — 탭 닫기·새로고침을 묻고(beforeunload) 자동 새로고침을 막는다. 돌려준 함수로 푼다(여러 번 불러도 된다).
  * 화면은 useUnsavedChangesWarning 을 쓰고, 화면이 내려간 뒤에도 붙잡아야 할 때만 직접 부른다(WP-3523).
+ * isHeld 를 주면 물을 때마다 불러 false 인 동안은 붙잡지 않는다.
  */
-export function holdUnsavedInput(): () => void {
+export function holdUnsavedInput(isHeld: () => boolean = () => true): () => void {
   const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+    if (!isHeld()) return
     event.preventDefault()
     event.returnValue = ''
   }
   window.addEventListener('beforeunload', handleBeforeUnload)
-  const unregister = registerUnsavedInputSource(() => true)
+  const unregister = registerUnsavedInputSource(isHeld)
   return () => {
     window.removeEventListener('beforeunload', handleBeforeUnload)
     unregister()

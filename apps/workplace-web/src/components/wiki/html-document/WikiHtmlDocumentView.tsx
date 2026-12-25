@@ -45,7 +45,7 @@ import { readHtmlFile } from '../wikiHtmlImportInsert'
 import { useWikiRoutes } from '../WikiRoutesContext'
 import { canManageShare, countDescendants } from '../wikiShare'
 import { WikiShareDialog } from '../WikiShareDialog'
-import { useHtmlEditSession, useWikiHtmlLock } from './useHtmlEditSession'
+import { type HtmlSaveRequest, useHtmlEditSession, useWikiHtmlLock } from './useHtmlEditSession'
 import { downloadHtmlSource, rejectOversizedHtmlSource } from './wikiHtmlDocument'
 import { holderLabel, htmlLockBannerText, isSameHtmlLock, lockLossCause } from './wikiHtmlLock'
 import { WikiHtmlRevisionDialog } from './WikiHtmlRevisionDialog'
@@ -183,10 +183,12 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
     showVisual(start)
   }
   const visualRef = useRef<WikiHtmlVisualEditorHandle>(null)
+  // 보내고 있는 「저장」 — 응답 전에 화면을 떠나면 편집 세션이 그 결과를 기다린다(WP-3523).
+  const savingRequestRef = useRef<HtmlSaveRequest | null>(null)
   const session = useHtmlEditSession(page.id, {
     lock,
     saving: saveHtml.isPending,
-    savingHtml: saveHtml.isPending ? saveHtml.variables?.html : undefined,
+    savingRequestRef,
     userId: user?.id,
     onBegin,
     // 보이는 화면일 때만 남은 입력이 있다 — 소스 화면은 입력이 바로 세션에 들어간다.
@@ -356,7 +358,9 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
       if (rejectOversizedHtmlSource(html)) return
       // 실패(409·413)는 useSaveHtml 이 알린다 — 고치던 소스는 그대로 둔다. 성공하면 서버가 잠금을 풀었다.
       try {
-        await saveHtml.mutateAsync({ pageId: page.id, html, version: cur.baseVersion, lockToken })
+        const saved = saveHtml.mutateAsync({ pageId: page.id, html, version: cur.baseVersion, lockToken })
+        savingRequestRef.current = { html, succeeded: saved.then(() => true, () => false) }
+        await saved
         if (session.lockToken() === lockToken) session.finishSaved()
       } catch (e) {
         if (session.lockToken() !== lockToken) return
@@ -366,6 +370,7 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
       }
     } finally {
       savingRef.current = false
+      savingRequestRef.current = null
       // 실패·응답 없음이면 막힘을 풀고 편집을 이어 간다.
       setSavingInput(false)
     }
