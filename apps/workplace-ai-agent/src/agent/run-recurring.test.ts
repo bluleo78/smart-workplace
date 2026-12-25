@@ -25,6 +25,7 @@ import { runSdkCollect, runSdkStream } from './sdk-runner.js';
 import { RunnerLimitError } from './runner-limit.js';
 import { log } from '../logger.js';
 import { buildInProcessWorkplaceMcpServer } from './sdk-mcp-server.js';
+import { buildTools, type HostBridge } from '../mcp/tools.js';
 import { RECURRING_RUN_SYSTEM_PROMPT, RECURRING_TEST_RUN_SYSTEM_PROMPT } from './system-prompt.js';
 import { AGENT_INSTRUCTIONS_HEADER } from './agent-instructions.js';
 import type { WorkplaceApiClient } from '../clients/workplace-api.js';
@@ -1073,7 +1074,13 @@ describe('runRecurring — 표지 없는 질문·결과 글 정리 (WP-1408)', (
     vi.mocked(runSdkCollect).mockResolvedValue([resultLine('success', body)]);
     const c = client();
     await runRecurring(testRun, { client: c }, { test: true });
-    expect(c.scoped.reportRecurringRun).toHaveBeenCalledWith(201, 3, { runId: testRun.runId, ok: true, message: body, question: true });
+    expect(c.scoped.reportRecurringRun).toHaveBeenCalledWith(201, 3, {
+      runId: testRun.runId,
+      ok: true,
+      message: body,
+      question: true,
+      pausedActions: [{ tool: 'no_permit' }],
+    });
     expect(console.warn).toHaveBeenCalled();
     // 실행 기록(WP-1407)의 결말도 질문 — 성공(ok)으로 남지 않는다.
     expect(log.info).toHaveBeenCalledWith('run-recurring', 'recurring_run_trace', expect.objectContaining({ outcome: 'question' }));
@@ -1138,204 +1145,55 @@ describe('runRecurring — 표지 없는 질문·결과 글 정리 (WP-1408)', (
     expect(logged).not.toContain('오늘 정리');
   });
 
-  // 리뷰: 테스트 질문의 이어 처리가 다시 물으면(표지가 있든 없든) 앞 질문이 허락받은 쓰기를 넘겨 다음 「진행」에도 허락이 남게 한다.
-  // 이번 실행에서 그 도구를 부른 만큼은 쓴 것으로 보고 빼 — 같은 되돌릴 수 없는 쓰기가 두 번 실행되지 않게.
-  describe('테스트 이어 처리의 다시 묻기 — 허락받은 쓰기를 넘긴다', () => {
+  // WP-3613: 테스트 이어 처리가 다시 물으면 앞 질문의 허락은 버린다(답이 거절한 쓰기가 다음 「진행」에 되살아나지 않게). 이번에 새로 멈춘 쓰기만
+  // 넘기고, 없으면 허락 없음 표지(no_permit)를 넘겨 다음 이어 처리도 막힌 채 돈다.
+  describe('테스트 이어 처리의 다시 묻기 — 앞 허락은 버린다', () => {
     const permitted = [
       { tool: 'send_mail', args: { subject: '주간 보고' } },
-      { tool: 'create_event', args: { title: '회의' } },
+      { tool: 'delete_event', args: { eventId: 7, scope: 'ALL' } },
     ];
     const followUpRun = {
       ...testRun,
       runId: '3-f78',
-      followUp: { question: '메일을 보내고 일정을 만들까요?', answer: '음', permittedActions: permitted },
+      followUp: { question: '메일을 보내고 일정을 지울까요?', answer: '음', permittedActions: permitted },
     };
 
-    it('표지를 붙여 다시 물으면 허락받은 쓰기 목록을 함께 보고한다', async () => {
-      vi.mocked(runSdkCollect).mockResolvedValue([resultLine('success', '[확인 필요]\n어느 쪽을 진행할까요?')]);
+    it.each([
+      ['표지를 붙여', '[확인 필요]\n어느 쪽을 진행할까요?'],
+      ['표지 없이', '답을 이해하지 못했습니다.\n\n진행해도 될까요?'],
+      ['「정해 주세요」로', '처리하지 않았습니다.\n\n## 정해 주세요\n1. 메일과 일정 중 무엇을 할까요?'],
+    ])('%s 다시 물으면 허락 없음 표지만 보고하고 삭제 범위를 적지 않는다', async (_name, answer) => {
+      vi.mocked(runSdkCollect).mockResolvedValue([resultLine('success', answer)]);
       const c = client();
       await runRecurring(followUpRun, { client: c }, { test: true });
-      expect(c.scoped.reportRecurringRun).toHaveBeenCalledWith(201, 3, {
-        runId: '3-f78',
-        ok: true,
-        message: '어느 쪽을 진행할까요?',
-        question: true,
-        pausedActions: permitted,
-      });
-    });
-
-    // WP-3602: 쓰지 않은 지우기 허락은 한 번만 이어 간다 — 거절한 삭제가 다른 질문의 「진행」에 함께 허락되지 않게 이름만 남긴다. 이름만 남은
-    // 허락으로는 지울 수 없으므로 삭제 범위도 적지 않는다.
-    it('WP-3602: 쓰지 않은 지우기 허락은 도구 이름만 넘기고 삭제 범위를 적지 않는다', async () => {
-      vi.mocked(runSdkCollect).mockResolvedValue([resultLine('success', '[확인 필요]\n어느 쪽을 진행할까요?')]);
-      const c = client();
-      const permittedActions = [
-        { tool: 'delete_event', args: { eventId: 7, scope: 'ALL' } },
-        { tool: 'delete_external_contact', args: { externalId: 5 } },
-        { tool: 'delete_user_group', args: { groupId: 4 } },
-        { tool: 'send_mail', args: { subject: '주간 보고' } },
-      ];
-      await runRecurring({ ...followUpRun, followUp: { ...followUpRun.followUp, permittedActions } }, { client: c }, { test: true });
       const report = c.scoped.reportRecurringRun.mock.calls[0][2];
-      expect(report.message).toBe('어느 쪽을 진행할까요?');
-      expect(report.pausedActions).toEqual([
-        { tool: 'delete_event' },
-        { tool: 'delete_external_contact' },
-        { tool: 'delete_user_group' },
-        { tool: 'send_mail', args: { subject: '주간 보고' } },
-      ]);
+      expect(report.question).toBe(true);
+      expect(report.pausedActions).toEqual([{ tool: 'no_permit' }]);
+      expect(report.message).not.toContain('삭제할 일정의 범위');
     });
 
-    // WP-3602: 인자 없는 일정 지우기 허락은 어떤 호출도 들어가지 않지만 계속 넘긴다 — 빼면 목록이 비어 막힘 없이 돌 수 있다.
-    // 새 일정 지우기가 멈췄으면 그것이 목록에 남으므로 넘기지 않는다.
-    it.each([
-      ['부르지 않았으면 넘긴다', false],
-      ['불렀다가 멈췄으면 멈춘 것으로 바뀐다', true],
-    ])('WP-3602: 인자 없는 delete_event 허락은 %s', async (_name, called) => {
-      const call = { eventId: 9, scope: 'THIS' };
-      vi.mocked(runSdkCollect).mockImplementation(async () => {
-        const bridge = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls.at(-1)?.[0].hostBridge;
-        if (called) bridge?.onProposal({ actionType: 'delete_event', summary: '', params: call });
-        return [
-          ...(called
-            ? [JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'mcp__workplace__delete_event', input: call }] } })]
-            : []),
-          resultLine('success', '[확인 필요]\n더 할까요?'),
-        ];
-      });
-      const c = client();
-      const permittedActions = [{ tool: 'delete_event', args: null }];
-      await runRecurring({ ...followUpRun, followUp: { ...followUpRun.followUp, permittedActions } }, { client: c }, { test: true });
-      expect(c.scoped.reportRecurringRun.mock.calls[0][2].pausedActions).toEqual([
-        called ? { tool: 'delete_event', args: call } : { tool: 'delete_event' },
-      ]);
-    });
-
-    it('표지 없이 다시 물어도 같다', async () => {
-      vi.mocked(runSdkCollect).mockResolvedValue([resultLine('success', '답을 이해하지 못했습니다.\n\n진행해도 될까요?')]);
-      const c = client();
-      await runRecurring(followUpRun, { client: c }, { test: true });
-      expect(c.scoped.reportRecurringRun).toHaveBeenCalledWith(
-        201,
-        3,
-        expect.objectContaining({ question: true, pausedActions: permitted }),
-      );
-    });
-
-    it('이번에 부른 허락 도구는 빼고, 새로 멈춘 쓰기와 함께 보고한다', async () => {
-      vi.mocked(runSdkCollect).mockImplementation(async () => {
-        const bridge = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls.at(-1)?.[0].hostBridge;
-        bridge?.onProposal({ actionType: 'add_channel_member', summary: '', params: { channelId: 1 } });
-        return [
-          JSON.stringify({
-            type: 'assistant',
-            message: { content: [{ type: 'tool_use', name: 'mcp__workplace__send_mail', input: {} }] },
-          }),
-          JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result' }] } }),
-          resultLine('success', '[확인 필요]\n메일은 보냈습니다. 채널 초대도 할까요?'),
-        ];
-      });
-      const c = client();
-      await runRecurring(followUpRun, { client: c }, { test: true });
-      expect(c.scoped.reportRecurringRun).toHaveBeenCalledWith(201, 3, {
-        runId: '3-f78',
-        ok: true,
-        message: '메일은 보냈습니다. 채널 초대도 할까요?',
-        question: true,
-        pausedActions: [{ tool: 'add_channel_member', args: { channelId: 1 } }, { tool: 'create_event', args: { title: '회의' } }],
-      });
-    });
-
-    // WP-3602: 남은 허락도 도구 래퍼와 같은 규칙으로 센다 — 멈춘 일정 지우기는 허락을 쓴 것이 아니다.
-    it.each([
-      ['새 삭제가 멈췄으면 앞 삭제의 허락은 넘기지 않는다', 'ALL', true],
-      ['허락 그대로 지웠으면 넘기지 않는다', 'THIS', false],
-    ])('WP-3602: %s', async (_name, scope, stopped) => {
-      const allowed = { tool: 'delete_event', args: { eventId: 9, scope: 'THIS' } };
-      const call = { eventId: 9, scope };
-      vi.mocked(runSdkCollect).mockImplementation(async () => {
-        const mcp = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls.at(-1)?.[0];
-        expect(mcp?.recurringPermits).toEqual([allowed]);
-        if (stopped) mcp?.hostBridge?.onProposal({ actionType: 'delete_event', summary: '', params: call });
-        return [
-          JSON.stringify({
-            type: 'assistant',
-            message: { content: [{ type: 'tool_use', name: 'mcp__workplace__delete_event', input: call }] },
-          }),
-          JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result' }] } }),
-          resultLine('success', '[확인 필요]\n더 할까요?'),
-        ];
-      });
-      const c = client();
-      await runRecurring({ ...followUpRun, followUp: { ...followUpRun.followUp, permittedActions: [allowed] } }, { client: c }, { test: true });
-      expect(c.scoped.reportRecurringRun.mock.calls[0][2].pausedActions).toEqual(
-        stopped ? [{ tool: 'delete_event', args: call }] : undefined,
-      );
-    });
-
-    // WP-3602: 「그거 말고 다른 것」이라는 답 — 거절된 삭제가 다음 질문의 「진행」에 함께 허락되지 않는다. 다른 도구의 허락은 그대로 넘긴다.
     it.each([
       ['질문으로 끝나면', 'success'],
       ['중간에 끝나면', 'error_max_turns'],
-    ])('WP-3602: 거절된 삭제는 다음 허락 목록에 없다(%s)', async (_name, subtype) => {
-      const D1 = { eventId: 9, scope: 'THIS', occurrenceDate: '2026-06-15T00:00:00Z' };
-      const D2 = { ...D1, occurrenceDate: '2026-06-22T00:00:00Z' };
-      const mail = { tool: 'send_mail', args: { subject: '주간 보고' } };
+    ])('새로 멈춘 쓰기만 보고한다(%s)', async (_name, subtype) => {
+      const call = { channelId: 1 };
       vi.mocked(runSdkCollect).mockImplementation(async () => {
         const bridge = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls.at(-1)?.[0].hostBridge;
-        bridge?.onProposal({ actionType: 'delete_event', summary: '', params: D2 });
-        return [
-          JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'mcp__workplace__delete_event', input: D2 }] } }),
-          resultLine(subtype, '[확인 필요]\n6월 22일 회차를 지울까요?'),
-        ];
+        bridge?.onProposal({ actionType: 'add_channel_member', summary: '', params: call });
+        return [resultLine(subtype, '[확인 필요]\n채널 초대를 할까요?')];
       });
       const c = client();
-      const permittedActions = [{ tool: 'delete_event', args: D1 }, mail];
-      await runRecurring({ ...followUpRun, followUp: { ...followUpRun.followUp, permittedActions } }, { client: c }, { test: true });
+      await runRecurring(followUpRun, { client: c }, { test: true });
       const report = c.scoped.reportRecurringRun.mock.calls[0][2];
       expect(report.question).toBe(true);
-      expect(report.pausedActions).toEqual([{ tool: 'delete_event', args: D2 }, mail]);
-      expect(report.message).not.toContain('2026-06-15');
+      expect(report.pausedActions).toEqual([{ tool: 'add_channel_member', args: call }]);
     });
 
-    // WP-3602: 같은 도구의 허락이 둘이면 보낸 것을 빼고 남긴다 — 앞의 것을 빼면 보낸 메일이 다시 허락된다.
-    it('WP-3602: 허락받은 메일 둘 중 하나만 보냈으면 보내지 않은 메일의 허락을 넘긴다', async () => {
-      const [first, second] = ['가', '나'].map((subject) => ({ tool: 'send_mail', args: { subject } }));
-      vi.mocked(runSdkCollect).mockResolvedValue([
-        JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'mcp__workplace__send_mail', input: second.args }] } }),
-        resultLine('success', '[확인 필요]\n나머지도 보낼까요?'),
-      ]);
-      const c = client();
-      await runRecurring({ ...followUpRun, followUp: { ...followUpRun.followUp, permittedActions: [first, second] } }, { client: c }, { test: true });
-      expect(c.scoped.reportRecurringRun.mock.calls[0][2].pausedActions).toEqual([first]);
-    });
-
-    it('WP-3602: 제목을 바꿔 보낸 메일도 보낸 것으로 세어 다시 허락하지 않는다', async () => {
-      const [first, second] = ['a@b.c', 'd@e.f'].map((to) => ({ tool: 'send_mail', args: { to: [to], subject: '주간 보고' } }));
-      const sent = { to: ['d@e.f'], subject: '바꾼 제목' };
-      vi.mocked(runSdkCollect).mockResolvedValue([
-        JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'mcp__workplace__send_mail', input: sent }] } }),
-        resultLine('success', '[확인 필요]\n나머지도 보낼까요?'),
-      ]);
-      const c = client();
-      await runRecurring({ ...followUpRun, followUp: { ...followUpRun.followUp, permittedActions: [first, second] } }, { client: c }, { test: true });
-      expect(c.scoped.reportRecurringRun.mock.calls[0][2].pausedActions).toEqual([first]);
-    });
-
-    it('질문이 아니면(처리 끝) 넘기지 않는다', async () => {
+    it('질문이 아니면(처리 끝) 표지도 붙이지 않는다', async () => {
       vi.mocked(runSdkCollect).mockResolvedValue([resultLine('success', '하지 않았습니다.')]);
       const c = client();
       await runRecurring(followUpRun, { client: c }, { test: true });
       expect(c.scoped.reportRecurringRun).toHaveBeenCalledWith(201, 3, { runId: '3-f78', ok: true, message: '하지 않았습니다.' });
-    });
-
-    // 리뷰: 다음 이어 처리는 허락이 없을 때만 「정해 주세요」 질문으로 본다(isDecisionQuestion) — 허락을 넘기면 「고른 항목만 처리」(WP-1376)를 잃는다.
-    it('「정해 주세요」 질문에는 허락을 넘기지 않는다', async () => {
-      const body = '처리하지 않았습니다.\n\n## 정해 주세요\n1. 메일과 일정 중 무엇을 할까요?';
-      vi.mocked(runSdkCollect).mockResolvedValue([resultLine('success', body)]);
-      const c = client();
-      await runRecurring(followUpRun, { client: c }, { test: true });
-      expect(c.scoped.reportRecurringRun).toHaveBeenCalledWith(201, 3, { runId: '3-f78', ok: true, message: body, question: true });
     });
   });
 
@@ -1376,5 +1234,108 @@ describe('runRecurring — 표지 없는 질문·결과 글 정리 (WP-1408)', (
       await runRecurring(payload, { client: c });
       expect(c.scoped.reportRecurringRun).toHaveBeenCalledWith(201, 3, { runId: '3-1790000000', ok: true, message: '이상입니다.' });
     });
+  });
+});
+
+// WP-3613: 「지금 실행」의 질문을 여러 번 이어 가며 — 실행 N 의 보고(pausedActions)를 실행 N+1 의 허락(followUp.permittedActions)으로 잇는다(API 와 같은 흐름).
+describe('runRecurring — 막힘 유지 (WP-3613)', () => {
+  beforeEach(() => {
+    vi.mocked(runSdkCollect).mockReset();
+    vi.mocked(runSdkStream).mockReset();
+    vi.mocked(buildInProcessWorkplaceMcpServer).mockClear();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const testRun: IssueRecurringRunPayload = { ...payload, runId: '3-t1790000000123', round: undefined };
+  const manualRule = { rrule: 'FREQ=MANUAL', time: '00:00' };
+
+  // 한 번 돌려 보고 본문과 러너에 넘긴 MCP 설정을 돌려준다.
+  async function run(p: IssueRecurringRunPayload, final: string) {
+    vi.mocked(runSdkCollect).mockResolvedValue([resultLine('success', final)]);
+    const c = client();
+    await runRecurring(p, { client: c }, { test: true });
+    const report = c.scoped.reportRecurringRun.mock.calls[0][2];
+    const mcp = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls.at(-1)![0];
+    return { report, mcp };
+  }
+
+  // 앞 보고의 멈춘 쓰기를 허락으로 실은 이어 처리.
+  const answered = (p: IssueRecurringRunPayload, report: { message: string; pausedActions?: { tool: string }[] }, answer: string) => ({
+    ...p,
+    runId: '3-f1',
+    followUp: { question: report.message, answer, permittedActions: report.pausedActions },
+  });
+
+  // 넘어간 허락으로 실제 도구 래퍼를 만들어 메일을 보내 본다 — 멈췄는지(paused)와 실행 여부.
+  async function sendWith(mcp: { recurringPermits?: readonly { tool: string }[]; hostBridge?: unknown }) {
+    const api = { executeAction: vi.fn(), validateAction: vi.fn().mockResolvedValue(undefined), toolClient: vi.fn(() => ({})) };
+    const tools = buildTools(
+      api as unknown as WorkplaceApiClient, 7, 'recurring-test', undefined, undefined, mcp.hostBridge as HostBridge,
+      undefined, undefined, true, mcp.recurringPermits,
+    );
+    const out = await tools.find((t) => t.name === 'send_mail')!.handler({ accountId: 3, to: ['a@x.com'], subject: 's', bodyText: 'b' });
+    return { out: JSON.parse(out as string), api };
+  }
+
+  it('「메일은 보내지 마」 뒤 다시 물은 질문에 「진행」해도 메일은 멈춘다', async () => {
+    const first = await run(
+      {
+        ...testRun,
+        followUp: {
+          question: '메일을 보내고 일정을 만들까요?',
+          answer: '메일은 보내지 마',
+          permittedActions: [{ tool: 'send_mail', args: {} }, { tool: 'create_event', args: {} }],
+        },
+      },
+      '[확인 필요] 일정은 만들까요?',
+    );
+    expect(first.report.pausedActions).toEqual([{ tool: 'no_permit' }]);
+
+    const second = await run(answered(testRun, first.report, '진행'), '끝');
+    const { out, api } = await sendWith(second.mcp);
+    expect(out).toMatchObject({ ok: false, paused: true, tool: 'send_mail' });
+    expect(api.executeAction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['[확인 필요]', '[확인 필요] 더 할까요?'],
+    ['「정해 주세요」', '## 정해 주세요\n1. 더 할까요?'],
+  ])('허락을 모두 쓴 뒤 %s 로 다시 물으면 직접 실행으로 바꿔 답해도 recurring-test 다', async (_name, ask) => {
+    vi.mocked(runSdkCollect).mockResolvedValue([
+      JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'mcp__workplace__send_mail', input: {} }] } }),
+      resultLine('success', ask),
+    ]);
+    const c = client();
+    const followUp = { question: '보낼까요?', answer: '응', permittedActions: [{ tool: 'send_mail', args: {} }] };
+    await runRecurring({ ...testRun, followUp }, { client: c }, { test: true });
+    const report = c.scoped.reportRecurringRun.mock.calls[0][2];
+    expect(report.pausedActions).toEqual([{ tool: 'no_permit' }]);
+
+    const next = await run({ ...answered(testRun, report, '진행'), recurrence: manualRule, runByOwner: true }, '끝');
+    expect(next.mcp.profile).toBe('recurring-test');
+  });
+
+  it.each([
+    ['표지', '[확인 필요] 진행할까요?'],
+    ['표지 없는 물음', '정리했습니다.\n\n진행해도 될까요?'],
+    ['「정해 주세요」', '## 정해 주세요\n1. 진행할까요?'],
+  ])('일정 있는 첫 「지금 실행」이 멈춘 쓰기 없이 %s 로 물으면 직접 실행으로 바꿔 답해도 recurring-test 다', async (_name, ask) => {
+    const first = await run(testRun, ask);
+    expect(first.report.question).toBe(true);
+    expect(first.report.pausedActions).toEqual([{ tool: 'no_permit' }]);
+
+    const next = await run({ ...answered(testRun, first.report, '진행'), recurrence: manualRule, runByOwner: true }, '끝');
+    expect(next.mcp.profile).toBe('recurring-test');
+  });
+
+  it('막히지 않은 직접 실행의 질문에는 pausedActions 가 없다', async () => {
+    const { report } = await run({ ...testRun, recurrence: manualRule, runByOwner: true }, '[확인 필요] 진행할까요?');
+    expect(report.question).toBe(true);
+    expect(report).not.toHaveProperty('pausedActions');
   });
 });

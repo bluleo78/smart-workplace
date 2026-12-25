@@ -1,6 +1,6 @@
 // WP-3602: 「지금 실행」 이어 처리의 허락 대조 — 지우기 도구는 대상을(일정은 범위까지), 그 밖의 도구는 이름만 본다.
 import { describe, expect, it } from 'vitest';
-import { leftoverPermits, NO_PERMIT, permitCovers, slimPermits, takePermit, type RecurringPermit } from './recurring-permits.js';
+import { permitCovers, slimPermits, takePermit, type RecurringPermit } from './recurring-permits.js';
 
 const D1 = '2026-06-15T00:00:00Z';
 const D1k = '2026-06-15T09:00:00+09:00';
@@ -151,37 +151,5 @@ describe('takePermit', () => {
     expect(takePermit(permits, 'send_mail', { subject: 'z' })).toBe(first);
     expect(takePermit(permits, 'send_mail', { subject: 'z' })).toBe(second);
     expect(takePermit(permits, 'send_mail', { subject: 'z' })).toBeUndefined();
-  });
-
-  it('똑같은 것이 없으면 받는 사람이 같은 메일 허락을 먼저 쓴다(순서·대소문자는 상관없다)', () => {
-    const first = { tool: 'send_mail', args: { to: ['x@y.z'], subject: 'a' } };
-    const second = { tool: 'send_mail', args: { to: ['p@y.z', 'q@y.z'], subject: 'b' } };
-    const permits = [first, second];
-    expect(takePermit(permits, 'send_mail', { to: ['Q@y.z', 'p@y.z'], subject: '바꾼 제목' })).toBe(second);
-    expect(permits).toEqual([first]);
-  });
-});
-
-// 다시 물을 때 넘길 허락 — 어느 허락을 쓴 것인지 가릴 수 없으면 이미 한 쓰기가 다시 허락되지 않게 그 도구의 것을 모두 뺀다.
-describe('leftoverPermits', () => {
-  const mail = (to: string, subject: string) => ({ tool: 'send_mail', args: { to: [to], subject } });
-  const [a, b, c] = [mail('a@y.z', '가'), mail('b@y.z', '나'), mail('b@y.z', '다')];
-  const event = { tool: 'create_event', args: { title: '회의' } };
-
-  it.each<[string, RecurringPermit[], RecurringPermit[], RecurringPermit[]]>([
-    ['부르지 않았으면 그대로', [a, b, event], [], [a, b, event]],
-    ['제목을 바꿔 보냈으면 받는 사람이 같은 것을 뺀다', [a, b, event], [mail('b@y.z', '바꿈')], [a, event]],
-    ['받는 사람이 같은 것이 둘이면 그 도구는 넘기지 않는다', [a, b, c, event], [mail('b@y.z', '바꿈')], [event]],
-    ['받는 사람까지 바꿨으면 그 도구는 넘기지 않는다', [a, b, event], [mail('z@y.z', '바꿈')], [event]],
-    ['받는 사람과 제목이 서로 다른 허락을 가리키면 그 도구는 넘기지 않는다', [a, b, event], [mail('b@y.z', '가')], [event]],
-    ['가릴 수 없어 모두 버리면 아무것도 허락하지 않는 표지만 남긴다', [a, b], [mail('z@y.z', '바꿈')], [NO_PERMIT]],
-    ['표지는 다시 넘겨도 남는다', [NO_PERMIT], [mail('z@y.z', '바꿈')], [NO_PERMIT]],
-    ['똑같은 허락이 있으면 가릴 수 있다', [a, b, c, event], [c], [a, b, event]],
-    ['똑같은 허락이 두 번이면 하나만 뺀다', [b, b], [mail('b@y.z', '바꿈')], [b]],
-    ['인자를 잃은 허락이 섞이면 가릴 수 없다', [{ tool: 'send_mail', args: null }, b, event], [mail('b@y.z', '바꿈')], [event]],
-    ['메일이 아닌 도구도 가릴 수 없으면 넘기지 않는다', [a, event, { tool: 'create_event', args: { title: '회식' } }], [{ tool: 'create_event', args: { title: '모임' } }], [a]],
-    ['허락하지 않은 도구를 부른 것은 상관없다', [a, b], [event], [a, b]],
-  ])('%s', (_name, permits, calls, expected) => {
-    expect(leftoverPermits(permits, calls)).toEqual(expected);
   });
 });

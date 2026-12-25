@@ -7,11 +7,12 @@
 // WP-1313: 「지금 실행」(테스트 실행, issue.recurring_test_run)과 그 질문의 이어 처리도 이 함수가 돌린다 — recurring-test 프로필로 되돌릴 수
 // 없는 쓰기를 멈추고(도구 래퍼가 호스트 브리지로 멈춘 쓰기를 알린다), 하나라도 멈췄으면 결과를 질문으로 보고하면서 멈춘 쓰기 목록을 함께 보낸다. 이어
 // 처리는 답을 받은 테스트 질문이 멈춘 쓰기(followUp.permittedActions)만 실행을 허락받는다.
+// WP-3613: 허락은 그 답에만 유효하다 — 다시 물을 때 앞 허락은 넘기지 않고 이번에 멈춘 쓰기만 넘긴다. 없으면 허락 없음 표지를 넘겨 계속 막는다.
 // WP-1407: 반복 실행은 대화형(5분·30턴)과 따로의 상한(기본 30분·60턴)을 쓴다 — 이슈 수십 개를 고치는 회차가 5분에 끊겨 연속 실패로 멈췄다.
 // 같은 AI 의 회차는 API 가 줄 세워 하나씩 보내므로 여기서는 기다리지 않고 받은 대로 바로 돌린다. 실행 기록(모델 호출·도구 호출·마지막 단계)을
 // 러너 이벤트 스트림에서 모아(run-trace) 끝날 때 로그 한 줄로 남기고, 실패 글에 원인·걸린 시간·줄 대기·요약을 붙인다.
 import axios from 'axios';
-import { normalizeTimezone, stripMcpPrefix } from '@smart-workplace/mcp-tools-shared';
+import { normalizeTimezone } from '@smart-workplace/mcp-tools-shared';
 import { RECURRING_QUESTION_MARKER, RECURRING_RUN_SYSTEM_PROMPT, RECURRING_TEST_RUN_SYSTEM_PROMPT } from './system-prompt.js';
 import { hasDecisionSection } from './decision-section.js';
 import { buildRecurringRunMessage, formatKst, isGatedRecurringRun, TEST_GATED_LABELS } from './user-message.js';
@@ -28,7 +29,7 @@ import { log } from '../logger.js';
 import type { IssueRecurringRunPayload } from '../types/issue-events.js';
 import type { WorkplaceApiClient } from '../clients/workplace-api.js';
 import { DELETE_SCOPE_NOTICE, type HostBridge } from '../mcp/tools.js';
-import { checksTarget, hasOccurrence, leftoverPermits, type RecurringPermit } from '../mcp/recurring-permits.js';
+import { hasOccurrence, NO_PERMIT } from '../mcp/recurring-permits.js';
 
 // WP-1407: 반복 실행 상한 — 대화형 실행(WORKPLACE_AI_TIMEOUT_MS 5분·WORKPLACE_AI_MAX_TURNS 30)과 따로 둔다. 정기 회차·이어 처리·테스트
 // 실행 모두 이 값이다. 시간 상한을 바꾸면 API 의 결과 대기(WORKPLACE_RECURRENCE_PENDING_TIMEOUT, 기본 40분)를 (이 값 + 약 5분) 이상으로 맞춘다.
@@ -101,8 +102,8 @@ export async function runRecurring(
   const test = opts.test === true;
   // WP-2291: 직접 실행(FREQ=MANUAL) 일정의 「지금 실행」은 정기 회차와 같게 돈다 — 쓰기를 멈추는 테스트 규칙(프로필·프롬프트·브리지·허락)은
   // 일정이 있는 반복의 「미리 돌려 보기」(gated)에만 쓴다. 로그 태그·trace·보고는 test 그대로(서버가 test_run_id 로 받는다).
-  // 단, followUp.rrule 은 답할 때의 일정이다 — 일정 있는 「지금 실행」이 멈추고 물은 뒤(permittedActions 가 남음) 일정을 직접 실행으로 바꾸고 답하면
-  // 멈춘 쓰기 외의 쓰기까지 막힘 없이 돌게 된다. 그래서 멈춤 질문에서 이어진 실행(허락 목록이 하나 이상)은 규칙과 상관없이 계속 막는다.
+  // 단, followUp.rrule 은 답할 때의 일정이다 — 일정 있는 「지금 실행」이 물은 뒤 일정을 직접 실행으로 바꾸고 답하면 확인받지 않은 쓰기까지 막힘 없이
+  // 돌게 된다. 그래서 막힌 실행의 질문에서 이어진 실행(허락 목록이 하나 이상 — 멈춘 쓰기 또는 허락 없음 표지, WP-3613)은 규칙과 상관없이 계속 막는다.
   // 반대(직접 실행 질문 뒤 일정 있는 것으로 바꿈)는 막히는 쪽이라 안전해 그대로 둔다.
   // WP-2293: 직접 실행이라도 맡긴 사람이 아닌 구성원이 누른 「지금 실행」은 막는다 — 판정식·fail-closed 설명은 isGatedRecurringRun(지시문과 같은 식).
   const gated = isGatedRecurringRun(p, test);
@@ -118,7 +119,9 @@ export async function runRecurring(
   const sleep = deps.sleep ?? defaultSleep;
   const random = deps.random ?? Math.random;
   const report = async (ok: boolean, message: string, question = false, pausedActions: PausedAction[] = []) => {
-    const kept = pausedActions.slice(0, PAUSED_ACTIONS_MAX);
+    // WP-3613: 막힌 실행의 질문은 멈춘 쓰기가 없어도 허락 없음 표지를 보낸다 — 목록이 비면, 일정을 직접 실행으로 바꾼 뒤의 이어 처리가 막힘 없이
+    // 돌고(isGatedRecurringRun) 답이 거절한 쓰기까지 할 수 있다.
+    const kept = gated && question && pausedActions.length === 0 ? [{ tool: NO_PERMIT.tool }] : pausedActions.slice(0, PAUSED_ACTIONS_MAX);
     // WP-3602: 제목 조회는 다시 보내기 고리 밖에서 한 번. 도구와 같은 신원(ownerId)으로 읽는다 — 그 신원이 볼 수 없는 일정의 제목은 새지 않는다.
     // 사람을 대행하는 실행을 다른 구성원이 눌렀으면(모르는 경우 포함) 읽지 않는다 — 대행받는 사람의 개인 일정 제목이 이슈 챗에 저절로 실린다.
     const mayShowTitles = ownerId === agentId || p.runByOwner === true;
@@ -234,13 +237,11 @@ export async function runRecurring(
   // 실행이 비정상으로 끝났을 때(최대 턴·시간 초과·오류)의 보고. WP-1313: 테스트 실행이 그 전에 되돌릴 수 없는 쓰기를 멈췄으면 실패가 아니라
   // 질문으로 — 멈춘 쓰기 목록을 함께 보내 누른 사람이 답으로 허락할 수 있게 한다(실패로 보고하면 멈춘 쓰기가 사라져 다시 실행해야 한다).
   // WP-1407: 사유에 원인·걸린 시간·실행 기록 요약이 함께 들어간다 — 질문 글에도 같은 사유가 보인다.
-  // WP-1408: carried 는 이어 처리가 넘겨받은 허락 가운데 이번에 쓰지 않은 것 — 실행 이벤트로 셀 수 있을 때만 넘긴다(러너가 던지면 무엇을
-  // 실행했는지 몰라 넘기지 않는다 — 같은 되돌릴 수 없는 쓰기가 두 번 실행될 수 있어서).
-  const reportFailure = async (outcome: TraceOutcome, cause: string, carried: PausedAction[] = []) => {
+  const reportFailure = async (outcome: TraceOutcome, cause: string) => {
     const snap = trace.snapshot(Date.now());
     logTrace(outcome, snap);
     const why = failureText(cause, snap);
-    if (paused.length > 0) await report(true, endedEarlyQuestion(why, paused), true, [...paused, ...carried]);
+    if (paused.length > 0) await report(true, endedEarlyQuestion(why, paused), true, paused);
     else await report(false, why);
   };
 
@@ -248,8 +249,6 @@ export async function runRecurring(
   // WP-1408(리뷰): 질문 판정에 쓸 글 — 표지·「정해 주세요」 절이 든 마지막 조각(없으면 결과 글).
   let asking: string;
   let snap: TraceSnapshot;
-  // WP-1408: 테스트 질문의 이어 처리가 다시 물을 때 넘길 허락(앞 질문이 허락받은 쓰기 중 이번에 쓰지 않은 것). 정기 회차·첫 실행은 없다.
-  let carried: PausedAction[] = [];
   try {
     trace.start(Date.now());
     // collect 대신 stream — 시간 초과로 reject 돼도 그때까지의 이벤트가 기록에 남는다(Claude collect 는 끝나야 라인을 준다).
@@ -284,9 +283,8 @@ export async function runRecurring(
       trace.on(ev, Date.now());
     });
     await handle.done;
-    if (gated && p.followUp) carried = unusedPermits(p.followUp.permittedActions ?? [], events, paused);
     if (!resultOk(events)) {
-      await reportFailure('not_ok', 'AI 실행이 정상적으로 끝나지 않았습니다', carried);
+      await reportFailure('not_ok', 'AI 실행이 정상적으로 끝나지 않았습니다');
       return;
     }
     // WP-1408: 결과 글은 마지막 도구 호출 뒤의 답만 — 도구 사이 중간 말(「먼저 조회합니다」)·빈 줄은 이슈 챗에 남기지 않고 실행 기록(로그)에만 남긴다.
@@ -326,7 +324,7 @@ export async function runRecurring(
   if (paused.length > 0) {
     logTrace('question', snap);
     const asked = asking ? (splitQuestion(asking) ?? asking) : '';
-    await report(true, asked || pausedFallback(paused), true, [...paused, ...carried]);
+    await report(true, asked || pausedFallback(paused), true, paused);
     return;
   }
   if (!text) {
@@ -342,9 +340,8 @@ export async function runRecurring(
   const decision = hasDecisionSection(asking);
   const unmarked = question == null && !decision && looksLikeUnmarkedQuestion(text);
   logTrace(question != null || decision || unmarked ? 'question' : 'ok', snap);
-  // WP-1408: 테스트 이어 처리가 다시 물으면 앞 질문의 허락(이번에 쓰지 않은 것)을 함께 넘겨 다음 「진행」에도 허락이 남게 한다.
   if (question != null) {
-    await report(true, question || asking, true, carried);
+    await report(true, question || asking, true);
     return;
   }
   // WP-1408: 모델이 표지 없이 진행 여부를 물은 회차 — 질문으로 보고하지 않으면 사람의 답(「진행」)이 이어 처리(쓰기 도구 있음)가 아니라
@@ -352,13 +349,11 @@ export async function runRecurring(
   // 「정해 주세요」 절이 있는 결과는 아래 그 경로로 같은 질문이 된다.
   if (unmarked) {
     console.warn('[run-recurring] 표지 없이 진행 여부를 묻는 결과 — 질문으로 보고합니다', { issueKey: p.issueKey, runId: p.runId });
-    await report(true, text, true, carried);
+    await report(true, text, true);
     return;
   }
   // WP-1376: 사용자가 정해야 할 항목을 결과 맨 끝 「정해 주세요」 절에 적은 회차 — 결과 전체를 그대로 질문으로 보고한다(같은 질문 경로로 답을 받아
   // 이어 처리가 답이 고른 항목만 처리한다). 이어 처리 결과도 같은 규칙이라, 다시 물으면 질문으로 다시 남고 절이 없으면 질문이 닫힌 채로 끝난다.
-  // WP-1408(리뷰): 「정해 주세요」 질문에는 허락을 넘기지 않는다 — 다음 이어 처리는 허락이 없을 때만 「정해 주세요」 질문으로 보므로
-  // (user-message isDecisionQuestion), 넘기면 「고른 항목만 처리」(WP-1376) 규칙 대신 확인 규칙으로 간다.
   await report(true, decision ? asking : text, decision);
 }
 
@@ -368,21 +363,6 @@ function questionChunk(chunks: string[]): string | undefined {
     if (splitQuestion(chunks[k]) != null || hasDecisionSection(chunks[k])) return chunks[k];
   }
   return undefined;
-}
-
-// WP-1408: 이어 처리가 넘겨받은 허락 가운데 이번 실행에서 쓰지 않은 것. 도구 호출마다 그 호출이 들어가는 허락을 하나 쓴 것으로 본다 — 부른 호출이 오류였어도
-// 쓴 것으로 쳐서(이벤트로는 성공 여부를 알 수 없다) 같은 되돌릴 수 없는 쓰기가 두 번 실행되지 않는 쪽을 고른다. 도구 이름 앞의 MCP 서버 접두사는
-// 러너마다 다르다(Claude mcp__workplace__, opencode workplace_).
-// WP-3602: 도구 래퍼와 같은 규칙으로 고르고(leftoverPermits), 어느 허락을 썼는지 가릴 수 없는 도구의 것은 넘기지 않는다.
-// 지우기 도구의 쓰지 않은 허락은 인자를 빼고 이름만 넘긴다 — 답이 거절한 삭제가 다른 질문의 「진행」에 함께 허락되지 않게. 이름만 남은 허락에는
-// 어떤 삭제도 들어가지 않아, 여전히 필요한 삭제면 다시 묻게 된다. 이름까지 빼면 목록이 비어, 직접 실행으로 바뀐 일정의 이어 처리가 막힘 없이
-// 돌 수 있다(isGatedRecurringRun). 이번에 같은 지우기 도구가 새로 멈췄으면 그것이 목록에 있으므로 이름도 넘기지 않는다.
-function unusedPermits(permitted: readonly RecurringPermit[], events: RunnerEvent[], paused: readonly PausedAction[]): PausedAction[] {
-  const calls = events.flatMap((e) => (e.type === 'tool_use' ? [{ tool: stripMcpPrefix(e.name), args: e.input }] : []));
-  const replaced = new Set(paused.map((a) => a.tool).filter(checksTarget));
-  return leftoverPermits(permitted, calls)
-    .filter((a) => !replaced.has(a.tool))
-    .map(({ tool, args }) => (args && !checksTarget(tool) ? { tool, args } : { tool }));
 }
 
 // WP-1407: 실행 기록 로그의 결말 — 성공(ok)·질문(question)·시간 초과·최대 턴·비정상 종료(not_ok)·오류·답 없음(no_text).
@@ -497,7 +477,7 @@ function pausedFallback(paused: PausedAction[]): string {
 async function deleteScopeNote(paused: PausedAction[], getEvent: (eventId: number) => Promise<unknown>): Promise<string> {
   const lines = await Promise.all(
     paused
-      .filter((a) => a.tool === 'delete_event' && a.args?.scope != null) // 인자 없는 기록(옛 기록·넘겨받은 허락)은 범위를 지어내지 않는다
+      .filter((a) => a.tool === 'delete_event' && a.args?.scope != null) // 인자 없는 기록(옛 기록)은 범위를 지어내지 않는다
       .map(async ({ args }) => {
         const at = args?.occurrenceDate;
         // 회차 시작시각은 UTC 로 올 수 있어 한국 시각으로 적는다. 시간대가 없으면 실제로 지울 때와 같게 한국 시각으로 읽는다.

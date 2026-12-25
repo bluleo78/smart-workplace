@@ -158,8 +158,8 @@ export function isManualRule(rrule: string): boolean {
 
 // WP-2293: 되돌릴 수 없는 쓰기를 멈추고 묻는(gated) 실행인지 — run-recurring(프로필·브리지)과 지시문(이 파일)이 같은 식을 쓰도록 한 곳에 둔다.
 // 일정 있는 반복의 「지금 실행」은 늘 막는다. 직접 실행(FREQ=MANUAL)은 runByOwner 가 정확히 true(맡긴 사람이 직접 누르거나 답함)일 때만 풀린다 —
-// false·없음(옛 API·정기 회차)은 막힌다(fail-closed). 단 followUp.rrule 이 아니라 현재 일정으로 보므로, 멈춤 질문에서 이어진 실행(허락 목록이
-// 하나 이상)은 일정을 직접 실행으로 바꾼 뒤 답해도 계속 막는다(WP-2291).
+// false·없음(옛 API·정기 회차)은 막힌다(fail-closed). 단 followUp.rrule 이 아니라 현재 일정으로 보므로, 막힌 실행의 질문에서 이어진 실행(허락 목록이
+// 하나 이상 — 멈춘 쓰기 또는 허락 없음 표지, WP-3613)은 일정을 직접 실행으로 바꾼 뒤 답해도 계속 막는다(WP-2291).
 export function isGatedRecurringRun(p: IssueRecurringRunPayload, test: boolean): boolean {
   return (
     test && (!isManualRule(p.recurrence.rrule) || p.runByOwner !== true || (p.followUp?.permittedActions?.length ?? 0) > 0)
@@ -235,7 +235,7 @@ const PERMITTED_ARGS_MAX_CHARS = 1500;
 // WP-1408: 되돌릴 수 있는 쓰기(사이클 넣기 등)까지 「진행해도 될까요?」로 묻고, 그 질문에 표지가 없어 사람의 답이 이어 처리가 아니라 이슈 챗 AI 로
 // 갔다. 바로 해도 되는 쓰기 예를 적고 묻는 기준을 못 박는다 — 테스트 실행·테스트 이어 처리가 함께 쓴다. 회차 공통 규칙(본문에 없는 쓰기는 「제안」,
 // 본문이 확인을 받으라면 표지로 묻기, 정할 항목은 「정해 주세요」)과 어긋나지 않게 「본문이 시킨」 쓰기만 바로 한다고 적는다.
-// withDecision: 「정해 주세요」 안내는 회차 지시문에만 — 테스트 이어 처리는 같은 표지로만 다시 물어야 멈춘 쓰기 목록이 이어진다(WP-1376 리뷰).
+// withDecision: 「정해 주세요」 안내는 회차 지시문에만 — 테스트 이어 처리는 확인 질문이라 같은 표지로만 다시 묻는다(WP-1376 리뷰).
 function testWritesRule(withDecision: boolean): string {
   return (
     `- 본문이 시킨 쓰기 중 멈추는 목록에 없는 것은 묻지 말고 바로 합니다 — 예: 이슈 만들기·고치기(상태·담당·라벨·사이클·부모·본문), 코멘트·이슈 챗 남기기, 노트 쓰기. ` +
@@ -247,7 +247,7 @@ function testWritesRule(withDecision: boolean): string {
 
 // WP-1408: 사람에게 묻는 글의 표지 규칙 — 표지가 없으면 질문으로 남지 않아 사람의 답이 이어 처리(쓰기 도구 있음)로 가지 않는다. 모든 반복 지시문이 쓴다.
 // 회차 지시문(withDecision)은 「정해 주세요」 절로 묻는 규칙과 함께 있으므로 그 절로 묻는 결과는 표지가 필요 없다고 덧붙인다. 이어 처리에는 붙이지 않는다 —
-// `[확인 필요]` 질문의 이어 처리가 「정해 주세요」로 다시 물으면 멈춘 쓰기 목록이 사라진다(WP-1376 리뷰, CONFIRM_FOLLOW_UP_RULE).
+// `[확인 필요]` 질문의 이어 처리는 「정해 주세요」로 다시 묻지 않는다(WP-1376 리뷰, CONFIRM_FOLLOW_UP_RULE).
 function askMarkerRule(withDecision: boolean): string {
   return (
     `- 사람에게 묻는 글은 반드시 첫 줄을 \`${RECURRING_QUESTION_MARKER}\` 로 시작합니다 — 표지가 없으면 질문으로 남지 않아 답을 받아 이어서 처리할 수 없습니다.` +
@@ -292,11 +292,25 @@ function testFollowUpRule(f: NonNullable<IssueRecurringRunPayload['followUp']>):
     (lines.length
       ? `확인을 받으려고 멈췄던 쓰기는 아래와 같습니다 — 답이 허락하면 이 쓰기만 실행할 수 있습니다(답이 바꾸라고 한 부분은 바꿔서, 하지 말라고 하면 하지 않습니다).\n${lines.join('\n')}\n`
       : `확인받은 되돌릴 수 없는 쓰기는 없습니다.\n`) +
+    // WP-3613: 남은 허락은 다음 질문으로 넘기지 않는다 — 다른 쓰기를 묻느라 허락된 쓰기가 말없이 사라지지 않게.
+    (lines.length
+      ? `- 답이 허락한 쓰기를 먼저 모두 하세요(이 허락은 이번 이어 처리에만 유효합니다). 다시 물을 때 허락받고도 하지 못한 쓰기가 있으면 그 질문에 함께 적으세요.\n`
+      : '') +
     // WP-3602: 지우기는 도구가 대상(일정은 범위까지)을 대조한다 — 모델이 벗어난 삭제를 피해 가지 말고 그대로 불러 다시 묻게 한다.
     (permitted.some((a) => checksTarget(a.tool))
       ? `- 지우기는 위에 적힌 대상(일정은 범위까지) 안에서만 실행됩니다. 답이 다른 대상이나 더 넓은 범위를 지우라고 했으면 그대로 부르세요 — 도구가 멈추고 다시 묻게 됩니다.\n`
       : '') +
-    `- 그 밖의 되돌릴 수 없는 쓰기(${TEST_GATED_DESC})는 도구가 또 멈춥니다 — 필요하면 하지 말고 최종 답변 첫 줄을 \`${RECURRING_QUESTION_MARKER}\` 로 시작해 다시 물으세요.\n` +
+    // WP-3613: 「부르면 멈춘다」는 목록에 없는 도구에만 참이다 — 이름만 보는 도구(메일 등)는 목록에 있으면 대상이 달라도 실행된다(지우기만 대상 대조).
+    // 글로만 물으면 멈춘 쓰기가 남지 않아 그 답은 허락이 되지 않으므로, 목록에 없는 도구는 불러 멈춘 뒤 묻게 한다.
+    // 목록이 없으면 「위 목록」을 가리키지 않는다. 멈춤 도구를 부르는 것은 실행이 아니라 CONFIRM_REASK 의 「하지 말고」와 어긋나지 않는다.
+    `- ${lines.length ? '위 목록에 없는 도구의 ' : ''}되돌릴 수 없는 쓰기(${TEST_GATED_DESC})는 답이 하지 말라고 했으면 부르지 않습니다. 필요하면 그 도구를 그대로 부르세요 — 실행하지 않고 멈추고 기록합니다. ` +
+    `이렇게 부르는 것은 실행이 아니므로, 이슈 본문이 쓰기 전에 확인을 받으라고 한 쓰기라도 부릅니다. ` +
+    `그 뒤 최종 답변 첫 줄을 \`${RECURRING_QUESTION_MARKER}\` 로 시작해 물으세요. 글로만 묻는 것으로는 그 쓰기의 허락이 생기지 않습니다.\n` +
+    (permitted.some((a) => !checksTarget(a.tool))
+      ? `- 위 목록의 도구로 확인받지 않은 다른 쓰기(예: 확인받지 않은 받는 사람에게 메일 보내기. 답이 바꾸라고 한 부분은 제외)는 도구를 부르지 말고 ` +
+        `최종 답변 첫 줄을 \`${RECURRING_QUESTION_MARKER}\` 로 시작해 글로 물으세요(이 경우는 「멈춤」 결과가 없어도 묻습니다) — 지우기가 아닌 도구는 이름만 보고 실행합니다. ` +
+        `다음 이어 처리에서 그 도구를 부르면 멈추고 확인합니다.\n`
+      : '') +
     testWritesRule(false)
   );
 }
@@ -328,13 +342,13 @@ const DECISION_FOLLOW_UP_RULE =
   `- ${CONFIRM_REASK}`;
 
 // WP-1312·WP-1313: `[확인 필요]` 질문(본문이 확인을 받으라고 한 쓰기, 테스트 실행이 멈춘 쓰기)의 이어 처리에서 답이 애매할 때 — 같은 표지로 다시 묻는다.
-// 「정해 주세요」로 다시 물으면 run-recurring 이 멈춘 쓰기 목록 없이 질문을 보고해, 테스트 질문의 멈춘 쓰기가 사라진다(WP-1376 리뷰).
+// 「정해 주세요」로 다시 물으면 다음 이어 처리가 확인 규칙이 아니라 「고른 항목만 처리」 규칙으로 간다(WP-1376 리뷰).
 const CONFIRM_FOLLOW_UP_RULE = `- 답만으로 정할 수 없거나 ${CONFIRM_REASK}`;
 
-// 남겼던 질문이 「정해 주세요」 질문인지 — 질문 글이 그 절로 끝나고, 테스트 실행이 멈춘 쓰기(확인받을 쓰기)가 없을 때. 멈춘 쓰기가 실린 질문은
-// `[확인 필요]` 질문이라 같은 표지로 다시 물어야 멈춘 쓰기 목록이 이어진다.
+// 남겼던 질문이 「정해 주세요」 질문인지 — 질문 글이 그 절로 끝나고, 테스트 실행이 멈춘 쓰기(확인받을 쓰기)가 없을 때(WP-3613: 허락 없음 표지만
+// 있는 것도 없는 것이다). 멈춘 쓰기가 실린 질문은 `[확인 필요]` 질문이다.
 function isDecisionQuestion(f: NonNullable<IssueRecurringRunPayload['followUp']>): boolean {
-  return (f.permittedActions ?? []).length === 0 && hasDecisionSection(f.question);
+  return (f.permittedActions ?? []).every((a) => a.tool === NO_PERMIT.tool) && hasDecisionSection(f.question);
 }
 
 // WP-1312: 회차가 남긴 질문에 반복을 저장한 사람이 답해 이어 하는 실행의 지시문. 회차와 같은 신원·권한·도구로 돌고 결과가 이슈 챗에 남는 것도 같다 —
