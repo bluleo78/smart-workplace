@@ -6,7 +6,7 @@
  */
 export const CONFIRM_DELETE_DIALOG_TESTID = 'calendar-confirm-delete-dialog'
 
-/** 일정 창의 data-testid — EventDialog 와 아래 판정이 같은 값을 쓴다. 단일→반복 저장 뒤 닫힘이 초점 복귀 계기다(WP-3559). */
+/** 일정 창의 data-testid — EventDialog 와 아래 판정이 같은 값을 쓴다. 단일 일정 저장 뒤 닫힘이 초점 복귀 계기다(WP-3559). */
 export const EVENT_DIALOG_TESTID = 'calendar-event-dialog'
 
 /**

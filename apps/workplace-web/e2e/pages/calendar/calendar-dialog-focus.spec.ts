@@ -213,3 +213,75 @@ test('일정 창 퇴장 애니메이션보다 재조회가 먼저 와도 반복�
   await expect(page.getByTestId('calendar-event-dialog')).toBeHidden({ timeout: 10_000 })
   await expect(page.getByTestId(REFETCHED_CHIP)).toBeFocused()
 })
+
+// WP-3559 리뷰 후속 — 단일 일정의 날짜를 옮겨 저장하면 칩이 다른 칸에 새로 그려져 초점이 body 로 떨어졌다.
+// PATCH 는 요청 본문을 합쳐 새 버전으로 답하고, 그 뒤 목록은 release 를 부를 때까지 붙들었다 준다. start·end 는 폼에 넣을 값(현지 시각, 종일이면 날짜).
+async function openAndMove(page: Page, { start, end, view = 'month', opened = calendarEvent() }: { start: string; end: string; view?: string; opened?: CalendarEvent }) {
+  await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
+  let saved: CalendarEvent | null = null
+  const held = gate()
+  await page.route(
+    (url) => url.pathname === '/api/v1/calendar/events' || url.pathname === '/api/v1/calendar/events/1',
+    async (route) => {
+      const method = route.request().method()
+      const isList = new URL(route.request().url()).pathname === '/api/v1/calendar/events'
+      if (method === 'PATCH') {
+        saved = calendarEvent({ ...opened, ...route.request().postDataJSON(), id: 1, updatedAt: '2026-06-10T03:00:00Z' })
+        return route.fulfill({ json: saved })
+      }
+      if (method !== 'GET') return route.fallback()
+      if (!isList) return route.fulfill({ json: saved ?? opened })
+      if (!saved) return route.fulfill({ json: [opened] })
+      await held.p
+      // 서버는 요청한 기간에 걸치는 일정만 준다 — 화면 밖 달로 옮긴 일정은 목록에 없다.
+      const to = new URL(route.request().url()).searchParams.get('to')
+      // 제목을 다르게 줘 재조회가 화면에 그려진 때를 테스트가 알 수 있게 한다.
+      return route.fulfill({ json: to && new Date(saved.startsAt) >= new Date(to) ? [] : [{ ...saved, title: '재조회한 회의' }] })
+    },
+  )
+  await page.goto('/calendar')
+  await page.getByTestId(`calendar-view-${view}-btn`).click()
+  await expect(page.getByTestId(`calendar-view-${view}`)).toBeVisible()
+
+  const chip = page.getByTestId('calendar-event-1').first()
+  await chip.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('calendar-event-dialog')).toBeVisible()
+  await page.getByTestId('calendar-form-start').fill(start)
+  await page.getByTestId('calendar-form-end').fill(end)
+  await page.getByTestId('calendar-form-submit').click()
+  await expect(page.getByTestId('calendar-event-dialog')).toBeHidden()
+  return held.release
+}
+
+test('단일 일정의 날짜를 옮겨 저장하면 초점이 옮겨 간 칸의 칩에 있고, 늦은 재조회 뒤에도 남는다 (WP-3559)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  const release = await openAndMove(page, { start: '2026-06-17T10:00', end: '2026-06-17T11:00' })
+  const moved = page.getByTestId('calendar-cell-2026-06-17').getByTestId('calendar-event-1')
+  await expect(moved).toBeFocused()
+
+  release()
+  await expect(moved).toContainText('재조회한 회의')
+  await expect(moved).toBeFocused()
+})
+
+test('단일 일정을 화면에 없는 달로 옮겨 저장하면 초점이 원래 날짜 칸으로 간다 (WP-3559)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  const release = await openAndMove(page, { start: '2026-09-17T10:00', end: '2026-09-17T11:00' })
+  release()
+  await expect(page.getByTestId('calendar-event-1')).toHaveCount(0)
+  await expect(page.getByTestId('calendar-cell-2026-06-10')).toBeFocused()
+})
+
+test('주 보기에서 보이지 않는 시각으로 옮겨 저장하면 초점을 받은 칩이 화면에 보인다 (WP-3559)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await openAndMove(page, { view: 'week', start: '2026-06-12T22:00', end: '2026-06-12T23:00' })
+  const moved = page.getByTestId('calendar-event-1')
+  await expect(moved).toBeFocused()
+  await expect(moved).toBeInViewport()
+})
+
+// 주 보기의 여러 날 종일 막대는 날짜 칸 밖(겹층)에 그려져 연 칸이 없다 — 하루로 줄이면 막대 대신 날짜 칸에 칩이 새로 생긴다.
+test('주 보기의 여러 날 종일 막대를 하루로 줄여 저장하면 초점이 새 칩에 있다 (WP-3559)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  const opened = calendarEvent({ allDay: true, startsAt: '2026-06-08T15:00:00Z', endsAt: '2026-06-11T15:00:00Z' })
+  await openAndMove(page, { view: 'week', opened, start: '2026-06-09', end: '2026-06-09' })
+  await expect(page.getByTestId('calendar-allday-bars')).toHaveCount(0)
+  await expect(page.getByTestId('calendar-event-1')).toBeFocused()
+})

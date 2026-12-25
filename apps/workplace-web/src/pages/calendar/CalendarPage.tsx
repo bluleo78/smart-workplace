@@ -127,15 +127,15 @@ function openerOutsidePopover(el: HTMLElement | null): HTMLElement | null {
  * 칸 밖(날짜를 옮긴 경우)의 같은 일정 칩은 다른 회차일 수 있어 고르지 않고 칸으로 폴백한다. 칩 test id 는 일정 id 로 시작하고 반복 회차는 뒤에 날짜가 붙는다.
  * 목록 루트(data-opener-area="list" — 날짜 구분 없이 모든 회차가 든다)는 찾는 범위에서 뺀다 — 넣으면 화면 밖 다른 회차(예: 첫 회차)로 초점이 간다.
  * 목록 루트는 칩이 사라졌을 때의 초점 폴백(OPENER_AREA_SELECTOR)으로만 쓴다.
+ * followMoved: 단일 일정이면 같은 id 의 칩이 곧 그 일정이라, 연 칸에 없으면 날짜를 옮겨 간 칸의 칩을 고른다(WP-3559).
  */
-function findSameEventChip(eventId: number | null, areas: HTMLElement[]): HTMLElement | null {
+function findSameEventChip(eventId: number | null, areas: HTMLElement[], followMoved: boolean): HTMLElement | null {
   if (eventId == null) return null
   const scopes = areas.filter((a) => a.isConnected && a.dataset.openerArea !== 'list')
-  if (scopes.length === 0) return null
   const chips = Array.from(
     document.querySelectorAll<HTMLElement>(`[data-testid="calendar-event-${eventId}"], [data-testid^="calendar-event-${eventId}-"]`),
   )
-  return chips.find((c) => scopes.some((a) => a.contains(c))) ?? null
+  return chips.find((c) => scopes.some((a) => a.contains(c))) ?? (followMoved ? chips[0] : null) ?? null
 }
 
 /** 일정 칩이 든 칸 — 월 보기 날짜 칸(gridcell)·주간 보기 날짜 열(data-move-day)·목록(데스크톱 목록 루트·모바일 날짜 묶음의 data-opener-area). 칩이 사라져도 초점을 받을 자리(WP-2606). */
@@ -335,8 +335,15 @@ export function CalendarPage() {
   const openerRef = useRef<HTMLElement | null>(null)
   // 두 번째 단계(범위 선택·삭제 확인)가 성공해 일정 창이 닫힌 뒤 초점을 돌려줄 대상 — 성공 순간 연 칩과 그 칩을 품은 칸들(안쪽부터)을 옮겨 담고, 돌려줬거나 사용자가 옮겼으면 비운다.
   // eventId: 저장으로 바뀐 일정의 id(삭제면 없음) — 「이후 모든 일정」처럼 id·회차가 바뀌어 연 칩이 사라져도 새 칩을 다시 찾는다.
+  // followMoved: 단일 일정 저장이면 참 — 날짜를 옮겨 다른 칸에 그려진 칩도 찾는다(WP-3559).
   // given: 우리가 초점을 준 요소 — 목록이 갱신되며 그 요소가 사라질 때까지 지켜보기 위해 기억한다.
-  const pendingRestore = useRef<{ el: HTMLElement | null; areas: HTMLElement[]; eventId: number | null; given: HTMLElement | null } | null>(null)
+  const pendingRestore = useRef<{
+    el: HTMLElement | null
+    areas: HTMLElement[]
+    eventId: number | null
+    followMoved: boolean
+    given: HTMLElement | null
+  } | null>(null)
   // pendingRestore 를 거두는 함수(사용자 입력 감시 해제 포함) — 새 성공·페이지 이탈 때 부른다.
   const forgetPending = useRef<(() => void) | null>(null)
   // 새 일정 창은 CalendarCreateEventDialog 가 상태를 갖는다(WP-2544) — 페이지는 핸들만 들고, 열림은 AI 컨텍스트용 스토어로만 알린다.
@@ -828,7 +835,7 @@ export function CalendarPage() {
   // 주소에서 일정이 빠지면(최종 닫힘) 연 요소 기억을 비운다 — 기억은 한 열림 동안만 쓴다. 비워 두지 않으면 뒤로·앞으로 가기로
   // 같은 일정을 다시 열 때(openEdit 을 거치지 않음) 예전 칩으로 초점이 간다. EventDialog 가 닫히는 순간 값을 이미 잡아 둔다.
   // 두 번째 단계(삭제 확인·범위 선택)가 성공해 닫힐 때의 초점 복귀는 여기서 하지 않는다 — 그 경로는 EventDialog 가 이미 숨어 있어 페이지가 직접 돌려준다(restorePending, WP-2606).
-  // 단일→반복 저장도 연 칩이 바뀌어 페이지가 돌려준다(WP-3559).
+  // 단일 일정 저장도 연 칩이 바뀌거나 다른 칸으로 옮겨 가 페이지가 돌려준다(WP-3559).
   useEffect(() => {
     if (eventIdParam == null) openerRef.current = null
   }, [eventIdParam])
@@ -946,10 +953,12 @@ export function CalendarPage() {
       return false
     }
     // 칩 → 같은 일정의 새 칩 → 칸 → 바깥 칸 순으로 아직 DOM 에 남은 첫 곳(모바일 목록은 그날 마지막 일정을 지우면 날짜 묶음도 사라져 목록 루트까지 올라간다).
-    const chip = pending.el?.isConnected ? pending.el : findSameEventChip(pending.eventId, pending.areas)
+    const chip = pending.el?.isConnected ? pending.el : findSameEventChip(pending.eventId, pending.areas, pending.followMoved)
     const area = pending.areas.find((a) => a.isConnected)
     if (chip) {
       chip.focus({ preventScroll: true })
+      // 옮겨 간 칩은 보던 자리 밖(다른 시각·먼 날짜)일 수 있다 — 초점이 화면 밖에 숨지 않게 안 보일 때만 스크롤한다(WP-3559).
+      if (chip !== pending.el && !pending.areas.some((a) => a.contains(chip))) chip.scrollIntoView({ block: 'nearest', inline: 'nearest' })
       pending.given = chip
     } else if (area) {
       // 칸·목록처럼 탭 순서에 없는 컨테이너는 그 순간만 tabindex 를 달아 받는다.
@@ -1166,15 +1175,17 @@ export function CalendarPage() {
     }
     const stillOpen = watchOpen(editing)
     const { updatedAt: version, startsAt: openedStartsAt } = latestOf(editing)
-    // 반복으로 바꾸면 저장 응답이 캐시에서 첫 회차 모양이 돼 성공 시점엔 연 칩이 이미 없다 — 칸은 보낼 때 구해 둔다(WP-3559).
-    const recurringAreas = !editing.recurrenceRule && body.recurrenceRule ? openerAreas(openerRef.current) : null
+    // 단일 일정을 반복으로 바꾸거나 날짜를 옮기면 저장 응답이 캐시에 합쳐지며 성공 시점엔 연 칩이 이미 없다 — 칸은 보낼 때 구해 둔다(WP-3559).
+    // 연 칩이 없으면(딥링크로 염) 돌려줄 자리도 없어 전처럼 닫기만 한다.
+    const singleAreas = openerRef.current && !editing.recurrenceRule ? openerAreas(openerRef.current) : null
     update.mutate(
       { id: editing.id, body, expectedUpdatedAt: version, openedStartsAt },
       // 다른 사람이 먼저 고친 충돌이면 옛 내용 폼을 닫는다 — 안내 토스트·목록 갱신은 훅이 한다(WP-1920).
       {
         onSuccess: (updated) => {
           if (!stillOpen()) adoptSavedEdit(updated, { target: editing, version, body })
-          else if (recurringAreas) closeAndRestoreFocus(false, updated.id, closeDialog, recurringAreas)
+          // 반복이 된 일정은 다른 칸의 칩이 다른 회차라 따라가지 않는다.
+          else if (singleAreas) closeAndRestoreFocus(false, updated.id, closeDialog, singleAreas, !body.recurrenceRule)
           else closeDialog()
         },
         onError: (e) => {
@@ -1195,18 +1206,20 @@ export function CalendarPage() {
     setConfirmDeleteOpen(true)
   }
 
-  // 2단계가 끝난 뒤(성공, 삭제·범위 수정의 충돌 — WP-3558)나 단일→반복 저장(WP-3559) 성공 뒤 닫기 — 일정 상세를 일반 닫기 규칙으로 닫고 초점을 돌려줄 자리를 기억한다(WP-2606).
+  // 2단계가 끝난 뒤(성공, 삭제·범위 수정의 충돌 — WP-3558)나 단일 일정 저장(WP-3559) 성공 뒤 닫기 — 일정 상세를 일반 닫기 규칙으로 닫고 초점을 돌려줄 자리를 기억한다(WP-2606).
   // deleted: 삭제 성공이면 연 칩은 곧 사라지므로 칩에 먼저 초점을 주지 않고 바로 칸으로 보낸다. eventId: 저장 성공이면 저장된 일정 id.
   // close: 일정 창을 닫는 함수 — 삭제 응답과 충돌은 그때의 최신 것을 넘긴다(WP-3493).
-  // areas: 연 칩을 품은 칸들. 2단계는 응답 순간에도 칩이 DOM 에 있어(목록 무효화를 기다리지 않는다) 여기서 구하고, 단일→반복은 보낼 때 구해 넘긴다.
+  // areas: 연 칩을 품은 칸들. 2단계는 응답 순간에도 칩이 DOM 에 있어(목록 무효화를 기다리지 않는다) 여기서 구하고, 단일 일정 저장은 보낼 때 구해 넘긴다.
+  // followMoved: 연 칸에 없으면 옮겨 간 칸의 칩을 찾는다 — 단일 일정으로 남는 저장만 참이다.
   const closeAndRestoreFocus = (
     deleted: boolean,
     eventId: number | null,
     close: () => void = closeDialog,
     areas: HTMLElement[] = openerAreas(openerRef.current),
+    followMoved = false,
   ) => {
     const opener = openerRef.current
-    const pending = { el: deleted ? null : opener, areas, eventId, given: null as HTMLElement | null }
+    const pending = { el: deleted ? null : opener, areas, eventId, followMoved, given: null as HTMLElement | null }
     pendingRestore.current = pending
     close()
     restorePending(true)

@@ -146,7 +146,7 @@ interface EventDialogProps {
   restoreFocusTo?: React.RefObject<HTMLElement | null>
   /**
    * 최종 닫힘에서 호출부가 초점을 직접 돌려줄 기회 — 돌려줬으면 true (WP-3559).
-   * 단일→반복 저장은 연 칩이 창보다 먼저 사라지거나 뒤의 재조회로 바뀌어, 어느 칩이 받을지는 호출부만 안다.
+   * 단일 일정을 반복으로 바꾸거나 날짜를 옮긴 저장은 연 칩이 창보다 먼저 사라지거나 뒤의 재조회로 바뀌어, 어느 칩이 받을지는 호출부만 안다.
    */
   restoreFocus?: () => boolean
   /**
