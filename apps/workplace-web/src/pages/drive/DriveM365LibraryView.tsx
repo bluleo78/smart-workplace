@@ -52,6 +52,7 @@ import {
   officeEditUrl,
   parseAccount,
 } from '@/lib/m365Drive'
+import { useUnavailableWithoutData } from '@/lib/queryFailure'
 import { cn } from '@/lib/utils'
 import type { SharePointItem } from '@/types/m365Drive'
 
@@ -168,9 +169,10 @@ export function DriveM365LibraryView() {
   const keptItem = kept && kept.scope === keptScope ? kept.item : null
   const needsItem = !!preview && !!data?.truncated && !listed.some((it) => it.id === preview)
   const itemQuery = useM365Item(driveId, preview ?? '', account, needsItem)
-  // 추가 항목 조회의 진행·실패는 그 조회가 필요할 때만 뜻이 있다.
-  const itemLoading = needsItem && itemQuery.isPending
-  const itemFailed = needsItem && itemQuery.isError
+  // 항목 조회의 끊김·실패 안내는 그 조회가 필요할 때만 뜻이 있다. 끊김은 다시 받는 동안에도 잇는다(WP-3565).
+  const itemScope = `${driveId}|${preview ?? ''}|${account ?? ''}`
+  const itemNotReceived = useUnavailableWithoutData(itemQuery, itemScope)
+  const itemUnavailable = needsItem && itemNotReceived
   // 받은 항목은 지금 폴더의 파일일 때만 쓴다 — 부모(path 끝에서 두 번째, 없으면 루트)가 지금 폴더와 다르면 다른 폴더 파일을 엿보게 되므로 없는 파일로 본다.
   const fetched = needsItem ? itemQuery.data : undefined
   const fetchedItem =
@@ -187,8 +189,8 @@ export function DriveM365LibraryView() {
     list: files,
     toItem,
     currentKey: preview ? M365_VIEWER_KEY_PREFIX + preview : null,
-    // 추가 항목 조회가 끝나기 전에는 「찾을 수 없습니다」를 띄우지 않는다.
-    ready: (query.isSuccess || query.isError) && !itemLoading,
+    // 「찾을 수 없습니다」는 목록(필요하면 추가 항목도)을 받은 뒤에만 — 실패·끊김은 없는 파일의 근거가 아니다(WP-3565).
+    ready: data !== undefined && (!needsItem || itemQuery.data !== undefined),
     openKey: (k) => previewParam.open(k.slice(M365_VIEWER_KEY_PREFIX.length)),
   })
 
@@ -313,7 +315,7 @@ export function DriveM365LibraryView() {
   let body
   // 실패·로딩 안내는 파일 링크 화면과 같은 컴포넌트가 그린다.
   if (!data) {
-    body = <M365QueryState query={query} />
+    body = <M365QueryState query={query} scope={`${driveId}|${itemId ?? ''}|${account ?? ''}`} />
   } else {
     body = (
       <>
@@ -495,13 +497,9 @@ export function DriveM365LibraryView() {
           linkPath={viewer.current ? m365FilePath(driveId, viewer.current.id) : undefined}
         />
       )}
-      {viewer.missing &&
-        (itemFailed ? (
-          // 항목 조회 자체가 실패했으면 「찾을 수 없음」이 아니라 파일 링크 화면과 같은 실패 안내.
-          <M365QueryState query={itemQuery} />
-        ) : (
-          <ViewerNotFound onClose={previewParam.close} />
-        ))}
+      {viewer.missing && <ViewerNotFound onClose={previewParam.close} />}
+      {/* 항목 조회가 실패·끊겼으면 파일 링크 화면과 같은 안내(WP-3565). */}
+      {!viewer.bundle && itemUnavailable && <M365QueryState query={itemQuery} scope={itemScope} failedTitle="파일을 불러오지 못했습니다" />}
     </Page>
   )
 }

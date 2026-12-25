@@ -6,7 +6,7 @@ import { LIST_PAUSED_DESCRIPTION, LIST_PAUSED_LABEL } from '@/hooks/useNextPageR
 import { failedWithoutData, pausedWithoutData, useInterruptedWithoutData } from '@/lib/queryFailure'
 
 /** 판정과 다시 시도에 쓰는 필드만 — useQuery·useInfiniteQuery 결과를 그대로 넘긴다. */
-type ListQuery = Pick<
+export type ListQuery = Pick<
   UseQueryResult<unknown>,
   'data' | 'errorUpdateCount' | 'isPlaceholderData' | 'fetchStatus' | 'isError' | 'isFetching' | 'refetch'
 >

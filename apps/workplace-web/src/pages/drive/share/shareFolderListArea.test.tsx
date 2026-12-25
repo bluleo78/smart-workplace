@@ -20,7 +20,18 @@ describe('긴 이름 툴팁', () => {
     }
     render(
       <ShareFolderListArea
-        listing={{ data, error: null, isPending: false, refetch: vi.fn() }}
+        listing={{
+          data,
+          error: null,
+          isPending: false,
+          errorUpdateCount: 0,
+          isPlaceholderData: false,
+          fetchStatus: 'idle',
+          isError: false,
+          isFetching: false,
+          refetch: vi.fn(),
+        }}
+        folder={null}
         downloadingId={null}
         onOpenFolder={vi.fn()}
         onPreview={vi.fn()}

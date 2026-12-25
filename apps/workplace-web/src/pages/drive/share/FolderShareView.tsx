@@ -42,7 +42,7 @@ export function FolderShareView({
   onUnauthorized: () => void
 }) {
   // 열람 상태(폴더·목록·뷰어·내려받기)는 훅 — 드라이브 안 읽기 전용 화면과 같은 로직을 쓴다(WP-1540).
-  const { goTo, listing, items, viewerIndex, setViewerIndex, downloadingId, downloadError, download } = useShareFolderBrowser({
+  const { folder, goTo, listing, items, viewerIndex, setViewerIndex, downloadingId, downloadError, download } = useShareFolderBrowser({
     token,
     viewToken,
     onUnauthorized,
@@ -103,6 +103,7 @@ export function FolderShareView({
 
       <ShareFolderListArea
         listing={listing}
+        folder={folder}
         downloadingId={downloadingId}
         onOpenFolder={goTo}
         onPreview={(i) => setViewerIndex(i)}

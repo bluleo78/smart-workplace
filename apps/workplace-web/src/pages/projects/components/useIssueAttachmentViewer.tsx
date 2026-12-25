@@ -40,19 +40,21 @@ export function useIssueAttachmentViewer(projectKey: string, number: number): {
     [projectKey, number],
   );
   // 이 화면이 여는 키(file:·drive:)만 다룬다 — 다른 용도의 ?preview 값을 "찾을 수 없음"으로 안내하지 않게.
-  const ownKey = parseViewerKey(previewParam.value) != null ? previewParam.value : null;
+  const parsedKey = parseViewerKey(previewParam.value);
+  const ownKey = parsedKey != null ? previewParam.value : null;
   // 열어 둔 드라이브 링크가 잠긴 채로 다시 읽히면 스냅숏을 버린다(WP-3411). 그냥 빠진 것(제거·재조회)은 유지한다.
   const isRevoked = useCallback(
     (t: IssueAttachment | OpenDriveLink) =>
       'driveFileId' in t && (driveQ.data ?? []).some((l) => l.linkId === t.linkId && l.locked),
     [driveQ.data],
   );
+  // 「없는 파일」 판정은 그 키를 담는 목록을 받은 뒤에만 한다 — 받지 못한 목록은 근거가 아니다(IssueAttachmentLoadError 가 알린다, WP-3565).
+  const keyQuery = parsedKey?.kind === 'drive' ? driveQ : q;
   const viewer = useViewerBundle({
     list: sources,
     toItem,
     currentKey: ownKey,
-    // 두 조회가 모두 끝나면(실패 포함) 판정한다 — 하나가 실패해도 딥링크가 뷰어도 안내도 없이 낡은 ?preview 로 남지 않게.
-    ready: (q.isSuccess || q.isError) && (driveQ.isSuccess || driveQ.isError),
+    ready: keyQuery.data !== undefined,
     openKey: previewParam.open,
     isRevoked,
   });

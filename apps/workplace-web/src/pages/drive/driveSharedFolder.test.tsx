@@ -7,7 +7,9 @@ import { Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 import { setAccessToken } from '@/api/client'
+import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
+import { controlOnline, pausedStatuses } from '@/test/offline'
 import { renderScreen } from '@/test/renderScreen'
 import type { SharedWithMeItem } from '@/types/drive'
 
@@ -398,6 +400,7 @@ describe('드라이브 공유 폴더 화면 — 실패 뒤 다시 시도하는 �
     await act(async () => { release() })
     expect(await screen.findByTestId('share-file-row-31')).toBeInTheDocument()
     expect(screen.queryByTestId('drive-shared-error')).toBeNull()
+    await waitFor(() => expect(screen.getByTestId('drive-shared-folder-view').contains(document.activeElement)).toBe(true))
   })
 
   test('WP-1788 폴더 정보가 일반 오류 — 다시 시도하는 동안 안내·초점 유지, 응답 뒤 폴더 화면', async () => {
@@ -421,5 +424,101 @@ describe('드라이브 공유 폴더 화면 — 실패 뒤 다시 시도하는 �
     // 성공한 뒤 초점은 버려지지 않고(body 가 아니라) 새 폴더 화면 안의 조작 요소로 옮겨진다.
     const view = screen.getByTestId('drive-shared-folder-view')
     await waitFor(() => expect(view.contains(document.activeElement)).toBe(true))
+  })
+})
+
+describe('드라이브 공유 폴더 화면 — 연결이 끊긴 채 열기(WP-3565)', () => {
+  const { goOffline, goOnline } = controlOnline()
+
+  test('끊긴 채 열면 「불러오는 중…」 대신 끊김을 알리고, 다시 연결되면 폴더를 보인다', async () => {
+    goOffline()
+    const hold = gate()
+    let listCalls = 0
+    renderFolderView({
+      extra: [
+        http.get('/api/v1/drive/shared-with-me', async () => {
+          listCalls += 1
+          await hold.promise
+          return HttpResponse.json([folderItem()])
+        }),
+      ],
+    })
+
+    expect(await screen.findByTestId('drive-shared-error')).toHaveTextContent(LIST_PAUSED_LABEL)
+    expect(screen.queryByText('불러오는 중…')).toBeNull()
+    await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
+
+    // 다시 연결돼 받는 동안에도 안내가 남는다.
+    goOnline()
+    await waitFor(() => expect(listCalls).toBe(1))
+    expect(screen.getByTestId('drive-shared-error')).toHaveTextContent(LIST_PAUSED_LABEL)
+    expect(screen.queryByText('불러오는 중…')).toBeNull()
+
+    await act(async () => { hold.release() })
+    expect(await screen.findByText('a.txt')).toBeInTheDocument()
+    expect(screen.getByTestId('drive-shared-folder-view')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-shared-error')).toBeNull()
+    expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(0)
+  })
+
+  test('목록은 있는데 공유 정보 조회가 끊기면 끊김 안내와 「공유받은 항목으로」를 보인다', async () => {
+    const hold = gate()
+    let listCalls = 0
+    const { calls } = renderFolderView({
+      extra: [
+        http.get('/api/v1/drive/shared-with-me', async () => {
+          listCalls += 1
+          await hold.promise
+          return HttpResponse.json([folderItem()])
+        }),
+      ],
+    })
+    await waitFor(() => expect(listCalls).toBe(1))
+    goOffline()
+    await act(async () => { hold.release() })
+
+    expect(await screen.findByTestId('drive-shared-folder-error')).toHaveTextContent(LIST_PAUSED_LABEL)
+    expect(screen.getByRole('link', { name: '공유받은 항목으로' })).toHaveAttribute('href', '/drive/shared')
+    expect(screen.queryByText('불러오는 중…')).toBeNull()
+    await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
+    expect(calls.info).toBe(0)
+
+    goOnline()
+    expect(await screen.findByTestId('share-file-row-31')).toBeInTheDocument()
+    expect(screen.getByTestId('drive-shared-folder-view')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-shared-folder-error')).toBeNull()
+  })
+
+  test('폴더 화면에서 끊긴 채 하위 폴더 「1월」로 들어가면 목록 자리에 끊김을 알린다', async () => {
+    const hold = gate()
+    let janCalls = 0
+    const { user, calls } = renderFolderView({
+      extra: [
+        http.get(`${PUBLIC}/children`, async ({ request }) => {
+          if (new URL(request.url).searchParams.get('folder') !== '6') return HttpResponse.json(rootListing)
+          janCalls += 1
+          await hold.promise
+          return HttpResponse.json(janListing)
+        }),
+      ],
+    })
+    await screen.findByTestId('share-file-row-31')
+    // info 성공 뒤의 목록 재조회까지 끝난 다음 끊는다.
+    await waitFor(() => expect(calls.list).toBe(2))
+    goOffline()
+    await user.click(screen.getByRole('button', { name: '1월 폴더 열기' }))
+
+    expect(await screen.findByTestId('share-folder-list-error')).toHaveTextContent(LIST_PAUSED_LABEL)
+    expect(screen.queryByText('불러오는 중…')).toBeNull()
+    await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
+
+    goOnline()
+    await waitFor(() => expect(janCalls).toBe(1))
+    expect(screen.getByTestId('share-folder-list-error')).toHaveTextContent(LIST_PAUSED_LABEL)
+    expect(screen.queryByText('불러오는 중…')).toBeNull()
+
+    await act(async () => { hold.release() })
+    expect(await screen.findByText('x.txt')).toBeInTheDocument()
+    expect(screen.queryByTestId('share-folder-list-error')).toBeNull()
   })
 })

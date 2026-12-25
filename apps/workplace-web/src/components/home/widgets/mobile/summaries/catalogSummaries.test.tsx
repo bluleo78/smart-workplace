@@ -1,12 +1,14 @@
-// 모바일 「이슈 목록」 타일 요약 — 저장한 뷰 모드(WP-2319). 데스크톱 본문과 같은 데이터·문구를 쓰는지 본다.
+// 모바일 타일 요약 — 「이슈 목록」의 저장한 뷰 모드(WP-2319)가 데스크톱 본문과 같은 데이터·문구를 쓰는지, 「드라이브」가 끊김을 알리는지(WP-3565) 본다.
 import { screen } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { expect, test } from 'vitest'
+import { describe, expect, test } from 'vitest'
 
+import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
+import { controlOnline } from '@/test/offline'
 import { renderScreen } from '@/test/renderScreen'
 import type { AccessibleSavedView } from '@/types/savedView'
 
-import { IssueListSummary } from './catalogSummaries'
+import { DriveSummary, IssueListSummary } from './catalogSummaries'
 
 const API = '/api/v1'
 const view = (over: Partial<AccessibleSavedView> & { id: number }): AccessibleSavedView => ({
@@ -52,4 +54,25 @@ test('뷰 목록을 받는 동안은 로딩', () => {
 test('savedViewId 없으면 기존처럼 /me/issues', async () => {
   renderScreen(ui({ assignee: 'me' }), { handlers: [http.get(`${API}/me/issues`, () => HttpResponse.json(page))] })
   expect(await screen.findByText(/뷰 결과 이슈/)).toBeInTheDocument()
+})
+
+describe('드라이브 요약 — 연결이 끊긴 채 열기(WP-3565)', () => {
+  const { goOffline, goOnline } = controlOnline()
+
+  test('「드라이브 공간 없음」이 아니라 끊김을 알리고, 다시 연결되면 공간 이름을 보인다', async () => {
+    goOffline()
+    renderScreen(<DriveSummary render={(d) => <div data-testid="s">{d.status}|{d.text}</div>} />, {
+      handlers: [
+        http.get(`${API}/drive/spaces`, () =>
+          HttpResponse.json([{ id: 1, name: '디자인팀', type: 'TEAM', ownerId: 1, role: 'VIEWER', archived: false, createdAt: '2024-01-01T00:00:00Z' }]),
+        ),
+      ],
+    })
+    expect(await screen.findByText(LIST_PAUSED_LABEL)).toBeInTheDocument()
+    expect(screen.queryByText('드라이브 공간 없음')).toBeNull()
+
+    goOnline()
+    expect(await screen.findByText(/디자인팀/)).toBeInTheDocument()
+    expect(screen.queryByText(LIST_PAUSED_LABEL)).toBeNull()
+  })
 })

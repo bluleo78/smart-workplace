@@ -16,8 +16,8 @@ export function DriveM365FileLink() {
   const query = useM365Item(driveId, itemId, account)
 
   const data = query.data
-  // 실패·로딩은 라이브러리 화면과 같은 안내로.
-  if (!data) return <M365QueryState query={query} />
+  // 실패·끊김·로딩은 라이브러리 화면과 같은 안내로.
+  if (!data) return <M365QueryState query={query} scope={`${driveId}|${itemId}|${account ?? ''}`} failedTitle="파일을 불러오지 못했습니다" />
   // 항목이 폴더면 그 폴더로 — 보기 창은 파일에만 있다.
   if (data.item.folder) return <Navigate replace to={m365FolderPath(driveId, data.item.id)} />
   // path 는 항목 자신을 포함하므로 부모는 끝에서 두 번째(없으면 라이브러리 루트).

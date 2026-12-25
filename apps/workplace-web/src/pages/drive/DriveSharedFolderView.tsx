@@ -14,14 +14,15 @@ import { fetchShareInfo, isShareFolderInfo, type ShareFolderInfo } from '@/api/d
 import { Breadcrumb, type BreadcrumbItem } from '@/components/layout/Breadcrumb'
 import { emptyStateDescriptionClass, emptyStateIconClass, emptyStateTitleClass } from '@/components/layout/empty-state'
 import { Page } from '@/components/layout/Page'
+import { ListPausedStatus } from '@/components/ListPausedStatus'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { AttachmentViewer } from '@/components/viewer/AttachmentViewer'
 import { driveKeys } from '@/hooks/queries/driveKeys'
 import { useSharedWithMe } from '@/hooks/queries/useSharedWithMe'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { useListUnavailable } from '@/hooks/useListUnavailable'
 import { resolveSharedTarget, SHARED_CLOSED_MESSAGE } from '@/lib/driveSharedWithMe'
-import { failedWithoutData } from '@/lib/queryFailure'
 import { cn } from '@/lib/utils'
 import type { SharedWithMeItem } from '@/types/drive'
 
@@ -64,11 +65,19 @@ function NoticeState({ testId, title, description, action }: { testId: string; t
 export function DriveSharedFolderView() {
   const { shareLinkId } = useParams()
   const list = useSharedWithMe()
+  // 첫 조회 실패·연결 끊김 안내 — 끊겨 멈춘 목록을 「불러오는 중…」으로 보이지 않는다(WP-3565).
+  const { paused, errorProps } = useListUnavailable(list, 'shared-with-me', '공유받은 항목을 불러오지 못했습니다')
 
-  // 1·2. 목록 실패(캐시된 목록이 없을 때만) / 불러오는 중.
+  // 1·2. 목록 실패·끊김(캐시된 목록이 없을 때만) / 불러오는 중.
   // 실패 먼저 — 다시 시도하면 status 가 pending 으로 돌아가 안내·초점을 잃는다(WP-881·WP-1788, lib/queryFailure).
-  if (failedWithoutData(list)) {
-    return <LoadErrorState title="공유받은 항목을 불러오지 못했습니다" queries={[list]} testId="drive-shared-error" />
+  if (errorProps) {
+    return (
+      <>
+        {/* 끊김 안내 읽기(WP-3565). */}
+        <ListPausedStatus paused={paused} />
+        <LoadErrorState {...errorProps} testId="drive-shared-error" />
+      </>
+    )
   }
   if (list.isPending) return <SharedLoading />
 
@@ -116,9 +125,12 @@ function SharedFolderGate({ item, token }: { item: SharedWithMeItem; token: stri
     gcTime: 0,
   })
 
+  const { paused, errorProps } = useListUnavailable(info, `${item.shareLinkId}:${token}`, '공유 폴더를 열지 못했습니다')
+
   // 실패 먼저 — 다시 시도하면 status 가 pending 으로 돌아가 안내·초점을 잃는다(WP-881·WP-1788, lib/queryFailure).
-  if (failedWithoutData(info)) {
-    const status = statusOf(info.error)
+  if (errorProps) {
+    // 끊김(WP-3565)은 상태 코드와 무관하게 끊김 안내 — 실패일 때만 코드로 가른다.
+    const status = errorProps.muted ? null : statusOf(info.error)
     // 막힘(폐기·만료·없음)과 다른 워크스페이스(403)는 안내 + 「공유받은 항목으로」, 그 밖은 다시 시도.
     const closed = status === 410 || status === 404
     if (closed || status === 403) {
@@ -134,7 +146,8 @@ function SharedFolderGate({ item, token }: { item: SharedWithMeItem; token: stri
     // 막다른 화면이 되지 않게 「공유받은 항목으로」는 함께 둔다.
     return (
       <>
-        <LoadErrorState title="공유 폴더를 열지 못했습니다" queries={[info]} testId="drive-shared-folder-error" />
+        <ListPausedStatus paused={paused} />
+        <LoadErrorState {...errorProps} testId="drive-shared-folder-error" />
         <div className="flex justify-center pb-8">
           <BackToSharedLink />
         </div>
@@ -229,6 +242,7 @@ function SharedFolderBody({ token, info }: { token: string; info: ShareFolderInf
           )}
           <ShareFolderListArea
             listing={listing}
+            folder={folder}
             downloadingId={downloadingId}
             onOpenFolder={goTo}
             // 공유 폴더 자체가 없어졌으면(예: 둘러보는 사이 휴지통으로) 「공유 폴더로」는 같은 실패를 다시 부를 뿐이라 목록으로 돌려보낸다.

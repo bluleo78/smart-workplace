@@ -18,6 +18,7 @@ import { useIsMobile } from '../../../hooks/useIsMobile';
 import { attachmentLimitLabel, notifyBlockedUpload } from '../../../lib/issueAttachmentUpload';
 import { IssueAttachmentDropzone } from './IssueAttachmentDropzone';
 import { IssueAttachmentList } from './IssueAttachmentList';
+import { IssueAttachmentLoadError } from './IssueAttachmentLoadError';
 import { useIssueAttachmentViewer } from './useIssueAttachmentViewer';
 
 export function IssueAttachmentStrip({
@@ -40,6 +41,8 @@ export function IssueAttachmentStrip({
   // WP-277: 통합 뷰어의 단일 소유자 — 업로드 칩 목록·드라이브 링크 목록 모두 이 하나의 URL·묶음 상태로 연다.
   const attachmentViewer = useIssueAttachmentViewer(projectKey, number);
   const [pickerOpen, setPickerOpen] = useState(false);
+  // 조회 실패 안내가 다시 불러온 첨부를 찾는 영역(WP-3565).
+  const sectionRef = useRef<HTMLElement>(null);
   // 모바일 「＋ 첨부」 액션 시트·숨은 파일 입력(WP-196).
   const [attachSheetOpen, setAttachSheetOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -78,7 +81,7 @@ export function IssueAttachmentStrip({
   const limitLabel = attachmentLimitLabel(attachmentCount, ATTACHMENT_MAX_PER_ISSUE);
 
   return (
-    <section aria-label="첨부" data-testid="issue-attachment-strip" className="space-y-2">
+    <section ref={sectionRef} aria-label="첨부" data-testid="issue-attachment-strip" className="space-y-2">
       {/* 편집 가능하면 0개여도 「첨부 0/20」 로 한도를 미리 알리고, 열람자는 첨부가 있을 때만 보인다. */}
       {(attachmentCount > 0 || canEditContent) && (
         <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
@@ -97,6 +100,8 @@ export function IssueAttachmentStrip({
         expectedCount={attachmentCount}
         onPreview={attachmentViewer.onPreview}
       />
+      {/* 업로드 첨부·드라이브 링크 조회의 실패·끊김 안내(WP-3565). */}
+      <IssueAttachmentLoadError projectKey={projectKey} number={number} containerRef={sectionRef} />
       {/* 모바일(WP-2118): 드롭존이 없으므로 같은 남은 개수 힌트(1~5)·한도 도달 문구를 첨부 단추 위에 보인다.
           한도 도달 때는 단추가 사라질 수 있어(드라이브 불가) 단추 조건과 따로 둔다. */}
       {canEditContent && isMobile && limitLabel && (

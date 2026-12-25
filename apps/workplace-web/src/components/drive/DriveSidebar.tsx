@@ -34,12 +34,12 @@ import {
 import { FormError, FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { RenameDialog } from '@/components/ui/rename-dialog'
+import { useListUnavailable } from '@/hooks/useListUnavailable'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { extractApiError, handleApiError } from '@/lib/api-error'
 import { canManageDriveSpace, hasDriveSpaceMembers, partitionSpaces,spaceDisplayName } from '@/lib/driveSpaces'
 import { formatStorageSize } from '@/lib/formatters'
 import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea'
-import { failedWithoutData } from '@/lib/queryFailure'
 import { SELECTED_NAV_CLASS } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
 
@@ -217,6 +217,8 @@ export function DriveSidebar() {
   // WP-63: 공간 목록 — useDriveSpaces(['drive','spaces']) 로 조회해 resource.changed 무효화 대상이 되게 한다.
   const spacesQuery = useDriveSpaces()
   const spaces = spacesQuery.data ?? EMPTY_SPACES
+  // 첫 조회 실패·연결 끊김 안내(WP-865·WP-3565).
+  const { errorProps: spacesErrorProps } = useListUnavailable(spacesQuery, 'drive-spaces', '공간 목록을 불러오지 못했습니다')
   // 「팀 공간 만들기」 단추 — 사이드바에 늘 있어, Microsoft 365 묶음이 통째로 사라질 때 초점을 받는다(WP-3421).
   const addSpaceButtonRef = useRef<HTMLButtonElement>(null)
   const queryClient = useQueryClient()
@@ -379,15 +381,9 @@ export function DriveSidebar() {
             <Plus className="h-4 w-4" />
           </button>
         </div>
-        {/* 첫 조회 실패는 공간 없는 새 사용자 화면과 구분해 안내 + 다시 시도(WP-865) */}
-        {failedWithoutData(spacesQuery) && (
-          <LoadErrorState
-            variant="inline"
-            title="공간 목록을 불러오지 못했습니다"
-            queries={[spacesQuery]}
-            testId="drive-spaces-error"
-          />
-        )}
+        {/* 첫 조회 실패·끊김은 공간 없는 새 사용자 화면과 구분해 안내 + 다시 시도(WP-865).
+            silent 를 주지 않는다 — 드라이브 첫 화면·모바일 목록에는 같은 끊김을 읽는 다른 status 가 없다(WP-3565). */}
+        {spacesErrorProps && <LoadErrorState variant="inline" testId="drive-spaces-error" {...spacesErrorProps} />}
         {/* WP-1774: nav 의 자식은 공간 목록뿐이라, 공간이 1건 이상일 때만 「드라이브 공간」 랜드마크를 낸다(빈 nav 방지). */}
         {primary.length > 0 && (
           <nav aria-label="드라이브 공간" className="mt-2 space-y-1" data-testid="drive-space-list">
