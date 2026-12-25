@@ -7,6 +7,7 @@ package com.workplace.jooq.tables.records;
 import com.workplace.jooq.tables.WikiHtmlDraft;
 
 import java.time.OffsetDateTime;
+import java.util.UUID;
 
 import org.jooq.Record2;
 import org.jooq.impl.UpdatableRecordImpl;
@@ -104,6 +105,34 @@ public class WikiHtmlDraftRecord extends UpdatableRecordImpl<WikiHtmlDraftRecord
         return (OffsetDateTime) get(5);
     }
 
+    /**
+     * Setter for <code>public.wiki_html_draft.session_token</code>.
+     */
+    public void setSessionToken(UUID value) {
+        set(6, value);
+    }
+
+    /**
+     * Getter for <code>public.wiki_html_draft.session_token</code>.
+     */
+    public UUID getSessionToken() {
+        return (UUID) get(6);
+    }
+
+    /**
+     * Setter for <code>public.wiki_html_draft.session_seq</code>.
+     */
+    public void setSessionSeq(Long value) {
+        set(7, value);
+    }
+
+    /**
+     * Getter for <code>public.wiki_html_draft.session_seq</code>.
+     */
+    public Long getSessionSeq() {
+        return (Long) get(7);
+    }
+
     // -------------------------------------------------------------------------
     // Primary key information
     // -------------------------------------------------------------------------
@@ -127,7 +156,7 @@ public class WikiHtmlDraftRecord extends UpdatableRecordImpl<WikiHtmlDraftRecord
     /**
      * Create a detached, initialised WikiHtmlDraftRecord
      */
-    public WikiHtmlDraftRecord(Long pageId, Long userId, Long tenantId, String htmlSource, Integer baseVersion, OffsetDateTime updatedAt) {
+    public WikiHtmlDraftRecord(Long pageId, Long userId, Long tenantId, String htmlSource, Integer baseVersion, OffsetDateTime updatedAt, UUID sessionToken, Long sessionSeq) {
         super(WikiHtmlDraft.WIKI_HTML_DRAFT);
 
         setPageId(pageId);
@@ -136,6 +165,8 @@ public class WikiHtmlDraftRecord extends UpdatableRecordImpl<WikiHtmlDraftRecord
         setHtmlSource(htmlSource);
         setBaseVersion(baseVersion);
         setUpdatedAt(updatedAt);
+        setSessionToken(sessionToken);
+        setSessionSeq(sessionSeq);
         resetTouchedOnNotNull();
     }
 }

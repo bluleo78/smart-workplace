@@ -17,6 +17,7 @@ import com.workplace.support.TestFixtures;
 import com.workplace.wiki.dto.CreatePageRequest;
 import com.workplace.wiki.dto.SaveHtmlPageRequest;
 import com.workplace.wiki.exception.WikiHtmlLockedException;
+import com.workplace.wiki.repository.WikiHtmlLockRepository;
 import com.workplace.wiki.service.WikiHtmlLockClock;
 import com.workplace.wiki.service.WikiHtmlPageService;
 import com.workplace.wiki.service.WikiPageService;
@@ -55,6 +56,7 @@ class WikiHtmlLockTest extends IntegrationTestBase {
   @Autowired WikiPageService pageService;
   @Autowired WikiHtmlPageService htmlPageService;
   @Autowired WikiHtmlLockClock lockClock;
+  @Autowired WikiHtmlLockRepository lockRepository;
 
   private static final String HTML_V1 = "<html><body><h1>회고</h1><p>처음</p></body></html>";
   private static final String HTML_A = "<html><body><h1>회고</h1><p>A 가 고침</p></body></html>";
@@ -282,6 +284,47 @@ class WikiHtmlLockTest extends IntegrationTestBase {
     acquire(bId).andExpect(status().isConflict());
   }
 
+  /** 겹친 편집 중 신호가 늦게 닿아도(같은 세션의 더 작거나 같은 순번) 임시 저장본을 덮지 않는다 — 신호 자체는 받아 잠금을 잇는다(WP-3482). */
+  @Test
+  void late_older_heartbeat_does_not_overwrite_newer_draft() throws Exception {
+    String a = acquireToken(aId);
+    int v = version();
+    assertThat(json(heartbeat(aId, a, HTML_B, v, 2L)).get("mine").asBoolean()).isTrue();
+    shiftClock(Duration.ofMinutes(8));
+    JsonNode late = json(heartbeat(aId, a, HTML_A, v, 1L).andExpect(status().isOk()));
+    assertThat(late.get("mine").asBoolean()).isTrue();
+    assertThat(draftHtml(aId)).isEqualTo(HTML_B);
+    shiftClock(Duration.ofMinutes(16));
+    acquire(bId).andExpect(status().isConflict());
+    heartbeat(aId, a, HTML_A, v, 2L).andExpect(status().isOk());
+    assertThat(draftHtml(aId)).isEqualTo(HTML_B);
+
+    heartbeat(aId, a, HTML_A, v, 3L).andExpect(status().isOk());
+    assertThat(json(acquire(aId)).get("draft").get("html").asString()).isEqualTo(HTML_A);
+  }
+
+  /** 다시 「편집」한 새 세션은 순번이 처음부터라도, 앞 세션의 순번과 상관없이 저장한다(WP-3482). */
+  @Test
+  void new_session_seq_starts_over() throws Exception {
+    int v = version();
+    heartbeat(aId, acquireToken(aId), HTML_A, v, 5L).andExpect(status().isOk());
+    heartbeat(aId, acquireToken(aId), HTML_B, v, 1L).andExpect(status().isOk());
+    assertThat(json(acquire(aId)).get("draft").get("html").asString()).isEqualTo(HTML_B);
+  }
+
+  /** 순번을 싣지 않는 신호(구 화면)는 전처럼 늘 덮는다(WP-3482). */
+  @Test
+  void heartbeat_without_seq_overwrites_as_before() throws Exception {
+    String a = acquireToken(aId);
+    int v = version();
+    heartbeat(aId, a, HTML_A, v, 2L).andExpect(status().isOk());
+    heartbeat(aId, a, HTML_B, v).andExpect(status().isOk());
+    assertThat(draftHtml(aId)).isEqualTo(HTML_B);
+    // 순번 없이 남긴 저장본에는 견줄 순번이 없다 — 작은 순번도 받는다.
+    heartbeat(aId, a, HTML_A, v, 1L).andExpect(status().isOk());
+    assertThat(draftHtml(aId)).isEqualTo(HTML_A);
+  }
+
   /** 스페이스 소유자는 남의 잠금을 강제로 풀 수 있고, 편집하던 사람의 임시 저장본은 남는다. 편집자·보는 사람은 403. */
   @Test
   void force_release_by_owner_only_keeps_draft() throws Exception {
@@ -422,6 +465,11 @@ class WikiHtmlLockTest extends IntegrationTestBase {
     return dsl.select(USER.NAME).from(USER).where(USER.ID.eq(userId)).fetchOne(USER.NAME);
   }
 
+  /** 세션을 바꾸지 않고(「편집」 없이) 임시 저장본의 소스를 본다. */
+  private String draftHtml(long userId) {
+    return lockRepository.findDraft(pageId, userId).orElseThrow().html();
+  }
+
   private void shiftClock(Duration d) {
     doReturn(Instant.now().plus(d)).when(lockClock).now();
   }
@@ -458,10 +506,19 @@ class WikiHtmlLockTest extends IntegrationTestBase {
 
   private ResultActions heartbeat(long userId, String token, String html, int baseVersion)
       throws Exception {
+    return heartbeat(userId, token, html, baseVersion, null);
+  }
+
+  /** seq 가 null 이면 필드를 싣지 않는다(구 화면의 신호). */
+  private ResultActions heartbeat(long userId, String token, String html, int baseVersion, Long seq)
+      throws Exception {
     Map<String, Object> body = new HashMap<>();
     body.put("token", token);
     body.put("html", html);
     body.put("baseVersion", baseVersion);
+    if (seq != null) {
+      body.put("seq", seq);
+    }
     return call(putJson("/api/v1/wiki/pages/" + pageId + "/html-lock", body), userId);
   }
 

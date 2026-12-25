@@ -159,21 +159,44 @@ public class WikiHtmlLockRepository {
     return DSL.notExists(DSL.selectOne().from(lock).where(lock.PAGE_ID.eq(pageId)).and(other));
   }
 
-  /** 임시 저장본을 남긴다(페이지×사람 한 줄 — 있으면 바꾼다). */
+  /**
+   * 임시 저장본을 남긴다(페이지×사람 한 줄 — 있으면 바꾼다). 순번(seq)이 있으면, 같은 편집 세션(token)이 이미 남긴 순번보다 크지 않은 소스는
+   * 버린다(WP-3482) — 늦게 닿은 옛 신호가 새 저장본을 덮지 않게. 판정과 쓰기가 한 문장이다.
+   *
+   * @param seq 화면이 소스를 실은 신호마다 키우는 순번. null(구 화면)이면 늘 덮는다
+   */
   public void upsertDraft(
-      long pageId, long userId, String html, int baseVersion, OffsetDateTime now) {
+      long pageId,
+      long userId,
+      String html,
+      int baseVersion,
+      UUID token,
+      Long seq,
+      OffsetDateTime now) {
     var d = WIKI_HTML_DRAFT;
+    Condition newer =
+        seq == null
+            ? DSL.noCondition()
+            : d.SESSION_TOKEN
+                .isDistinctFrom(token)
+                .or(d.SESSION_SEQ.isNull())
+                .or(d.SESSION_SEQ.lt(seq));
     dsl.insertInto(d)
         .set(d.PAGE_ID, pageId)
         .set(d.USER_ID, userId)
         .set(d.HTML_SOURCE, html)
         .set(d.BASE_VERSION, baseVersion)
         .set(d.UPDATED_AT, now)
+        .set(d.SESSION_TOKEN, token)
+        .set(d.SESSION_SEQ, seq)
         .onConflict(d.PAGE_ID, d.USER_ID)
         .doUpdate()
         .set(d.HTML_SOURCE, html)
         .set(d.BASE_VERSION, baseVersion)
         .set(d.UPDATED_AT, now)
+        .set(d.SESSION_TOKEN, token)
+        .set(d.SESSION_SEQ, seq)
+        .where(newer)
         .execute();
   }
 
