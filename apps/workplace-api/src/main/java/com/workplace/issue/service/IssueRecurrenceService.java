@@ -86,8 +86,9 @@ import tools.jackson.databind.ObjectMapper;
  *
  * <p>「지금 실행」(테스트 실행, WP-1313)은 일정과 관계없이 한 번 실행한다 — 자기 실행 id 로 결과를 따로 받아 다음 회차·연속 실패 수·회차 수·AI 작업
  * 기록을 바꾸지 않고, 결과 글에는 테스트 표시를 붙인다. 되돌릴 수 없는 쓰기는 ai-agent 가 멈추고 질문으로 남기며(issue.recurring_test_run),
- * 누른 사람이 답하면 이어 처리가 그 멈춘 쓰기만 실행한다. 한 반복에 결과를 기다리는 실행(정기 회차·이어 처리·테스트 실행)이나 정기 회차가 남긴 답을 기다리는 질문이
- * 있으면 누를 수 없고(409), 테스트 실행이 도는 동안 정기 회차가 되면 결과를 기다리는 회차처럼 미룬다(WP-989 규칙 재사용).
+ * 누른 사람이 답하면 이어 처리가 그 멈춘 쓰기만 실행한다. 다시 눌러 질문 없이 성공하면 앞선 테스트 질문은 비운다(WP-3620). 한 반복에 결과를 기다리는 실행(정기
+ * 회차·이어 처리·테스트 실행)이나 정기 회차가 남긴 답을 기다리는 질문이 있으면 누를 수 없고(409), 테스트 실행이 도는 동안 정기 회차가 되면 결과를 기다리는 회차처럼
+ * 미룬다(WP-989 규칙 재사용).
  *
  * <p>같은 AI 의 정기 회차는 줄을 서서 하나씩 나간다(WP-1407). 같은 AI 의 정각 회차 여럿이 같은 분에 함께 나가 한 모델 서버를 나눠 쓰다 시간 상한을 넘기고
  * 연속 실패로 멈췄기 때문이다. 이 테넌트에 그 AI 의 결과를 기다리는 실행(정기 회차·이어 처리·테스트 실행, 묘비 포함)이 있으면 그 AI 의 다른 정기 회차는 보내지
@@ -933,7 +934,8 @@ public class IssueRecurrenceService {
           report.ok()
               ? orDefault(report.message(), EMPTY_TEST_RESULT)
               : TEST_FAILED_PREFIX + orDefault(report.message(), "알 수 없는 오류");
-      applyTestResult(row, TEST_LABEL + text, report.asQuestion(), report.pausedActions());
+      applyTestResult(
+          row, report.ok(), TEST_LABEL + text, report.asQuestion(), report.pausedActions());
       return;
     }
     if (followUp) {
@@ -972,7 +974,7 @@ public class IssueRecurrenceService {
       if (row.followUpTestBy() != null) text = TEST_LABEL + text;
       applyFollowUpResult(row, false, text, false, null);
     } else if (runId.equals(row.testRunId())) {
-      applyTestResult(row, TEST_LABEL + TEST_FAILED_PREFIX + reason, false, null);
+      applyTestResult(row, false, TEST_LABEL + TEST_FAILED_PREFIX + reason, false, null);
     } else {
       log.debug("[recurrence] 대기 중이 아닌 회차의 발사 거절 통보 무시 issueId={} runId={}", issueId, runId);
     }
@@ -1081,10 +1083,15 @@ public class IssueRecurrenceService {
   /**
    * 테스트 실행(WP-1313) 하나의 결과를 반영한다 — 테스트 대기를 비우고 그 AI 이름으로 테스트 표시를 붙인 결과 글을 남긴다. 질문이면(되돌릴 수 없는 쓰기를
    * 멈췄거나 본문이 확인을 받으라고 함) 누른 사람이 답하는 테스트 질문으로 두고 멈춘 쓰기 목록을 함께 남긴다 — 답을 받은 이어 처리가 그 쓰기만 실행한다. 다음
-   * 회차·연속 실패 수·켜짐·AI 작업 기록은 바꾸지 않는다(실패도 글만). 묘비면 글만 남긴다.
+   * 회차·연속 실패 수·켜짐·AI 작업 기록은 바꾸지 않는다(실패도 글만). 질문 없이 성공하면 앞선 테스트 질문과 멈춘 쓰기 목록을 비운다(WP-3620 — 실패면
+   * 남긴다). 묘비면 글만 남긴다.
    */
   private void applyTestResult(
-      IssueRecurrenceRow row, String body, boolean question, List<RecurringPausedAction> paused) {
+      IssueRecurrenceRow row,
+      boolean ok,
+      String body,
+      boolean question,
+      List<RecurringPausedAction> paused) {
     if (row.deleted()) {
       finishTombstone(row, RunKind.TEST, body);
       return;
@@ -1099,6 +1106,12 @@ public class IssueRecurrenceService {
     long answerer = row.testRunRequestedBy() != null ? row.testRunRequestedBy() : row.createdBy();
     postResult(
         issueId, row.agentUserId(), project, issue, body, question, answerer, pausedJson(paused));
+    if (ok && !question && row.testQuestion()) {
+      // 다시 눌러 질문 없이 끝난 실행은 앞선 「지금 실행」 질문을 낡게 만든다 — 남겨 두면 그 뒤의 아무 글이 옛 질문의 답으로 잡혀, 이미 의미 없는 멈춘
+      // 쓰기(예: 메일 보내기)를 허락한 이어 처리가 나간다. 실패한 실행은 앞선 질문을 대신하지 못하므로 남기고, 정기 회차가 남긴 질문은 「지금 실행」과
+      // 따로라 건드리지 않는다.
+      repository.clearPendingQuestion(issueId);
+    }
   }
 
   /**
