@@ -1,6 +1,6 @@
 // 홈 위젯의 말줄임 이름 호버 툴팁 — 잘린 글자를 title 로 전부 읽을 수 있어야 한다(WP-2752·WP-2754).
 // 보이는 이름과 같은 값을 title 로 달고, 값이 없는 칸에는 title 속성을 달지 않는다.
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
@@ -14,6 +14,7 @@ import type { ProjectResponse } from '@/types/project'
 import type { WikiSpace } from '@/types/wiki'
 
 import { calendarEvent } from '../../../../e2e/factories/calendar.factory'
+import { external } from '../../../../e2e/factories/contacts.factory'
 import CalendarWidget from './CalendarWidget'
 import ChannelsWidget from './ChannelsWidget'
 import ContactsWidget from './ContactsWidget'
@@ -122,13 +123,32 @@ test('연락처의 이름·조직/직책·이메일에 title 이 붙는다', () 
   expect(screen.getByTitle('long@example.com')).toHaveClass('truncate')
 })
 
-test('조직·직책이 없고 이메일이 빈 문자열인 연락처는 그 칸에 title 속성이 없다', () => {
+test('조직·직책이 없고 이메일이 빈 문자열인 연락처는 이름 칸에만 title 속성이 있다', () => {
   const contacts = [
     { type: 'EXTERNAL', id: 1, name: '이름만 있는 사람', email: '', title: null, organization: null, isFavorite: false },
   ] as unknown as ContactSummary[]
   renderScreen(<ContactsWidget previewData={contacts} />)
   const link = screen.getByRole('link')
-  // 이름 칸만 title 을 가진다 — 빈 칸에 빈 title 이 붙지 않는다.
+  // 이름 칸만 title 을 가진다 — 값이 없는 칸은 그리지 않는다(WP-3528).
   expect(link.querySelectorAll('[title]')).toHaveLength(1)
   expect(screen.getByTitle('이름만 있는 사람')).toBeInTheDocument()
+})
+
+test('연락처는 값이 있는 칸만 그린다 — 조직·직책이나 이메일이 없으면 그 칸이 없다 (WP-3528)', () => {
+  renderScreen(
+    <ContactsWidget
+      previewData={[
+        external({ id: 1, name: '조직 없는 사람', email: 'a@example.com', organization: null, title: null }),
+        external({ id: 2, name: '이메일 없는 사람', email: '', organization: '한빛', title: null }),
+        external({ id: 3, name: '직책만 있는 사람', email: 'b@example.com', organization: null, title: '팀장' }),
+      ]}
+    />,
+  )
+  const [noOrg, noEmail, titleOnly] = screen.getAllByRole('listitem')
+  expect(within(noOrg).queryByTestId('contacts-item-org')).toBeNull()
+  expect(within(noOrg).getByTestId('contacts-item-email')).toHaveTextContent('a@example.com')
+  expect(within(noEmail).getByTestId('contacts-item-org')).toHaveTextContent('한빛')
+  expect(within(noEmail).queryByTestId('contacts-item-email')).toBeNull()
+  // 하나만 있으면 구분자 없이 그 값만 보인다.
+  expect(within(titleOnly).getByTestId('contacts-item-org')).toHaveTextContent(/^팀장$/)
 })
