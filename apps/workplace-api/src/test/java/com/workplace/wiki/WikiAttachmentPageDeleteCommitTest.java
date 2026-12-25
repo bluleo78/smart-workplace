@@ -83,7 +83,7 @@ class WikiAttachmentPageDeleteCommitTest extends IntegrationTestBase {
     Long roleId = dsl.select(ROLE.ID).from(ROLE).where(ROLE.NAME.eq("USER")).fetchOne(ROLE.ID);
     dsl.insertInto(USER_ROLE).set(USER_ROLE.USER_ID, id).set(USER_ROLE.ROLE_ID, roleId).execute();
     seededUserIds.add(id);
-    return id;
+    return withMembership(id);
   }
 
   private byte[] png() {

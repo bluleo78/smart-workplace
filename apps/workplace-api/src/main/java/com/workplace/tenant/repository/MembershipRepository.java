@@ -180,6 +180,32 @@ public class MembershipRepository {
   }
 
   /**
+   * {@link #findStatus} 와 같되 멤버십 행을 FOR SHARE 로 잠가 읽는다(WP-3512) — 커밋 전인 정지가 있으면 그 커밋을 기다린 뒤의 상태를
+   * 받고, 읽은 뒤에는 트랜잭션이 끝날 때까지 정지가 기다린다. 잠금이 남아야 하므로 쓰기 트랜잭션 안에서 부른다(readOnly 트랜잭션은 행 잠금 불가).
+   */
+  public Optional<String> findStatusForShare(long userId, long tenantId) {
+    return dsl.select(MEMBERSHIP.STATUS)
+        .from(MEMBERSHIP)
+        .where(MEMBERSHIP.USER_ID.eq(userId))
+        .and(MEMBERSHIP.TENANT_ID.eq(tenantId))
+        .forShare()
+        .fetchOptional(MEMBERSHIP.STATUS);
+  }
+
+  /**
+   * 멤버십 행을 FOR UPDATE 로 잠근다(WP-3512) — 사용자 행을 지우는 쪽이 {@link #findStatusForShare} 로 이 행을 먼저 쥐는 쓰기와
+   * 같은 순서에 서려고 맨 먼저 부른다.
+   */
+  public void lockForUpdate(long userId, long tenantId) {
+    dsl.select(MEMBERSHIP.STATUS)
+        .from(MEMBERSHIP)
+        .where(MEMBERSHIP.USER_ID.eq(userId))
+        .and(MEMBERSHIP.TENANT_ID.eq(tenantId))
+        .forUpdate()
+        .fetch();
+  }
+
+  /**
    * WP-417: (user, tenant) 멤버십 상태를 바꾼다(ACTIVE↔SUSPENDED). 워크스페이스 관리자의 「활성 상태」 토글이 전역
    * 계정(user.is_active) 대신 이 워크스페이스 소속만 정지·재개하게 하는 쓰기 경로. membership 은 전역 테이블(RLS 비대상)이라 tenantId 를
    * 반드시 명시한다.

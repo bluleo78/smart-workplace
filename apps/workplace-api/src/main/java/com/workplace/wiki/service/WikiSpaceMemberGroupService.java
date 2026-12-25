@@ -45,6 +45,8 @@ public class WikiSpaceMemberGroupService {
   private final WikiShareLifecycle shareLifecycle;
   // WP-1480: TEAM·프로젝트 공간 아님 가드 — 사람 멤버 변경·공간 삭제와 같은 규칙·문구(WikiTeamSpaceGuard).
   private final WikiTeamSpaceGuard teamSpaceGuard;
+  // WP-3512: 부서 행 변경을 겹친 멤버·부서 행 변경·부서 이탈과 줄 세운다.
+  private final WikiEditorLocks locks;
 
   /** 스페이스 멤버 부서 목록(이름순, 부서마다 들어오는 사람 수) — 사람 멤버 목록과 같이 멤버면 볼 수 있다. */
   @Transactional(readOnly = true)
@@ -60,7 +62,7 @@ public class WikiSpaceMemberGroupService {
    */
   @Transactional
   public WikiMemberGroupResponse add(long callerId, long spaceId, long groupId, String role) {
-    perms.requireRole(spaceId, callerId, "OWNER");
+    locks.lockForMemberChange(callerId, spaceId);
     teamSpaceGuard.requireEditableTeamSpace(spaceId);
     validateGroupRole(role);
     // 노트 공유의 부서 지정과 같은 검증·문구 — 개인 그룹은 조건으로, 다른 워크스페이스 그룹은 RLS 로 빠진다.
@@ -81,7 +83,7 @@ public class WikiSpaceMemberGroupService {
   @Transactional
   public WikiMemberGroupResponse changeRole(
       long callerId, long spaceId, long groupId, String role) {
-    perms.requireRole(spaceId, callerId, "OWNER");
+    locks.lockForMemberChange(callerId, spaceId);
     teamSpaceGuard.requireEditableTeamSpace(spaceId);
     validateGroupRole(role);
     if (groups.findRole(spaceId, groupId).isEmpty()) {
@@ -100,7 +102,7 @@ public class WikiSpaceMemberGroupService {
    */
   @Transactional
   public void remove(long callerId, long spaceId, long groupId) {
-    perms.requireRole(spaceId, callerId, "OWNER");
+    locks.lockForMemberChange(callerId, spaceId);
     teamSpaceGuard.requireEditableTeamSpace(spaceId);
     if (groups.findRole(spaceId, groupId).isEmpty()) {
       throw new WikiSpaceMemberNotFoundException();

@@ -50,6 +50,8 @@ public class WikiSpaceService {
   private final WikiTeamSpaceGuard teamSpaceGuard;
   // WP-2271: 팀 스페이스 이름 변경 감사.
   private final WikiSpaceAudit audit;
+  // WP-3512: 사람 멤버 변경을 겹친 멤버·부서 행 변경·부서 이탈과 줄 세운다.
+  private final WikiEditorLocks locks;
 
   /** 개인 공간 보장(없으면 생성). 멱등. */
   @Transactional
@@ -174,7 +176,7 @@ public class WikiSpaceService {
    */
   @Transactional
   public void addMember(long callerId, long spaceId, long userId, String role) {
-    perms.requireRole(spaceId, callerId, "OWNER");
+    locks.lockForMemberChange(callerId, spaceId);
     teamSpaceGuard.requireEditableTeamSpace(spaceId);
     perms.validateRole(role);
     if (membershipGuard.isForeignUser(userId)) {
@@ -191,7 +193,7 @@ public class WikiSpaceService {
 
   @Transactional
   public void changeRole(long callerId, long spaceId, long userId, String role) {
-    perms.requireRole(spaceId, callerId, "OWNER");
+    locks.lockForMemberChange(callerId, spaceId);
     teamSpaceGuard.requireEditableTeamSpace(spaceId);
     perms.validateRole(role);
     // 멤버가 아니면 바꿀 행이 없다 — 0행 UPDATE 를 성공(204)으로 돌려주지 않고 거절한다(WP-667).
@@ -209,7 +211,7 @@ public class WikiSpaceService {
 
   @Transactional
   public void removeMember(long callerId, long spaceId, long userId) {
-    perms.requireRole(spaceId, callerId, "OWNER");
+    locks.lockForMemberChange(callerId, spaceId);
     teamSpaceGuard.requireEditableTeamSpace(spaceId);
     removeTeamMember(callerId, spaceId, userId, true);
   }
@@ -328,8 +330,8 @@ public class WikiSpaceService {
   }
 
   /**
-   * 대상이 이 공간의 OWNER 이고 다른 OWNER 가 없는지. 소유자 행을 잠근 뒤 그 집합으로 판정한다(WP-788) — 두 소유자가 서로를 동시에 강등·제거해도 나중
-   * 요청은 앞 요청의 커밋을 기다렸다 판정해 소유자 0명이 되지 않는다.
+   * 대상이 이 공간의 OWNER 이고 다른 OWNER 가 없는지. 소유자 행을 잠근 뒤 그 집합으로 판정한다(WP-788) — 나중 요청은 앞 요청의 커밋을 기다렸다 판정해
+   * 소유자 0명이 되지 않는다. 멤버 API 끼리는 스페이스 트리 락으로 이미 줄 서지만(WP-3512), AI 삭제는 그 락을 잡지 않아 이 행 잠금이 여전히 필요하다.
    */
   private boolean isLastOwner(long spaceId, long userId) {
     List<Long> owners = members.lockOwnerIds(spaceId);

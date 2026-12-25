@@ -52,13 +52,14 @@ class WikiPageDetailUpdatedByNameTest extends IntegrationTestBase {
 
   private long seedUser(String name) {
     String s = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
-    return dsl.insertInto(USER)
-        .set(USER.USERNAME, "wp_" + s)
-        .set(USER.PASSWORD, "pw")
-        .set(USER.NAME, name)
-        .set(USER.EMAIL, "wp_" + s + "@example.com")
-        .returning(USER.ID)
-        .fetchOne()
-        .getId();
+    return withMembership(
+        dsl.insertInto(USER)
+            .set(USER.USERNAME, "wp_" + s)
+            .set(USER.PASSWORD, "pw")
+            .set(USER.NAME, name)
+            .set(USER.EMAIL, "wp_" + s + "@example.com")
+            .returning(USER.ID)
+            .fetchOne()
+            .getId());
   }
 }
