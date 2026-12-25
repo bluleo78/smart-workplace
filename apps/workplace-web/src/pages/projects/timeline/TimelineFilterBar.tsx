@@ -4,29 +4,36 @@
 import type { ReactNode } from 'react';
 
 import { FacetFilter } from '@/components/filter';
+import { cn } from '@/lib/utils';
 
 import { AssigneeAvatarStack } from './AssigneeAvatarStack';
 import { useTimelineFilterControls } from './useTimelineFilterControls';
 
+/** 앞 묶음과의 사이(gap-x-6 한가운데)에 긋는 세로 구분선 — 묶음에 붙어 있어 다음 줄로 내려가면 줄 밖에서 잘린다. */
+const DIVIDED = "relative before:absolute before:top-1/2 before:-left-3 before:h-5 before:w-px before:-translate-y-1/2 before:bg-border before:content-['']";
+
 export function TimelineFilterBar({ projectKey, leading }: { projectKey: string; leading?: ReactNode }) {
   const t = useTimelineFilterControls(projectKey);
   return (
-    <div className="flex items-center gap-3 py-2">
-      {leading}
-      {leading && <div className="h-5 w-px bg-border" aria-hidden="true" />}
-      <AssigneeAvatarStack
-        members={t.members}
-        membersLoading={t.membersLoading}
-        selectedIds={t.filters.assigneeIds}
-        onToggle={t.toggleAssignee}
-        unassignedSelected={t.filters.includeUnassigned}
-        onToggleUnassigned={t.toggleUnassigned}
-      />
-      <div className="h-5 w-px bg-border" aria-hidden="true" />
-      {/* 칩이 많아 줄이 좁으면 칩 묶음이 기간 단추보다 먼저 줄어 줄바꿈한다 — 짧은 기간 이름이 줄지 않게.
-          min-w-0 은 달지 않는다 — 「필터」 단추 폭보다 더 줄어 단추가 줄 밖으로 밀린다(WP-3533). */}
-      <div className="shrink-[9999]">
-        <FacetFilter facets={t.facets} value={t.filterValue} onChange={t.onFilterChange} />
+    // 한 줄에 다 들어가지 않으면 눌러 담지 않고 묶음째 다음 줄로 내린다 — 칩이 한 줄에 하나씩 쌓이거나 「필터」가 줄 밖으로 밀리지 않게(WP-3533).
+    <div className="@container py-2" data-testid="timeline-filter-bar">
+      {/* 좌우 4px 는 초점 테두리 자리 — 그 밖은 잘라, 줄 맨 앞에 온 묶음의 구분선(DIVIDED)이 보이지 않게 한다. */}
+      <div className="-mx-1 flex flex-wrap items-center gap-x-6 gap-y-2 overflow-x-clip px-1">
+        {/* 줄바꿈은 20rem(아이콘·가장 긴 기간·이름 몇 글자)으로 판정하고, 남는 폭만큼 제 내용 폭까지 늘어난다 — 긴 이름이 담당자·「필터」를 다음 줄로 밀지 않게. */}
+        {leading && <div className="flex max-w-max min-w-20 flex-[1_1_20rem]">{leading}</div>}
+        <div className={cn(leading && DIVIDED)}>
+          <AssigneeAvatarStack
+            members={t.members}
+            membersLoading={t.membersLoading}
+            selectedIds={t.filters.assigneeIds}
+            onToggle={t.toggleAssignee}
+            unassignedSelected={t.filters.includeUnassigned}
+            onToggleUnassigned={t.toggleUnassigned}
+          />
+        </div>
+        <div className={DIVIDED}>
+          <FacetFilter facets={t.facets} value={t.filterValue} onChange={t.onFilterChange} />
+        </div>
       </div>
     </div>
   );
