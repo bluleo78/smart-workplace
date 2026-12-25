@@ -67,14 +67,17 @@ public class CalendarTagController {
     return ResponseEntity.noContent().build();
   }
 
-  /** 일정의 내 태그를 tagIds 로 바꾼다 — 앱 일정만(M365 는 409), 반복 회차는 마스터에. 초대받은 사람도 자기 태그를 붙일 수 있다. */
+  /**
+   * 일정의 내 태그를 tagIds 로 바꾼다(baseTagIds 가 있으면 그 차이만, WP-3527) — 반복 회차는 마스터에, M365 일정은 Outlook 범주로(쓸 수
+   * 없으면 409). 초대받은 사람도 자기 태그를 붙일 수 있다.
+   */
   @PutMapping("/events/{id}/tags")
   @RequirePermission("calendar:write")
   public ResponseEntity<Void> setEventTags(
       @AuthenticationPrincipal Long callerId,
       @PathVariable long id,
       @Valid @RequestBody EventTagsRequest req) {
-    service.setEventTags(callerId, id, req.tagIds());
+    service.setEventTags(callerId, id, req.tagIds(), req.baseTagIds());
     return ResponseEntity.noContent().build();
   }
 }

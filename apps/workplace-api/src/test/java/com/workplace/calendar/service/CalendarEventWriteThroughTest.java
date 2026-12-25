@@ -1853,4 +1853,90 @@ class CalendarEventWriteThroughTest extends ExternalClientMockedTestBase {
     assertThat(created.tags()).isEmpty();
     assertThat(eventService.get(ownerId, created.id()).title()).isEqualTo("회의");
   }
+
+  // ── 낡은 폼의 태그 저장(WP-3527) ────────────────────────────────────────
+
+  /** 같은 요청에 태그와 처음 본 태그(baseTagIds)를 함께 싣는다. */
+  private static CalendarEventRequest withTags(
+      CalendarEventRequest r, List<Long> tagIds, List<Long> baseTagIds) {
+    return new CalendarEventRequest(
+        r.title(),
+        r.description(),
+        r.startsAt(),
+        r.endsAt(),
+        r.allDay(),
+        r.location(),
+        r.color(),
+        r.reminderMinutes(),
+        r.recurrenceRule(),
+        r.attendeeUserIds(),
+        r.calendarId(),
+        tagIds,
+        r.showAs(),
+        baseTagIds);
+  }
+
+  /** 앱 태그 「가」가 붙은 로컬 일정을 내 사서함 캘린더로 옮기며 (tagIds, baseTagIds) 를 싣고, 전환 뒤 태그 이름을 돌려준다. */
+  private List<String> convertWithStaleForm(
+      String externalId, boolean formSawA, long tagA, long tagB) {
+    markOwnMailbox();
+    when(calendarTransport.createEvent(eq(ownerId), any(), eq("gcal-write"), any()))
+        .thenReturn(externalId);
+    liveCategories(externalId, List.of());
+    long localCal = calendarRepo.insert(ownerId, "개인", "green", true, 1);
+    CalendarEventResponse created =
+        eventService.create(ownerId, withTags(req(localCal, null), List.of(tagA)));
+
+    return tagNames(
+        eventService.update(
+            ownerId,
+            created.id(),
+            formSawA
+                ? withTags(moveReq(extCalId), List.of(tagA, tagB), List.of(tagA))
+                : withTags(moveReq(extCalId), List.of(tagB), List.of()),
+            com.workplace.calendar.dto.EditScope.ALL,
+            null));
+  }
+
+  /** 폼이 못 본 앱 태그도 전환 뒤 Outlook 범주로 함께 옮긴다. */
+  @Test
+  void update_move_with_stale_form_keeps_unseen_app_tag() {
+    long a = tagService.create(ownerId, new CalendarTagRequest("가", null)).id();
+    long b = tagService.create(ownerId, new CalendarTagRequest("나", null)).id();
+
+    assertThat(convertWithStaleForm("graph-conv-b1", false, a, b)).containsExactly("가", "나");
+  }
+
+  /** 병합은 한 번만 — 폼이 이미 본 태그는 전환 뒤 범주에서 빠지지 않는다. */
+  @Test
+  void update_move_with_seen_tag_keeps_it() {
+    long a = tagService.create(ownerId, new CalendarTagRequest("가", null)).id();
+    long b = tagService.create(ownerId, new CalendarTagRequest("나", null)).id();
+
+    assertThat(convertWithStaleForm("graph-conv-b2", true, a, b)).containsExactly("가", "나");
+  }
+
+  /** M365 일정 수정도 처음 본 태그와의 차이만 써 넣는다 — 폼이 못 본 범주 태그는 남는다. */
+  @Test
+  void update_external_with_stale_form_keeps_unseen_tag() {
+    markOwnMailbox();
+    long a = tagService.create(ownerId, new CalendarTagRequest("가", null)).id();
+    long b = tagService.create(ownerId, new CalendarTagRequest("나", null)).id();
+    when(calendarTransport.createEvent(eq(ownerId), any(), eq("gcal-write"), any()))
+        .thenReturn("graph-evt-b3");
+    liveCategories("graph-evt-b3", List.of());
+    CalendarEventResponse created =
+        eventService.create(ownerId, withTags(req(extCalId, null), List.of(a)));
+    liveCategories("graph-evt-b3", List.of("가"));
+
+    CalendarEventResponse updated =
+        eventService.update(
+            ownerId,
+            created.id(),
+            withTags(req(extCalId, null), List.of(b), List.of()),
+            com.workplace.calendar.dto.EditScope.ALL,
+            null);
+
+    assertThat(tagNames(updated)).containsExactly("가", "나");
+  }
 }

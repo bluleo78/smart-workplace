@@ -389,7 +389,7 @@ describe('저장 중에 다시 연 같은 일정의 두 번째 저장(WP-3493 �
     await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
   }
 
-  // 태그는 전체 목록으로 보내므로, 앞 저장이 더한 태그를 모르는 창이 새 버전으로 저장하면 그 태그가 말없이 빠진다.
+  // 태그를 바꾼 앞 저장은 다시 연 창에 이어 주지 않는다 — 그 창의 태그 줄에는 앞 저장의 태그가 옮겨지지 않았다.
   test('앞 저장이 태그를 바꿨으면 버전을 잇지 않아 다음 저장이 충돌로 막힌다', async () => {
     const patch = heldFirstPatch(1, echo)
     const events = STAMPED.map((e) => ({ ...e, tags: [], tagsEditable: true }))
@@ -920,5 +920,125 @@ describe('저장 뒤 목록 재조회 전에 다시 연 일정(WP-3511)', () => 
     expect(server.conflicts()).toBe(1)
     expect(await screen.findByText('먼저 고침')).toBeInTheDocument()
     await server.release()
+  })
+})
+
+/** 저장 본문의 태그 두 칸만 뽑는다. */
+const tagFields = ({ tagIds, baseTagIds }: Record<string, unknown>) => ({ tagIds, baseTagIds })
+/** 태그를 받는 태그 없는 일정. */
+const untagged = (e: CalendarEvent): CalendarEvent => ({ ...e, updatedAt: SEEN, tags: [], tagsEditable: true })
+
+// 화면이 낡은 태그를 들고 있어도, 고르기 시작한 태그(baseTagIds)를 함께 보내면 서버는 사용자가 바꾼 것만 반영한다.
+describe('재조회 전 태그 저장(WP-3527)', () => {
+  // 「이 회차만」 고쳐 떼어 낸 일정 — 태그는 시리즈 마스터에 붙어 다른 회차와 함께 쓴다.
+  const DETACHED = untagged(
+    calendarEvent({ id: 77, masterEventId: MASTER_ID, title: '고친 회차', startsAt: '2026-06-18T01:00:00Z', endsAt: '2026-06-18T02:00:00Z' }),
+  )
+  const OCCURRENCE = untagged(recurringCalendarEvent(MASTER_ID, OCC_DATES.slice(0, 1))[0])
+  const detached = { testId: 'calendar-event-77', scoped: false }
+  const occurrence = { testId: occTestId(OCC_DATES[0]), scoped: true }
+
+  test.each([
+    { label: '고친 회차 → 다른 회차', first: detached, second: occurrence },
+    { label: '다른 회차 → 고친 회차', first: occurrence, second: detached },
+  ])('$label: 둘째 저장은 앞에서 붙인 태그를 모른 채 더한 것만 알린다', async ({ first, second }) => {
+    const gate = createGate()
+    const bodies: Record<string, unknown>[] = []
+    const events = [OCCURRENCE, DETACHED]
+    // 첫 저장 뒤의 재조회는 붙든다 — 화면에는 저장 전 태그가 남는다.
+    const hold = async () => {
+      if (bodies.length > 0) await gate.opened
+    }
+    const handlers = [
+      tagList,
+      http.patch('/api/v1/calendar/events/:id', async ({ request, params }) => {
+        const body = (await request.json()) as Record<string, unknown>
+        bodies.push(body)
+        const saved = events.find((e) => e.id === Number(params.id))
+        return HttpResponse.json({ ...saved, ...body, updatedAt: SAVED })
+      }),
+      http.get('/api/v1/calendar/events', async () => {
+        await hold()
+        return HttpResponse.json(events)
+      }),
+      http.get('/api/v1/calendar/events/:id', async ({ params }) => {
+        await hold()
+        return HttpResponse.json(events.find((e) => e.id === Number(params.id)))
+      }),
+    ]
+    const { user } = await renderCalendar({ events }, { handlers })
+    const close = async () => {
+      await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+      await settleHistory()
+    }
+    // 두 창의 상세를 미리 받아 둔다 — 재조회를 붙든 동안에도 저장 단추가 풀려야 한다.
+    for (const target of [second, first]) {
+      await openEvent(user, target.testId)
+      await screen.findByTestId('calendar-form-tags')
+      await user.keyboard('{Escape}')
+      await close()
+    }
+    const pickAndSave = async (target: typeof detached, tagId: number) => {
+      await openEvent(user, target.testId)
+      await pickTag(user, tagId)
+      await user.click(screen.getByTestId('calendar-form-submit'))
+      if (target.scoped) await user.click(await screen.findByTestId('calendar-recurrence-scope-all'))
+      await close()
+    }
+    await pickAndSave(first, 1)
+    await pickAndSave(second, 2)
+    expect(bodies.map(tagFields)).toEqual([
+      { tagIds: [1], baseTagIds: [] },
+      { tagIds: [2], baseTagIds: [] },
+    ])
+    await gate.release()
+    await settle()
+  })
+
+  // 고르기 전에 도착한 태그는 화면에 보이므로 「처음 본 태그」에 든다 — 그래야 그 태그를 푼 것도 서버에 전해진다.
+  test.each([
+    { label: '태그를 고른 뒤', checkFirst: true, toggle: 2, expected: { tagIds: [2], baseTagIds: [] } },
+    { label: '팝오버를 열고 체크하기 전에', checkFirst: false, toggle: 2, expected: { tagIds: [1, 2], baseTagIds: [1] } },
+    { label: '팝오버를 연 채 붙어 온 태그를 풀기 전에', checkFirst: false, toggle: 1, expected: { tagIds: [], baseTagIds: [1] } },
+  ])('편집 폼에서 $label 재조회로 다른 태그가 붙어 와도 바꾼 것만 알린다', async ({ checkFirst, toggle, expected }) => {
+    const gate = createGate()
+    const event = untagged(A)
+    let refetching = false
+    // 붙들었던 재조회에 답한 횟수 — 태그 목록의 체크박스는 도착 전에도 있어 도착 확인이 되지 않는다.
+    let delivered = 0
+    const detail = http.get('/api/v1/calendar/events/1', async () => {
+      if (!refetching) return HttpResponse.json(event)
+      await gate.opened
+      delivered++
+      return HttpResponse.json({ ...event, tags: [TAGS[0]] })
+    })
+    const { user, requests } = await renderCalendar({ events: [event] }, { handlers: [detail, tagList] })
+    await openEvent(user, 'calendar-event-1')
+    await screen.findByTestId('calendar-form-tags')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('calendar-event-dialog')).not.toBeInTheDocument())
+    await settleHistory()
+
+    // 다시 열면 캐시의 상세(태그 없음)가 먼저 보이고 재조회가 뒤에 온다.
+    refetching = true
+    await openEvent(user, 'calendar-event-1')
+    await user.click(await screen.findByTestId('calendar-form-tag-add'))
+    const picker = await screen.findByTestId('calendar-tag-picker')
+    const arrive = async () => {
+      await gate.release()
+      await waitFor(() => expect(delivered).toBeGreaterThan(0))
+      await settle()
+    }
+    if (!checkFirst) {
+      await arrive()
+      expect(within(screen.getByTestId('calendar-form-tags')).getByText(TAGS[0].name)).toBeInTheDocument()
+    }
+    await user.click(within(picker).getByTestId(`calendar-tag-option-${toggle}`))
+    if (checkFirst) await arrive()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByTestId('calendar-tag-picker')).not.toBeInTheDocument())
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await waitFor(() => expect(requests.patches).toHaveLength(1))
+    expect(tagFields(requests.patches[0].body)).toEqual(expected)
   })
 })

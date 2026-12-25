@@ -29,7 +29,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 /**
- * 같은 사용자·일정의 앱 태그 집합 교체 둘이 동시에 올 때(WP-2897) — 나중에 잠금을 잡은 쪽의 집합만 남아야 한다.
+ * 같은 사용자·일정의 앱 태그 집합 교체 둘이 동시에 올 때(WP-2897) — 나중에 잠금을 잡은 쪽의 집합만 남아야 한다. 처음 본 태그(baseTagIds)를 실은
+ * 요청끼리는 두 차이가 모두 남아야 한다(WP-3527).
  *
  * <p>{@code replaceAppLinks} 는 「집합에 없는 연결 삭제 → 새 연결 INSERT … ON CONFLICT DO NOTHING」 두 문장이라, 잠금이
  * 없으면 READ COMMITTED 에서 서로의 미커밋 INSERT 를 못 보고 삭제하므로 두 집합의 합집합이 남는다(lost update). 먼저 교체한 쪽이 아직 커밋하지
@@ -119,14 +120,21 @@ class CalendarTagConcurrentReplaceTest extends IntegrationTestBase {
    * 커밋시키고, second 가 예외 없이 끝났음을 단언한다. 잠금이 없으면 second 가 기다리지 않고 끝나므로 이 확인에서 실패한다.
    */
   private void raceReplace(Fixture f, List<Long> first, List<Long> second) throws Exception {
+    race(
+        () -> tagRepo.replaceAppLinks(f.userId(), f.eventId(), first),
+        () -> tagRepo.replaceAppLinks(f.userId(), f.eventId(), second));
+  }
+
+  /** first 를 커밋 전에 멈춰 두고 second 가 그 잠금을 기다리는지 확인한 뒤 차례로 끝낸다. */
+  private void race(Runnable first, Runnable second) throws Exception {
     CompletableFuture<Integer> secondPid = new CompletableFuture<>();
     Object result =
         RowLockWaits.race(
             txManager,
             1L,
-            () -> tagRepo.replaceAppLinks(f.userId(), f.eventId(), first),
+            first,
             () -> {
-              inTenantTx(secondPid, () -> tagRepo.replaceAppLinks(f.userId(), f.eventId(), second));
+              inTenantTx(secondPid, second);
               return null;
             },
             secondPid);
@@ -147,6 +155,19 @@ class CalendarTagConcurrentReplaceTest extends IntegrationTestBase {
     Fixture f = seed();
     raceReplace(f, List.of(f.tagA(), f.tagB()), List.of(f.tagB(), f.tagC()));
     assertThat(appTagIds(f)).containsExactlyInAnyOrder(f.tagB(), f.tagC());
+  }
+
+  /**
+   * 처음 본 태그가 빈 두 저장 []→[A], []→[B] 가 겹치면 {A,B} 가 남는다(WP-3527) — 지금 태그를 읽기 전에 잠그지 않으면 나중 쪽이 빈 집합에
+   * 병합해 A 를 지운다.
+   */
+  @Test
+  void concurrentMergeFromSameBase_keepsBothAdditions() throws Exception {
+    Fixture f = seed();
+    race(
+        () -> tags.setEventTags(f.userId(), f.eventId(), List.of(f.tagA()), List.of()),
+        () -> tags.setEventTags(f.userId(), f.eventId(), List.of(f.tagB()), List.of()));
+    assertThat(appTagIds(f)).containsExactlyInAnyOrder(f.tagA(), f.tagB());
   }
 
   /**

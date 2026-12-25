@@ -382,4 +382,30 @@ class CalendarEventControllerTest extends WebMvcSliceTestBase {
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.errors.description").value("설명은 10000자 이하여야 합니다"));
   }
+
+  /** 처음 본 태그(baseTagIds, WP-3527)가 서비스에 전달된다 — 보내지 않으면 null(전체 교체). */
+  @Test
+  void update_bindsBaseTagIds_nullWhenOmitted() throws Exception {
+    when(service.update(eq(1L), eq(1L), any(), any(), any(), any())).thenReturn(sample());
+    String fields =
+        "\"title\":\"회의\",\"startsAt\":\"2026-06-10T09:00:00Z\",\"endsAt\":\"2026-06-10T10:00:00Z\",\"tagIds\":[2]";
+
+    for (String body : List.of("{" + fields + ",\"baseTagIds\":[1]}", "{" + fields + "}")) {
+      mockMvc
+          .perform(
+              patch("/api/v1/calendar/events/1")
+                  .header("Authorization", "Bearer v")
+                  .contentType(MediaType.APPLICATION_JSON)
+                  .content(body))
+          .andExpect(status().isOk());
+    }
+
+    ArgumentCaptor<CalendarEventRequest> captor =
+        ArgumentCaptor.forClass(CalendarEventRequest.class);
+    org.mockito.Mockito.verify(service, org.mockito.Mockito.times(2))
+        .update(eq(1L), eq(1L), captor.capture(), any(), any(), any());
+    assertThat(captor.getAllValues())
+        .extracting(CalendarEventRequest::baseTagIds)
+        .containsExactly(List.of(1L), null);
+  }
 }

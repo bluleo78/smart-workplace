@@ -32,6 +32,7 @@ import com.workplace.tenant.repository.MembershipRepository;
 import com.workplace.user.repository.UserRepository;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.LongStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -141,7 +142,28 @@ class CalendarTagControllerTest extends WebMvcSliceTestBase {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"tagIds\":[1,2]}"))
         .andExpect(status().isNoContent());
-    verify(service).setEventTags(1L, 50L, List.of(1L, 2L));
+    verify(service).setEventTags(1L, 50L, List.of(1L, 2L), null);
+
+    // 처음 본 태그(baseTagIds, WP-3527)도 그대로 서비스에 간다
+    mockMvc
+        .perform(
+            put("/api/v1/calendar/events/51/tags")
+                .header("Authorization", "Bearer v")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"tagIds\":[2],\"baseTagIds\":[1]}"))
+        .andExpect(status().isNoContent());
+    verify(service).setEventTags(1L, 51L, List.of(2L), List.of(1L));
+
+    // 처음 본 태그는 병합으로 50개를 넘을 수 있어 100개까지 받는다(WP-3527)
+    List<Long> base = LongStream.rangeClosed(1, 51).boxed().toList();
+    mockMvc
+        .perform(
+            put("/api/v1/calendar/events/52/tags")
+                .header("Authorization", "Bearer v")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"tagIds\":[2],\"baseTagIds\":" + base + "}"))
+        .andExpect(status().isNoContent());
+    verify(service).setEventTags(1L, 52L, List.of(2L), base);
 
     // tagIds 누락 → 400
     mockMvc
@@ -154,7 +176,7 @@ class CalendarTagControllerTest extends WebMvcSliceTestBase {
 
     doThrow(new ExternalEventTagNotSupportedException())
         .when(service)
-        .setEventTags(1L, 42L, List.of(1L));
+        .setEventTags(1L, 42L, List.of(1L), null);
     mockMvc
         .perform(
             put("/api/v1/calendar/events/42/tags")

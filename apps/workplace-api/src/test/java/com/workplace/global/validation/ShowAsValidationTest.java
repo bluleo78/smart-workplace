@@ -35,7 +35,8 @@ class ShowAsValidationTest extends IntegrationTestBase {
         List.of(),
         null,
         null,
-        showAs);
+        showAs,
+        null);
   }
 
   @Test

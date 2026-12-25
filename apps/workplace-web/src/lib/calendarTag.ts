@@ -33,8 +33,8 @@ export function tagNameToCreate(search: string, existing: { name: string }[]): s
 
 /**
  * 일정에 붙일 태그 id 집합을 토글한 새 배열 — 이미 있으면 빼고 없으면 끝에 더한다.
- * 피커는 이 배열 전체를 PUT 으로 보낸다(부분 갱신이 아니라 교체). 교체라서 요청이 겹치면 늦게 끝난 옛 요청이 이기므로,
- * 피커가 한 번에 하나씩만 보낸다(CalendarTagPicker 의 drain).
+ * 피커는 이 배열 전체를 바꾸기 전 배열(baseTagIds)과 함께 PUT 으로 보내고, 서버는 그 차이만 반영한다(WP-3527).
+ * 요청이 겹쳐 순서가 뒤바뀌면 마지막 선택이 남지 않을 수 있어, 피커가 한 번에 하나씩만 보낸다(CalendarTagPicker 의 drain).
  */
 export function toggleTagId(selected: number[], id: number): number[] {
   return selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]

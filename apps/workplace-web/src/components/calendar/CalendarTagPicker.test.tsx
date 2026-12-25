@@ -1,4 +1,4 @@
-// 태그 피커 저장 줄 세우기(WP-714 리뷰) — PUT 은 집합 전체 교체라 동시에 보내면 늦게 끝난 옛 요청이 서버를 덮는다.
+// 태그 피커 저장 줄 세우기(WP-714 리뷰) — 서버는 고르기 시작한 태그와의 차이만 반영해(WP-3527), 동시에 보내 순서가 뒤바뀌면 마지막 선택이 남지 않을 수 있다.
 // 첫 PUT 을 붙잡아 둔 채 연달아 체크하면 요청은 두 번(첫 선택, 마지막 선택)만 나가고, 실패하면 열 때 값이 아니라
 // 서버가 마지막으로 받아들인 집합으로 되돌아가는지 본다. 데이터 훅은 끊고 mutateAsync 를 손으로 끝낸다.
 import { act, fireEvent, screen } from '@testing-library/react'
@@ -9,7 +9,7 @@ import { CalendarTagPicker } from './CalendarTagPicker'
 
 /** 테스트가 직접 끝내는 요청 하나 — 보낸 값과 resolve/reject 손잡이. */
 interface Call {
-  payload: { eventId: number; tagIds: number[] }
+  payload: { eventId: number; tagIds: number[]; baseTagIds: number[] }
   resolve: () => void
   reject: (e: Error) => void
 }
@@ -69,12 +69,26 @@ describe('CalendarTagPicker 저장 줄 세우기', () => {
 
     await act(async () => calls[0].resolve())
     expect(calls.map((c) => c.payload)).toEqual([
-      { eventId: 7, tagIds: [1] },
-      { eventId: 7, tagIds: [1, 2, 3] },
+      { eventId: 7, tagIds: [1], baseTagIds: [] },
+      { eventId: 7, tagIds: [1, 2, 3], baseTagIds: [1] },
     ])
 
     await act(async () => calls[1].resolve())
     expect(mutateAsync).toHaveBeenCalledTimes(2)
+  })
+
+  // base 는 서버가 마지막으로 받아들인 집합이다 — 서버는 base 와의 차이만 반영한다(WP-3527).
+  it.each([
+    { label: '켠 태그를 응답 전에 끄면 그 태그를 base 로 실어 뺀다', second: 'A', tagIds: [] },
+    { label: '이어 다른 태그를 켜면 앞서 받아들여진 태그가 base 다', second: 'B', tagIds: [1, 2] },
+  ])('$label', async ({ second, tagIds }) => {
+    renderPicker()
+    fireEvent.click(box('A'))
+    fireEvent.click(box(second))
+
+    await act(async () => calls[0].resolve())
+    expect(calls[1].payload).toEqual({ eventId: 7, tagIds, baseTagIds: [1] })
+    await act(async () => calls[1].resolve())
   })
 
   it('보내는 중에 되돌려 서버와 같은 집합이 되면 다시 보내지 않는다', async () => {

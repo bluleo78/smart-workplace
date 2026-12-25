@@ -300,7 +300,7 @@ public class CalendarTagRepository {
 
   /**
    * 한 일정에 붙은 이 사용자의 APP 연결 태그 id(태그 id 순, WP-2155) — 로컬 일정을 Outlook 캘린더로 옮길 때 요청이 태그를 보내지 않았으면 이
-   * 태그를 Outlook 범주로 옮겨 붙인다.
+   * 태그를 Outlook 범주로 옮겨 붙인다. baseTagIds 가 있을 때 차이를 반영할 「지금 태그」로도 쓴다(WP-3527).
    */
   public List<Long> appTagIds(long userId, long eventId) {
     return dsl.select(CALENDAR_EVENT_TAG.TAG_ID)

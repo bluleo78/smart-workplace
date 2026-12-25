@@ -138,21 +138,27 @@ public class CalendarTagService {
     tagRepo.delete(tagId);
   }
 
+  /** {@link #setEventTags(long, long, List, List)} 의 전체 교체 형태(baseTagIds 없음). */
+  public void setEventTags(long callerId, long eventId, List<Long> tagIds) {
+    setEventTags(callerId, eventId, tagIds, null);
+  }
+
   /**
-   * 일정의 내 태그를 tagIds 로 바꾼다. 일정은 볼 수 있어야 하고(주인 또는 참석자 — 아니면 404), 태그는 모두 내 것이어야 한다(아니면 404). 다른 사람의
+   * 일정의 내 태그를 tagIds 로 바꾼다. baseTagIds(화면이 처음 본 태그)가 있으면 전체 교체가 아니라 그 차이만 지금 태그에 반영한다(WP-3527,
+   * {@link #mergeTagIds}). 일정은 볼 수 있어야 하고(주인 또는 참석자 — 아니면 404), 태그는 모두 내 것이어야 한다(아니면 404). 다른 사람의
    * 태그는 건드리지 않는다.
    *
    * <ul>
    *   <li>앱 일정: APP 연결을 바꾼다. 고친 회차 id 면 마스터에 붙인다(가상 회차 id 는 이미 마스터 id).
-   *   <li>M365 일정(WP-716): 앱이 아는 연결과 요청의 차이(더할 태그·뺄 태그)만 그 일정의 지금 Outlook 범주에 더하고 빼서 Graph 에 써 넣는다
-   *       — 마지막 동기화 뒤 Outlook 에서 붙인 범주는 그대로 두고, 손대지 않은 범주는 Outlook 표기 그대로 보낸다. 성공하면 Outlook 이 바꿔 보일
-   *       로컬 행의 OUTLOOK 연결에 같은 차이를 반영한다. 바꿀 수 없는 M365 일정(tagsEditable=false)은 409.
+   *   <li>M365 일정(WP-716): 앱이 아는 연결과 바꿀 태그의 차이(더할 태그·뺄 태그)만 그 일정의 지금 Outlook 범주에 더하고 빼서 Graph 에 써
+   *       넣는다 — 마지막 동기화 뒤 Outlook 에서 붙인 범주는 그대로 두고, 손대지 않은 범주는 Outlook 표기 그대로 보낸다. 성공하면 Outlook 이
+   *       바꿔 보일 로컬 행의 OUTLOOK 연결에 같은 차이를 반영한다. 바꿀 수 없는 M365 일정(tagsEditable=false)은 409.
    * </ul>
    *
    * <p>비-@Transactional 오케스트레이터(CalendarEventService 외부 쓰기와 같은 3단계): 확인(tx) → Graph 읽기·쓰기(tx 밖) →
    * 저장(tx). Graph 가 실패하면(502) 로컬은 그대로다. 앱 일정은 첫 트랜잭션에서 저장까지 끝난다.
    */
-  public void setEventTags(long callerId, long eventId, List<Long> tagIds) {
+  public void setEventTags(long callerId, long eventId, List<Long> tagIds, List<Long> baseTagIds) {
     Set<Long> wanted = normalize(tagIds);
 
     // 호출자(AI·채팅 등)의 바깥 tx 가 열려 있는지는 txTemplate 에 들어가기 전에 본다 — 안에서는 늘 열려 있다. M365 일정이면 확인 단계에서
@@ -161,7 +167,7 @@ public class CalendarTagService {
 
     // ① 확인(tx) — 앱 일정이면 여기서 저장까지 하고 null, M365 일정이면 써 넣을 차이를 돌려준다.
     OutlookWrite write =
-        txTemplate.execute(s -> applyOrPrepare(callerId, eventId, wanted, ambientTx));
+        txTemplate.execute(s -> applyOrPrepare(callerId, eventId, wanted, baseTagIds, ambientTx));
     if (write == null || write.isEmpty()) return;
 
     // ② Graph(tx 밖) — 누른 일정의 지금 종류·시리즈·범주를 읽고, 대상마다 자기 범주에 같은 차이를 반영해 써 넣는다.
@@ -194,17 +200,17 @@ public class CalendarTagService {
 
   /**
    * setEventTags 의 확인 단계(tx 안) — 볼 수 있는지·써 넣기 허용·태그 주인을 확인한다. 앱 일정은 APP 연결 저장까지 하고 null 을, M365 일정은
-   * 앱이 아는 OUTLOOK 연결과 요청의 차이를 돌려준다. 409(쓸 수 없는 M365 일정)는 태그 주인 확인보다 먼저 낸다 — 무엇을 보내든 바꿀 수 없는 일정이기
+   * 앱이 아는 OUTLOOK 연결과 바꿀 태그의 차이를 돌려준다. 409(쓸 수 없는 M365 일정)는 태그 주인 확인보다 먼저 낸다 — 무엇을 보내든 바꿀 수 없는 일정이기
    * 때문이다. 바깥 tx 가드는 그 다음, 계정·태그를 읽기 전에 둔다.
    */
   private OutlookWrite applyOrPrepare(
-      long callerId, long eventId, Set<Long> wanted, boolean ambientTx) {
+      long callerId, long eventId, Set<Long> wanted, List<Long> baseTagIds, boolean ambientTx) {
     TagWriteTarget target =
         eventRepo
             .findTagWriteTarget(callerId, eventId)
             .orElseThrow(() -> new CalendarEventNotFoundException(eventId));
     if (target.externalId() == null) {
-      replaceAppTags(callerId, eventId, wanted);
+      replaceAppTags(callerId, eventId, wanted, baseTagIds);
       return null;
     }
     EmailAccountResponse account = requireOutlookWritable(callerId, target);
@@ -212,10 +218,12 @@ public class CalendarTagService {
     requireOwnedTags(callerId, wanted);
     Set<Long> linked =
         tagRepo.outlookLinks(callerId, List.of(eventId)).getOrDefault(eventId, Set.of());
-    Set<Long> added = new LinkedHashSet<>(wanted);
+    // 처음 본 태그를 보냈으면 지금 연결에 그 차이만 반영한 것이 목표다(WP-3527).
+    Set<Long> merged = mergeTagIds(linked, baseTagIds, wanted);
+    Set<Long> added = new LinkedHashSet<>(merged);
     added.removeAll(linked);
     Set<Long> removed = new LinkedHashSet<>(linked);
-    removed.removeAll(wanted);
+    removed.removeAll(merged);
     // 더할·뺄 이름을 한 번에 읽는다(이름순 맵) — 뒤에서 이 맵을 나눠 쓴다.
     Set<Long> changed = new LinkedHashSet<>(added);
     changed.addAll(removed);
@@ -241,18 +249,31 @@ public class CalendarTagService {
         .orElseThrow(ExternalEventTagNotSupportedException::new);
   }
 
-  /**
-   * 앱 일정의 내 태그를 tagIds 로 바꾼다(APP 연결) — 호출자의 쓰기 트랜잭션 안에서 부른다. 태그는 시리즈 단위라 고친 회차(오버라이드) id 면 그 마스터에
-   * 붙인다(가상 회차 id 는 이미 마스터 id). 태그가 모두 내 것이 아니면 404. 일정 저장 요청에 실린 태그(WP-801)와 {@code PUT
-   * /events/{id}/tags} 의 앱 일정 경로가 같이 쓴다 — M365 일정은 여기로 오면 안 된다(Graph 를 거치는 setEventTags).
-   */
+  /** {@link #replaceAppTags(long, long, Collection, Collection)} 의 전체 교체 형태(baseTagIds 없음). */
   public void replaceAppTags(long callerId, long eventId, Collection<Long> tagIds) {
+    replaceAppTags(callerId, eventId, tagIds, null);
+  }
+
+  /**
+   * 앱 일정의 내 태그를 tagIds 로 바꾼다(APP 연결). baseTagIds 가 있으면 그 차이만 지금 태그에 반영한다(WP-3527) — 호출자의 쓰기 트랜잭션
+   * 안에서 부른다. 태그는 시리즈 단위라 고친 회차(오버라이드) id 면 그 마스터에 붙인다(가상 회차 id 는 이미 마스터 id). 태그가 모두 내 것이 아니면 404.
+   * 일정 저장 요청에 실린 태그(WP-801)와 {@code PUT /events/{id}/tags} 의 앱 일정 경로가 같이 쓴다 — M365 일정은 여기로 오면 안
+   * 된다(Graph 를 거치는 setEventTags).
+   */
+  public void replaceAppTags(
+      long callerId, long eventId, Collection<Long> tagIds, Collection<Long> baseTagIds) {
     Set<Long> wanted = normalize(tagIds);
     requireOwnedTags(callerId, wanted);
     long masterId = tagMasterId(eventId);
+    if (baseTagIds != null) {
+      // 읽기-병합-쓰기라 지금 태그를 읽기 전에 잠근다(WP-3527) — 안 그러면 겹친 두 저장이 서로의 태그를 못 본 채 덮어쓴다.
+      tagRepo.lockAppTags(callerId, masterId);
+      wanted = mergeTagIds(tagRepo.appTagIds(callerId, masterId), baseTagIds, wanted);
+    }
     // 앱 태그는 사람마다 따로 붙는 개인 데이터라 일정의 공유 버전(updated_at)을 올리지 않는다(WP-1920) — 올리면 초대받은 사람이 자기 태그를 붙일 때
-    // 주최자의 열린 폼이 거짓 409 로 막힌다. 내 태그는 나만 바꾸므로 낡은 폼이 덮어쓸 다른 사람의 변경은 없다. 다만 같은 사람의 두 세션(두 탭·UI+AI)이
-    // 겹칠 수는 있어, 저장소가 사용자·일정 잠금으로 줄 세워 마지막 요청이 이기게 한다(WP-2897).
+    // 주최자의 열린 폼이 거짓 409 로 막힌다. 내 태그는 나만 바꾸므로 낡은 폼이 덮어쓸 다른 사람의 변경은 없다(내가 다른 회차·창에서 바꾼 것은
+    // baseTagIds 병합이 지킨다). 다만 같은 사람의 두 세션(두 탭·UI+AI)이 겹칠 수는 있어, 저장소가 사용자·일정 잠금으로 줄 세워 마지막 요청이
+    // 이기게 한다(WP-2897) — baseTagIds 가 있으면 두 요청의 차이가 차례로 반영된다.
     tagRepo.replaceAppLinks(callerId, masterId, wanted);
   }
 
@@ -275,7 +296,8 @@ public class CalendarTagService {
 
   /**
    * 앱 일정에 붙은 내 앱 태그 id(WP-2155) — 로컬 일정을 Outlook 캘린더로 옮기는 요청이 태그를 보내지 않았을 때 Outlook 범주로 옮겨 붙일 태그다.
-   * 전환 대상은 단일 일정(고친 회차 아님)이라 일정 id 그대로 본다. 호출자의 tx 안에서 부른다(RLS).
+   * 전환 대상은 단일 일정(고친 회차 아님)이라 일정 id 그대로 본다. 호출자의 tx 안에서 부른다(RLS). baseTagIds 가 있을 때 차이를 반영할 「지금
+   * 태그」로도 쓴다(WP-3527).
    */
   public List<Long> appTagIds(long callerId, long eventId) {
     return tagRepo.appTagIds(callerId, eventId);
@@ -298,6 +320,25 @@ public class CalendarTagService {
   /** 새 일정 요청에 실린 태그 사전 확인(WP-801) — 아직 일정이 없어 태그 주인만 본다(남의 태그·없는 태그 404). */
   public void validateNewEventTags(long callerId, Collection<Long> tagIds) {
     requireOwnedTags(callerId, normalize(tagIds));
+  }
+
+  /**
+   * 낡은 폼의 태그 병합(WP-3527) — 결과 = (지금 − (base − wanted)) ∪ (wanted − base). 폼에서 뺀 태그만 빼고 더한 태그만 더해,
+   * 폼이 못 본 태그는 남는다. base 가 null(처음 본 태그를 안 보내는 호출자)이면 wanted 그대로(전체 교체).
+   */
+  static Set<Long> mergeTagIds(
+      Collection<Long> current, Collection<Long> base, Collection<Long> wanted) {
+    Set<Long> want = normalize(wanted);
+    if (base == null) return want;
+    Set<Long> seen = normalize(base);
+    Set<Long> removed = new LinkedHashSet<>(seen);
+    removed.removeAll(want);
+    Set<Long> added = new LinkedHashSet<>(want);
+    added.removeAll(seen);
+    Set<Long> merged = normalize(current);
+    merged.removeAll(removed);
+    merged.addAll(added);
+    return merged;
   }
 
   /** 요청 태그 id 정리 — null 은 버리고 순서를 지킨 채 중복을 없앤다. */
@@ -371,12 +412,12 @@ public class CalendarTagService {
   }
 
   /**
-   * Outlook 범주 써 넣기 내용(WP-716) — 확인 단계(tx)에서 앱이 아는 OUTLOOK 연결과 요청의 차이를 정해 Graph 호출·저장 단계로 넘긴다.
+   * Outlook 범주 써 넣기 내용(WP-716) — 확인 단계(tx)에서 앱이 아는 OUTLOOK 연결과 바꿀 태그의 차이를 정해 Graph 호출·저장 단계로 넘긴다.
    *
    * @param calendarId 누른 일정의 달력 — 같은 시리즈의 로컬 회차 행을 찾는다
    * @param externalId 누른 일정의 Graph id
-   * @param addedIds 더할 태그 id(요청에 있고 아직 연결 안 됨)
-   * @param removedIds 뺄 태그 id(연결돼 있고 요청에 없음)
+   * @param addedIds 더할 태그 id(목표에 있고 아직 연결 안 됨)
+   * @param removedIds 뺄 태그 id(연결돼 있고 목표에 없음)
    * @param names 더할·뺄 태그의 id → 범주 이름(이름순) — 더할 이름·뺄 이름은 여기서 나눠 쓴다
    */
   private record OutlookWrite(
