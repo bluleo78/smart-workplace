@@ -2,13 +2,16 @@
 // 비우기, 가져오지 못한 이미지 알림, 저장 실패 문구, 서명 이미지의 인증 요청 그리기를 본다.
 // 붙여넣은 서명 「원본 그대로」 모드(WP-1726) — 모드 전환·미리 보기·payload pasted·클래스 서식 인라인·편집기로 바꾸기·다시 붙여넣기.
 // 실제 브라우저 붙여넣기와 화면 배선은 e2e/pages/mail/mail-signature.spec.ts(@input·@wiring)가 본다.
-import { onlineManager } from '@tanstack/react-query'
+import { onlineManager, type QueryClient } from '@tanstack/react-query'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { AxiosError } from 'axios'
 import { delay, http, HttpResponse } from 'msw'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { describe, expect, test, vi } from 'vitest'
 
+import { client } from '@/api/client'
+import { signaturePutTimeoutMs } from '@/api/mailSignature'
 import { SIGNATURE_REFRESH_WAIT_MS } from '@/hooks/queries/useMailSignature'
 import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { expectBusyButton, expectReadyButton } from '@/test/dialogSubmit'
@@ -1083,6 +1086,8 @@ describe('최신 서명을 받기 전의 저장(WP-3619)', () => {
     await waitFor(() => expect(put.calls).toHaveLength(2))
     // 마지막으로 저장된 것은 방금 고친(비운) 서명이다.
     expect(put.calls.map((c) => c.body.html)).toEqual(['<p>옛 서명</p>', ''])
+    // 앞 저장이 켠 「답장·전달」은 돌아온 폼이 모르지만, 손대지 않았으므로 켜진 채 간다.
+    expect(put.calls[1].body.autoReply).toBe(true)
   })
 
   test('앞 저장을 기다린 저장은 앞에서 저장한 서명을 덮지 않는다', async () => {
@@ -1162,6 +1167,86 @@ describe('최신 서명을 받기 전의 저장(WP-3619)', () => {
     await waitFor(() => expect(puts).toHaveLength(1))
     expect(puts[0].body.html).toBe('')
     held.release()
+  })
+
+  test.each([
+    ['5분이 지났으면', () => vi.setSystemTime(Date.now() + 5 * 60_000)],
+    ['무효화됐으면', (qc: QueryClient) => qc.invalidateQueries({ queryKey: key, refetchType: 'none' })],
+  ])('받아 둔 서명이 %s 다시 받아 저장한다', async (_, expire) => {
+    const { user, held, puts, gets, queryClient } = await openRefetching({ start: false })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      await act(async () => void (await expire(queryClient)))
+      await toggleAndSave(user)
+      await waitFor(() => expect(gets()).toBe(2))
+      expect(puts).toHaveLength(0)
+      held.release()
+      await waitFor(() => expect(puts).toHaveLength(1))
+      expect(puts[0].body).toEqual(sent)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('방금 받은 서명이면 다시 받지 않고 저장한다', async () => {
+    const { user, puts, gets } = await openRefetching({ start: false })
+    await toggleAndSave(user)
+    await waitFor(() => expect(puts).toHaveLength(1))
+    expect(gets()).toBe(1)
+  })
+
+  test('저장 제한 시간은 서명 크기만큼 늘고, 넘기면 실패로 단정하지 않는다', async () => {
+    // 1.6MB(이미지를 넣은 서명)는 128kbps 에서 올리는 데 100초쯤 걸린다.
+    expect(signaturePutTimeoutMs('')).toBe(120_000)
+    expect(signaturePutTimeoutMs('a'.repeat(1_600_000))).toBe(220_000)
+
+    const { user, gets, held } = await openRefetching({ start: false })
+    held.release()
+    const put = vi.spyOn(client, 'put').mockRejectedValueOnce(new AxiosError('timeout exceeded', AxiosError.ECONNABORTED))
+    try {
+      const button = await toggleAndSave(user)
+      expect(await screen.findByText('서명이 저장됐는지 확인하지 못했습니다')).toBeInTheDocument()
+      expect(screen.queryByText(/저장하지 못했습니다/)).not.toBeInTheDocument()
+      expect(put.mock.calls[0][2]).toEqual({ timeout: signaturePutTimeoutMs('<p>옛 서명</p>') })
+      // 서버에 무엇이 남았는지 다시 받아 폼에 채운다.
+      await waitFor(() => expect(gets()).toBe(2))
+      expect(await within(editor()).findByText('새 서명')).toBeInTheDocument()
+      await waitFor(() => expectReadyButton(button))
+      // 그 값도 저장 전 값일 수 있어(서버가 아직 처리 중), 다음 저장은 한 번 더 받는다.
+      await user.click(button)
+      expect(await screen.findByText('서명을 저장했습니다')).toBeInTheDocument()
+      expect(gets()).toBe(3)
+    } finally {
+      put.mockRestore()
+    }
+  })
+
+  const PASTED = '<table><tbody><tr><td>새 서명</td></tr></tbody></table>'
+  type FocusCase = { name: string; first: Partial<MailSignature>; next: Partial<MailSignature>; inside: boolean }
+  const EDITOR_TO_PREVIEW = { first: { html: '<p>옛 서명</p>' }, next: { html: PASTED, pasted: true } }
+  const PREVIEW_TO_EDITOR = { first: { html: PASTED, pasted: true }, next: { html: '<p>새 서명</p>' } }
+  test.each<FocusCase>([
+    { name: '편집기 → 미리 보기, 초점이 편집기 안', ...EDITOR_TO_PREVIEW, inside: true },
+    { name: '편집기 → 미리 보기, 초점이 저장 단추', ...EDITOR_TO_PREVIEW, inside: false },
+    { name: '미리 보기 → 편집기, 초점이 미리 보기 안', ...PREVIEW_TO_EDITOR, inside: true },
+    { name: '미리 보기 → 편집기, 초점이 저장 단추', ...PREVIEW_TO_EDITOR, inside: false },
+  ])('저장 응답이 모드를 바꾸면 안에 있던 초점만 잇는다 — $name', async ({ first, next, inside }) => {
+    const held = gate()
+    const { user } = openCard({
+      saved: createMailSignature(first),
+      reply: async () => { await held.promise; return HttpResponse.json(createMailSignature(next)) },
+    })
+    // 초점을 받는 자리 — 미리 보기는 「다시 붙여넣기」, 편집기는 편집기 자신.
+    const target = ({ pasted }: Partial<MailSignature>) =>
+      pasted ? screen.findByRole('button', { name: '다시 붙여넣기' }) : screen.findByTestId('mail-signature-editor')
+    const before = await target(first)
+    const button = await toggleAndSave(user)
+    if (inside) act(() => before.focus())
+    expect(inside ? before : button).toHaveFocus()
+    held.release()
+    const after = await target(next)
+    await waitFor(() => expect(button).toHaveAccessibleName('저장'))
+    await waitFor(() => expect(inside ? after : button).toHaveFocus())
   })
 
   test('저장이 실패한 직후 다시 눌러도 새 서명이 간다', async () => {
