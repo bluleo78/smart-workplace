@@ -174,8 +174,13 @@ export function MailTodoPage() {
   }
   const cfg = tabs[tab]
   const query = cfg.query
-  // 받은 적 없이 실패했거나 끊긴 안내 — 다시 시도 중에도 서버 사유·설정 단추를 잇는다(WP-2578·WP-3491). 탭마다 다른 쿼리라 탭을 키로 쓴다. 재조회 실패 배너는 두지 않는다.
-  const { paused, errorProps } = useMailListUnavailable(query, tab, '할 일 제안을 불러오지 못했습니다')
+  // 받은 적 없이 실패했거나 끊긴 안내 — 다시 시도 중에도 서버 사유·설정 단추를 잇는다(WP-2578·WP-3491). 탭마다 다른 쿼리라 탭을 키로 쓴다. 받아 둔 목록의 재조회 실패는 배너로만 알린다(WP-3491).
+  const { paused, errorProps, bannerProps } = useMailListUnavailable(
+    query,
+    tab,
+    '할 일 제안을 불러오지 못했습니다',
+    '할 일 제안을 다시 불러오지 못했습니다',
+  )
   const items = query.data?.items ?? []
 
   let body
@@ -213,6 +218,8 @@ export function MailTodoPage() {
               <TabsTrigger value="done">완료 {suggestedQuery.data?.doneCount ?? ''}</TabsTrigger>
             </TabsList>
           </Tabs>
+          {/* 본문 앞의 고정 자리 — 배너가 뜨고 사라져도 카드 노드가 그대로다. */}
+          {bannerProps && <LoadErrorState {...bannerProps} variant="banner" className="px-4 py-3" testId="mail-todo-error" />}
           {body}
         </div>
         <MailTodoAcceptDialog

@@ -11,6 +11,7 @@ import type { MailDraftCount, MailScheduledSummary } from '@/types/mailDraft'
 
 import { mailDraftKeys } from './mailDraftKeys'
 import { useMailDraftCount, useScheduledMailDrafts, useSendScheduledNow } from './useMailDrafts'
+import { undoMailSend } from './useMailMessages'
 
 /** 지금부터 ms 뒤에 나가는 예약 행. */
 const row = (id: number, ms: number): MailScheduledSummary => ({
@@ -111,5 +112,30 @@ describe('useSendScheduledNow', () => {
     await vi.advanceTimersByTimeAsync(21_000)
     expect(spy).toHaveBeenCalledWith({ queryKey: ['mail-messages', 1, 'SENT'] })
     expect(spy).toHaveBeenCalledWith({ queryKey: mailDraftKeys.account(1) })
+  })
+})
+
+// WP-3517 토스트의 「예약 취소」·「되돌리기」(undoMailSend) — 다시 받기 전에 캐시를 고친다.
+describe('undoMailSend 의 예약 행 제거', () => {
+  const counts: MailDraftCount = { count: 0, queued: 1, scheduled: 1, nextSendAt: null }
+  const seed = (rows: MailScheduledSummary[]) => {
+    server.use(http.post('/api/v1/mail/drafts/:id/cancel-send', () => HttpResponse.json({ id: 5 })))
+    const { qc } = setup()
+    qc.setQueryData(mailDraftKeys.scheduled(1), rows)
+    qc.setQueryData(mailDraftKeys.count(1), counts)
+    return qc
+  }
+
+  it('예약을 취소하면 그 행을 빼고 예약 개수를 줄인다', async () => {
+    const qc = seed([row(5, 3_600_000)])
+    await undoMailSend(qc, 1, 5, vi.fn())
+    expect(qc.getQueryData(mailDraftKeys.scheduled(1))).toEqual([])
+    expect(qc.getQueryData<MailDraftCount>(mailDraftKeys.count(1))?.scheduled).toBe(0)
+  })
+
+  it('예약 목록에 없는 메일(바로 보낸 메일의 되돌리기·이미 빠진 행)은 개수를 줄이지 않는다', async () => {
+    const qc = seed([row(6, 3_600_000)])
+    await undoMailSend(qc, 1, 5, vi.fn())
+    expect(qc.getQueryData<MailDraftCount>(mailDraftKeys.count(1))).toEqual(counts)
   })
 })

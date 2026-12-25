@@ -20,7 +20,7 @@ import { MailConfidentialBadge } from '@/components/mail/MailConfidentialBadge'
 import { MAIL_CONNECT_ACCOUNT_LABEL, MAIL_NO_ACCOUNT_TITLE, MAIL_PAUSED_DESCRIPTION } from '@/components/mail/mailEmptyCopy'
 import { useMailLoadErrorProps } from '@/components/mail/mailLoadError'
 import { MailPausedStatus } from '@/components/mail/MailPausedStatus'
-import { useMailListUnavailable } from '@/components/mail/useMailListUnavailable'
+import { interruptedBannerProps, useMailListUnavailable } from '@/components/mail/useMailListUnavailable'
 import { useHideTabBar } from '@/components/mobile/MobileChromeContext'
 import { MobileEmptyState } from '@/components/mobile/MobileEmptyState'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu'
@@ -80,7 +80,7 @@ import { firstSummaryLine } from '@/lib/mailSummary'
 import { permanentDeleteState } from '@/lib/mailTrashActions'
 import { isLinkOpenedMail, mailBreadcrumbItems, mailBreadcrumbText, mailClassificationActive, mailRootRedirect, resolveMailView, unreadCountForView } from '@/lib/mailView'
 import { MAIL_ZOOM_DEFAULT, zoomFactor } from '@/lib/mailZoom'
-import { failedWithoutData, pausedWithoutData, showsLoadError, useInterruptedWithoutData } from '@/lib/queryFailure'
+import { failedWithoutData, pausedAfterFailure, pausedWithoutData, showsLoadError, useInterruptedAfterFailure, useInterruptedWithoutData } from '@/lib/queryFailure'
 import { HIDE_SCROLLBAR, SCROLL_FADE_RIGHT } from '@/lib/scrollStyles'
 import type { ShareTarget } from '@/lib/shareTarget'
 import { cn } from '@/lib/utils'
@@ -1419,6 +1419,9 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
   const addressViewKey = resolveMailView(params, true, { inAppSelection: hasOpenMark(location.state, 'messageId') }).key
   const listInterrupted = useInterruptedWithoutData(messagesQuery, `${accountId ?? ''}|${search}|${addressViewKey}`)
   const listFirstPaused = pausedWithoutData(messagesQuery)
+  const listRetryPaused = pausedAfterFailure(messagesQuery)
+  // 받아 둔 목록의 재조회 실패 배너에서 다시 시도가 끊겨 멈춤(WP-3517) — 배너가 끊김을 말한다. 다시 연결돼 받는 동안에도 참이다.
+  const listBannerInterrupted = useInterruptedAfterFailure(messagesQuery, `${accountId ?? ''}|${search}|${addressViewKey}`)
   // 받은 적 없이 실패했거나 끊겼다 — 본문 자리에 로딩·빈 화면 대신 안내를 그린다.
   const listUnavailable = failedWithoutData(messagesQuery) || listInterrupted
   // 연 행의 스냅샷(읽음 처리본)을 읽음 처리 시점에 보관 — 서버가 읽음으로 빼도 mergeKeptRows 가 그대로 되살린다(applyToggle).
@@ -1838,6 +1841,8 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
   const folderEmpty = folderState && !messages?.length && (folderState !== 'ready' || (!listPending && !search && !view.unreadOnly))
     ? MAIL_FOLDER_STATE_COPY[folderState]
     : null
+  // WP-1911 목록 위 재조회 실패 배너가 보이는지 — 끊김 알림(MailPausedStatus)도 이 배너가 있을 때만 읽는다(다음 페이지 실패는 푸터가 맡는다).
+  const listBannerShown = listFailed && (!folderView || folderState === 'list-failed' || folderState === 'folders-failed' || folderState === 'paused')
   // 「더 가져오기」 — 직접 누른 것이라 결과를 토스트로 알린다(열 때 자동 가져오기는 조용히).
   const fetchOlder = () => {
     if (!currentFolder) return
@@ -2759,7 +2764,7 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
       {/* WP-3473 첫 목록·메일함 목록·계정 목록(사이드바)·연 메일(WP-3491)의 끊김을 읽기 도구에 한 번 알린다 — 실제로 멈춘 동안만. 처음부터 붙어 있는 이 노드가 읽고,
           그동안 서버 메일함의 빈 상태(mail-box-empty)·메일함 목록 안내와 사이드바는 따로 읽지 않는다(새로 붙는 status 는 안 읽힐 수 있고, 두 번 읽지 않게).
           목록 칸 밖에 둔다 — 좁은 창에서 메일을 열면 목록 칸이 숨어(display:none) 안의 status 는 읽히지 않는다. */}
-      <MailPausedStatus paused={listFirstPaused || foldersPaused || pausedWithoutData(openedDetail)} />
+      <MailPausedStatus paused={listFirstPaused || foldersPaused || pausedWithoutData(openedDetail) || pausedAfterFailure(openedDetail) || (listBannerShown && listRetryPaused)} />
       {/* 전폭 헤더 — 폴더명(경로). 검색·동기화 상태는 목록 위 FilterLine 이 맡는다(WP-1355). */}
       {showListChrome && (
         // 크게 보기에서도 헤더는 숨기지 않는다 — 이 h-14 줄이 화면 위 가운데 떠 있는 AI·검색 단추 자리를 받치고(숨기면 단추가 메일 제목을 덮는다)
@@ -2908,13 +2913,16 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
                   isFetchNextPageError 가 풀려 배너가 되살아나기 때문이다(리뷰 반려 2차). */}
               {/* 서버 메일함에서 실패 뒤 다시 시도가 끊겨 멈춰도('paused') 배너와 그 단추·초점은 남기고, 빈 화면과 같은 끊김으로 말한다(WP-3473).
                   문구는 이 목록의 상태로만 정한다 — 메일함 목록만 끊겼는데('paused') 실제로 실패한 목록의 서버 사유·설정 단추를 지우지 않게. */}
-              {listFailed && (!folderView || folderState === 'list-failed' || folderState === 'folders-failed' || folderState === 'paused') && (
+              {listBannerShown && (
                 <LoadErrorState
-                  title={listInterrupted ? LIST_PAUSED_LABEL : failedWithoutData(messagesQuery) ? '목록을 불러오지 못했습니다' : '목록을 다시 불러오지 못했습니다'}
                   queries={[messagesQuery]}
-                  {...(listInterrupted ? undefined : listErrorProps)}
-                  paused={listFirstPaused}
-                  muted={listInterrupted}
+                  paused={listFirstPaused || listRetryPaused}
+                  // 받은 적 없는 끊김은 서버 사유·단추 없이, 받아 둔 목록의 끊김은 해결 단추를 남기고 말한다.
+                  {...(listInterrupted
+                    ? { title: LIST_PAUSED_LABEL, muted: true }
+                    : listBannerInterrupted
+                      ? interruptedBannerProps(listErrorProps.action)
+                      : { title: failedWithoutData(messagesQuery) ? '목록을 불러오지 못했습니다' : '목록을 다시 불러오지 못했습니다', ...listErrorProps })}
                   testId="mail-list-error"
                   variant="banner"
                   className="px-4 py-3"

@@ -36,9 +36,13 @@ export function useInterruptedWithoutData(
   q: Omit<QueryFailureState, 'errorUpdateCount'> & { fetchStatus: FetchStatus; isError: boolean },
   key: unknown,
 ): boolean {
+  return useHeldWhilePending(pausedWithoutData(q), lacksData(q) && !q.isError, key)
+}
+
+/** 멈춘(paused) 적이 있으면 끝나지 않은(pending) 동안 참을 잇는다 — key(보고 있는 대상)가 바뀌거나 끝나면 기억을 지운다. */
+function useHeldWhilePending(paused: boolean, pending: boolean, key: unknown): boolean {
   const [held, setHeld] = useState<{ key: unknown } | null>(null)
-  const paused = pausedWithoutData(q)
-  const interrupted = paused || (held !== null && held.key === key && lacksData(q) && !q.isError)
+  const interrupted = paused || (held !== null && held.key === key && pending)
   // 렌더 중 보정 — 이미 맞는 값이면 다시 쓰지 않아 렌더가 되풀이되지 않는다.
   if (paused) {
     if (held === null || held.key !== key) setHeld({ key })
@@ -46,6 +50,19 @@ export function useInterruptedWithoutData(
     setHeld(null)
   }
   return interrupted
+}
+
+/** 받아 둔 것의 다시 받기가 실패한 뒤 다시 부르다 연결이 끊겨 멈췄다(WP-3491) — 내용은 있고 실패 안내만 남은 상태. */
+export function pausedAfterFailure(q: { isError: boolean; fetchStatus: FetchStatus }): boolean {
+  return q.isError && q.fetchStatus === 'paused'
+}
+
+/**
+ * {@link pausedAfterFailure} 인 적이 있고 아직 끝나지 않았다(WP-3491) — 다시 연결돼 받는 중에도 참이라, 끊김 안내가 그 순간 실패 안내(alert)로
+ * 바뀌어 다시 읽히지 않는다. 성공하거나 다시 실패하거나 key(보고 있는 대상)가 바뀌면 거짓이고 기억을 지운다.
+ */
+export function useInterruptedAfterFailure(q: { isError: boolean; fetchStatus: FetchStatus }, key: unknown): boolean {
+  return useHeldWhilePending(pausedAfterFailure(q), q.isError && q.fetchStatus === 'fetching', key)
 }
 
 /** 이 키의 데이터가 아직 없다 — 이전 키 데이터를 보이는 중(placeholderData)도 없는 것으로 본다. */
