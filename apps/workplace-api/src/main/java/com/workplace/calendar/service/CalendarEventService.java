@@ -1232,9 +1232,11 @@ public class CalendarEventService {
     String externalId =
         transport.createEvent(
             callerId, conv.account(), conv.externalCalendarId(), toGraphWrite(graphReq, null));
-    CalendarEventResponse converted;
+    // 전환 뒤 Outlook 범주로 붙일 태그와 함께 돌려받는다 — 태그는 잠금 아래에서만 확정된다(WP-3527).
+    record Linked(CalendarEventResponse event, List<Long> tagIds) {}
+    Linked linked;
     try {
-      converted =
+      linked =
           txTemplate.execute(
               s -> {
                 // 행을 잠근 뒤 external_id 를 다시 본다(WP-2155) — 사전검증 뒤 같은 일정이 이미 연결됐으면
@@ -1260,13 +1262,21 @@ public class CalendarEventService {
                         .orElse(false)) {
                   throw new CalendarEventConflictException();
                 }
+                // Graph 에 만드는 동안 다른 곳에서 더하거나 뺀 태그까지 반영한다(WP-3527) — 사전검증 때 읽은 태그를 쓰면 그 변경이 사라진다.
+                List<Long> tagIds =
+                    tagService.appTagIdsAfter(callerId, id, req.tagIds(), req.baseTagIds());
+                // 공유 캘린더에는 범주를 못 써 그사이 붙은 태그를 옮길 수 없다 — 잃지 않게 409 로 끝낸다(다시 저장하면 사전검증이 가른다).
+                if (!tagIds.isEmpty() && !conv.ownMailbox()) {
+                  throw new CalendarEventConflictException(
+                      "저장하는 사이 이 일정에 태그가 붙었습니다. 공유·위임받은 Outlook 캘린더에는 태그를 붙일 수 없으니, 태그를 떼고 다시 저장해 주세요.");
+                }
                 List<Long> beforeAttendees = internalAttendeeIds(id);
                 // 태그는 연결 뒤 Outlook 범주로 쓰므로 여기서는 뺀다(앱 태그로 붙지 않게).
                 doUpdateLocal(
                     callerId, id, req.withoutTags(), scope, occurrenceDate, expectedUpdatedAt);
                 repo.linkExternalEvent(id, conv.calendarId(), externalId);
                 // 내 앱 태그(APP 연결)는 뗀다(WP-2155) — 연결된 일정의 태그 편집은 OUTLOOK 연결만 보므로 남겨 두면 다시는 뗄 수 없다. 붙어
-                // 있어야 할 태그는 conv.tagIds() 로 아래에서 Outlook 범주로 다시 붙인다.
+                // 있어야 할 태그는 위에서 읽은 tagIds 로 아래에서 Outlook 범주로 다시 붙인다.
                 tagService.replaceAppTags(callerId, id, List.of());
                 publishEventChanged(
                     ResourceChangedEvent.OP_UPDATED,
@@ -1274,7 +1284,7 @@ public class CalendarEventService {
                     repo.findOwnerId(id).orElse(callerId),
                     beforeAttendees,
                     callerId);
-                return get(callerId, id);
+                return new Linked(get(callerId, id), tagIds);
               });
     } catch (RuntimeException e) {
       // 연결 tx 가 실패하면(잠금 뒤 버전 충돌·동시 삭제·이미 연결됨·동기화가 먼저 들인 같은 id) 방금 만든 Outlook 일정은 어디에도 이어지지 않아
@@ -1290,11 +1300,11 @@ public class CalendarEventService {
       }
       throw e;
     }
-    // 태그(WP-2155) — 범주는 내 사서함 달력에만 써 넣을 수 있고(공유 캘린더에 태그가 있으면 사전검증이 409), 써 넣을 태그가 있을 때만 부른다.
-    if (!conv.ownMailbox() || conv.tagIds().isEmpty()) return converted;
+    // 태그(WP-2155) — 범주는 내 사서함 달력에만 써 넣을 수 있고(공유 캘린더에 태그가 있으면 위에서 409), 써 넣을 태그가 있을 때만 부른다.
+    if (linked.tagIds().isEmpty()) return linked.event();
     try {
-      // conv.tagIds() 는 이미 병합한 값이라 baseTagIds 를 다시 넘기지 않는다(WP-3527).
-      return applyOutlookTags(callerId, id, conv.tagIds(), null);
+      // 방금 연결돼 붙은 태그가 없으므로 더하기만 한다(base = 빈 목록, WP-3527) — 전체 교체면 연결 직후 다른 곳에서 붙인 태그를 뗀다.
+      return applyOutlookTags(callerId, id, linked.tagIds(), List.of());
     } catch (RuntimeException e) {
       // 일정은 이미 Outlook 에 만들어져 연결됐다 — 어떤 태그 오류든(쓰기 실패·자격 증명·계정 판정 409 등) 저장 실패로 돌려주면 사용자가 다시
       // 저장하게 되므로 로그만 남기고 전환된 일정을 돌려준다(WP-2155).
@@ -1423,30 +1433,27 @@ public class CalendarEventService {
   }
 
   /**
-   * 로컬→외부 전환 대상(WP-2155) — 옮겨 갈 외부 쓰기 캘린더와 그 계정·Graph 캘린더 id, 그리고 tx 안에서 정해 둔 내 사서함 여부와 전환 뒤
-   * Outlook 범주로 써 넣을 태그, 그리고 로컬 일정의 현재 표시 형식(WP-2928). 앞의 셋은 resolveConversionTarget 이, 뒤의 셋은
-   * convertingCtx 가 채운다.
+   * 로컬→외부 전환 대상(WP-2155) — 옮겨 갈 외부 쓰기 캘린더와 그 계정·Graph 캘린더 id, 그리고 tx 안에서 정해 둔 내 사서함 여부와 로컬 일정의 현재
+   * 표시 형식(WP-2928). 앞의 셋은 resolveConversionTarget 이, 뒤의 둘은 convertingCtx 가 채운다. 옮겨 붙일 태그는 싣지 않는다 —
+   * Graph 호출 사이에 바뀔 수 있어 연결 tx 가 다시 읽는다(WP-3527).
    */
   private record ExternalConversion(
       long calendarId,
       EmailAccountResponse account,
       String externalCalendarId,
       boolean ownMailbox,
-      List<Long> tagIds,
       String showAs) {
 
-    /** 대상만 정한 상태 — 태그·표시 형식 판정 전. */
+    /** 대상만 정한 상태 — 내 사서함 여부·표시 형식 판정 전. */
     ExternalConversion(long calendarId, EmailAccountResponse account, String externalCalendarId) {
-      this(calendarId, account, externalCalendarId, false, List.of(), null);
+      this(calendarId, account, externalCalendarId, false, null);
     }
 
     /**
-     * 내 사서함 여부·써 넣을 태그·로컬 일정의 현재 표시 형식을 실은 사본(WP-2155·WP-2928). showAs 는 요청이 값을 안 보냈을 때 Outlook 에
-     * 만들 값이다.
+     * 내 사서함 여부·로컬 일정의 현재 표시 형식을 실은 사본(WP-2155·WP-2928). showAs 는 요청이 값을 안 보냈을 때 Outlook 에 만들 값이다.
      */
-    ExternalConversion withCurrent(boolean ownMailbox, List<Long> tagIds, String showAs) {
-      return new ExternalConversion(
-          calendarId, account, externalCalendarId, ownMailbox, tagIds, showAs);
+    ExternalConversion withCurrent(boolean ownMailbox, String showAs) {
+      return new ExternalConversion(calendarId, account, externalCalendarId, ownMailbox, showAs);
     }
   }
 
@@ -2351,7 +2358,9 @@ public class CalendarEventService {
       validateRecurrence(effective.recurrenceRule(), effective.startsAt());
     }
     // 태그(WP-801) — 일정(·Graph)을 쓰기 전에 PUT /events/{id}/tags 와 같은 판정(쓸 수 없는 M365 일정 409, 남의 태그 404)
-    if (req.tagIds() != null) tagService.validateEventTags(callerId, id, req.tagIds());
+    if (req.tagIds() != null) {
+      tagService.validateEventTags(callerId, id, req.tagIds(), req.baseTagIds());
+    }
     ExternalWriteCtx ctx = resolveExternalCtx(callerId, cur);
     if (ctx.external()) {
       // 버전 확인(WP-1920) — 외부 일정만 Graph PATCH 를 보내기 전에 여기서 본다. 로컬 일정은 잠금 아래 doUpdateLocal 에서 보므로
@@ -2434,11 +2443,9 @@ public class CalendarEventService {
     boolean ownMailbox = calendarRepo.isOwnMailbox(conv.calendarId());
     // 전환 뒤 붙어 있어야 할 태그(WP-2155) — 요청이 태그를 보냈으면 그것(baseTagIds 가 있으면 지금 내 앱 태그에 그 차이를 반영한 것,
     // WP-3527), 안 보냈으면 지금 붙은 내 앱 태그. 전환하면 앱 태그(APP 연결)는 Outlook 범주(OUTLOOK 연결)로 옮겨야 다시 뗄 수 있다.
-    List<Long> current = tagService.appTagIds(callerId, cur.id());
+    // 여기서는 공유 캘린더 판정에만 쓴다 — 실제로 옮길 태그는 연결 tx 가 잠금 아래 다시 읽는다.
     List<Long> tagIds =
-        req.tagIds() != null
-            ? List.copyOf(CalendarTagService.mergeTagIds(current, req.baseTagIds(), req.tagIds()))
-            : current;
+        tagService.appTagIdsAfter(callerId, cur.id(), req.tagIds(), req.baseTagIds());
     // 범주를 써 넣을 수 없는 공유 M365 캘린더로 태그를 가져가면 Graph 에 만들기 전에 409 — 생성 경로와 같은 판정이다. 고아 일정(이동 아님)은
     // 참석자·반복처럼 전환하지 않고 로컬 수정으로 둔다 — 막으면 그전까지 되던 편집이 저장마다 409 가 된다(WP-2155).
     if (!tagIds.isEmpty() && !ownMailbox) {
@@ -2446,7 +2453,7 @@ public class CalendarEventService {
       throw new ExternalEventTagNotSupportedException();
     }
     return ExternalWriteCtx.converting(
-        cur.calendarId(), conv.withCurrent(ownMailbox, tagIds, cur.showAs()));
+        cur.calendarId(), conv.withCurrent(ownMailbox, cur.showAs()));
   }
 
   /** RRULE 이 실제로 있는지 — null·공백은 「반복 아님」. */

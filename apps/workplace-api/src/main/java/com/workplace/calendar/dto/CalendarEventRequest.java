@@ -56,7 +56,8 @@ public record CalendarEventRequest(
     @Size(max = 50) List<Long> tagIds,
     // 표시 형식(WP-2928) — 다섯 값만. null 은 「바꾸지 않음」이라 허용한다.
     @Pattern(regexp = ShowAs.PATTERN, message = ShowAs.MESSAGE) String showAs,
-    // 고르기 시작할 때 본 태그(WP-3527) — null 은 전체 교체. 빼는 데만 써서 주인 확인은 하지 않는다.
+    // 고르기 시작할 때 본 태그(WP-3527) — null 은 전체 교체. 여기 있는 태그는 새로 붙지 않으므로 주인 확인을 하지 않는다(tagIds 도 여기 없는 것만
+    // 본다).
     // 상한이 tagIds 보다 큰 것은 병합 결과가 50 을 넘으면 다음 저장의 base 가 400 이 되기 때문이다.
     @Size(max = 100) List<Long> baseTagIds) {
   public CalendarEventRequest {

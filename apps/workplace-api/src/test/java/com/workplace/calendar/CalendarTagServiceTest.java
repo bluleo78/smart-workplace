@@ -713,6 +713,41 @@ class CalendarTagServiceTest extends IntegrationTestBase {
     assertThat(names(events.get(me, eventId))).containsExactly("A", "C");
   }
 
+  /** 손대지 않은 태그가 다른 곳에서 지워졌어도 저장된다 — 새로 더한 태그만 붙고, 지워진 태그는 다시 붙지 않는다. */
+  @Test
+  void staleForm_untouchedTagDeleted_saves() {
+    long me = seedUser("me");
+    long a = tag(me, "A");
+    long b = tag(me, "B");
+    long c = tag(me, "C");
+    long eventId = newEvent(me, "회의", null, List.of());
+    tags.setEventTags(me, eventId, List.of(a));
+    tags.delete(me, a);
+
+    events.update(me, eventId, formReq(T0, null, List.of(a, b), List.of(a)), EditScope.ALL, null);
+    assertThat(names(events.get(me, eventId))).containsExactly("B");
+    assertThat(events.get(me, eventId).title()).isEqualTo("데일리");
+
+    tags.setEventTags(me, eventId, List.of(a, b, c), List.of(a, b));
+    assertThat(names(events.get(me, eventId))).containsExactly("B", "C");
+  }
+
+  /** 새로 더한 태그는 baseTagIds 가 있어도 주인을 확인한다. 처음 본 태그라고 보낸 남의 태그는 붙지 않는다. */
+  @Test
+  void withBase_othersTag_neverAttached() {
+    long me = seedUser("me");
+    long other = seedUser("other");
+    long eventId = newEvent(me, "회의", null, List.of());
+    long othersTag = tag(other, "남의 태그");
+
+    assertThatThrownBy(() -> tags.setEventTags(me, eventId, List.of(othersTag), List.of()))
+        .isInstanceOf(CalendarTagNotFoundException.class);
+    tags.setEventTags(me, eventId, List.of(othersTag), List.of(othersTag));
+
+    assertThat(names(events.get(me, eventId))).isEmpty();
+    assertThat(names(events.get(other, newEvent(other, "남의 회의", null, List.of())))).isEmpty();
+  }
+
   /** baseTagIds 를 보내지 않는 호출자는 지금처럼 전체를 바꾼다. */
   @Test
   void withoutBase_replacesAll() {
