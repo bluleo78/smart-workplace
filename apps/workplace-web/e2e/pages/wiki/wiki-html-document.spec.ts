@@ -3,6 +3,7 @@
 // 보이는 화면 편집(WP-1309) — 글자를 눌러 고치고 서식·붙여넣기·Enter 새 문단을 넣어 저장하면 고친 글자만 원본에 들어간다(@input).
 // 떠 있는 서식 도구가 고치는 글자와 바로 위 이름표를 가리지 않는다(@layout — 자리 고르기 자체는 htmlTextEdit.test 의 wpBarPos).
 // 편집 중 창 폭이 lg 경계를 넘어 iframe 이 다시 로드돼도 고친 글자가 화면과 저장 결과에 남는다(@platform, WP-3478).
+// 「수정 잠금」 스위치를 키보드로 켜고 꺼도 초점이 스위치에 남는다(WP-3554, @input — 꺼진 단추의 초점이 body 로 떨어지는 것은 브라우저만 재현한다).
 // 보기/편집/소스 권한·저장 payload·409·잠금 띠·이어 고치기·잠금 풀기·내려받기 형식·버전 미리보기는
 // src/components/wiki/html-document/WikiHtmlDocumentView.test.tsx 가 지킨다.
 // 문서 안 목차 링크를 누른 뒤에도 모바일 ‹ 한 번에 목록으로 돌아간다(WP-3454, @platform — iframe 이동이 쌓는 실제 브라우저 기록).
@@ -418,4 +419,35 @@ test('360px — 목차 링크를 두 번 누른 뒤 ‹ 를 연달아 눌러도 
   await expect(page.getByTestId('wiki-html-frame')).toHaveCount(0)
   await expect(page).toHaveURL(list.url)
   await expect.poll(() => historyKey(page)).toBe(list.key)
+})
+
+test('「수정 잠금」 스위치를 키보드로 켜고 꺼도 저장 중과 저장 뒤에 초점이 스위치에 남는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  let locked = false
+  let held = gate()
+  const detail = () =>
+    wikiHtmlPageDetail({ id: 9, ...(locked ? { editLockedBy: 1, editLockedAt: '2026-12-20T03:00:00Z', editLockedByName: '테스트 사용자' } : {}) })
+  await page.route('**/api/v1/wiki/spaces', (r) => r.fulfill(json([wikiSpace({ id: 1, name: '팀 노트', role: 'OWNER' })])))
+  await page.route('**/api/v1/wiki/spaces/1/pages', (r) => r.fulfill(json([wikiPageSummary({ id: 9, title: detail().title, kind: 'HTML' })])))
+  await page.route('**/api/v1/wiki/pages/9?*', (r) => r.fulfill(json(detail())))
+  await page.route('**/api/v1/wiki/pages/9/html-lock', (r) => r.fulfill(json(wikiHtmlLock())))
+  // 응답을 붙잡아 저장 중의 초점도 본다.
+  await page.route('**/api/v1/wiki/pages/9/edit-lock', async (r) => {
+    await held.p
+    locked = (r.request().postDataJSON() as { locked: boolean }).locked
+    await r.fulfill(json(detail()))
+  })
+  await page.goto('/wiki/spaces/1/pages/9')
+
+  const toggle = page.getByTestId('wiki-html-edit-lock-toggle')
+  await toggle.focus()
+  for (const checked of ['true', 'false']) {
+    held = gate()
+    await page.keyboard.press('Enter')
+    await expect(toggle).toHaveAttribute('aria-busy', 'true')
+    await expect(toggle).toBeFocused()
+    held.release()
+    await expect(toggle).toHaveAttribute('aria-checked', checked)
+    await expect(toggle).not.toHaveAttribute('aria-busy')
+    await expect(toggle).toBeFocused()
+  }
 })

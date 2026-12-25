@@ -9,7 +9,7 @@ import { delay, http, HttpResponse, type RequestHandler } from 'msw'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { emitAiStreamEvent } from '@/lib/aiEventBus'
-import { createGate, expectClosingWith, keepClosingDialogContent, settle } from '@/test/dialogSubmit'
+import { createGate, expectBusyButton, expectClosingWith, expectReadyButton, keepClosingDialogContent, settle } from '@/test/dialogSubmit'
 import { expectToggleLook } from '@/test/kits/projects/listBoard'
 import { moveIframe, sendPickerMessage } from '@/test/kits/wiki/htmlEditFrame'
 import { htmlScriptsCheckHandlers } from '@/test/kits/wiki/htmlScriptsCheck'
@@ -2436,6 +2436,40 @@ test('띠의 「잠금 해제」를 키보드로 누르면 초점이 제목 칸�
   await user.keyboard('{Enter}')
   await waitFor(() => expect(screen.queryByTestId('wiki-edit-lock-banner')).not.toBeInTheDocument())
   await waitFor(() => expect(screen.getByTestId('wiki-html-title')).toHaveFocus())
+})
+
+test.each([
+  { name: '켤', from: false },
+  { name: '끌', from: true },
+])('「수정 잠금」 스위치를 키보드로 $name 때 저장 중에 꺼지지 않아 초점이 남고 다시 눌러도 한 번만 보낸다(WP-3554)', async ({ from }) => {
+  const puts: unknown[] = []
+  let lockedNow = from
+  const reply = createGate()
+  const detail = () => wikiHtmlPageDetail({ id: PAGE_ID, version: 3, ...(lockedNow ? EDIT_LOCKED : {}) })
+  const { user } = open({
+    detail,
+    handlers: [
+      http.put(`/api/v1/wiki/pages/${PAGE_ID}/edit-lock`, async ({ request }) => {
+        puts.push(await request.json())
+        await reply.opened
+        lockedNow = !from
+        return HttpResponse.json(detail())
+      }),
+    ],
+  })
+  const toggle = await screen.findByTestId('wiki-html-edit-lock-toggle')
+  toggle.focus()
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(toggle).toHaveAttribute('aria-busy', 'true'))
+  expectBusyButton(toggle)
+  await user.keyboard('{Enter}')
+
+  reply.release()
+  await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', String(!from)))
+  await waitFor(() => expect(toggle).not.toHaveAttribute('aria-busy'))
+  expectReadyButton(toggle)
+  expect(toggle).toHaveFocus()
+  expect(puts).toEqual([{ locked: !from }])
 })
 
 test('보기 전용(VIEWER)은 잠금 스위치가 없다', async () => {
