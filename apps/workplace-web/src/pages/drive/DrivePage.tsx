@@ -793,7 +793,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         <button
           type="button"
           data-testid="bulk-clear"
-          onClick={clearSel}
+          onClick={onClearSelection}
           aria-label="선택 해제"
           className="flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground active:bg-accent"
         >
@@ -1009,6 +1009,12 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     focusRestorePending.current = true
     focusRestoreTries.current = 0
     scheduleFocusFlush(0)
+  }
+  // 선택 해제 — 막대가 사라지며 눌린 단추와 함께 초점이 body 로 떨어지므로, 목록 영역으로 돌려 키보드 사용자가 이어서 쓰게 한다(WP-3557).
+  // 데스크톱의 「전체 선택」 체크 상자로 푸는 길은 누른 체크 상자가 남아 되돌릴 일이 없다.
+  function onClearSelection() {
+    clearSel()
+    restoreFocusToList()
   }
   // 매 커밋 뒤 최신 따라잡음 여부를 기록하고, 기다리던 복구가 있으면 행이 따라잡은 이 커밋 뒤에 한 틱 미뤄 판정한다(Radix 포커스 복귀 타이머 뒤).
   useEffect(() => {
@@ -1520,7 +1526,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         <button
           type="button"
           data-testid="bulk-clear"
-          onClick={clearSel}
+          onClick={onClearSelection}
           className={cn(BULK_TOOLBAR_BTN, 'ml-auto text-muted-foreground')}
         >
           선택 해제
@@ -1751,7 +1757,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
       )}
       <div
         ref={setListRegion}
-        // 이동·복사 뒤 포커스를 돌려받는 자리(restoreFocusToList 가 그때만 tabindex 를 단다, WP-2517).
+        // 이동·복사·선택 해제 뒤 포커스를 돌려받는 자리(restoreFocusToList 가 그때만 tabindex 를 단다, WP-2517·WP-3557).
         // 돌려받은 포커스가 키보드 사용자에게 보이도록 기본 outline 대신 focus-visible 링을 둔다(WCAG 2.4.7) — 스크롤 영역 안쪽에 그리려 inset.
         className={cn(
           'min-h-0 flex-1 overflow-y-auto py-4 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
