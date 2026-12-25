@@ -254,18 +254,27 @@ const proposeUpdateEventInput = z.object({
 });
 /**
  * 일정 삭제 도구 둘이 함께 쓰는 scope·occurrenceDate 안내(WP-3558). 서버는 THIS·THIS_AND_FOLLOWING 이 지금 일정의 반복 여부와
- * 어긋날 때만 409 로 막고 ALL(기본값)은 그대로 지운다 — 단일 일정도 THIS 로 보내야 승인 전에 반복이 켜진 시리즈를 지우지 않는다.
+ * 어긋날 때만 409 로 막고 ALL 은 그대로 지운다 — 단일 일정도 THIS 로 보내야 승인 전에 반복이 켜진 시리즈를 지우지 않는다.
  */
 const DELETE_OCCURRENCE_RULE =
-  'scope 를 빼면 ALL 이라 시리즈 전체가 지워지므로, 한 회차나 단일 일정을 지울 때는 scope=THIS 를 꼭 넣습니다. occurrenceDate 는 대상 회차 시작시각(ISO-8601)으로, 반복 일정의 THIS·THIS_AND_FOLLOWING 에는 꼭 넣고 단일 일정과 따로 고친 회차에는 넣지 않습니다.';
+  'scope 는 꼭 정해 넣습니다 — 한 회차나 단일 일정을 지울 때는 THIS, 사용자가 시리즈 전체를 지워 달라고 했을 때만 ALL 입니다. occurrenceDate 는 대상 회차 시작시각(ISO-8601)으로, 반복 일정의 THIS·THIS_AND_FOLLOWING 에는 꼭 넣고 단일 일정과 따로 고친 회차에는 넣지 않습니다.';
 
 // #333 M4: 일정 삭제 제안 입력 — id + 반복 scope/occurrenceDate + summary.
+// WP-3596: scope 에 기본값을 두지 않는다 — 모델이 빼먹었을 때 ALL 로 채우면 반복 일정 전체가 말없이 지워진다. 빠지면 오류로 돌려 다시 정하게 한다.
 const proposeDeleteEventInput = z.object({
   summary: z.string().min(1),
   eventId: z.number().int().positive(),
-  scope: z.enum(['THIS', 'THIS_AND_FOLLOWING', 'ALL']).default('ALL'),
+  scope: z.enum(['THIS', 'THIS_AND_FOLLOWING', 'ALL']),
   occurrenceDate: z.string().optional(),
 });
+
+/** WP-3596: 확인 카드는 요약만 보여 준다 — 한 회차보다 넓게 지우는 범위를 요약 뒤에 적어 승인 전에 알게 한다. 한 회차·단일 일정(THIS)은 덧붙이지 않는다.
+ * 외부(M365) 일정·따로 고친 회차는 서버가 scope 와 상관없이 그 일정 하나만 지우므로 둘 다 「반복 일정이면」으로 적는다. */
+const DELETE_SCOPE_NOTICE = {
+  THIS: '',
+  THIS_AND_FOLLOWING: ' (반복 일정이면 이 회차와 그 뒤 회차가 모두 삭제됩니다)',
+  ALL: ' (반복 일정이면 시리즈 전체가 삭제됩니다)',
+} as const;
 
 // #333 M2: 일정 생성 제안 입력 — CalendarEventRequest 와 1:1(서버 매핑 단순화) + summary(카드 본문).
 // #852: attendees 는 초대할 구성원의 username 목록. 핸들러가 user id 로 해석해 attendeeUserIds 로 보낸다 —
@@ -1084,7 +1093,7 @@ export function buildTools(
     inputSchema: proposeDeleteEventInput,
     async handler(args) {
       const { summary, eventId, ...params } = proposeDeleteEventInput.parse(args);
-      return await writeProposal('calendar.delete_event', summary, { id: eventId, ...params });
+      return await writeProposal('calendar.delete_event', summary + DELETE_SCOPE_NOTICE[params.scope], { id: eventId, ...params });
     },
   };
 

@@ -809,6 +809,14 @@ describe('프로필 구성', () => {
     expect(c.validateAction).not.toHaveBeenCalled();
   });
 
+  // WP-3596: scope 를 빼먹은 삭제를 ALL 로 채워 실행하지 않는다.
+  it('WP-3596: scope 없는 delete_event 는 실행하지 않는다', async () => {
+    const c = client();
+    const tools = buildTools(c, AGENT_ID, 'recurring');
+    await expect(find(tools, 'delete_event').handler({ eventId: 7 })).rejects.toThrow(/scope/);
+    expect(c.executeAction).not.toHaveBeenCalled();
+  });
+
   // WP-3319: 다른 공간 이동은 공유 링크를 되살릴 수 없게 끊어 지켜보는 사람 없는 회차에서는 하지 않는다.
   it('WP-3319: recurring 의 move_drive_item 은 targetSpaceId 가 있으면 API 를 부르지 않고 거절하고, 없으면 옮긴다', async () => {
     const c = client();
@@ -886,7 +894,7 @@ describe('프로필 구성', () => {
       expect(c.executeAction).toHaveBeenCalledWith(AGENT_ID, 'mail.send', expect.objectContaining({ subject: '주간 보고' }));
       // 두 번째 보내기·허락받지 않은 일정 지우기는 멈춘다.
       expect(JSON.parse((await find(tools, 'send_mail').handler(mail)) as string)).toMatchObject({ paused: true });
-      expect(JSON.parse((await find(tools, 'delete_event').handler({ eventId: 7 })) as string)).toMatchObject({ paused: true });
+      expect(JSON.parse((await find(tools, 'delete_event').handler({ eventId: 7, scope: 'THIS' })) as string)).toMatchObject({ paused: true });
       expect(c.executeAction).toHaveBeenCalledTimes(1);
       expect(b.onProposal.mock.calls.map(([x]) => x.actionType)).toEqual(['send_mail', 'delete_event']);
     });
@@ -914,7 +922,7 @@ describe('프로필 구성', () => {
         onSubmitResponse: () => {},
         onUnassignResult: () => {},
       };
-      await find(build(client(), b), 'delete_event').handler({ eventId: 7 });
+      await find(build(client(), b), 'delete_event').handler({ eventId: 7, scope: 'THIS' });
       expect(seen).toEqual(['delete_event']);
     });
 
@@ -2014,10 +2022,36 @@ describe('propose_update_event / propose_delete_event — eventId → params.id 
     });
   });
 
+  // WP-3596: 카드에는 요약만 보인다 — 여러 회차를 지우는 범위는 모델 문구에 맡기지 않고 요약에 적는다.
+  it.each([
+    ['ALL', '6/15 주간 회의 삭제 (반복 일정이면 시리즈 전체가 삭제됩니다)'],
+    ['THIS_AND_FOLLOWING', '6/15 주간 회의 삭제 (반복 일정이면 이 회차와 그 뒤 회차가 모두 삭제됩니다)'],
+    ['THIS', '6/15 주간 회의 삭제'],
+  ])('WP-3596: propose_delete_event scope=%s 의 카드 요약', async (scope, expected) => {
+    await withSidecar(async (sidecar) => {
+      await find(buildTools(client(), 7, 'assistant'), 'propose_delete_event').handler({
+        eventId: 55, scope, occurrenceDate: '2026-06-15T09:00:00+09:00', summary: '6/15 주간 회의 삭제',
+      });
+      const [w] = readLines(sidecar);
+      expect(w.summary).toBe(expected);
+      expect(w.params).toEqual({ id: 55, scope, occurrenceDate: '2026-06-15T09:00:00+09:00' });
+    });
+  });
+
+  it.each([{}, { scope: null }, { scope: 'EVERYTHING' }])('WP-3596: scope 를 정하지 않은 삭제 제안(%j)은 거부하고 카드를 만들지 않는다', async (scopeArgs) => {
+    const c = client();
+    await withSidecar(async (sidecar) => {
+      const t = find(buildTools(c, 7, 'assistant'), 'propose_delete_event');
+      await expect(t.handler({ eventId: 55, summary: '6/15 주간 회의 삭제', ...scopeArgs })).rejects.toThrow(/scope/);
+      expect(c.validateAction).not.toHaveBeenCalled();
+      expect(existsSync(sidecar) ? readLines(sidecar) : []).toHaveLength(0);
+    });
+  });
+
   it('옛 파라미터 id 는 스키마가 거부한다(eventId 필수)', async () => {
     const c = client();
     const tools = buildTools(c, 7, 'assistant');
-    await expect(find(tools, 'propose_delete_event').handler({ id: 55, summary: 's' })).rejects.toThrow();
+    await expect(find(tools, 'propose_delete_event').handler({ id: 55, scope: 'THIS', summary: 's' })).rejects.toThrow(/eventId/);
     await expect(
       find(tools, 'propose_update_event').handler({ id: 42, title: 't', startsAt: 'a', endsAt: 'b', summary: 's' }),
     ).rejects.toThrow();
