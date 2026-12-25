@@ -8,6 +8,7 @@ import { revealInScrollX } from '@/lib/revealInScrollX';
  * revealKey(켜진 항목이 무엇인지)가 바뀌면 언제나 맞추고, 그 뒤 줄이나 직계 자식의 폭이 바뀌면(건수·탭이 늦게 도착·웹폰트 적용·화면 회전)
  * 다시 맞춘다 — 한 번만 맞추면 늦게 넓어진 항목에 밀려 잘렸다. 다만 사람이 줄을 민 뒤에는 그 자리를 둔다(WP-3361) — 늦은 응답이
  * 올 때마다 민 줄이 튀어 돌아갔다. 데스크톱처럼 다 보이면 아무것도 하지 않는다. 잘린 채 한 프레임 보이지 않게 layout effect 다.
+ * 지켜보는 것은 revealKey 가 마지막으로 바뀐 때 있던 직계 자식뿐이다 — 그 뒤에 항목이 끼는 줄은 항목들을 감싸는 요소를 직계 자식으로 두어야 그 폭이 바뀌어 다시 맞춘다.
  */
 export function useRevealActiveX(rowRef: RefObject<HTMLElement | null>, activeSelector: string, revealKey: string | undefined) {
   useLayoutEffect(() => {
