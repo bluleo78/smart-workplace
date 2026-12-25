@@ -1163,10 +1163,10 @@ const REV_LIST: WikiRevisionList = {
 }
 
 /** 버전 기록 화면 — 날짜 묶음이 실행 시각에 흔들리지 않게 Date 만 2026-10-07 15:00(KST)으로 고정한다. */
-function openRevisions() {
+function openRevisions(query = '') {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-10-07T15:00:00+09:00') })
   return open({
-    path: `/wiki/spaces/1/pages/${REV_PAGE}`,
+    path: `/wiki/spaces/1/pages/${REV_PAGE}${query}`,
     tree: () => [wikiPageSummary({ id: REV_PAGE, title: REV_TITLE })],
     detail: (id) => wikiPageDetail({ id, title: REV_TITLE }),
     handlers: [
@@ -1233,6 +1233,47 @@ describe('노트 버전 기록', () => {
     act(() => window.history.back())
     await waitFor(() => expect(screen.queryByTestId('wiki-revision-panel')).not.toBeInTheDocument())
     expect(location()).toBe(`/wiki/spaces/1/pages/${REV_PAGE}`)
+  })
+
+  // 닫으면 누른 ✕ 가 패널과 함께 사라져 초점이 body 로 빠졌다(WP-3555) — 열었던 ⋯ 「페이지 메뉴」로 돌려준다.
+  const closeByKeyboard = async (user: ReturnType<typeof openRevisions>['user']) => {
+    act(() => screen.getByTestId('wiki-revision-panel-close').focus())
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.queryByTestId('wiki-revision-panel')).not.toBeInTheDocument())
+  }
+
+  test('키보드로 연 버전 기록을 ✕ 로 닫으면 초점이 페이지 메뉴로 돌아온다(WP-3555)', async () => {
+    const { user } = openRevisions()
+    const menu = await screen.findByTestId('wiki-page-menu')
+    act(() => menu.focus())
+    await user.keyboard('{Enter}')
+    const item = await screen.findByTestId('wiki-menu-history')
+    act(() => item.focus())
+    await user.keyboard('{Enter}')
+    await screen.findByTestId('wiki-revision-panel')
+    await closeByKeyboard(user)
+    await waitFor(() => expect(screen.getByTestId('wiki-page-menu')).toHaveFocus())
+  })
+
+  test('주소로 바로 연 버전 기록(판 고름 포함)을 닫아도 초점이 페이지 메뉴로 돌아온다', async () => {
+    const { user } = openRevisions('?history=1&rev=5')
+    await screen.findByTestId('wiki-revision-bar')
+    await closeByKeyboard(user)
+    expect(screen.queryByTestId('wiki-revision-bar')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('wiki-page-menu')).toHaveFocus())
+  })
+
+  test('다른 곳에 초점을 두고 뒤로 가기로 닫으면 그 자리를 지킨다', async () => {
+    const { user } = openRevisions()
+    await openPageMenu(user)
+    await user.click(await screen.findByTestId('wiki-menu-history'))
+    await screen.findByTestId('wiki-revision-panel')
+    const title = screen.getByPlaceholderText('제목 없음')
+    act(() => title.focus())
+    expect(title).toHaveFocus()
+    act(() => window.history.back())
+    await waitFor(() => expect(screen.queryByTestId('wiki-revision-panel')).not.toBeInTheDocument())
+    expect(title).toHaveFocus()
   })
 })
 

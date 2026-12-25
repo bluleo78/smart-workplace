@@ -1,5 +1,5 @@
 import { ChevronDown, FileCode, History, Link2, Link2Off, ListTree, Loader2, Lock, Mic, MoreHorizontal, MoveHorizontal, Share2, Trash2 } from 'lucide-react'
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 
 import { AiLabel } from '@/components/ai/AiLabel'
 import { aiSignalBadgeClass } from '@/components/ai/aiMarker'
@@ -87,6 +87,7 @@ export function WikiPageHeader({
   onToggleToc,
   tocPopover,
   onOpenTocSheet,
+  pageMenuRef,
 }: {
   crumbs: { id: number; title: string }[]
   /** 실시간 동기화 상태(WP-287) — 예전 저장 상태(저장 중/저장됨/충돌)를 대체한다. */
@@ -151,6 +152,8 @@ export function WikiPageHeader({
   tocPopover?: ReactNode
   /** WP-3209: 모바일 ⋯ 메뉴 「목차」 — 아래 시트를 연다. 없으면 항목을 두지 않는다. */
   onOpenTocSheet?: () => void
+  /** ⋯ 「페이지 메뉴」 단추(WP-3555) — 여기서 연 화면(버전 기록)이 닫히며 초점이 사라지면 WikiEditor 가 이 단추로 돌린다. */
+  pageMenuRef?: Ref<HTMLButtonElement>
 }) {
   const isMobile = useIsMobile()
   // 출처 표지(모바일 제목 옆 칩·데스크톱 경로 뒤 칩)의 문구를 한 번에 정한다 — 리포트(WP-1483)면 aiLabel 의 「AI 작성」 문구,
@@ -339,6 +342,7 @@ export function WikiPageHeader({
   const pageMenu = (
     <DropdownMenu>
       <DropdownMenuTrigger
+        ref={pageMenuRef}
         aria-label="페이지 메뉴"
         data-testid="wiki-page-menu"
         // 모바일 병합 헤더에선 44px 터치 타깃, 데스크톱은 이웃(즐겨찾기·링크 복사)과 같은 36px(WP-2845).
