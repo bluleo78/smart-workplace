@@ -3,7 +3,7 @@
 // 화면은 canCreate·라벨별 viewerCanManage 로 버튼을 숨긴다.
 
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 
 import { EmptyState } from '@/components/layout/EmptyState';
 import { settingsFieldClass, SettingsSection } from '@/components/layout/SettingsSection';
@@ -20,11 +20,20 @@ import {
   useLabels,
   useUpdateLabel,
 } from '../../../hooks/queries/useLabels';
+import { useListFocusRescue } from '../../../hooks/useListFocusRescue';
 import { deletionImpactNote } from '../../../lib/deletionImpact';
 import { labelNameError, labelRenameError } from '../../../lib/validations/label';
 import { type ColorToken, DEFAULT_LABEL_COLOR } from '../../../types/label';
 import { useRequiredName } from '../hooks/useRequiredName';
 import { ColorTokenPicker, ProjectMetaEditDialog } from './ProjectMetaEditDialog';
+
+// 라벨 행 표식 — 삭제로 빠진 행의 초점을 이어 주는 useListFocusRescue 가 찾는다(WP-3553).
+const LABEL_ROW_SELECTOR = '[data-label-row]';
+
+/** 행의 「삭제」 단추(WP-3553) — 손댈 수 없는 라벨은 없어서 null 이고, 그때는 행 자체가 초점을 받는다. */
+function labelRowDelete(row: HTMLElement): HTMLElement | null {
+  return row.querySelector<HTMLElement>('[data-label-delete]');
+}
 
 export function LabelManagement({
   projectKey,
@@ -55,6 +64,10 @@ export function LabelManagement({
   const { error: emptyNameError, inputRef: nameInputRef, check: checkName, clear: clearEmptyNameError } = useRequiredName();
   const shownNameError = nameError ?? emptyNameError;
 
+  // 라벨을 지운 뒤 초점(WP-3553) — 확인 창이 돌려준 「삭제」 단추는 행과 함께 사라진다. 같은 자리에 온 라벨로, 남은 라벨이 없으면 「이름」 칸으로 잇는다.
+  const focusName = useCallback(() => nameInputRef.current, [nameInputRef]);
+  const listRef = useListFocusRescue(labels.data, focusName, LABEL_ROW_SELECTOR, labelRowDelete);
+
   // 생성 — trim 후 빈 문자열·쉼표 든 이름은 보내지 않는다. submit 이벤트는 form 의 onSubmit 에서 처리.
   async function onCreate() {
     const trimmed = name.trim();
@@ -71,96 +84,102 @@ export function LabelManagement({
   return (
     <SettingsSection data-help="project-settings.labels" title="라벨" description="이슈를 분류하는 색 꼬리표입니다.">
 
-      {canCreate && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void onCreate();
-          }}
-          className="flex flex-wrap gap-2 items-end"
-          data-testid="label-create-form"
-        >
-          <div className={cn('flex-1 min-w-[160px] space-y-1', settingsFieldClass)}>
-            <label className="text-sm font-medium" htmlFor="new-label-name">
-              이름
-            </label>
-            <Input
-              ref={nameInputRef}
-              id="new-label-name"
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                clearEmptyNameError();
-              }}
-              maxLength={40}
-              placeholder="예: 버그"
-              aria-invalid={!!shownNameError}
-              aria-describedby={shownNameError ? 'new-label-name-error' : undefined}
-            />
-            {shownNameError && (
-              <p id="new-label-name-error" role="alert" className="text-sm text-destructive">
-                {shownNameError}
-              </p>
-            )}
-          </div>
-          <div className="space-y-1">
-            <span className="text-sm font-medium">색상</span>
-            <ColorTokenPicker value={color} onChange={setColor} ariaLabel="라벨 색상" testIdPrefix="label-color-" />
-          </div>
-          {/* WP-2599 — 접근 이름에 섹션 이름을 담아 같은 「추가」 단추들과 구분한다(보이는 글자는 그대로). */}
-          <Button type="submit" aria-label="라벨 추가" disabled={create.isPending || !!nameError}>
-            추가
-          </Button>
-        </form>
-      )}
-
-      {labels.isLoading ? (
-        <p className="text-muted-foreground">로딩 중…</p>
-      ) : (labels.data ?? []).length === 0 ? (
-        // 라벨이 하나도 없을 때 공용 EmptyState 규격으로 안내한다(WP-3136).
-        <EmptyState title="라벨이 없습니다" className="items-start text-left py-4" testId="label-empty" />
-      ) : (
-        <ul className="space-y-1">
-          {(labels.data ?? []).map((l) => (
-            <li
-              key={l.id}
-              className="flex items-center gap-2 border-b py-2 hover:bg-accent/50 transition-colors cursor-pointer"
-              data-testid={`label-row-${l.id}`}
-            >
-              {/* LabelChip 의 색상 도트가 색상을 시각적으로 전달하므로 colorToken 원시값 텍스트 불필요 (#307) */}
-              <LabelChip label={{ id: l.id, name: l.name, colorToken: l.colorToken }} />
-              {/* 구 서버 응답엔 viewerCanManage 가 없다 — 그땐 예전처럼 OWNER 만 */}
-              {(l.viewerCanManage ?? isOwner) && (
-                <div className="ml-auto flex gap-2">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() =>
-                      setEditTarget({ id: l.id, name: l.name, colorToken: l.colorToken })
-                    }
-                    aria-label={`${l.name} 편집`}
-                  >
-                    편집
-                  </Button>
-                  {/* 삭제 — window.confirm 대신 shadcn AlertDialog (#148) */}
-                  <DeleteConfirmDialog
-                    entityName="라벨"
-                    data-help="project-settings.labels"
-                    itemName={l.name}
-                    impact={<LabelDeleteImpact projectKey={projectKey} labelId={l.id} />}
-                    onConfirm={() => del.mutate(l.id)}
-                    trigger={
-                      <Button variant="ghost" size="sm" aria-label={`${l.name} 삭제`}>
-                        삭제
-                      </Button>
-                    }
-                  />
-                </div>
+      {/* 초점을 이어 주는 ref 는 추가 폼과 목록을 함께 담은 이 div 에 단다(WP-3553). 라벨이 0개가 되면 ul 은 사라지고,
+          마지막 라벨을 지운 뒤 초점이 가는 「이름」 칸이 밖에 있으면 지워진 「삭제」 단추를 잊지 못해 다음 추가 때 새 라벨의 「삭제」로 튄다.
+          간격은 SettingsSection 본문과 같은 space-y-4. */}
+      <div ref={listRef} className="space-y-4">
+        {canCreate && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void onCreate();
+            }}
+            className="flex flex-wrap gap-2 items-end"
+            data-testid="label-create-form"
+          >
+            <div className={cn('flex-1 min-w-[160px] space-y-1', settingsFieldClass)}>
+              <label className="text-sm font-medium" htmlFor="new-label-name">
+                이름
+              </label>
+              <Input
+                ref={nameInputRef}
+                id="new-label-name"
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  clearEmptyNameError();
+                }}
+                maxLength={40}
+                placeholder="예: 버그"
+                aria-invalid={!!shownNameError}
+                aria-describedby={shownNameError ? 'new-label-name-error' : undefined}
+              />
+              {shownNameError && (
+                <p id="new-label-name-error" role="alert" className="text-sm text-destructive">
+                  {shownNameError}
+                </p>
               )}
-            </li>
-          ))}
-        </ul>
-      )}
+            </div>
+            <div className="space-y-1">
+              <span className="text-sm font-medium">색상</span>
+              <ColorTokenPicker value={color} onChange={setColor} ariaLabel="라벨 색상" testIdPrefix="label-color-" />
+            </div>
+            {/* WP-2599 — 접근 이름에 섹션 이름을 담아 같은 「추가」 단추들과 구분한다(보이는 글자는 그대로). */}
+            <Button type="submit" aria-label="라벨 추가" disabled={create.isPending || !!nameError}>
+              추가
+            </Button>
+          </form>
+        )}
+
+        {labels.isLoading ? (
+          <p className="text-muted-foreground">로딩 중…</p>
+        ) : (labels.data ?? []).length === 0 ? (
+          // 라벨이 하나도 없을 때 공용 EmptyState 규격으로 안내한다(WP-3136).
+          <EmptyState title="라벨이 없습니다" className="items-start text-left py-4" testId="label-empty" />
+        ) : (
+          <ul className="space-y-1">
+            {(labels.data ?? []).map((l) => (
+              <li
+                key={l.id}
+                className="flex items-center gap-2 border-b py-2 hover:bg-accent/50 transition-colors cursor-pointer"
+                data-testid={`label-row-${l.id}`}
+                data-label-row
+              >
+                {/* LabelChip 의 색상 도트가 색상을 시각적으로 전달하므로 colorToken 원시값 텍스트 불필요 (#307) */}
+                <LabelChip label={{ id: l.id, name: l.name, colorToken: l.colorToken }} />
+                {/* 구 서버 응답엔 viewerCanManage 가 없다 — 그땐 예전처럼 OWNER 만 */}
+                {(l.viewerCanManage ?? isOwner) && (
+                  <div className="ml-auto flex gap-2">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        setEditTarget({ id: l.id, name: l.name, colorToken: l.colorToken })
+                      }
+                      aria-label={`${l.name} 편집`}
+                    >
+                      편집
+                    </Button>
+                    {/* 삭제 — window.confirm 대신 shadcn AlertDialog (#148) */}
+                    <DeleteConfirmDialog
+                      entityName="라벨"
+                      data-help="project-settings.labels"
+                      itemName={l.name}
+                      impact={<LabelDeleteImpact projectKey={projectKey} labelId={l.id} />}
+                      onConfirm={() => del.mutate(l.id)}
+                      trigger={
+                        <Button variant="ghost" size="sm" aria-label={`${l.name} 삭제`} data-label-delete>
+                          삭제
+                        </Button>
+                      }
+                    />
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
 
       {/* 편집 Dialog — 이름 중복(409) 등 실패는 창 안에 보이고 닫지 않는다(WP-660) */}
       <ProjectMetaEditDialog
