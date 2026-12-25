@@ -1296,22 +1296,37 @@ public class IssueRecurrenceService {
   }
 
   /**
-   * 테스트 실행이 멈춘 쓰기 목록을 반복 행에 보관할 JSON 으로(WP-1313). 없으면 null. 너무 길면 인자를 빼고 도구 이름만 남긴다 — 허락 판정은 이름으로
-   * 하고, 인자는 이어 처리 지시문의 참고일 뿐이다. 이름이 빈 항목은 버린다.
+   * 테스트 실행이 멈춘 쓰기 목록을 반복 행에 보관할 JSON 으로(WP-1313). 없으면 null. 너무 길면 한도에 들 때까지 긴 인자부터 빼고 도구 이름만 남긴다 —
+   * 지우기(일정·연락처·사용자 그룹)는 ai-agent 가 인자의 대상까지 대조해 인자를 뺀 허락으로는 다시 묻는다(WP-3602). 긴 메일 본문 때문에 짧은 일정 지우기의
+   * 인자까지 잃지 않게 한다. 그 밖의 도구는 이름으로 판정하고 인자는 이어 처리 지시문의 참고다. 이름이 빈 항목은 버린다.
    */
   private String pausedJson(List<RecurringPausedAction> paused) {
     if (paused == null || paused.isEmpty()) return null;
     List<RecurringPausedAction> kept =
-        paused.stream()
-            .filter(a -> a != null && a.tool() != null && !a.tool().isBlank())
-            .limit(PAUSED_ACTIONS_MAX)
-            .toList();
+        new ArrayList<>(
+            paused.stream()
+                .filter(a -> a != null && a.tool() != null && !a.tool().isBlank())
+                .limit(PAUSED_ACTIONS_MAX)
+                .toList());
     if (kept.isEmpty()) return null;
     try {
       String json = objectMapper.writeValueAsString(kept);
-      if (json.length() <= PAUSED_ACTIONS_MAX_CHARS) return json;
-      return objectMapper.writeValueAsString(
-          kept.stream().map(a -> new RecurringPausedAction(a.tool(), null)).toList());
+      while (json.length() > PAUSED_ACTIONS_MAX_CHARS) {
+        int longest = -1;
+        int longestChars = 0;
+        for (int i = 0; i < kept.size(); i++) {
+          if (kept.get(i).args() == null) continue;
+          int chars = objectMapper.writeValueAsString(kept.get(i).args()).length();
+          if (chars > longestChars) {
+            longest = i;
+            longestChars = chars;
+          }
+        }
+        if (longest < 0) break; // 뺄 인자가 없다 — 이름만 남았다
+        kept.set(longest, new RecurringPausedAction(kept.get(longest).tool(), null));
+        json = objectMapper.writeValueAsString(kept);
+      }
+      return json;
     } catch (JacksonException e) {
       throw new IllegalStateException("멈춘 쓰기 목록을 저장하지 못했습니다", e);
     }

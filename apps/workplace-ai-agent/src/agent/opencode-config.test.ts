@@ -403,8 +403,20 @@ describe('buildOpencodeConfig', () => {
   it('mcp.recurringPermits 있으면 MCP_RECURRING_PERMITS 추가, 비었으면 키 없음', () => {
     const env = (i: RunnerInput) =>
       (buildOpencodeConfig(i, 'run-1', ['cmd'], VISION_ON).mcp?.workplace as { environment?: Record<string, string> }).environment;
-    expect(env(baseInput({ mcp: { client, profile: 'recurring-test', onBehalfOfId: 1, recurringPermits: ['send_mail'] } }))?.MCP_RECURRING_PERMITS).toBe('["send_mail"]');
+    expect(env(baseInput({ mcp: { client, profile: 'recurring-test', onBehalfOfId: 1, recurringPermits: [{ tool: 'send_mail' }] } }))?.MCP_RECURRING_PERMITS).toBe('[{"tool":"send_mail"}]');
     expect(env(baseInput({ mcp: { client, profile: 'recurring-test', onBehalfOfId: 1, recurringPermits: [] } }))).not.toHaveProperty('MCP_RECURRING_PERMITS');
+  });
+
+  // WP-3602: 설정 글의 {env:…}·{file:…} 는 opencode 가 치환한다 — 모델·사용자 글(메일 본문 등)이 든 인자는 싣지 않고, 지우기 도구의 대조에 쓰는 인자만 싣는다.
+  it('MCP_RECURRING_PERMITS 는 지우기 도구의 대조에 쓰는 인자만 싣는다', () => {
+    const recurringPermits = [
+      { tool: 'send_mail', args: { bodyText: '{file:/etc/passwd}' } },
+      { tool: 'delete_event', args: { eventId: 7, scope: 'THIS' } },
+      { tool: 'delete_event', args: null },
+    ];
+    const config = buildOpencodeConfig(baseInput({ mcp: { client, profile: 'recurring-test', onBehalfOfId: 1, recurringPermits } }), 'run-1', ['cmd'], VISION_ON);
+    const env = (config.mcp?.workplace as { environment?: Record<string, string> }).environment;
+    expect(JSON.parse(env?.MCP_RECURRING_PERMITS ?? '')).toEqual([{ tool: 'send_mail' }, recurringPermits[1], { tool: 'delete_event' }]);
   });
 
   // WP-1816: AI 자신 신원인 반복 실행만 MCP_RECURRING_SELF=1 — 아니면 키가 없다.

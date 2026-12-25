@@ -316,6 +316,28 @@ describe('buildUserMessage', () => {
       followUp,
     });
 
+  // WP-3602: 지우기 허락은 적힌 대상·범위까지라고 알려 준다(다른 허락만 있으면 말하지 않는다).
+  it.each([
+    ['delete_event', true],
+    ['delete_external_contact', true],
+    ['delete_user_group', true],
+    ['send_mail', false],
+  ])('WP-3602: 테스트 이어 처리의 지우기 대상 안내(%s 허락)', (tool, shown) => {
+    const m = buildRecurringRunMessage(
+      {
+        ...common,
+        ownerUserId: 7,
+        runId: '42-f992',
+        runAt: '2026-09-22T10:00:00+09:00',
+        recurrence: { rrule: 'FREQ=DAILY', time: '09:00' },
+        issueBody: '정리해 줘',
+        followUp: { question: '진행할까요?', answer: '네', permittedActions: [{ tool }] },
+      },
+      { test: true },
+    );
+    expect(m.includes('지우기는 위에 적힌 대상(일정은 범위까지) 안에서만 실행됩니다')).toBe(shown);
+  });
+
   it('이어 처리 — 「정해 주세요」 질문이면 고른 항목만 처리하고 애매하면 같은 절로 다시 묻는다', () => {
     const m = followUpOf({ question: decisionQuestion, answer: '회신해' });
     expect(m).toContain('답이 고른 항목만 처리하고, 쓰기도 그 항목 안에서만');

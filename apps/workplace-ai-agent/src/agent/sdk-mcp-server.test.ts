@@ -171,8 +171,8 @@ describe('buildInProcessWorkplaceMcpServer', () => {
   // WP-1313: 테스트 이어 처리의 허락된 쓰기를 buildTools 10번째 인자로 전달
   it('recurringPermits 를 buildTools 10번째 인자로 전달', () => {
     const client = {} as WorkplaceApiClient;
-    buildInProcessWorkplaceMcpServer({ client, onBehalfOfId: 1, profile: 'recurring-test', recurringPermits: ['send_mail'] });
-    expect(buildTools).toHaveBeenCalledWith(client, 1, 'recurring-test', undefined, undefined, undefined, undefined, undefined, IMAGES, ['send_mail'], undefined);
+    buildInProcessWorkplaceMcpServer({ client, onBehalfOfId: 1, profile: 'recurring-test', recurringPermits: [{ tool: 'send_mail' }] });
+    expect(buildTools).toHaveBeenCalledWith(client, 1, 'recurring-test', undefined, undefined, undefined, undefined, undefined, IMAGES, [{ tool: 'send_mail' }], undefined);
   });
 
   // WP-1816: AI 자신 신원 여부를 buildTools 11번째 인자로 전달

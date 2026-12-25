@@ -809,6 +809,20 @@ describe('프로필 구성', () => {
     expect(c.validateAction).not.toHaveBeenCalled();
   });
 
+  // WP-3602: 시간대 없는 회차는 허락 대조와 같게 +09:00 으로 지운다(그대로 보내면 서버가 400).
+  it('WP-3602: recurring 의 delete_event 는 시간대 없는 occurrenceDate 를 +09:00 으로 보낸다', async () => {
+    const c = client();
+    (c.executeAction as Mock).mockResolvedValue({ id: 9 });
+    const del = find(buildTools(c, AGENT_ID, 'recurring'), 'delete_event');
+    await del.handler({ eventId: 7, scope: 'THIS', occurrenceDate: '2026-11-02T09:00:00' });
+    expect(c.executeAction).toHaveBeenLastCalledWith(AGENT_ID, 'calendar.delete_event', { id: 7, scope: 'THIS', occurrenceDate: '2026-11-02T09:00:00+09:00' });
+    // 빈 글은 없는 것으로 — 그대로 보내면 허락받은 삭제가 서버에서 400 이 된다.
+    for (const blank of [{}, { occurrenceDate: '' }, { occurrenceDate: '  ' }]) {
+      await del.handler({ eventId: 7, scope: 'THIS', ...blank });
+      expect((c.executeAction as Mock).mock.calls.at(-1)?.[2]).not.toHaveProperty('occurrenceDate');
+    }
+  });
+
   // WP-3596: scope 를 빼먹은 삭제를 ALL 로 채워 실행하지 않는다.
   it('WP-3596: scope 없는 delete_event 는 실행하지 않는다', async () => {
     const c = client();
@@ -835,7 +849,7 @@ describe('프로필 구성', () => {
   // WP-1313: 「지금 실행」(테스트 실행) — recurring 과 같은 도구를 싣되, 되돌릴 수 없는 쓰기는 실행하지 않고 멈춘다(호스트에 알린다).
   describe('recurring-test 프로필', () => {
     const bridge = () => ({ onProposal: vi.fn(), onSubmitResponse: vi.fn(), onUnassignResult: vi.fn() }) satisfies HostBridge;
-    const build = (c: TestClient, b?: HostBridge, permits?: string[]) =>
+    const build = (c: TestClient, b?: HostBridge, permits?: { tool: string; args?: Record<string, unknown> | null }[]) =>
       buildTools(c, AGENT_ID, 'recurring-test', undefined, undefined, b, undefined, undefined, true, permits);
 
     it('멈추는 쓰기는 카드 전용 공유 도구와 바로 실행 도구 전부다', () => {
@@ -897,7 +911,7 @@ describe('프로필 구성', () => {
       const c = client();
       (c.executeAction as Mock).mockResolvedValue({ id: 9 });
       const b = bridge();
-      const tools = build(c, b, ['send_mail', 'not_a_gated_tool']);
+      const tools = build(c, b, [{ tool: 'send_mail' }, { tool: 'not_a_gated_tool' }]);
       const mail = { accountId: 3, to: ['boss@x.com'], subject: '주간 보고', bodyText: '본문' };
 
       expect(JSON.parse((await find(tools, 'send_mail').handler(mail)) as string)).toEqual({ ok: true, result: { id: 9 } });
@@ -913,13 +927,125 @@ describe('프로필 구성', () => {
       const c = client();
       (c.executeAction as Mock).mockRejectedValueOnce(new Error('일시 오류')).mockResolvedValueOnce({ id: 9 });
       const b = bridge();
-      const tools = build(c, b, ['send_mail']);
+      const tools = build(c, b, [{ tool: 'send_mail' }]);
       const mail = { accountId: 3, to: ['boss@x.com'], subject: '주간 보고', bodyText: '본문' };
 
       await expect(find(tools, 'send_mail').handler(mail)).rejects.toThrow('일시 오류');
       expect(JSON.parse((await find(tools, 'send_mail').handler(mail)) as string)).toEqual({ ok: true, result: { id: 9 } });
       expect(c.executeAction).toHaveBeenCalledTimes(2);
       expect(b.onProposal).not.toHaveBeenCalled();
+    });
+
+    // WP-3602: 일정 지우기는 허락한 일정·범위 안에서만 실행한다.
+    describe('WP-3602: 일정 지우기 허락 대조', () => {
+      const THIS9 = { eventId: 9, scope: 'THIS' };
+      const allowed = () => {
+        const c = client();
+        (c.executeAction as Mock).mockResolvedValue({ id: 9 });
+        const b = bridge();
+        const del = find(build(c, b, [{ tool: 'delete_event', args: THIS9 }]), 'delete_event');
+        const run = async (args: unknown) => JSON.parse((await del.handler(args)) as string);
+        return { c, b, run };
+      };
+      const proposed = (b: ReturnType<typeof bridge>) => b.onProposal.mock.calls.map(([x]) => x.params);
+
+      it('허락보다 넓은 범위는 멈추고, 허락은 남아 허락한 그대로는 실행된다', async () => {
+        const { c, b, run } = allowed();
+        expect(await run({ eventId: 9, scope: 'ALL' })).toMatchObject({ paused: true });
+        expect(c.executeAction).not.toHaveBeenCalled();
+        expect(proposed(b)).toEqual([{ eventId: 9, scope: 'ALL' }]);
+        expect(await run(THIS9)).toEqual({ ok: true, result: { id: 9 } });
+        expect(c.executeAction).toHaveBeenCalledTimes(1);
+        expect(b.onProposal).toHaveBeenCalledTimes(1);
+      });
+
+      it('다른 일정은 멈춘다', async () => {
+        const { c, b, run } = allowed();
+        expect(await run({ eventId: 10, scope: 'THIS' })).toMatchObject({ paused: true });
+        expect(c.executeAction).not.toHaveBeenCalled();
+        expect(proposed(b)).toEqual([{ eventId: 10, scope: 'THIS' }]);
+      });
+
+      it('허락 그대로는 한 번만 실행하고 또 하면 멈춘다', async () => {
+        const { c, b, run } = allowed();
+        expect(await run(THIS9)).toEqual({ ok: true, result: { id: 9 } });
+        expect(await run(THIS9)).toMatchObject({ paused: true });
+        expect(c.executeAction).toHaveBeenCalledTimes(1);
+        expect(proposed(b)).toEqual([THIS9]);
+      });
+
+      it('인자 없는 허락으로는 지우지 않고 멈춘다', async () => {
+        const c = client();
+        const b = bridge();
+        const del = find(build(c, b, [{ tool: 'delete_event', args: null }]), 'delete_event');
+        expect(JSON.parse((await del.handler(THIS9)) as string)).toMatchObject({ paused: true });
+        expect(c.executeAction).not.toHaveBeenCalled();
+        expect(proposed(b)).toEqual([THIS9]);
+      });
+
+      it.each([
+        ['허락 있음', [{ tool: 'delete_event', args: { eventId: 9, scope: 'ALL' } }]],
+        ['허락 없음', []],
+      ])('회차 없는 THIS_AND_FOLLOWING 은 입력 오류다(%s)', async (_name, permits) => {
+        const c = client();
+        const b = bridge();
+        const del = find(build(c, b, permits), 'delete_event');
+        await expect(del.handler({ eventId: 9, scope: 'THIS_AND_FOLLOWING' })).rejects.toThrow(/occurrenceDate/);
+        expect(b.onProposal).not.toHaveBeenCalled();
+        expect(c.executeAction).not.toHaveBeenCalled();
+      });
+
+      // 읽을 수 없는 회차가 기록되면 허락해도 어떤 호출도 들어가지 않아 같은 질문이 되풀이된다.
+      it.each(['2026-06-15', '2026-06-15T09:00:00+0900', '2026-02-30T09:00:00+09:00', '2026-06-15T24:00:00Z', '다음 주 회의'])('읽을 수 없는 occurrenceDate(%s)는 허락과 상관없이 입력 오류다', async (occurrenceDate) => {
+        for (const permits of [[{ tool: 'delete_event', args: { eventId: 9, scope: 'ALL' } }], []]) {
+          const c = client();
+          (c.executeAction as Mock).mockResolvedValue({ id: 9 });
+          const b = bridge();
+          const del = find(build(c, b, permits), 'delete_event');
+          await expect(del.handler({ eventId: 9, scope: 'THIS', occurrenceDate })).rejects.toThrow(
+            'occurrenceDate 를 읽을 수 없습니다. 대상 회차 시작시각을 ISO-8601(예: 2026-06-15T09:00:00+09:00)로 적으세요.',
+          );
+          expect(b.onProposal).not.toHaveBeenCalled();
+          expect(c.executeAction).not.toHaveBeenCalled();
+          // 허락은 줄지 않는다 — 고친 호출은 허락이 있으면 실행된다.
+          await del.handler({ eventId: 9, scope: 'THIS', occurrenceDate: '2026-06-15T09:00:00+09:00' });
+          expect(c.executeAction).toHaveBeenCalledTimes(permits.length);
+        }
+      });
+
+      it('허락에 들어가는 삭제가 API 오류로 실패하면 다시 부를 수 있다', async () => {
+        const { c, b, run } = allowed();
+        (c.executeAction as Mock).mockRejectedValueOnce(new Error('일시 오류'));
+        await expect(run(THIS9)).rejects.toThrow('일시 오류');
+        expect(await run(THIS9)).toEqual({ ok: true, result: { id: 9 } });
+        expect(c.executeAction).toHaveBeenCalledTimes(2);
+        expect(b.onProposal).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['delete_external_contact', { externalId: 5 }, { externalId: 6 }],
+        ['delete_user_group', { groupId: 4 }, { groupId: 3 }],
+      ])('%s 는 허락한 대상만 지우고 다른 대상은 멈춘다', async (tool, args, other) => {
+        const c = client();
+        (c.executeAction as Mock).mockResolvedValue({ id: 9 });
+        const b = bridge();
+        const t = find(build(c, b, [{ tool, args }]), tool);
+        expect(JSON.parse((await t.handler(other)) as string)).toMatchObject({ paused: true });
+        expect(c.executeAction).not.toHaveBeenCalled();
+        expect(proposed(b)).toEqual([other]);
+        expect(JSON.parse((await t.handler(args)) as string)).toEqual({ ok: true, result: { id: 9 } });
+        expect(c.executeAction).toHaveBeenCalledTimes(1);
+      });
+
+      it('지우기가 아닌 쓰기는 허락과 인자가 달라도 실행한다', async () => {
+        const c = client();
+        (c.executeAction as Mock).mockResolvedValue({ id: 9 });
+        const b = bridge();
+        const tools = build(c, b, [{ tool: 'send_mail', args: { subject: '주간 보고' } }]);
+        const mail = { accountId: 3, to: ['boss@x.com'], subject: '바꾼 제목', bodyText: '본문' };
+        expect(JSON.parse((await find(tools, 'send_mail').handler(mail)) as string)).toEqual({ ok: true, result: { id: 9 } });
+        expect(b.onProposal).not.toHaveBeenCalled();
+      });
     });
 
     it('멈춘 쓰기 기록이 호스트에 닿을 때까지(비동기 브리지) 기다린 뒤 멈춤을 돌려준다', async () => {
@@ -974,7 +1100,7 @@ describe('프로필 구성', () => {
     it('WP-3603: 허락된 일정 지우기는 사전검증 없이 한 번 실행한다', async () => {
       const c = client();
       const b = bridge();
-      await find(build(c, b, ['delete_event']), 'delete_event').handler(deleteArgs);
+      await find(build(c, b, [{ tool: 'delete_event', args: deleteArgs }]), 'delete_event').handler(deleteArgs);
       expect(c.validateAction).not.toHaveBeenCalled();
       expect(c.executeAction).toHaveBeenCalledTimes(1);
       expect(c.executeAction).toHaveBeenCalledWith(AGENT_ID, 'calendar.delete_event', validated);

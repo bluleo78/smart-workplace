@@ -8,6 +8,7 @@ import { inputSchemaKeepingUnknownArgs, summarizeToolResult, toMcpContent, unkno
 
 import type { WorkplaceApiClient } from '../clients/workplace-api.js';
 import { buildTools, type HostBridge, type McpProfile, type McpTool } from '../mcp/tools.js';
+import type { RecurringPermit } from '../mcp/recurring-permits.js';
 
 // #462 슬라이스4: 도구 호출 라이브 발행 한 줄. (이전 tool-use-log.ts 에서 이동 — 어댑터가 emit 하는 곳.)
 // CLI 의 stdio stream-json 이 못 주던 라이브 tool_use_start 와, 서브에이전트 nested 호출(#449 collapse)을
@@ -92,7 +93,7 @@ export function buildInProcessWorkplaceMcpServer(i: {
   // WP-234: 메인 AI 채팅 세션 바인딩.
   homeSessionId?: string;
   // WP-1313: recurring-test 프로필에서 실행을 허락한 되돌릴 수 없는 쓰기(테스트 질문의 이어 처리).
-  recurringPermits?: readonly string[];
+  recurringPermits?: readonly RecurringPermit[];
   // WP-1816: 도구 신원이 AI 자신인 반복 실행(true)만 add_issue_chat 을 싣는다.
   recurringSelfIdentity?: boolean;
   // WP-3188: 실행 하나가 나눠 쓰는 seq 공급. 내장 웹 도구 훅(sdk-runner)이 같은 공급으로 줄을 내므로 MCP 줄과 seq 가 겹치지 않는다.

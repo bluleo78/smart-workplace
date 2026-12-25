@@ -303,6 +303,24 @@ class IssueRecurrenceRunNowTest extends IntegrationTestBase {
     assertThat(activeWork().get(AGENT_WORK.STATE)).isEqualTo("SCHEDULED");
   }
 
+  // WP-3602: 긴 메일 본문과 함께 멈춰도 일정 지우기의 인자는 남아야 한다 — ai-agent 가 일정·범위를 대조한다.
+  @Test
+  void 멈춘_쓰기가_너무_길면_긴_인자부터_빼고_짧은_일정_지우기의_인자는_남긴다() throws Exception {
+    runNow(owner).andExpect(status().isAccepted());
+    var paused =
+        List.of(
+            Map.of("tool", "send_mail", "args", Map.of("body", "가".repeat(17_000))),
+            Map.of("tool", "delete_event", "args", Map.of("eventId", 7, "scope", "THIS")));
+    report(row().get(ISSUE_RECURRENCE.TEST_RUN_ID), true, "진행할까요?", true, paused)
+        .andExpect(status().isNoContent());
+    chat(owner, "진행해 줘");
+
+    var permitted = followUpEvents().get(0).followUp().permittedActions();
+    assertThat(permitted).extracting(a -> a.tool()).containsExactly("send_mail", "delete_event");
+    assertThat(permitted.get(0).args()).isNull();
+    assertThat(permitted.get(1).args()).containsEntry("eventId", 7).containsEntry("scope", "THIS");
+  }
+
   @Test
   void 테스트_이어_처리가_또_멈추면_같은_사람이_답하는_테스트_질문으로_남는다() throws Exception {
     runNow(owner).andExpect(status().isAccepted());

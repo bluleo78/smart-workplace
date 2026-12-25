@@ -117,9 +117,11 @@ describe('parseConfigFromEnv', () => {
 
   // WP-1313: 테스트 이어 처리의 허락된 쓰기 — 문자열 배열 JSON 만 받고, 없으면 빈 목록. recurring-test 프로필도 받는다.
   it('MCP_RECURRING_PERMITS 를 recurringPermits 로 파싱하고 recurring-test 프로필을 받는다(WP-1313)', () => {
-    const cfg = parseConfigFromEnv(baseEnv({ MCP_PROFILE: 'recurring-test', MCP_RECURRING_PERMITS: '["send_mail"]' }));
+    const cfg = parseConfigFromEnv(baseEnv({ MCP_PROFILE: 'recurring-test', MCP_RECURRING_PERMITS: '[{"tool":"send_mail","args":{"subject":"a"}}]' }));
     expect(cfg.profile).toBe('recurring-test');
-    expect(cfg.recurringPermits).toEqual(['send_mail']);
+    expect(cfg.recurringPermits).toEqual([{ tool: 'send_mail', args: { subject: 'a' } }]);
+    const noArgs = parseConfigFromEnv(baseEnv({ MCP_RECURRING_PERMITS: '[{"tool":"delete_event","args":null}]' }));
+    expect(noArgs.recurringPermits).toEqual([{ tool: 'delete_event', args: null }]);
     expect(parseConfigFromEnv(baseEnv()).recurringPermits).toEqual([]);
   });
 
@@ -129,7 +131,7 @@ describe('parseConfigFromEnv', () => {
     expect(parseConfigFromEnv(baseEnv()).recurringSelfIdentity).toBe(false);
   });
 
-  it.each(['not json', '{"a":1}', '[1]'])('MCP_RECURRING_PERMITS 가 문자열 배열이 아니면(%s) throw', (v) => {
+  it.each(['not json', '{"a":1}', '[1]', '["send_mail"]', '[{"tool":""}]'])('MCP_RECURRING_PERMITS 가 허락 배열이 아니면(%s) throw', (v) => {
     expect(() => parseConfigFromEnv(baseEnv({ MCP_RECURRING_PERMITS: v }))).toThrow(/MCP_RECURRING_PERMITS/);
   });
 
