@@ -91,7 +91,7 @@ final class HtmlEventAttrScanner {
   }
 
   /** 속성을 나누는 공백 — 탭·LF·FF·CR·스페이스 다섯뿐(세로 탭·NBSP 아님). */
-  private static boolean isSpace(char c) {
+  static boolean isSpace(char c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r';
   }
 
