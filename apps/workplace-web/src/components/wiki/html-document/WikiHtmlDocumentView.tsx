@@ -22,6 +22,7 @@ import type { HtmlFlushedSource } from '@/hooks/useHtmlTextEdit'
 import { useLastPresent } from '@/hooks/useLastPresent'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { extractApiErrorCode, isNotFoundOrForbiddenError, isVersionConflictError } from '@/lib/api-error'
+import { BUSY_OUTLINE_CLASS, preventHeldEnter } from '@/lib/busyControl'
 import { copyToClipboard } from '@/lib/copyToClipboard'
 import { HTML_DOCUMENT_CANVAS_CLASS } from '@/lib/sandboxedHtml'
 import { ghostToggleClass } from '@/lib/selectionStyles'
@@ -413,10 +414,17 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
           variant="outline"
           role="switch"
           aria-checked={editLocked}
-          disabled={setEditLock.isPending || (!editLocked && !!draft)}
+          // 저장 중에 disabled 로 끄면 방금 누른 스위치의 초점이 body 로 떨어진다(WP-3554) — aria-disabled 로 알리고 누름만 무시한다.
+          disabled={!editLocked && !!draft}
+          aria-disabled={setEditLock.isPending || undefined}
+          aria-busy={setEditLock.isPending || undefined}
+          className={setEditLock.isPending ? `cursor-progress ${BUSY_OUTLINE_CLASS}` : undefined}
+          onKeyDown={preventHeldEnter}
           title={!editLocked && draft ? LOCK_WHILE_EDITING : undefined}
           aria-description={!editLocked && draft ? LOCK_WHILE_EDITING : undefined}
-          onClick={() => setEditLock.mutate(!editLocked)}
+          onClick={() => {
+            if (!setEditLock.isPending) setEditLock.mutate(!editLocked)
+          }}
           data-testid="wiki-html-edit-lock-toggle"
         >
           <Lock aria-hidden="true" />
