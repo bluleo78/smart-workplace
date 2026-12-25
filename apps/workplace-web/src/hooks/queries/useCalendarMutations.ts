@@ -179,7 +179,8 @@ export function useDeleteEvent() {
   const qc = useQueryClient()
   return useMutation({
     mutationKey: CALENDAR_MUTATION_KEY,
-    // scope/occurrenceDate 미지정 시 단일 일정 삭제(서버 기본 scope=ALL).
+    // scope 를 빼면 서버 기본 ALL 이라 시리즈 전체가 지워진다. 단일 일정은 회차 날짜 없이 scope=THIS 로 보낸다 —
+    // 그래야 그사이 반복이 켜졌을 때 서버가 막는다(WP-3558).
     mutationFn: ({
       id,
       scope,
