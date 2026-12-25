@@ -1096,9 +1096,11 @@ describe('재조회 전 태그 저장(WP-3527)', () => {
   // 고르기 전에 도착한 태그는 화면에 보이므로 「처음 본 태그」에 든다 — 그래야 그 태그를 푼 것도 서버에 전해진다.
   test.each([
     { label: '태그를 고른 뒤', checkFirst: true, toggle: 2, expected: { tagIds: [2], baseTagIds: [] } },
+    // 고른 태그가 그대로 붙어 온 뒤 그 태그를 다시 풀면, 처음 태그와는 같아졌어도 지금 붙은 태그를 떼는 것이다.
+    { label: '태그를 고른 뒤 다시 풀기 전에', checkFirst: true, toggle: 1, again: true, expected: { tagIds: [], baseTagIds: [1] } },
     { label: '팝오버를 열고 체크하기 전에', checkFirst: false, toggle: 2, expected: { tagIds: [1, 2], baseTagIds: [1] } },
     { label: '팝오버를 연 채 붙어 온 태그를 풀기 전에', checkFirst: false, toggle: 1, expected: { tagIds: [], baseTagIds: [1] } },
-  ])('편집 폼에서 $label 재조회로 다른 태그가 붙어 와도 바꾼 것만 알린다', async ({ checkFirst, toggle, expected }) => {
+  ])('편집 폼에서 $label 재조회로 다른 태그가 붙어 와도 바꾼 것만 알린다', async ({ checkFirst, toggle, again, expected }) => {
     const gate = createGate()
     const event = untagged(A)
     let refetching = false
@@ -1133,6 +1135,7 @@ describe('재조회 전 태그 저장(WP-3527)', () => {
     }
     await user.click(within(picker).getByTestId(`calendar-tag-option-${toggle}`))
     if (checkFirst) await arrive()
+    if (again) await user.click(within(picker).getByTestId(`calendar-tag-option-${toggle}`))
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByTestId('calendar-tag-picker')).not.toBeInTheDocument())
     await user.click(screen.getByTestId('calendar-form-submit'))

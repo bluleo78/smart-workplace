@@ -56,6 +56,33 @@ export function changedTagIds(initial: number[], selected: number[]): number[] |
   return sameTagIds(initial, selected) ? null : selected
 }
 
+/** 편집 폼에서 바꾼 태그(WP-3527) — base: 처음 바꿀 때 딛고 있던 태그, touched: 한 번이라도 켜거나 끈 태그, tags: 지금 고른 태그. */
+export interface TouchedTags {
+  base: number[]
+  touched: number[]
+  tags: CalendarTagRef[]
+}
+
+/** 폼의 태그를 from 에서 tags 로 바꾼 것을 더한다 — 둘의 차이가 이번에 만진 태그다. */
+export function touchTags(prev: TouchedTags | null, tags: CalendarTagRef[], from: number[]): TouchedTags {
+  const next = tags.map((t) => t.id)
+  const toggled = [...from.filter((id) => !next.includes(id)), ...next.filter((id) => !from.includes(id))]
+  return { base: prev?.base ?? from, touched: [...new Set([...(prev?.touched ?? []), ...toggled])], tags }
+}
+
+/**
+ * 저장에 실을 「처음 본 태그」(baseTagIds) — 서버는 이것과 고른 태그의 차이만 반영한다.
+ * 만진 태그는 지금 상세의 태그(current)와도 견준다: 골랐다가 다시 푼 태그가 그사이 붙어 왔으면 떼야 하고, 풀었다가 다시 고른 태그가 그사이
+ * 빠졌으면 붙여야 한다. 처음 태그만 보면 둘 다 「안 바뀜」이라 아무것도 보내지 않는다. 만지지 않은 태그는 그사이 바뀌어도 그대로 둔다.
+ * existing 은 내 태그 목록의 id(아직 안 받았으면 undefined) — 태그 자체가 지워져 빠진 것이면 다시 붙이지 않는다. 붙이려 하면 저장이 404 로 막힌다.
+ */
+export function savedTagBase({ base, touched, tags }: TouchedTags, current: number[], existing?: number[]): number[] {
+  const picked = new Set(tags.map((t) => t.id))
+  const readded = (id: number) => touched.includes(id) && picked.has(id) && !current.includes(id) && (existing?.includes(id) ?? true)
+  const attachedSince = touched.filter((id) => !picked.has(id) && !base.includes(id) && current.includes(id))
+  return [...base.filter((id) => !readded(id)), ...attachedSince]
+}
+
 /**
  * id 목록 → 칩에 그릴 태그(이름·색) 목록. 순서는 ids 를 따르고, 어느 출처에도 없는 id 는 뺀다.
  * 출처는 앞쪽이 이긴다 — 피커가 막 만든 태그는 목록 재조회 전이라 태그 목록에 없어 따로 넘긴다.

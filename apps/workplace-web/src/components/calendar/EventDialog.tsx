@@ -51,6 +51,7 @@ import {
   useRemoveAttendee,
 } from '@/hooks/queries/useCalendarMutations'
 import { useCalendars, useDefaultCalendarId } from '@/hooks/queries/useCalendars'
+import { calendarTagsQueryOptions } from '@/hooks/queries/useCalendarTags'
 import { useCreateMeetingNote } from '@/hooks/queries/useCreateMeetingNote'
 import { useEventNote, useLinkEventNote, useUnlinkEventNote } from '@/hooks/queries/useEventNote'
 import { useAuth } from '@/hooks/useAuth'
@@ -78,7 +79,7 @@ import {
 import { attendeeDisplayName, attendeeKey, reminderLabel, SHOW_AS_OPTIONS, sortAttendeesForView } from '@/lib/calendarEventView'
 import { EVENT_DIALOG_TESTID } from '@/lib/calendarFocusRestore'
 import { resolvePalette } from '@/lib/calendarPalette'
-import { changedTagIds, eventTagHint, newEventTagHint, TAG_HINT_SHARED_OUTLOOK } from '@/lib/calendarTag'
+import { changedTagIds, eventTagHint, newEventTagHint, savedTagBase, TAG_HINT_SHARED_OUTLOOK, type TouchedTags, touchTags } from '@/lib/calendarTag'
 import { INCOMPLETE_DATE_MESSAGE, isIncompleteDateInput } from '@/lib/dateInput'
 import { canShowNoteRow } from '@/lib/eventNote'
 import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea'
@@ -92,7 +93,7 @@ import {
 } from '@/lib/meetingNote'
 import { isFormEditableRRule, parseRRule, recurrenceUnitLabel } from '@/lib/recurrence'
 import { cn } from '@/lib/utils'
-import { type CalendarEvent, type CalendarEventRequest, type CalendarTagRef,DEFAULT_SHOW_AS } from '@/types/calendar'
+import { type CalendarEvent, type CalendarEventRequest, DEFAULT_SHOW_AS } from '@/types/calendar'
 import type { WikiSearchResult } from '@/types/wiki'
 
 // ────────────────────────────────────────────────────────────
@@ -227,7 +228,7 @@ export function EventDialog({
   // 폼에서 바꾼 태그 — 손대기 전엔 null 이고 화면은 상세 응답의 태그를 그대로 보인다(열 때마다 null 로).
   // 상세가 늦게 오거나 다시 조회돼도 effect 로 옮겨 담지 않아, 사용자가 바꾼 선택을 덮지 않는다.
   // base 는 처음 바꿀 때 딛고 있던 태그 id — 저장은 이것과의 차이만 알려, 그사이 다른 곳에서 붙인 태그를 떼지 않는다(WP-3527).
-  const [touchedTags, setTouchedTags] = useState<{ base: number[]; tags: CalendarTagRef[] } | null>(null)
+  const [touchedTags, setTouchedTags] = useState<TouchedTags | null>(null)
 
   // 새 일정에서 저장 전 고른 회의록 노트 — 저장 성공 뒤 호출 쪽이 잇는다(열 때마다 비움). 기존 일정은 그 자리에서 바로 잇는다(WP-1701)
   const [pendingNote, setPendingNote] = useState<WikiSearchResult | null>(null)
@@ -690,13 +691,17 @@ export function EventDialog({
     )
     // 태그는 바뀌었을 때만 싣는다(빈 목록 = 모두 떼기도 바뀐 것) — 안 바뀐 저장이 Outlook 범주를 다시 쓰지 않게.
     // 붙일 수 없는 일정(공유받은 읽기 전용 M365 달력)은 싣지 않는다 — 칩이 읽기 전용이라 바뀔 일도 없다
-    // 비교 기준은 지금 상세가 아니라 고르기 시작한 태그다 — 상세가 그사이 다시 조회돼도 사용자가 바꾼 것만 남는다(WP-3527).
+    // 비교 기준은 고르기 시작한 태그다 — 상세가 그사이 다시 조회돼도 사용자가 바꾼 것만 남는다. 만진 태그만 지금 상세와도 견준다(WP-3527).
     let tagBody: Pick<CalendarEventRequest, 'tagIds' | 'baseTagIds'> = {}
     if (tagsEditable && touchedTags) {
-      const { base, tags } = touchedTags
+      const base = savedTagBase(
+        touchedTags,
+        initialTags.map((t) => t.id),
+        queryClient.getQueryData(calendarTagsQueryOptions().queryKey)?.map((t) => t.id),
+      )
       const tagIds = changedTagIds(
         base,
-        tags.map((t) => t.id),
+        touchedTags.tags.map((t) => t.id),
       )
       // 기준 태그는 기존 일정에만 싣는다 — 새 일정은 서버가 보지 않는다.
       if (tagIds) tagBody = isEdit ? { tagIds, baseTagIds: base } : { tagIds }
@@ -1230,7 +1235,7 @@ export function EventDialog({
               {showTags && (
                 <EventTagsField
                   value={formTags}
-                  onChange={(tags, from) => setTouchedTags((prev) => ({ base: prev?.base ?? from, tags }))}
+                  onChange={(tags, from) => setTouchedTags((prev) => touchTags(prev, tags, from))}
                   editable={tagsRowEditable}
                   hint={tagHint}
                 />

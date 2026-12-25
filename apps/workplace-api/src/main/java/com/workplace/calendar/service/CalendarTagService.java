@@ -145,8 +145,8 @@ public class CalendarTagService {
 
   /**
    * 일정의 내 태그를 tagIds 로 바꾼다. baseTagIds(화면이 처음 본 태그)가 있으면 전체 교체가 아니라 그 차이만 지금 태그에 반영한다(WP-3527,
-   * {@link #mergeTagIds}). 일정은 볼 수 있어야 하고(주인 또는 참석자 — 아니면 404), 태그는 모두 내 것이어야 한다(아니면 404). 다른 사람의
-   * 태그는 건드리지 않는다.
+   * {@link #mergeTagIds}). 일정은 볼 수 있어야 하고(주인 또는 참석자 — 아니면 404), 새로 더하는 태그는 모두 내 것이어야 한다(아니면 404).
+   * 다른 사람의 태그는 건드리지 않는다.
    *
    * <ul>
    *   <li>앱 일정: APP 연결을 바꾼다. 고친 회차 id 면 마스터에 붙인다(가상 회차 id 는 이미 마스터 id).
@@ -215,7 +215,7 @@ public class CalendarTagService {
     }
     EmailAccountResponse account = requireOutlookWritable(callerId, target);
     if (ambientTx) throw new ExternalCalendarWriteInTransactionException();
-    requireOwnedTags(callerId, wanted);
+    requireOwnedTags(callerId, wanted, baseTagIds);
     Set<Long> linked =
         tagRepo.outlookLinks(callerId, List.of(eventId)).getOrDefault(eventId, Set.of());
     // 처음 본 태그를 보냈으면 지금 연결에 그 차이만 반영한 것이 목표다(WP-3527).
@@ -256,14 +256,14 @@ public class CalendarTagService {
 
   /**
    * 앱 일정의 내 태그를 tagIds 로 바꾼다(APP 연결). baseTagIds 가 있으면 그 차이만 지금 태그에 반영한다(WP-3527) — 호출자의 쓰기 트랜잭션
-   * 안에서 부른다. 태그는 시리즈 단위라 고친 회차(오버라이드) id 면 그 마스터에 붙인다(가상 회차 id 는 이미 마스터 id). 태그가 모두 내 것이 아니면 404.
-   * 일정 저장 요청에 실린 태그(WP-801)와 {@code PUT /events/{id}/tags} 의 앱 일정 경로가 같이 쓴다 — M365 일정은 여기로 오면 안
-   * 된다(Graph 를 거치는 setEventTags).
+   * 안에서 부른다. 태그는 시리즈 단위라 고친 회차(오버라이드) id 면 그 마스터에 붙인다(가상 회차 id 는 이미 마스터 id). 새로 더하는 태그가 모두 내 것이 아니면
+   * 404. 일정 저장 요청에 실린 태그(WP-801)와 {@code PUT /events/{id}/tags} 의 앱 일정 경로가 같이 쓴다 — M365 일정은 여기로 오면
+   * 안 된다(Graph 를 거치는 setEventTags).
    */
   public void replaceAppTags(
       long callerId, long eventId, Collection<Long> tagIds, Collection<Long> baseTagIds) {
     Set<Long> wanted = normalize(tagIds);
-    requireOwnedTags(callerId, wanted);
+    requireOwnedTags(callerId, wanted, baseTagIds);
     long masterId = tagMasterId(eventId);
     if (baseTagIds != null) {
       // 읽기-병합-쓰기라 지금 태그를 읽기 전에 잠근다(WP-3527) — 안 그러면 겹친 두 저장이 서로의 태그를 못 본 채 덮어쓴다.
@@ -295,12 +295,18 @@ public class CalendarTagService {
   }
 
   /**
-   * 앱 일정에 붙은 내 앱 태그 id(WP-2155) — 로컬 일정을 Outlook 캘린더로 옮기는 요청이 태그를 보내지 않았을 때 Outlook 범주로 옮겨 붙일 태그다.
-   * 전환 대상은 단일 일정(고친 회차 아님)이라 일정 id 그대로 본다. 호출자의 tx 안에서 부른다(RLS). baseTagIds 가 있을 때 차이를 반영할 「지금
-   * 태그」로도 쓴다(WP-3527).
+   * 앱 일정에 이 저장 요청을 반영하면 붙어 있을 내 태그 id — 로컬 일정을 Outlook 캘린더로 옮길 때 Outlook 범주로 옮겨 붙일 태그다(WP-2155).
+   * tagIds 가 null 이면(태그를 안 보낸 요청) 지금 붙은 앱 태그, 아니면 {@link #mergeTagIds} 의 결과다(WP-3527). 고른 뒤 지워진 태그는
+   * 뺀다 — 하나 때문에 범주 써 넣기가 404 로 실패하면 나머지 태그까지 잃는다. 전환 대상은 단일 일정(고친 회차 아님)이라 일정 id 그대로 본다. 호출자의 tx
+   * 안에서 부른다(RLS).
    */
-  public List<Long> appTagIds(long callerId, long eventId) {
-    return tagRepo.appTagIds(callerId, eventId);
+  public List<Long> appTagIdsAfter(
+      long callerId, long eventId, Collection<Long> tagIds, Collection<Long> baseTagIds) {
+    List<Long> current = tagRepo.appTagIds(callerId, eventId);
+    if (tagIds == null) return current;
+    Set<Long> after = mergeTagIds(current, baseTagIds, tagIds);
+    after.retainAll(tagRepo.ownedIds(callerId, after));
+    return List.copyOf(after);
   }
 
   /**
@@ -308,18 +314,19 @@ public class CalendarTagService {
    * 404, 범주를 써 넣을 수 없는 M365 일정 409(태그 주인 확인보다 먼저 — 무엇을 보내든 바꿀 수 없다), 남의 태그·없는 태그 404. 일정 본문(또는
    * Graph PATCH)이 저장된 뒤에야 태그가 거절돼 「일정은 바뀌었는데 오류」가 되지 않게 한다.
    */
-  public void validateEventTags(long callerId, long eventId, Collection<Long> tagIds) {
+  public void validateEventTags(
+      long callerId, long eventId, Collection<Long> tagIds, Collection<Long> baseTagIds) {
     TagWriteTarget target =
         eventRepo
             .findTagWriteTarget(callerId, eventId)
             .orElseThrow(() -> new CalendarEventNotFoundException(eventId));
     if (target.externalId() != null) requireOutlookWritable(callerId, target);
-    requireOwnedTags(callerId, normalize(tagIds));
+    requireOwnedTags(callerId, normalize(tagIds), baseTagIds);
   }
 
   /** 새 일정 요청에 실린 태그 사전 확인(WP-801) — 아직 일정이 없어 태그 주인만 본다(남의 태그·없는 태그 404). */
   public void validateNewEventTags(long callerId, Collection<Long> tagIds) {
-    requireOwnedTags(callerId, normalize(tagIds));
+    requireOwnedTags(callerId, normalize(tagIds), null);
   }
 
   /**
@@ -404,9 +411,14 @@ public class CalendarTagService {
     tagRepo.insertOutlookLinks(adds);
   }
 
-  /** 태그가 모두 호출자 것인지 — 남의 태그·없는 태그가 섞이면 404(존재 은닉). */
-  private void requireOwnedTags(long callerId, Set<Long> wanted) {
-    if (!tagRepo.ownedIds(callerId, wanted).containsAll(wanted)) {
+  /**
+   * 새로 붙일 태그가 모두 호출자 것인지 — 남의 태그·없는 태그가 섞이면 404(존재 은닉). baseTagIds 가 있으면 거기 없는 태그만 본다(WP-3527) —
+   * 손대지 않은 태그가 다른 곳에서 지워졌다고 일정 저장까지 막지 않는다. 거기 있는 태그는 {@link #mergeTagIds} 가 새로 더하지 않아 붙을 일이 없다.
+   */
+  private void requireOwnedTags(long callerId, Set<Long> wanted, Collection<Long> baseTagIds) {
+    Set<Long> added = new LinkedHashSet<>(wanted);
+    if (baseTagIds != null) added.removeAll(normalize(baseTagIds));
+    if (!tagRepo.ownedIds(callerId, added).containsAll(added)) {
       throw new CalendarTagNotFoundException();
     }
   }

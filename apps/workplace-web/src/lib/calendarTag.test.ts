@@ -9,6 +9,7 @@ import {
   newEventTagHint,
   pickTagColor,
   sameTagIds,
+  savedTagBase,
   TAG_HINT_OUTLOOK_EVENT,
   TAG_HINT_OUTLOOK_READ_ONLY,
   TAG_HINT_OUTLOOK_SERIES,
@@ -16,6 +17,7 @@ import {
   tagNameToCreate,
   tagRefsForIds,
   toggleTagId,
+  touchTags,
 } from './calendarTag'
 
 describe('pickTagColor', () => {
@@ -131,6 +133,31 @@ describe('changedTagIds', () => {
     expect(changedTagIds([1], [1, 2])).toEqual([1, 2])
     expect(changedTagIds([1, 2], [])).toEqual([])
     expect(changedTagIds([], [3])).toEqual([3])
+  })
+})
+
+describe('touchTags·savedTagBase(WP-3527)', () => {
+  const ref = (id: number) => ({ id, name: `태그${id}`, color: 'blue' })
+  /** steps 의 선택을 차례로 거친 뒤, 지금 상세가 current 일 때 저장에 실을 두 칸. */
+  const saved = (steps: number[][], current: number[], existing?: number[]) => {
+    let touched = touchTags(null, steps[1].map(ref), steps[0])
+    for (let i = 2; i < steps.length; i++) touched = touchTags(touched, steps[i].map(ref), steps[i - 1])
+    return { tagIds: touched.tags.map((t) => t.id), baseTagIds: savedTagBase(touched, current, existing) }
+  }
+  it.each([
+    { label: '고르기만 했으면 처음 태그가 기준이다', steps: [[1], [1, 2]], current: [1], base: [1] },
+    { label: '만지지 않은 태그가 붙어 와도 기준에 넣지 않는다', steps: [[], [2]], current: [1], base: [] },
+    { label: '만지지 않은 태그가 빠져도 다시 붙이지 않는다', steps: [[1], [1, 2]], current: [], base: [1] },
+    { label: '골랐다 푼 태그가 그사이 붙어 왔으면 뗀다', steps: [[], [1], []], current: [1], base: [1] },
+    { label: '풀었다 다시 고른 태그가 그사이 빠졌으면 붙인다', steps: [[1], [], [1]], current: [], base: [] },
+    { label: '되돌렸고 그사이 바뀐 것도 없으면 차이가 없다', steps: [[1], [1, 2], [1]], current: [1], base: [1] },
+    { label: '고른 태그가 그사이 붙어 왔어도 고른 것은 그대로 알린다', steps: [[], [1]], current: [1], base: [] },
+  ])('$label', ({ steps, current, base }) => {
+    expect(saved(steps, current)).toEqual({ tagIds: steps[steps.length - 1], baseTagIds: base })
+  })
+  it('풀었다 다시 고른 태그가 빠진 까닭이 태그 삭제면 다시 붙이지 않는다', () => {
+    expect(saved([[1], [], [1]], [], [2])).toEqual({ tagIds: [1], baseTagIds: [1] })
+    expect(saved([[1], [], [1]], [], [1, 2])).toEqual({ tagIds: [1], baseTagIds: [] })
   })
 })
 

@@ -40,6 +40,8 @@ import org.jooq.DSLContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -1958,5 +1960,116 @@ class CalendarEventWriteThroughTest extends ExternalClientMockedTestBase {
             null);
 
     assertThat(tagNames(updated)).containsExactly("가", "나");
+  }
+
+  /** Graph 에 일정을 만드는 동안(연결 tx 전) 다른 곳에서 앱 태그 tagId 를 붙인 상황을 흉내 낸다. */
+  private void addTagWhileCreatingInGraph(String externalId, long eventId, long tagId) {
+    when(calendarTransport.createEvent(eq(ownerId), any(), eq("gcal-write"), any()))
+        .thenAnswer(
+            inv -> {
+              tagService.setEventTags(ownerId, eventId, List.of(tagId), List.of());
+              return externalId;
+            });
+  }
+
+  /** 전환 중 다른 곳에서 더한 태그도 Outlook 범주로 옮긴다 — 태그를 고른 저장과 안 고른 저장 모두. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void update_move_keeps_tag_added_while_creating_in_graph(boolean formPicksTag) {
+    markOwnMailbox();
+    long a = tagService.create(ownerId, new CalendarTagRequest("가", null)).id();
+    long b = tagService.create(ownerId, new CalendarTagRequest("나", null)).id();
+    long localCal = calendarRepo.insert(ownerId, "개인", "green", true, 1);
+    CalendarEventResponse created = eventService.create(ownerId, req(localCal, null));
+    addTagWhileCreatingInGraph("graph-conv-b4", created.id(), a);
+    liveCategories("graph-conv-b4", List.of());
+
+    CalendarEventResponse after =
+        eventService.update(
+            ownerId,
+            created.id(),
+            formPicksTag ? withTags(moveReq(extCalId), List.of(b), List.of()) : moveReq(extCalId),
+            com.workplace.calendar.dto.EditScope.ALL,
+            null);
+
+    assertThat(tagNames(after))
+        .containsExactlyElementsOf(formPicksTag ? List.of("가", "나") : List.of("가"));
+    assertThat(tagSourcesOf(created.id())).containsOnly("OUTLOOK");
+  }
+
+  /** 전환 중 고른 태그가 지워져도 나머지 태그는 Outlook 범주로 옮긴다. */
+  @Test
+  void update_move_picked_tag_deleted_while_creating_keeps_others() {
+    markOwnMailbox();
+    long a = tagService.create(ownerId, new CalendarTagRequest("가", null)).id();
+    long b = tagService.create(ownerId, new CalendarTagRequest("나", null)).id();
+    long localCal = calendarRepo.insert(ownerId, "개인", "green", true, 1);
+    CalendarEventResponse created =
+        eventService.create(ownerId, withTags(req(localCal, null), List.of(a)));
+    when(calendarTransport.createEvent(eq(ownerId), any(), eq("gcal-write"), any()))
+        .thenAnswer(
+            inv -> {
+              tagService.delete(ownerId, b);
+              return "graph-conv-b7";
+            });
+    liveCategories("graph-conv-b7", List.of());
+
+    CalendarEventResponse after =
+        eventService.update(
+            ownerId,
+            created.id(),
+            withTags(moveReq(extCalId), List.of(a, b), List.of(a)),
+            com.workplace.calendar.dto.EditScope.ALL,
+            null);
+
+    assertThat(tagNames(after)).containsExactly("가");
+  }
+
+  /** 범주를 못 쓰는 공유 캘린더로 옮기는 중 태그가 붙으면 409 — 태그를 조용히 잃지 않고, 방금 만든 Outlook 일정은 지운다. */
+  @Test
+  void update_move_to_shared_external_tagged_while_creating_conflicts_and_keeps_tag() {
+    long a = tagService.create(ownerId, new CalendarTagRequest("가", null)).id();
+    long localCal = calendarRepo.insert(ownerId, "개인", "green", true, 1);
+    CalendarEventResponse created = eventService.create(ownerId, req(localCal, null));
+    addTagWhileCreatingInGraph("graph-conv-b5", created.id(), a);
+
+    assertThatThrownBy(
+            () ->
+                eventService.update(
+                    ownerId,
+                    created.id(),
+                    moveReq(extCalId),
+                    com.workplace.calendar.dto.EditScope.ALL,
+                    null))
+        .isInstanceOf(com.workplace.calendar.exception.CalendarEventConflictException.class)
+        .hasMessageContaining("태그");
+
+    verify(calendarTransport).deleteEvent(eq(ownerId), any(), eq("graph-conv-b5"));
+    assertThat(tagNames(eventService.get(ownerId, created.id()))).containsExactly("가");
+    assertThat(externalIdOf(created.id())).isNull();
+  }
+
+  /** M365 일정도 손대지 않은 태그가 지워졌다고 저장을 막지 않는다. */
+  @Test
+  void update_external_with_deleted_untouched_tag_saves() {
+    markOwnMailbox();
+    long a = tagService.create(ownerId, new CalendarTagRequest("가", null)).id();
+    long b = tagService.create(ownerId, new CalendarTagRequest("나", null)).id();
+    when(calendarTransport.createEvent(eq(ownerId), any(), eq("gcal-write"), any()))
+        .thenReturn("graph-evt-b6");
+    liveCategories("graph-evt-b6", List.of());
+    CalendarEventResponse created =
+        eventService.create(ownerId, withTags(req(extCalId, null), List.of(a)));
+    tagService.delete(ownerId, a);
+
+    CalendarEventResponse updated =
+        eventService.update(
+            ownerId,
+            created.id(),
+            withTags(req(extCalId, null), List.of(a, b), List.of(a)),
+            com.workplace.calendar.dto.EditScope.ALL,
+            null);
+
+    assertThat(tagNames(updated)).containsExactly("나");
   }
 }
