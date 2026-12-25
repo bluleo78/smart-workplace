@@ -145,6 +145,32 @@ describe('공용 메모리 목록', () => {
     expect(screen.queryByTestId('shared-memory-edit')).not.toBeInTheDocument()
   })
 
+  // WP-3516: 추가 버튼이 없는 사람에게 「직접 추가해 보세요」라고 권하지 않는다(AI 비서 저장도 같은 권한으로 막힌다).
+  test.each([
+    ['보기 전용 멤버의 프로젝트', sharedSpace({ canAdd: false, canManage: false }), 'PROJECT:12'],
+    ['관리자가 아닌 사람의 조직 지침', ORG, 'ORG'],
+  ])('추가할 수 없는 빈 공간은 없다는 안내만 보인다 — %s', async (_, space, param) => {
+    const { user } = await openShared({ spaces: [space] }, param)
+    expect((await screen.findByTestId('shared-memory-empty')).textContent).toBe('아직 이 공간에 공용 메모리가 없습니다.')
+    expect(screen.queryByTestId('shared-memory-add')).not.toBeInTheDocument()
+    await fill(user, screen.getByTestId('shared-memory-search'), '없는말')
+    await screen.findByTestId('shared-memory-matched')
+    expect(screen.queryByTestId('shared-memory-empty')).not.toBeInTheDocument()
+  })
+
+  test('조직 지침의 빈 안내는 관리자에게 직접 추가만 권한다', async () => {
+    await openShared({ spaces: [{ ...ORG, canAdd: true, canManage: true }] }, 'ORG')
+    expect((await screen.findByTestId('shared-memory-empty')).textContent).toBe('아직 이 공간에 공용 메모리가 없습니다. 직접 추가해 보세요.')
+    expect(screen.getByTestId('shared-memory-add')).toBeInTheDocument()
+  })
+
+  test('추가할 수 있는 빈 공간은 추가하는 방법을 함께 안내한다', async () => {
+    await openShared({ spaces: [WP] }, 'PROJECT:12')
+    expect((await screen.findByTestId('shared-memory-empty')).textContent).toBe(
+      '아직 이 공간에 공용 메모리가 없습니다. AI 비서에게 「이건 팀 규칙으로 기억해」라고 말하거나 직접 추가해 보세요.',
+    )
+  })
+
   test('행 메타 — 요청·직접 추가는 이름, AI 정리·대화에서 기억은 이름 없이', async () => {
     await openShared(
       {

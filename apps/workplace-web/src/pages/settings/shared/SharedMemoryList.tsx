@@ -138,8 +138,10 @@ export function SharedMemoryList({ space, headerAction }: { space: SharedMemoryS
       ) : items.length === 0 ? (
         !q &&
         !adding && (
+          // WP-3516: 추가 버튼과 같은 canAdd 로만 권한다. 조직 지침은 관리자라도 AI 비서로 저장할 수 없어(서버가 거절) 직접 추가만 권한다.
           <p data-testid="shared-memory-empty" className="break-keep text-sm text-muted-foreground">
-            아직 이 공간에 공용 메모리가 없습니다. AI 비서에게 「이건 팀 규칙으로 기억해」라고 말하거나 직접 추가해 보세요.
+            아직 이 공간에 공용 메모리가 없습니다.
+            {space.canAdd && (space.type === 'ORG' ? ' 직접 추가해 보세요.' : ' AI 비서에게 「이건 팀 규칙으로 기억해」라고 말하거나 직접 추가해 보세요.')}
           </p>
         )
       ) : (
