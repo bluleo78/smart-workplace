@@ -16,17 +16,59 @@ const DEFAULT_MAX_ITEMS = 4
 /** 접은 뒤에도 현재 항목이 받아야 할 최소 폭(px) — 이것도 안 되면 시작점까지 접는다(몇 글자는 보이게, WP-304·WP-979). */
 const CURRENT_MIN_WIDTH = 56
 
-// 경로 글자 크기 — 제목 자리라 앱 제목(appTitleTextClass)과 같은 15px. 무게는 항목별로 다르다.
-const itemTextClass = 'text-[15px] tracking-tight'
-/** 이동 링크(조상 단계) — 옅게, hover 때 진하게. 긴 이름은 말줄임해 마지막(현재) 항목 자리를 지킨다. */
-const linkClass = cn(
-  itemTextClass,
-  'block max-w-48 truncate rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-)
-/** 시작점 등 이동할 곳이 없는 항목 — 링크와 같은 색이지만 hover 반응이 없다. */
-const plainClass = cn(itemTextClass, 'block max-w-48 truncate text-muted-foreground')
+/** 경로 줄의 모양 — title: Page.Header 의 제목 자리(기본), row: 본문의 작은 경로 줄. */
+type BreadcrumbVariant = 'title' | 'row'
+
+/** 조상 단계가 함께 쓰는 모양 — 긴 이름은 말줄임해 마지막(현재) 항목 자리를 지킨다. */
+const ancestorBase = 'block max-w-48 truncate'
+// row 의 조상은 줄 높이를 채워 누를 자리를 넓히고 32px 아래로 좁아지지 않는다. 링크·글자도 글자가 세로 가운데여야 하는데,
+// flex 로 바꾸면 말줄임이 사라져 block 그대로 content-center 를 쓴다(renderItem 이 className 만 받아도 같은 모양).
+const rowAncestor = 'min-w-8 self-stretch content-center'
 /** 마지막(현재) 항목 — 제목 무게. 폭이 모자라면 이 항목이 마지막으로 말줄임된다. */
-const currentClass = cn(itemTextClass, 'block min-w-0 truncate font-semibold text-foreground')
+const currentBase = 'block min-w-0 truncate font-semibold text-foreground'
+
+/** 모양별 클래스 조합. */
+function variantStyle({ text, ancestor = '', stretch = '', more, collapsedWidth }: {
+  /** 글자 크기. */
+  text: string
+  /** 조상 단계에 더하는 모양. */
+  ancestor?: string
+  /** nav·ol·li 가 부모 줄 높이를 채울지(row). */
+  stretch?: string
+  /** 「…」 단추의 크기. */
+  more: string
+  /** 시작·「…」·현재 줄에서 두 항목을 뺀 고정 폭(px) — 「…」 + 구분자 둘(14×2) + 간격 넷(6×4). */
+  collapsedWidth: number
+}) {
+  return {
+    /** 이동 링크(조상 단계) — 옅게, hover 때 진하게. */
+    link: cn(
+      text,
+      ancestorBase,
+      'rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+      ancestor,
+    ),
+    /** 시작점 등 이동할 곳이 없는 항목 — 링크와 같은 색이지만 hover 반응이 없다. */
+    plain: cn(text, ancestorBase, 'text-muted-foreground', ancestor),
+    current: cn(text, currentBase),
+    stretch,
+    more,
+    collapsedWidth,
+  }
+}
+
+const VARIANTS: Record<BreadcrumbVariant, ReturnType<typeof variantStyle>> = {
+  // 제목 자리라 앱 제목(appTitleTextClass)과 같은 15px. 무게는 항목별로 다르다. 「…」 28px → 28 + 28 + 24 = 80.
+  title: variantStyle({ text: 'text-[15px] tracking-tight', more: 'h-7 w-7', collapsedWidth: 80 }),
+  // 본문 줄은 작은 글자. 「…」 44px(lg 28px) → 44 + 28 + 24 = 96(넓은 쪽 모바일 값으로 셈한다).
+  row: variantStyle({
+    text: 'text-sm',
+    ancestor: rowAncestor,
+    stretch: 'self-stretch',
+    more: 'w-11 self-stretch lg:w-7',
+    collapsedWidth: 96,
+  }),
+}
 
 function Separator() {
   return (
@@ -43,22 +85,31 @@ function Separator() {
 export type BreadcrumbRenderItem = (item: BreadcrumbItem, ctx: { current: boolean; className: string }) => ReactNode | null
 
 /** 조상 항목 하나 — onSelect 가 있으면 버튼, to 가 있으면 링크(이력에 쌓이는 이동), 둘 다 없으면 글자만. */
-function AncestorItem({ item, renderItem }: { item: BreadcrumbItem; renderItem?: BreadcrumbRenderItem }) {
-  const custom = renderItem?.(item, { current: false, className: linkClass })
+function AncestorItem({
+  item,
+  variant,
+  renderItem,
+}: {
+  item: BreadcrumbItem
+  variant: BreadcrumbVariant
+  renderItem?: BreadcrumbRenderItem
+}) {
+  const style = VARIANTS[variant]
+  const custom = renderItem?.(item, { current: false, className: style.link })
   return (
-    <li className="flex min-w-0 shrink-0 items-center">
+    <li className={cn('flex min-w-0 shrink-0 items-center', style.stretch)}>
       {custom != null ? (
         custom
       ) : item.onSelect != null ? (
-        <button type="button" onClick={item.onSelect} title={item.title} data-testid={item.testId} className={cn(linkClass, 'text-left')}>
+        <button type="button" onClick={item.onSelect} title={item.title} data-testid={item.testId} className={cn(style.link, 'text-left')}>
           {item.label}
         </button>
       ) : item.to != null ? (
-        <Link to={item.to} title={item.title} data-testid={item.testId} className={linkClass}>
+        <Link to={item.to} title={item.title} data-testid={item.testId} className={style.link}>
           {item.label}
         </Link>
       ) : (
-        <span title={item.title} data-testid={item.testId} className={plainClass}>
+        <span title={item.title} data-testid={item.testId} className={style.plain}>
           {item.label}
         </span>
       )}
@@ -67,15 +118,19 @@ function AncestorItem({ item, renderItem }: { item: BreadcrumbItem; renderItem?:
 }
 
 /** 가운데 접힌 단계 — 「…」 버튼을 누르면 접힌 조상을 위에서 아래 순서로 메뉴에 보인다. */
-function CollapsedItems({ items }: { items: BreadcrumbItem[] }) {
+function CollapsedItems({ items, variant }: { items: BreadcrumbItem[]; variant: BreadcrumbVariant }) {
   const navigate = useNavigate()
+  const style = VARIANTS[variant]
   return (
-    <li className="flex shrink-0 items-center">
+    <li className={cn('flex shrink-0 items-center', style.stretch)}>
       <DropdownMenu>
         <DropdownMenuTrigger
           data-testid="breadcrumb-more"
           aria-label={`숨은 경로 ${items.length}단계 보기`}
-          className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className={cn(
+            'flex items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            style.more,
+          )}
         >
           <MoreHorizontal className="h-4 w-4" />
         </DropdownMenuTrigger>
@@ -84,6 +139,7 @@ function CollapsedItems({ items }: { items: BreadcrumbItem[] }) {
             <DropdownMenuItem
               key={item.key}
               data-testid={item.testId}
+              title={item.title}
               disabled={item.to == null && item.onSelect == null}
               onSelect={() => (item.onSelect != null ? item.onSelect() : item.to != null && navigate(item.to))}
             >
@@ -100,35 +156,35 @@ function CollapsedItems({ items }: { items: BreadcrumbItem[] }) {
 function BreadcrumbRow({
   items,
   hidden,
+  variant,
   renderItem,
 }: {
   items: BreadcrumbItem[]
   hidden: BreadcrumbItem[] | null
+  variant: BreadcrumbVariant
   renderItem?: BreadcrumbRenderItem
 }) {
+  const style = VARIANTS[variant]
   const last = items.length - 1
   const out: ReactNode[] = []
   items.forEach((item, i) => {
     if (i > 0) out.push(<Separator key={`sep-${item.key}`} />)
     // 접힌 상태면 시작점 바로 뒤에 「…」을 끼운다. 시작점까지 접혔으면(현재만 남음) 맨 앞에 끼운다.
-    if (i === 0 && items.length === 1 && hidden != null && hidden.length > 0) {
-      out.push(<CollapsedItems key="collapsed" items={hidden} />, <Separator key="sep-collapsed" />)
-    }
-    if (i === 1 && hidden != null && hidden.length > 0) {
-      out.push(<CollapsedItems key="collapsed" items={hidden} />, <Separator key="sep-collapsed" />)
+    if (i === (items.length === 1 ? 0 : 1) && hidden != null && hidden.length > 0) {
+      out.push(<CollapsedItems key="collapsed" items={hidden} variant={variant} />, <Separator key="sep-collapsed" />)
     }
     out.push(
       i === last ? (
-        <li key={item.key} className="flex min-w-0 items-center">
+        <li key={item.key} className={cn('flex min-w-0 items-center', style.stretch)}>
           {/* 직접 그리는 현재 항목은 aria-current 도 그쪽이 단다(드라이브 DriveCrumbCurrent). */}
-          {renderItem?.(item, { current: true, className: currentClass }) ?? (
-            <span aria-current="page" title={item.title} data-testid={item.testId} className={currentClass}>
+          {renderItem?.(item, { current: true, className: style.current }) ?? (
+            <span aria-current="page" title={item.title} data-testid={item.testId} className={style.current}>
               {item.label}
             </span>
           )}
         </li>
       ) : (
-        <AncestorItem key={item.key} item={item} renderItem={renderItem} />
+        <AncestorItem key={item.key} item={item} variant={variant} renderItem={renderItem} />
       ),
     )
   })
@@ -141,6 +197,8 @@ function BreadcrumbRow({
  * - 마지막 항목만 제목 무게의 글자, 나머지는 to 가 있으면 링크(Link — 이력에 쌓인다).
  * - maxItems 를 넘거나 폭이 모자라면 시작·마지막만 남기고 가운데를 「…」 메뉴로 접는다. 그래도 현재 항목이 몇 글자도 못 받을 만큼
  *   좁으면(헤더 왼쪽이 AI 런처 앞까지로 줄어든 1024px 등) 시작점까지 접어 「… › 현재」만 남긴다. 그 뒤로는 마지막 항목이 말줄임된다.
+ * variant='row' 는 본문의 작은 경로 줄(Page.Header 제목 자리가 아닌 곳)에 쓴다 — 작은 글자에 조상·「…」이 줄 높이를 채운다.
+ * 높이는 부모(가로 flex 줄)가 정한다.
  * 폭 판정을 하려면 nav 가 남는 폭을 받아야 한다(flex-1 min-w-0) — Page.Header 에 leadingGrow 를 함께 넘겨 좌측 그룹을 남는 폭만큼 늘린다.
  */
 export function Breadcrumb({
@@ -151,8 +209,11 @@ export function Breadcrumb({
   'data-testid': testId = 'breadcrumb',
   renderItem,
   trailing,
+  variant = 'title',
 }: {
   items: BreadcrumbItem[]
+  /** 모양 — 기본은 제목 자리용 'title'. */
+  variant?: BreadcrumbVariant
   /** 항목을 직접 그릴 때(끌어다 놓기 대상 등) — 측정 사본은 늘 기본 모양으로 그린다(폭만 재면 된다). */
   renderItem?: BreadcrumbRenderItem
   /**
@@ -186,9 +247,9 @@ export function Breadcrumb({
     const check = () => {
       const room = nav.clientWidth + 0.5 - trailingWidth()
       if (measure.scrollWidth <= room) return setNarrow(0)
-      // 시작·「…」·현재 줄의 폭 — 시작점 li 폭 + 「…」(28)·구분자 둘(14×2)·간격 넷(6×4) + 현재 최소 폭(56).
+      // 시작·「…」·현재 줄의 폭 — 시작점 li 폭 + 고정 폭(「…」·구분자·간격, 모양별) + 현재 최소 폭(56).
       const startWidth = (measure.firstElementChild as HTMLElement | null)?.offsetWidth ?? 0
-      setNarrow(startWidth + 80 + CURRENT_MIN_WIDTH > room ? 2 : 1)
+      setNarrow(startWidth + VARIANTS[variant].collapsedWidth + CURRENT_MIN_WIDTH > room ? 2 : 1)
     }
     // 즉시 잼을 하지 않는다 — 브라우저가 먼저 레이아웃을 계산한 뒤 ResizeObserver 가 알려 주므로 강제 재레이아웃이 없다(WP-2793).
     const ro = new ResizeObserver(check)
@@ -196,14 +257,14 @@ export function Breadcrumb({
     ro.observe(measure)
     if (trailingRef.current) ro.observe(trailingRef.current)
     return () => ro.disconnect()
-  }, [layoutKey, hasTrailing])
+  }, [layoutKey, hasTrailing, variant])
 
   const { visible, hidden } = collapseBreadcrumbItems(items, narrow > 0 ? 2 : maxItems, { keepStart: narrow < 2 })
 
   return (
-    <nav ref={navRef} aria-label={ariaLabel} data-testid={testId} className={cn('relative flex min-w-0 flex-1 items-center gap-2', className)}>
-      <ol className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
-        <BreadcrumbRow items={visible} hidden={hidden} renderItem={renderItem} />
+    <nav ref={navRef} aria-label={ariaLabel} data-testid={testId} className={cn('relative flex min-w-0 flex-1 items-center gap-2', VARIANTS[variant].stretch, className)}>
+      <ol className={cn('flex min-w-0 items-center gap-1.5 whitespace-nowrap', VARIANTS[variant].stretch)}>
+        <BreadcrumbRow items={visible} hidden={hidden} variant={variant} renderItem={renderItem} />
       </ol>
       {hasTrailing && (
         <div ref={trailingRef} className="flex shrink-0 items-center">
@@ -214,7 +275,7 @@ export function Breadcrumb({
       {/* 사본은 0 폭 상자 안에 가둔다 — 그대로 두면 다 펼친 폭만큼 nav·조상 스크롤 폭이 늘어 가로 넘침이 생긴다. */}
       <div aria-hidden inert className="pointer-events-none invisible absolute inset-0 overflow-hidden">
         <ol ref={measureRef} className="flex w-max items-center gap-1.5 whitespace-nowrap">
-          <BreadcrumbRow items={items.map((it) => ({ ...it, testId: undefined }))} hidden={null} />
+          <BreadcrumbRow items={items.map((it) => ({ ...it, testId: undefined }))} hidden={null} variant={variant} />
         </ol>
       </div>
     </nav>

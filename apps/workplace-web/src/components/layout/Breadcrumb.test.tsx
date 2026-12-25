@@ -1,6 +1,6 @@
 // 공용 브레드크럼 확장(WP-979) — 주소 대신 동작으로 옮겨 다니는 화면(onSelect)과 앱이 항목을 직접 그리는 훅(renderItem).
 // 링크·현재 항목·접기의 기본 동작은 연락처 페이지 테스트(contactsBreadcrumb)가 지킨다.
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
 
@@ -69,4 +69,39 @@ test('trailing 은 경로 뒤, 같은 nav 안에 그린다', () => {
   expect(nav).toContainElement(screen.getByTestId('badge'))
   // 보이는 경로 줄(첫 ol) 다음 형제다.
   expect(nav.querySelector('ol')!.nextElementSibling).toContainElement(screen.getByTestId('badge'))
+})
+
+/** 항목 5개(> 4)라 폭과 상관없이 접힌다 — 보이는 것은 A · 「…」 · E. */
+const deepItems = (): BreadcrumbItem[] =>
+  ['A', 'B', 'C', 'D', 'E'].map((label, i) => ({ key: label, label, onSelect: i < 4 ? vi.fn() : undefined }))
+/** 보이는 경로 줄(첫 ol) — 측정 사본에도 같은 글자가 있어 범위를 좁힌다. */
+const visibleRow = () => within(screen.getByTestId('breadcrumb').querySelector('ol')!)
+
+test('row 모양은 작은 글자와 줄 높이를 채우는 「…」 단추로 그린다', () => {
+  renderWithProviders(<Breadcrumb variant="row" items={deepItems()} />)
+  expect(screen.getByTestId('breadcrumb-more')).toHaveClass('w-11', 'lg:w-7', 'self-stretch')
+  expect(screen.getByRole('button', { name: 'A' })).toHaveClass('text-sm', 'min-w-8', 'self-stretch')
+  expect(visibleRow().getByText('E', { selector: '[aria-current="page"]' })).toHaveClass('text-sm', 'font-semibold')
+})
+
+test('row 모양의 링크·글자 조상도 높이를 채우고 글자를 세로 가운데에 둔다', () => {
+  renderWithProviders(
+    <Breadcrumb variant="row" items={[{ key: 'a', label: '공간', to: '/a' }, { key: 'b', label: '문서' }, { key: 'c', label: '2026' }]} />,
+  )
+  for (const label of ['공간', '문서']) {
+    expect(visibleRow().getByText(label)).toHaveClass('self-stretch', 'content-center', 'truncate', 'min-w-8')
+  }
+})
+
+test('variant 를 주지 않으면 제목 모양 그대로다', () => {
+  renderWithProviders(<Breadcrumb items={deepItems()} />)
+  expect(screen.getByTestId('breadcrumb-more')).toHaveClass('h-7', 'w-7')
+  expect(screen.getByRole('button', { name: 'A' })).toHaveClass('text-[15px]')
+  expect(screen.getByRole('button', { name: 'A' })).not.toHaveClass('min-w-8')
+})
+
+test('「…」 메뉴 항목도 전체 이름을 title 로 보인다', async () => {
+  renderWithProviders(<Breadcrumb items={deepItems().map((it) => ({ ...it, title: `${it.key} 전체 이름` }))} />)
+  await userEvent.click(screen.getByTestId('breadcrumb-more'))
+  expect(screen.getByRole('menuitem', { name: 'B' })).toHaveAttribute('title', 'B 전체 이름')
 })

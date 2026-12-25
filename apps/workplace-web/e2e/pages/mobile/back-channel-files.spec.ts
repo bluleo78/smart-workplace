@@ -1,6 +1,6 @@
 // 모바일 뒤로가기 히스토리 — 채널 파일 드로워(?files=1, 드로워 안 폴더 ?filesFolder)(WP-207).
 // 폴더 진입은 push 라 back 한 번에 상위 폴더로, ✕ 는 하위 폴더가 몇 단이든 한 번에 채널로.
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 
 import { json, stubChannelMessages } from '../../fixtures/mobile-chat'
 import { expect, test } from '../../fixtures/mobile.fixture'
@@ -13,7 +13,8 @@ const FOLDERS = [
   { id: 103, parentId: 102, name: '최종 인쇄용 고해상도 원본' },
 ]
 
-async function stubFiles(page: Page) {
+/** 채널 파일 드로워 목 — folders 는 위에서 아래로 한 줄로 이어진 폴더(경로 응답이 순서를 그대로 쓴다). */
+async function stubFiles(page: Page, folders = FOLDERS) {
   await stubChannelMessages(page)
   await page.route((u) => u.pathname === '/api/v1/messaging/channels/1/drive-space', (r) =>
     r.fulfill(json({ spaceId: SPACE_ID, archived: false })))
@@ -21,11 +22,11 @@ async function stubFiles(page: Page) {
     r.fulfill(json({ id: SPACE_ID, type: 'CHANNEL', name: '모바일-개편', ownerId: 1, role: 'EDITOR', archived: false, createdAt: '2026-06-01T00:00:00Z' })))
   await page.route((u) => u.pathname === `/api/v1/drive/spaces/${SPACE_ID}/items`, (r) => {
     const parentId = new URL(r.request().url()).searchParams.get('parentId')
-    const folders = FOLDERS.filter((f) => String(f.parentId) === String(parentId)).map((f) => ({ ...f, createdAt: '2026-06-01T00:00:00Z' }))
-    return r.fulfill(json({ folders, files: [] }))
+    const children = folders.filter((f) => String(f.parentId) === String(parentId)).map((f) => ({ ...f, createdAt: '2026-06-01T00:00:00Z' }))
+    return r.fulfill(json({ folders: children, files: [] }))
   })
-  for (const f of FOLDERS) {
-    const path = FOLDERS.slice(0, FOLDERS.indexOf(f) + 1).map(({ id, name }) => ({ id, name }))
+  for (const f of folders) {
+    const path = folders.slice(0, folders.indexOf(f) + 1).map(({ id, name }) => ({ id, name }))
     await page.route((u) => u.pathname === `/api/v1/drive/folders/${f.id}/path`, (r) => r.fulfill(json(path)))
   }
 }
@@ -100,37 +101,79 @@ test('전체에서 열기(폴더 2단) → goBack 은 드로워의 상위 폴더
   await expect(page).toHaveURL(/\/chat\/channels\/1$/)
 })
 
-// 긴 폴더명 3단 breadcrumb 은 한 줄로 말줄임되고 드로워 헤더 밑으로 잘리지 않는다(390px).
-// 현재 폴더(마지막)가 조상보다 넓게 남고, 전체 이름은 title 로 볼 수 있다.
-test('긴 폴더명 breadcrumb 은 한 줄 말줄임, 가로 넘침 없음, 현재 폴더 우선', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await stubFiles(page)
-  await page.goto('/chat/channels/1?files=1&filesFolder=103')
-  const crumbs = page.getByTestId('drive-space-drawer').getByTestId('drive-breadcrumb')
-  const current = crumbs.getByTestId('drive-crumb-103')
-  await expect(current).toHaveText(FOLDERS[2].name)
-  await expect(current).toHaveAttribute('title', FOLDERS[2].name)
-  await expect(crumbs.getByTestId('drive-crumb-101')).toHaveAttribute('title', FOLDERS[0].name)
+/** 이름만 바꾼 3단 폴더 — id·부모 관계는 FOLDERS 와 같다. */
+const namedFolders = (names: [string, string, string]) => FOLDERS.map((f, i) => ({ ...f, name: names[i] }))
 
-  // 모바일 경로 행은 h-11(44px) 터치 타깃. 세그먼트가 한 줄 — 줄바꿈되면 행 안에서 넘친다.
+/** 드로워의 본문 경로 줄. */
+const drawerCrumbs = (page: Page) => page.getByTestId('drive-space-drawer').getByTestId('drive-breadcrumb')
+
+/** 눌리는 항목의 폭·높이 하한 — 높이는 44px 줄에서 아래 테두리 1px 를 뺀 값을 채운다. */
+async function expectTapSize(target: Locator, minWidth = 32) {
+  const box = (await target.boundingBox())!
+  expect(box.width).toBeGreaterThanOrEqual(minWidth - 0.5)
+  expect(box.height).toBeGreaterThanOrEqual(42.5)
+}
+
+// WP-3536: 390px 에서 긴 폴더명 3단 경로의 중간 폴더가 8~13px 로 눌려 읽거나 누를 수 없었다 — 이제 「…」 메뉴로 접힌다.
+test('긴 폴더명 경로 줄은 중간 폴더를 「…」로 접고, 보이는 항목은 누를 수 있는 크기를 지킨다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  const currentName = '최종 인쇄용 고해상도 원본 — 부스 벽면·배너·전단 전체 묶음'
+  await stubFiles(page, namedFolders([FOLDERS[0].name, FOLDERS[1].name, currentName]))
+  await page.goto('/chat/channels/1?files=1&filesFolder=103')
+  const crumbs = drawerCrumbs(page)
+  const current = crumbs.getByTestId('drive-crumb-103')
+  const more = crumbs.getByTestId('breadcrumb-more')
+  await expect(current).toHaveText(currentName)
+  await expect(current).toHaveAttribute('title', currentName)
+  await expect(more).toBeVisible()
+  await expect(crumbs.getByTestId('drive-crumb-101')).toHaveCount(0)
+  await expect(crumbs.getByTestId('drive-crumb-102')).toHaveCount(0)
+
+  // 모바일 경로 행은 h-11(44px) 터치 타깃 한 줄.
   const nav = (await crumbs.boundingBox())!
-  expect(nav.height).toBeGreaterThanOrEqual(43.5)
-  expect(nav.height).toBeLessThanOrEqual(45)
-  for (const id of [101, 102, 103]) {
-    const box = (await crumbs.getByTestId(`drive-crumb-${id}`).boundingBox())!
-    // 조상 버튼은 행 높이만큼 늘어난(self-stretch) 터치 영역, 현재 폴더(span)는 텍스트 한 줄 높이.
-    expect(box.height).toBeGreaterThanOrEqual(id === 103 ? 0 : 42.5)
-    if (id === 103) expect(box.height).toBeLessThan(28)
-    // 세그먼트가 nav 세로 범위 안 — 위 헤더 밑으로 잘리지 않는다.
-    expect(box.y).toBeGreaterThanOrEqual(nav.y)
-    expect(box.y + box.height).toBeLessThanOrEqual(nav.y + nav.height + 0.5)
-  }
-  // 현재 폴더가 조상보다 넓게 남는다.
-  const curW = (await current.boundingBox())!.width
-  const ancW = (await crumbs.getByTestId('drive-crumb-101').boundingBox())!.width
-  expect(curW).toBeGreaterThan(ancW)
+  const row = (await crumbs.locator('..').boundingBox())!
+  expect(row.height).toBeGreaterThanOrEqual(43.5)
+  expect(row.height).toBeLessThanOrEqual(45)
+  await expectTapSize(crumbs.getByTestId('drive-root'))
+  await expectTapSize(more, 44)
+  expect(await current.evaluate((el) => el.scrollWidth > el.clientWidth), '현재 폴더 이름이 말줄임됨').toBe(true)
+  // 현재 폴더는 말줄임돼도 몇 글자는 보이고 줄 오른쪽 끝을 넘지 않는다.
+  const cur = (await current.boundingBox())!
+  expect(cur.width).toBeGreaterThanOrEqual(56)
+  expect(cur.x + cur.width).toBeLessThanOrEqual(nav.x + nav.width + 0.5)
   const { scrollW, innerW } = await page.evaluate(() => ({
     scrollW: document.documentElement.scrollWidth,
     innerW: window.innerWidth,
   }))
   expect(scrollW).toBeLessThanOrEqual(innerW)
+
+  // 접힌 중간 폴더는 메뉴로 간다.
+  await more.tap()
+  await page.getByRole('menuitem', { name: FOLDERS[1].name }).tap()
+  await expect(page).toHaveURL(/files=1&filesFolder=102$/)
+})
+
+test('짧은 3단 경로는 접지 않고, 한 글자 폴더도 누를 폭이 있다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await stubFiles(page, namedFolders(['문서', 'A', '초안']))
+  await page.goto('/chat/channels/1?files=1&filesFolder=103')
+  const crumbs = drawerCrumbs(page)
+  await expect(crumbs.getByTestId('drive-crumb-103')).toHaveText('초안')
+  await expect(crumbs.getByTestId('drive-crumb-101')).toBeVisible()
+  await expect(crumbs.getByTestId('breadcrumb-more')).toHaveCount(0)
+  await expectTapSize(crumbs.getByTestId('drive-crumb-102'))
+})
+
+test('접힌 경로 줄은 화면을 넓히면 다시 펼쳐지고 좁히면 다시 접힌다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await stubFiles(page, namedFolders(['마케팅 캠페인 자료', '오프라인 행사 시안', '인쇄용 원본 파일']))
+  await page.goto('/chat/channels/1?files=1&filesFolder=103')
+  const crumbs = drawerCrumbs(page)
+  const more = crumbs.getByTestId('breadcrumb-more')
+  await expect(more).toBeVisible()
+
+  await page.setViewportSize({ width: 1000, height: 844 })
+  await expect(more).toHaveCount(0)
+  await expect(crumbs.getByTestId('drive-crumb-102')).toBeVisible()
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(more).toBeVisible()
+  await expect(crumbs.getByTestId('drive-crumb-102')).toHaveCount(0)
 })
