@@ -12,6 +12,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { isEditorWarm, resetEditorWarmForTest } from '@/components/wiki/wikiEditorWarmState'
 import { isShareExpired } from '@/components/wiki/wikiShare'
+import { wikiKeys } from '@/hooks/queries/wikiKeys'
 import { openCollabSession } from '@/lib/collab/collabSession'
 import { shareTargetStore } from '@/lib/shareTarget'
 import { wikiLastVisitedKey,writeWikiLastVisited } from '@/lib/wikiLastVisited'
@@ -203,12 +204,88 @@ describe('공간 첫 화면', () => {
     // WP-1924: 아이콘은 /50 투명도 없이 text-muted-foreground, 제목·설명은 빈 상태 규격.
     expect(icon).toHaveClass('h-10', 'w-10', 'text-muted-foreground')
     expect(icon).not.toHaveClass('text-muted-foreground/50')
-    expect(within(empty).getByText('표시할 페이지가 없습니다')).toHaveClass('text-sm', 'font-medium')
-    expect(within(empty).getByText('페이지를 선택하거나 새 페이지를 만드세요')).toHaveClass('text-xs', 'text-muted-foreground')
+    // 0개라는 문구는 페이지 목록이 온 뒤에 나온다(WP-3535).
+    expect(await within(empty).findByText('표시할 페이지가 없습니다')).toHaveClass('text-sm', 'font-medium')
+    expect(within(empty).getByText('새 페이지를 만드세요')).toHaveClass('text-xs', 'text-muted-foreground')
     await user.click(within(empty).getByRole('button', { name: '새 페이지 만들기' }))
     await waitFor(() => expect(location()).toBe('/wiki/spaces/1/pages/50'))
     expect(creates).toEqual([{ parentId: null, title: '' }])
     expect(container).toBeTruthy()
+  })
+
+  // WP-3535: 빈 상태의 제목·설명은 페이지 목록으로 가른다 — 0개로 확인됐을 때만 「없다」고 하고, 있으면 고르라고 한다.
+  const PICK = '페이지를 선택하세요'
+  const NONE = '표시할 페이지가 없습니다'
+  const ONE_PAGE = () => [wikiPageSummary({ id: 10, title: '있는 노트' })]
+
+  test.each([
+    { count: 1, role: 'OWNER', title: PICK, description: '목록에서 고르거나 새 페이지를 만드세요' },
+    { count: 1, role: 'VIEWER', title: PICK, description: '목록에서 고르세요 — 이 공간은 읽기만 할 수 있습니다' },
+    { count: 0, role: 'OWNER', title: NONE, description: '새 페이지를 만드세요' },
+    { count: 0, role: 'VIEWER', title: NONE, description: '이 공간은 읽기만 할 수 있습니다' },
+  ] as const)('페이지 $count개 · $role 공간의 빈 상태는 「$title」(WP-3535)', async ({ count, role, title, description }) => {
+    open({
+      path: '/wiki/spaces/1',
+      spaces: () => [wikiSpace({ id: 1, type: 'TEAM', name: '팀 위키', role })],
+      tree: () => (count === 0 ? [] : ONE_PAGE()),
+    })
+    const empty = await screen.findByTestId('wiki-empty-state')
+    // 공간 목록(역할)과 페이지 목록이 모두 온 뒤의 문구를 본다 — 「1개」의 문구는 받기 전과 같아, 공간 이름과 사이드바의 행을 먼저 기다린다.
+    await screen.findByRole('heading', { level: 1, name: '노트 — 팀 위키' })
+    if (count > 0) expect(await screen.findByText('있는 노트')).toBeInTheDocument()
+    expect(await within(empty).findByText(description)).toBeInTheDocument()
+    expect(within(empty).getByText(title)).toBeInTheDocument()
+    expect(within(empty).queryByText(title === PICK ? NONE : PICK)).not.toBeInTheDocument()
+    expect(within(empty).queryByRole('button', { name: '새 페이지 만들기' }) != null).toBe(role === 'OWNER')
+  })
+
+  test('목록을 받는 동안은 없다고 하지 않는다(WP-3535)', async () => {
+    const { promise: held, release } = gate()
+    open({
+      path: '/wiki/spaces/1',
+      handlers: [
+        http.get('/api/v1/wiki/spaces/1/pages', async () => {
+          await held
+          return HttpResponse.json([])
+        }),
+      ],
+    })
+    try {
+      const empty = await screen.findByTestId('wiki-empty-state')
+      expect(within(empty).getByText(PICK)).toBeInTheDocument()
+      // 만들기 단추는 공간 목록(역할)이 온 뒤에 나타난다.
+      expect(await within(empty).findByRole('button', { name: '새 페이지 만들기' })).toBeInTheDocument()
+      expect(within(empty).queryByText(NONE)).not.toBeInTheDocument()
+    } finally {
+      release()
+    }
+    expect(await within(screen.getByTestId('wiki-empty-state')).findByText(NONE)).toBeInTheDocument()
+  })
+
+  test('목록을 못 받으면 없다고 하지 않는다(WP-3535)', async () => {
+    open({
+      path: '/wiki/spaces/1',
+      handlers: [http.get('/api/v1/wiki/spaces/1/pages', () => HttpResponse.json({ status: 500, message: '서버 오류' }, { status: 500 }))],
+    })
+    // 사이드바의 실패 안내가 뜬 시점 = 목록 조회가 실패로 끝난 뒤.
+    expect(await screen.findByText('페이지 목록을 불러오지 못했습니다')).toBeInTheDocument()
+    const empty = screen.getByTestId('wiki-empty-state')
+    expect(within(empty).getByText(PICK)).toBeInTheDocument()
+    expect(within(empty).queryByText(NONE)).not.toBeInTheDocument()
+  })
+
+  test('보는 중 목록이 바뀌면 문구도 바뀐다(WP-3535)', async () => {
+    let pages = ONE_PAGE()
+    const { queryClient } = open({ path: '/wiki/spaces/1', tree: () => pages })
+    const empty = await screen.findByTestId('wiki-empty-state')
+    // 목록이 온 것을 사이드바의 행으로 확인한다 — 받기 전에도 제목은 「선택하세요」다.
+    expect(await screen.findByText('있는 노트')).toBeInTheDocument()
+    expect(within(empty).getByText(PICK)).toBeInTheDocument()
+    pages = []
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: wikiKeys.tree(1) })
+    })
+    expect(await within(empty).findByText(NONE)).toBeInTheDocument()
   })
 
   test('볼 수 없는 공간 주소는 만들기 대신 안내와 「노트 목록으로」를 보인다(WP-559)', async () => {
