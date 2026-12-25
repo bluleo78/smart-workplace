@@ -13,7 +13,7 @@ export function BoardMatchedAttachment({ match, q, className }: { match: Matched
       <Paperclip className="mr-1 h-3 w-3 shrink-0" aria-hidden="true" />
       <span className="sr-only">첨부에서 찾음 </span>
       {excerpt == null ? (
-        <LabeledSnippet text={fileName} q={q} textTitle={fileName} />
+        <LabeledSnippet text={fileName} q={q} />
       ) : (
         <LabeledSnippet label={fileName} text={excerpt} q={q} />
       )}

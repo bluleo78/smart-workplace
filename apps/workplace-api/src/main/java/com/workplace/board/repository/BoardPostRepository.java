@@ -89,10 +89,13 @@ public class BoardPostRepository {
   private static final int ATTACHMENT_EXCERPT_SLACK = 400;
 
   /**
-   * 추출 글자에서 쪽 표식이 차지한 줄(SQL 정규식, 줄 단위) — 워커가 PDF 의 쪽 사이에 "\n\n[페이지 N]\n\n" 을 넣는다(workplace-worker
-   * extract.py). 문서에 있는 말이 아니므로 검색·발췌에서 뺀다.
+   * 추출 글자에서 쪽 표식이 줄 처음부터 차지한 글자(SQL 정규식 조각) — 워커가 PDF 의 쪽 사이에 "\n\n[페이지 N]\n\n" 을
+   * 넣는다(workplace-worker extract.py). 문서에 있는 말이 아니므로 검색·발췌에서 뺀다.
    */
-  private static final String PAGE_MARKER_LINE = "(?n)^\\[페이지 [0-9]+\\]$";
+  private static final String PAGE_MARKER = "\\[페이지 [0-9]+\\]$";
+
+  /** 쪽 표식 줄 하나(줄 단위). */
+  private static final String PAGE_MARKER_LINE = "(?n)^" + PAGE_MARKER;
 
   /** 발췌에서 한 칸으로 접는 공백 — 문서 추출 글자에 흔한 줄바꿈 안 되는 공백도 넣는다. */
   private static final Pattern SPACES = Pattern.compile("[\\s\\u00A0]++");
@@ -518,6 +521,11 @@ public class BoardPostRepository {
         .getId();
   }
 
+  /** 본문을 같은 글의 다른 저장 형태(NFC)로 바꾼다 — 고친 것이 아니므로 버전·고친 시각·「수정됨」은 그대로다(WP-3451). */
+  public void replaceSameBody(long postId, String body) {
+    dsl.update(BOARD_POST).set(BOARD_POST.BODY, body).where(BOARD_POST.ID.eq(postId)).execute();
+  }
+
   /** 버전이 그대로일 때만 고친다(한 문장 — 읽고 쓰는 사이에 끼어들 수 없다). 고쳤으면 true. */
   public boolean updateIfVersion(long postId, long version, String title, String body) {
     return dsl.update(BOARD_POST)
@@ -677,10 +685,9 @@ public class BoardPostRepository {
   /** 파일 이름 또는 추출 글자 부분 일치. 추출 행이 없거나 글자가 없으면 이름으로만 맞는다(추출 상태는 보지 않는다). */
   private static Condition attachmentContains(Field<String> name, Field<String> text, String q) {
     Condition raw = textContains(text, q);
-    // 쪽 표식에 걸릴 수 있는 검색어면 표식을 뺀 글자로 한 번 더 본다 — 정규식 치환은 원문이 맞은 첨부에만 한다.
+    // 쪽 표식에 걸릴 수 있는 검색어면 표식이 아닌 줄에도 있는지 한 번 더 본다 — 정규식은 원문이 맞은 첨부에만 돈다.
     return DSL.or(
-        nameContains(name, q),
-        canHitPageMarker(q) ? raw.and(textContains(withoutPageMarkers(text), q)) : raw);
+        nameContains(name, q), canHitPageMarker(q) ? raw.and(outsidePageMarkers(text, q)) : raw);
   }
 
   /** 파일 이름 부분 일치 — 검색 조건과 「이름이 맞은 첨부 먼저」 판정이 함께 쓴다. */
@@ -688,7 +695,17 @@ public class BoardPostRepository {
     return name.likeIgnoreCase(LikePatternUtils.containsPattern(q), '\\');
   }
 
-  /** 쪽 표식 줄을 뺀 추출 글자. 글자 전체에 정규식을 돌리므로 여러 첨부를 훑는 조건에서는 꼭 필요할 때만 쓴다. */
+  /**
+   * 쪽 표식이 아닌 줄에 검색어가 있는가 — {@link #canHitPageMarker} 인 검색어(표식의 일부)에만 쓴다. 표식을 치환으로 지우고 찾는 것과 결과가 같지만
+   * 첫 맞은 줄에서 멈추고 글자를 새로 만들지 않아 빠르다(첨부 1,000개·123MB 에서 「2026」 0.98초 → 0.54초).
+   */
+  private static Condition outsidePageMarkers(Field<String> text, String q) {
+    // 표식의 일부인 검색어에서 정규식 기호는 대괄호뿐이다.
+    String escaped = q.replaceAll("[\\[\\]]", "\\\\$0");
+    return text.likeRegex("(?n)^(?!" + PAGE_MARKER + ").*" + escaped);
+  }
+
+  /** 쪽 표식 줄을 뺀 추출 글자 — 글자 전체를 새로 만들므로 여러 첨부를 훑는 조건에는 쓰지 않는다. */
   private static Field<String> withoutPageMarkers(Field<String> text) {
     return DSL.regexpReplaceAll(text, DSL.inline(PAGE_MARKER_LINE), DSL.inline("\n"));
   }

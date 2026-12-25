@@ -304,10 +304,15 @@ public class BoardPostService {
     PostNotice stored = new PostNotice(before.mustReadUntil(), before.pinnedUntil());
     PostNotice notice = request.notice() == null ? stored : request.notice();
     requireValidNotice(features, stored, notice);
+    // 요청 본문은 NFC 로 맞춰져 온다 — 예전에 분해형으로 저장된 본문도 맞춰 견줘야 필독·고정만 바꿀 때 「수정됨」이 붙지 않는다(WP-3451).
     boolean contentChanged =
         !before.title().equals(request.title())
-            || !before.body().equals(request.body())
+            || !UnicodeNames.toNfcOutsideUrls(before.body()).equals(request.body())
             || !current.equals(wanted);
+    if (!contentChanged && !before.body().equals(request.body())) {
+      // 글은 같고 한글 저장 형태만 다르다 — 고친 것으로 치지 않고 맞춰 두어 이제부터 검색되게 한다.
+      posts.replaceSameBody(postId, request.body());
+    }
     boolean noticeChanged = !notice.equals(stored);
     // 저장된 작성자를 그대로 보내면 구성원인지 다시 보지 않는다 — 떠난 사람의 글도 고칠 수 있게.
     boolean authorChanged =
