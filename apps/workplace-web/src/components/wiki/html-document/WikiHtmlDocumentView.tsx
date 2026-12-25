@@ -1,6 +1,7 @@
 import { Ban, Download, History, Link2, Lock, Pencil, Save, Share2, Unlock, Upload } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { toast } from 'sonner'
 
 import { Breadcrumb, type BreadcrumbItem } from '@/components/layout/Breadcrumb'
 import { Page } from '@/components/layout/Page'
@@ -17,6 +18,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { useAuth } from '@/hooks/useAuth'
 import { useDebounceValue } from '@/hooks/useDebounceValue'
+import type { HtmlFlushedSource } from '@/hooks/useHtmlTextEdit'
 import { useLastPresent } from '@/hooks/useLastPresent'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { extractApiErrorCode, isNotFoundOrForbiddenError, isVersionConflictError } from '@/lib/api-error'
@@ -87,6 +89,11 @@ type EditScreen = { kind: 'visual'; base: string; scripts: string; key: number }
 
 /** 다른 창에서 내가 편집 중일 때 다시 올리기·되돌리기를 막는 이유 — 서버가 편집 세션 없는 쓰기를 막는다. */
 const LOCKED_ELSEWHERE_BY_ME = '다른 창에서 편집 중입니다 — 그 창에서 저장하거나 취소한 뒤 할 수 있습니다'
+/** 문서가 flush 에 답하지 않았을 때의 안내(WP-3505) — 「저장」(보내지 않음)·「소스」 전환(옮김)·「소스 복사」(복사함). */
+const SAVE_UNANSWERED = '문서가 응답하지 않아 마지막으로 고친 내용을 받지 못해 저장하지 않았습니다. 잠시 뒤 다시 저장하거나 「소스」에서 확인하고 저장해 주세요'
+const SOURCE_UNANSWERED = '문서가 응답하지 않아 마지막으로 고친 내용이 빠졌을 수 있습니다. 소스를 확인해 주세요'
+const COPIED = '고치던 소스를 복사했습니다'
+const COPIED_UNANSWERED = '고치던 소스를 복사했습니다. 문서가 응답하지 않아 마지막으로 고친 내용은 빠졌을 수 있습니다'
 /** 편집 세션이 열린 동안 「수정 잠금」을 막는 이유(WP-3210) — 잠그면 저장이 409 로 거절돼 헷갈린다. */
 const LOCK_WHILE_EDITING = '편집 중에는 잠글 수 없습니다 — 저장하거나 취소한 뒤 잠그세요'
 /** 이 창에서 편집하는 동안 되돌리기를 막는 이유. */
@@ -111,6 +118,7 @@ export interface WikiHtmlDocumentShare {
  *   PUT(version 충돌 409 면 알리고 다시 받은 version 으로 기준을 옮긴다 — 소스는 남기고, 다시 저장하면 바꾼다), 「취소」는 잠금을 풀고 고친 내용을 버린다.
  *   신호·저장이 403·404 로 거절되면(권한 상실·문서 없음, WP-3469) 위 띠로 저장되지 않는다고 알리고 고치던 내용을 화면에 남긴다.
  *   잠금을 잃었는데 마지막 입력이 남지 않았을 때도 같다(WP-3476).
+ *   보이는 화면의 문서가 답하지 않아 iframe 에 남은 입력을 못 받았으면 「저장」은 보내지 않고, 「소스」·「소스 복사」는 빠졌을 수 있다고 알린다(WP-3505).
  *   다른 사람에겐 위 띠 「○○ 님이 편집 중입니다」를 띄우고 편집·다시 올리기를 막는다(서버도 막는다). 스페이스 소유자는 「잠금 풀기」로 강제로 푼다.
  * - 다시 올리기: 고른 파일 원본으로 바꾼다(지금 version 기준). 원본 내려받기: octet-stream Blob 저장(앱 창은 이동하지 않는다).
  * - 공유: 노트와 같은 공유 창(스페이스 편집자만). 버전 기록: 판 목록 + 원본 미리보기 + 되돌리기(편집자만).
@@ -162,7 +170,7 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
     userId: user?.id,
     onBegin,
     // 보이는 화면일 때만 남은 입력이 있다 — 소스 화면은 입력이 바로 세션에 들어간다.
-    flushInput: () => visualRef.current?.flush(),
+    flushInput: (waitMs) => visualRef.current?.flush(waitMs),
   })
   const draft = session.editing
   const lockedByOther = lock?.locked === true && !lock.mine
@@ -196,22 +204,30 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
   const onVisualChange = (next: string) => {
     if (draftRef.current && next !== draftRef.current.html) session.change(next)
   }
-  /** 지금 고친 소스 — 보이는 화면이면 iframe 에 남은 입력까지 받아 되돌린다. 받는 사이 그 편집이 끝났으면(취소 뒤 새 편집 포함) null — 옛 소스를 새 편집에 넣지 않는다. */
-  const latestSource = async (): Promise<string | null> => {
+  /**
+   * 지금 고친 소스 — 보이는 화면이면 iframe 에 남은 입력까지 받아 되돌린다. 문서가 답하지 않았으면 complete=false(받은 것까지의 소스, WP-3505).
+   * 받는 사이 그 편집이 끝났으면(취소 뒤 새 편집 포함) null — 옛 소스를 새 편집에 넣지 않는다.
+   */
+  const latestSource = async (): Promise<HtmlFlushedSource | null> => {
     const token = session.lockToken()
-    const next = screen.kind === 'visual' && visualRef.current ? await visualRef.current.flush() : (draftRef.current?.html ?? null)
+    let next: HtmlFlushedSource | null = null
+    if (screen.kind === 'visual' && visualRef.current) next = await visualRef.current.flush()
+    else if (draftRef.current) next = { html: draftRef.current.html, complete: true }
     if (session.lockToken() !== token) return null
-    if (next != null) onVisualChange(next)
+    if (next) onVisualChange(next.html)
     return next
   }
   /** 권한·잠금 상실 띠의 「소스 복사」(WP-3469·WP-3476) — 저장하지 못할 수 있으니 iframe 에 남은 입력까지 담아 클립보드로 내보낸다. */
   const copySource = async () => {
     const source = await latestSource()
-    if (source != null) await copyToClipboard(source, { success: '고치던 소스를 복사했습니다' })
+    if (source) await copyToClipboard(source.html, { success: source.complete ? COPIED : COPIED_UNANSWERED })
   }
   /** 편집 중 「소스」 — 보이는 화면에서 고친 것을 소스에 넣고 소스 + 미리보기로. */
   const toSourceView = async () => {
-    if ((await latestSource()) != null) setScreen({ kind: 'source' })
+    const source = await latestSource()
+    if (!source) return
+    setScreen({ kind: 'source' })
+    if (!source.complete) toast.warning(SOURCE_UNANSWERED, { id: `html-edit-source-unanswered-${page.id}` })
   }
   /** 편집 중 「편집」 — 소스에서 고친 것으로 보이는 화면을 다시 띄운다. */
   const toVisualView = () => {
@@ -265,10 +281,18 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
     // 이 저장을 보낸 편집 — 응답을 기다리는 사이 「취소」하고 다시 「편집」했으면 늦은 응답이 새 편집을 닫거나 충돌·권한 상실로 표시하지 않게 견준다(WP-3476).
     const lockToken = session.lockToken()
     try {
-      // 보이는 화면이면 iframe 에 남은 입력(쉬기 전 300ms)까지 받아 원본에 되돌린 뒤 저장한다.
-      const html = await latestSource()
+      // 보이는 화면이면 iframe·부모 훅에 남은 입력까지 받아 원본에 되돌린 뒤 저장한다.
+      const source = await latestSource()
       const cur = draftRef.current
-      if (!cur || html == null || rejectOversizedHtmlSource(html)) return
+      if (!cur || !source) return
+      // 마지막 입력을 못 받았으면 빠진 채로 저장하지 않는다 — 받은 것은 편집 세션에 남아 있다(WP-3505).
+      if (!source.complete) {
+        // 다시 눌러도 같은 경고가 쌓이지 않게 id 를 준다.
+        toast.warning(SAVE_UNANSWERED, { id: `html-edit-save-unanswered-${page.id}` })
+        return
+      }
+      const { html } = source
+      if (rejectOversizedHtmlSource(html)) return
       // 실패(409·413)는 useSaveHtml 이 알린다 — 고치던 소스는 그대로 둔다. 성공하면 서버가 잠금을 풀었다.
       try {
         await saveHtml.mutateAsync({ pageId: page.id, html, version: cur.baseVersion, lockToken })

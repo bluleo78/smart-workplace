@@ -27,14 +27,17 @@ export const HTML_EDIT_MARK_ATTRS = [HTML_EDIT_SRC_ATTR, HTML_EDIT_SIG_ATTR, HTM
 /** 받은 고친 것 하나의 HTML 상한(UTF-16) — 문서 상한(5MB)보다 작게, 흉내 낸 큰 메시지로 부모가 오래 붙잡히지 않게. */
 const MAX_EDIT_HTML = 2_000_000
 
-/** iframe → 부모: 준비됨, 고친 것(지난번 보낸 뒤 바뀐 요소만 — 끌 때·멈출 때·flush 에·첫 입력에 바로, 그 뒤 입력 중엔 잠깐 쉬거나 1초마다), 붙여넣기(정리해 돌려 달라). */
+/**
+ * iframe → 부모: 준비됨, 고친 것(지난번 보낸 뒤 바뀐 요소만 — 입력마다 바로, 그리고 flush 의 답으로. 모으기는 부모 useHtmlTextEdit 가 한다, WP-3505), 붙여넣기(정리해 돌려 달라).
+ * flushed 는 flush 의 답에만 붙고 그 flush 의 번호(id)다 — 부모는 이것으로 어느 물음까지 iframe 에 남은 입력이 없는지 안다(WP-3505).
+ */
 export type HtmlTextEditEvent =
   | { event: 'ready' }
-  | { event: 'edits'; items: HtmlTextEdit[] }
+  | { event: 'edits'; items: HtmlTextEdit[]; flushed?: number }
   | { event: 'paste'; html: string; text: string }
 
 /** 부모 → iframe: 멈추기(고르기 중 — 편집을 끝내고 점선을 끈다)·다시 켜기, 고친 것 바로 보내기, 정리한 붙여넣기 넣기. */
-export type HtmlTextEditCommand = { cmd: 'pause' } | { cmd: 'resume' } | { cmd: 'flush' } | { cmd: 'insert'; html: string }
+export type HtmlTextEditCommand = { cmd: 'pause' } | { cmd: 'resume' } | { cmd: 'flush'; id: number } | { cmd: 'insert'; html: string }
 
 /**
  * iframe 안에서 도는 순수 판정 — 문자열 하나가 원본이라 테스트(같은 글자를 jsdom 에서 돌린다)와 iframe 에 들어가는 코드가 어긋나지 않는다.
@@ -84,8 +87,9 @@ const TEXT_COLORS: ReadonlyArray<[string, string]> = [
  *   Esc 는 편집을 끝낸다(열린 주소·색 칸이 있으면 칸만 닫는다). 고치는 동안 키는 문서 스크립트에 넘기지 않는다(슬라이드 넘김 등).
  * - 붙여넣기: 기본 동작을 막고 클립보드 HTML·글자를 부모에 보내, 정리기를 거친 HTML 을 받아 커서 자리에 넣는다 — 웹에서 복사한 굵게·기울임·링크·색이 남는다.
  *   끌어다 놓기는 막는다(정리기를 거치지 않은 HTML 이 들어오지 않게).
- * - 보내기: 첫 입력은 바로(부모가 「고침」을 곧바로 알게), 그 뒤로는 입력이 300ms 쉬거나 1초 이어지면, 그리고 편집을 끝낼 때·부모의 flush 에 지난번 보낸 뒤 바뀐 요소의 innerHTML 만 보낸다(부모가 ref 별로 합친다).
- *   flush 에는 바뀐 것이 없어도 빈 목록으로 답한다 — 부모가 답을 기다린다.
+ * - 보내기: 입력·새 문단·붙여넣기마다 바로, 지난번 보낸 뒤 바뀐 요소의 innerHTML 만 보낸다(부모가 ref 별로 합친다). 여기서 모아 두지 않는다 —
+ *   화면을 떠나면 iframe 은 함께 사라져 남은 입력을 받을 길이 없다(WP-3505).
+ *   flush 에는 바뀐 것이 없어도 빈 목록으로, 받은 번호를 flushed 에 달아 답한다 — 부모가 그 답을 기다린다(보통 입력·다른 flush 의 답과 가려야 한다, WP-3505).
  * - 고칠 수 있나 판정(문서를 훑는다)은 요소별로 기억하고, 문서가 바뀌면(MutationObserver — 표시·서식 도구 변화는 빼고) 잊는다.
  * - 표시는 pointer-events 없는 덮개와 서식 도구 하나 — 둘 다 <html> 의 자식이라 고치는 요소의 innerHTML 에 섞이지 않는다.
  */
@@ -99,7 +103,7 @@ export function htmlTextEditScript(token: string): string {
     `var SRC='${HTML_EDIT_SRC_ATTR}',SIG='${HTML_EDIT_SIG_ATTR}',NEW='${HTML_EDIT_NEW_ATTR}',AFTER='${HTML_EDIT_AFTER_ATTR}',UI='data-wp-html-edit-ui';` +
     `var PARA=/^(${HTML_EDIT_PARAGRAPH_TAGS.join('|')})$/,COLORS=[${colors}];` +
     // 새 문단 id 는 이 문서마다 다른 앞머리를 붙인다 — iframe 이 다시 떠도 앞서 받은 새 문단 ref 와 겹치지 않게.
-    "var paused=false,active=null,hover=null,dirty=[],pending=[],verdict=new WeakMap(),seq=0,run=Math.random().toString(36).slice(2,8),layer=null,bar=null,paraBtn=null,linkRow=null,linkInput=null,colorRow=null,panel='',saved=null,timer=0,since=0,told=false,queued=false,barAt=null;" +
+    "var paused=false,active=null,hover=null,dirty=[],pending=[],verdict=new WeakMap(),seq=0,run=Math.random().toString(36).slice(2,8),layer=null,bar=null,paraBtn=null,linkRow=null,linkInput=null,colorRow=null,panel='',saved=null,queued=false,barAt=null;" +
     "function tagOf(el){return el.tagName.toLowerCase()}" +
     'function inUi(n){while(n){if(n.nodeType===1&&n.hasAttribute(UI))return true;n=n.parentNode}return false}' +
     'function isDirty(el){return dirty.indexOf(el)>=0}' +
@@ -121,13 +125,11 @@ export function htmlTextEditScript(token: string): string {
     "var el=t.closest('['+NEW+'],['+SIG+']');return el&&ok(el)?el:null}" +
     "function ref(el){return el.hasAttribute(NEW)?'n:'+el.getAttribute(NEW):'s:'+el.getAttribute(SRC)}" +
     // 보내기 — 지난번 보낸 뒤 바뀐 요소만(문서에서 떨어진 것은 뺀다). 새 문단은 만든 순서(pending 순서)라 앞 문단이 먼저 온다 — 부모가 처음 받은 순서로 넣는다.
-    'function send(){clearTimeout(timer);timer=0;since=0;var items=[];pending.forEach(function(el){if(!el.isConnected)return;' +
+    'function send(flushed){var items=[];pending.forEach(function(el){if(!el.isConnected)return;' +
     "if(el.hasAttribute(NEW))items.push({ref:ref(el),after:el.getAttribute(AFTER),cls:el.getAttribute('class')||undefined,html:el.innerHTML});" +
-    "else items.push({ref:ref(el),html:el.innerHTML})});pending=[];post({event:'edits',items:items})}" +
-    // 쉬지 않고 쳐도 1초에 한 번은 보낸다 — 부모가 모르는 글이 오래 쌓이면 권한을 잃을 때 화면을 지키지 못한다(WP-3477).
-    'function schedule(){clearTimeout(timer);var now=Date.now();since=since||now;timer=setTimeout(send,Math.max(0,Math.min(300,since+1000-now)))}' +
-    // 이 문서의 첫 글자 입력은 기다리지 않고 바로 보낸다 — 부모가 「고침」을 곧바로 안다. 빈 새 문단(addPara)은 원본을 바꾸지 않아 첫 입력으로 치지 않는다.
-    'function touched(){if(!active)return;mark(active);if(told)schedule();else{told=true;send()}draw()}' +
+    "else items.push({ref:ref(el),html:el.innerHTML})});pending=[];var m={event:'edits',items:items};if(flushed)m.flushed=flushed;post(m)}" +
+    // 글자 입력은 모으지 않고 바로 보낸다(WP-3505).
+    'function touched(){if(!active)return;mark(active);send();draw()}' +
     // 표시 — 점선(올린 것)·실선(고치는 것). 프레임당 한 번만 다시 그린다.
     // 표시 층은 창에 고정(fixed)·넘침 자름, 상자는 창 좌표 — 스크롤마다 다시 그린다. body 가 스크롤하는 문서(WP-1749)에서 큰 상자가 창을 넘치게 하지 않게(htmlPicker 와 같다).
     "function mk(t){return document.createElement(t)}" +
@@ -194,9 +196,9 @@ export function htmlTextEditScript(token: string): string {
     "function applyLink(){var v=(linkInput.value||'').trim();closePanel(true);if(!v||!active)return;if(!/^[a-z][a-z0-9+.-]*:/i.test(v))v='https://'+v;" +
     'if(!/^(https?:\\/\\/|mailto:)/i.test(v)||/[\\s<>"]/.test(v))return;var s=window.getSelection();' +
     "if(!s.rangeCount||s.isCollapsed)exec('insertHTML','<a href=\"'+esc(v)+'\">'+esc(v)+'</a>');else exec('createLink',v)}" +
-    // 편집 켜기·끄기 — 끌 때 바로 보낸다(부모 「저장」 이 쉬는 300ms 를 기다리지 않게).
+    // 편집 켜기·끄기 — 고친 것은 입력 때 이미 보냈다.
     "function activate(el){if(active===el)return;if(active)deactivate();active=el;barAt=null;el.setAttribute('contenteditable','true');draw()}" +
-    "function deactivate(){var el=active;active=null;barAt=null;closePanel(false);if(el)el.removeAttribute('contenteditable');if(timer)send();draw()}" +
+    "function deactivate(){var el=active;active=null;barAt=null;closePanel(false);if(el)el.removeAttribute('contenteditable');draw()}" +
     // 문단 추가 — split 이면 커서 뒤 글자를 새 문단으로 옮긴다(Enter). 새 문단은 앞 문단의 class 를 이어받는다(같은 태그일 때).
     'function addPara(split){var a=active;if(!a||!PARA.test(tagOf(a))||!a.parentNode)return;var t=tagOf(a)===\'li\'?\'li\':\'p\',n=mk(t);' +
     "if(tagOf(a)===t&&a.getAttribute('class'))n.setAttribute('class',a.getAttribute('class'));n.setAttribute(NEW,run+(++seq));n.setAttribute(AFTER,ref(a));" +
@@ -204,7 +206,7 @@ export function htmlTextEditScript(token: string): string {
     'var tail=document.createRange();tail.setStart(r.endContainer,r.endOffset);tail.setEnd(a,a.childNodes.length);var f=tail.extractContents();' +
     "if((f.textContent||'').trim()||(f.querySelector&&f.querySelector('img')))n.appendChild(f)}}}" +
     "if(!n.firstChild)n.appendChild(mk('br'));a.parentNode.insertBefore(n,a.nextSibling);mark(a);mark(n);activate(n);n.focus();" +
-    'var g=document.createRange();g.setStart(n,0);g.collapse(true);var sel=window.getSelection();sel.removeAllRanges();sel.addRange(g);schedule();draw()}' +
+    'var g=document.createRange();g.setStart(n,0);g.collapse(true);var sel=window.getSelection();sel.removeAllRanges();sel.addRange(g);send();draw()}' +
     // 정리된 붙여넣기 넣기 — 커서 자리(없으면 끝)에 넣고 커서를 그 뒤로.
     'function insertHtml(html){if(!active)return;active.focus();restore();var s=window.getSelection(),r=s.rangeCount?s.getRangeAt(0):null;' +
     'if(!r||!active.contains(r.commonAncestorContainer)){r=document.createRange();r.selectNodeContents(active);r.collapse(false)}' +
@@ -236,7 +238,7 @@ export function htmlTextEditScript(token: string): string {
     "window.addEventListener('message',function(e){var d=fromParent(e);if(!d)return;" +
     "if(d.cmd==='pause'){paused=true;hover=null;lastT=null;if(active)deactivate();draw()}" +
     "else if(d.cmd==='resume'){paused=false}" +
-    "else if(d.cmd==='flush'){send()}" +
+    "else if(d.cmd==='flush'){send(d.id)}" +
     "else if(d.cmd==='insert'&&typeof d.html==='string'){insertHtml(d.html)}});" +
     "post({event:'ready'})" +
     '})()</script>'
@@ -282,5 +284,6 @@ export function htmlTextEditEventFromMessage(
     if (typeof o.cls === 'string') item.cls = o.cls
     return item
   })
-  return { event: 'edits', items }
+  const { flushed } = data
+  return typeof flushed === 'number' && Number.isInteger(flushed) && flushed > 0 ? { event: 'edits', items, flushed } : { event: 'edits', items }
 }

@@ -1,13 +1,14 @@
 // 「HTML 문서」 보이는 화면 편집(WP-1309, 설계 WP-1299 §6-3) — 원본 화면을 격리 iframe 에 그대로 띄우고 그 위에서 글자를 눌러 고친다.
 // 스크립트가 그린 부분(차트 등)은 ◎ 고르기로 짚어 ✦ AI로 고치기(HTML 블록과 같은 공용 모듈)로 고친다.
 import { Crosshair } from 'lucide-react'
-import { type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 
 import { AiLabel } from '@/components/ai/AiLabel'
 import { Button } from '@/components/ui/button'
 import { useHtmlEditFrame } from '@/hooks/useHtmlEditFrame'
 import { useHtmlFrameReload } from '@/hooks/useHtmlFrameReload'
+import type { HtmlFlushedSource } from '@/hooks/useHtmlTextEdit'
 import { useLatest } from '@/hooks/useLatest'
 import { HTML_DOCUMENT_CANVAS_CLASS } from '@/lib/sandboxedHtml'
 import { TOGGLE_ON_CLASS } from '@/lib/selectionStyles'
@@ -22,7 +23,8 @@ import { HtmlBlockPicks } from '../WikiHtmlEmbedView'
 
 /** 보이는 화면 편집을 부르는 화면이 쓰는 손잡이 — 「저장」·「소스」 전환 전에 iframe 에 남은 입력까지 받아 원본에 되돌린 HTML 을 얻는다. */
 export interface WikiHtmlVisualEditorHandle {
-  flush: () => Promise<string>
+  /** complete 가 false 면 waitMs(기본 훅의 flush 시간) 안에 iframe 이 답하지 않아 마지막 입력이 빠졌을 수 있다(WP-3505). */
+  flush: (waitMs?: number) => Promise<HtmlFlushedSource>
 }
 
 /**
@@ -81,19 +83,32 @@ export function WikiHtmlVisualEditor({
   })
   // base 가 늘 있으니 준비 결과도 늘 있다. 수 MB 문서의 번호 달기는 기준 원본마다 한 번 — 고치는 동안 iframe 문서는 그대로다.
   const prepared = maybePrepared!
-  const { flush, token } = textEdit
-  useImperativeHandle(handleRef, () => ({ flush: async () => prepared.apply(await flush()) }), [flush, prepared])
+  const { flush, token, emitPending, reset, frameLoaded } = textEdit
+  // WP-3505: 화면을 떠날 때 모으던 입력을 편집 세션에 넣는다. layout effect 정리는 부모 화면의 세션 정리(passive effect — useHtmlEditSession 의
+  // flushAndRelease)보다 먼저 돌아, 마지막 글자까지 임시 저장본으로 간다. 「취소」·편집 종료로 사라질 때는 세션이 이미 없어 버려진다.
+  useLayoutEffect(() => () => emitPending(), [emitPending])
+  useImperativeHandle(
+    handleRef,
+    () => ({
+      flush: async (waitMs) => {
+        const { edits, complete } = await flush(waitMs)
+        return { html: prepared.apply(edits), complete }
+      },
+    }),
+    [flush, prepared],
+  )
 
   // 스위치가 바뀌면 한 번만 다시 띄운다 — 남은 입력을 받은 뒤 지금 소스로.
   const rebasing = useRef(false)
   useEffect(() => {
     if (allowed === pageScripts || rebasing.current) return
     rebasing.current = true
-    void flush().then((edits) => onRebase(prepared.apply(edits)))
+    void flush().then(({ edits }) => onRebase(prepared.apply(edits)))
   }, [allowed, pageScripts, flush, onRebase, prepared])
   // WP-3478: 새 창이 옛 기준 문서를 다시 로드하면 지금 소스로 iframe 만 다시 띄운다(알아채기는 useHtmlFrameReload — WP-3488).
   const track = useHtmlFrameReload(token, () => {
-    // 고친 것은 이미 지금 소스에 들어 있다 — 새 기준에서 다시 모은다.
+    // 모으던 입력을 지금 소스에 넣은 뒤 새 기준에서 다시 모은다(WP-3505).
+    emitPending()
     prepareReload()
     const next = currentRef.current
     // 바로 그린다 — 목록을 비운 뒤 새 기준이 자리 잡기 전에 「저장」이 끼면 옛 원본이 저장된다.
@@ -171,6 +186,8 @@ export function WikiHtmlVisualEditor({
             onClose={() => setAiOpen(false)}
             onApply={(html) => {
               setAiOpen(false)
+              // 모으던 옛 글자가 화면을 다시 띄울 때 AI 결과를 덮지 않게 버린다(WP-3505).
+              reset()
               onReplace(html)
               return true
             }}
@@ -182,6 +199,7 @@ export function WikiHtmlVisualEditor({
       <SandboxedHtmlFrame
         key={frame.generation}
         ref={frameRef}
+        onLoad={frameLoaded}
         allowScripts
         pageScripts={pageScripts}
         // 고정 높이로 스스로 스크롤 — 스크롤바 칸이 문서 배경 위에 그려지게 body 가 스크롤을 맡는다(WP-1749).

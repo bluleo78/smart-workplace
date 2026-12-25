@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { useHoldScreenWhileUnsaved } from '@/hooks/unsavedHold'
+import type { HtmlFlushedSource } from '@/hooks/useHtmlTextEdit'
 import { useLatest } from '@/hooks/useLatest'
 import { useUnsavedChangesWarning } from '@/hooks/useUnsavedChangesWarning'
 import { extractApiErrorCode, handleApiError, isNotFoundOrForbiddenError } from '@/lib/api-error'
@@ -84,8 +85,9 @@ type LockSession = { token: string; holderId: number | null; acquiredAt: string 
  *   신호가 연결 끊김·5xx 로 실패하면 끝내지 않고 이어 고치게 두며 다음 간격에 다시 보낸다(잠금을 이미 잃었으면 그때까지 입력은 계속 막는다).
  * - forceRelease: 「잠금 풀기」(스페이스 소유자) — 넘긴 사람의 잠금만 푼다(WP-3506). 편집하던 사람의 내용은 마지막으로 자동 임시 저장된 내용까지 그 사람의 임시 저장본으로 남는다.
  *
- * flushInput 은 화면이 아직 넘기지 않은 입력(보이는 화면 iframe 의 쉬기 전 입력)까지 담은 지금 소스를 받는다. 받을 것이 없는 화면(소스)이면 undefined —
- * 저절로 끝내기 전에 먼저 불러, 마지막 입력을 빼고 「남았다」고 정하지 않게 한다(WP-3476). 멈춘 iframe 을 끝없이 기다리지 않는 것은 화면이 맡는다.
+ * flushInput 은 화면이 아직 넘기지 않은 입력(보이는 화면에서 아직 닿지 않았거나 모으는 중인 입력)까지 담은 지금 소스를 받는다. 받을 것이 없는 화면(소스)이면 undefined —
+ * 저절로 끝내기 전에 먼저 불러, 마지막 입력을 빼고 「남았다」고 정하지 않게 한다(WP-3476). {@link HTML_EDIT_END_WAIT_MS} 까지 기다리고, 그 안에 화면이 답을 못 받으면
+ * (complete=false) 편집을 끝내지 않는다 — 잠금이 이 세션 것이면 다음 간격에 다시 판정하고, 잃었으면 lost='lock' 으로 둔다(WP-3505).
  * lock 은 useWikiHtmlLock 의 결과, userId 는 나다. onBegin 은 편집을 시작할 때(새로·이어 고치기) 시작 소스로 불린다 — 화면이 편집 화면을 그 소스로 띄운다(WP-1309). saving 인 동안은 잠금을 잃은 것으로 보지 않는다 — 내 저장이 푼 잠금의 알림이 저장 응답보다 먼저 와도 「잠금이 풀려
  * 편집이 끝났다」고 잘못 알리지 않게(저장이 끝나면 finishSaved 가 정리한다).
  */
@@ -102,7 +104,7 @@ export function useHtmlEditSession(
     saving: boolean
     userId: number | undefined
     onBegin?: (html: string) => void
-    flushInput?: () => Promise<string> | undefined
+    flushInput?: (waitMs: number) => Promise<HtmlFlushedSource> | undefined
   },
 ) {
   const qc = useQueryClient()
@@ -327,7 +329,7 @@ export function useHtmlEditSession(
       // 저장 중에 온 mine=false 는 그 저장이 푼 잠금일 수 있다 — 저장 결과가 정한다(실패하면 잠금 잃음 effect 가 다시 온다).
       if (answered && savingRef.current) return
       const before = editingRef.current?.html
-      const flushing = before != null ? flushInputRef.current?.() : undefined
+      const flushing = before != null ? flushInputRef.current?.(HTML_EDIT_END_WAIT_MS) : undefined
       if (!s || !flushing) {
         settleEnd(message, answered)
         return
@@ -335,17 +337,24 @@ export function useHtmlEditSession(
       setEnding(s)
       void flushing
         .catch(() => null)
-        .then((html) => {
+        .then((received) => {
           if (endingRef.current === s) setEnding(null)
           // 받는 사이 저장·취소·화면 떠나기로 끝났거나 권한 상실을 알렸으면 아무것도 하지 않는다. 저장 중이면 저장 결과가 정한다.
           if (sessionRef.current !== s || editingRef.current?.lost) return
+          const html = received?.html
           if (html != null && html !== editingRef.current?.html) change(html)
+          const own = isSameHtmlLock(qc.getQueryData<WikiHtmlLockStatus>(wikiKeys.htmlLock(pageId)), s)
+          // 남은 입력을 못 받았으면 닫지 않는다(WP-3505). 저장 중이면 저장 결과가 정하고, 무입력 판정이고 잠금이 이 세션 것이면 다음 간격에 다시 본다.
+          if (!received?.complete) {
+            if (!savingRef.current && (answered || !own)) markLockLost()
+            return
+          }
           // 방금까지 치고 있었고 잠금도 이 세션 것이면(10분 무입력 판정) 끝내지 않고 이어 고친다. 받은 입력은 화면이 이미 넣었을 수 있어 받기 전 소스와 견준다.
-          if (editingRef.current?.html !== before && isSameHtmlLock(qc.getQueryData<WikiHtmlLockStatus>(wikiKeys.htmlLock(pageId)), s)) return
+          if (editingRef.current?.html !== before && own) return
           if (!savingRef.current) settleEnd(message, answered)
         })
     },
-    [change, flushInputRef, pageId, qc, savingRef, setEnding, settleEnd],
+    [change, flushInputRef, markLockLost, pageId, qc, savingRef, setEnding, settleEnd],
   )
 
   const begin = useCallback(

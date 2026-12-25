@@ -136,6 +136,15 @@ describe('메시지 검증(htmlTextEditEventFromMessage)', () => {
     })
   })
 
+  // WP-3505 — 부모는 이 표지가 있는 것만 flush 의 답으로 친다.
+  it('flushed 는 양의 정수(답한 flush 의 번호)일 때만 싣는다', () => {
+    const items = [{ ref: 's:1', html: 'a' }]
+    expect(htmlTextEditEventFromMessage(msg({ event: 'edits', items, flushed: 3 }), frame, 't1')).toEqual({ event: 'edits', items, flushed: 3 })
+    for (const flushed of [true, '3', 0, -1, 1.5, Number.NaN]) {
+      expect(htmlTextEditEventFromMessage(msg({ event: 'edits', items, flushed }), frame, 't1')).toStrictEqual({ event: 'edits', items })
+    }
+  })
+
   it('붙여넣기는 html·text 가 글자일 때만', () => {
     expect(htmlTextEditEventFromMessage(msg({ event: 'paste', html: '<b>x</b>', text: 'x' }), frame, 't1')).toEqual({
       event: 'paste',
@@ -150,6 +159,20 @@ describe('스크립트 글자(htmlTextEditScript)', () => {
   /** script 태그를 벗긴 본문. */
   const scriptBody = () => htmlTextEditScript('tok').replace(/^<script[^>]*>/, '').replace(/<\/script>$/, '')
 
+  /** 스크립트를 이 문서에서 돌린다 — 돌려준 함수로 그것이 건 창·문서 처리기를 떼어, 다음 테스트의 스크립트가 누름을 가로채이지 않게 한다. */
+  const runScript = (body: string) => {
+    const onWindow = vi.spyOn(window, 'addEventListener')
+    const onDocument = vi.spyOn(document, 'addEventListener')
+    new Function(body)()
+    const added = [
+      ...onWindow.mock.calls.map((args) => [window, args] as const),
+      ...onDocument.mock.calls.map((args) => [document, args] as const),
+    ]
+    onWindow.mockRestore()
+    onDocument.mockRestore()
+    return () => added.forEach(([target, [type, listener, options]]) => target.removeEventListener(type, listener, options))
+  }
+
   it('토큰이 </script> 를 담아도 스크립트를 끊지 못한다', () => {
     const script = htmlTextEditScript('</script><script>alert(1)</script>')
     expect(script.match(/<\/script>/g)).toHaveLength(1)
@@ -160,16 +183,17 @@ describe('스크립트 글자(htmlTextEditScript)', () => {
     expect(() => new Function(scriptBody())).not.toThrow()
   })
 
-  // WP-3477 — 쉬지 않고 치는 동안에도 부모가 「고침」을 알아야 권한을 잃을 때 화면을 지킨다.
-  it('첫 입력은 바로 보내고, 그 뒤로는 300ms 쉴 때나 1초 이어질 때 보낸다', () => {
+  // WP-3505 — iframe 이 입력을 쥐고 있으면 화면을 떠날 때 받을 길이 없다. 바로 넘기고, 모으기는 부모(useHtmlTextEdit)가 맡는다.
+  it('입력마다 기다리지 않고 바로 보낸다', () => {
     vi.useFakeTimers()
     // 이 창이 iframe 이자 부모다 — 보낸 메시지를 여기서 모은다.
     const post = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined)
     // 표시(점선·서식 도구)는 jsdom 이 자리를 재지 못해 그리지 않는다.
     const raf = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(0)
+    let stop = () => {}
     try {
       document.body.innerHTML = `<p data-wp-src="1" data-wp-t="${htmlTextSignature('회의')}">회의</p>`
-      new Function(scriptBody())()
+      stop = runScript(scriptBody())
       const p = document.querySelector('p')!
       const sent = () =>
         post.mock.calls.map(([m]) => m as { event: string; items?: { html: string }[] }).filter((m) => m.event === 'edits').map((m) => m.items?.[0]?.html)
@@ -179,23 +203,40 @@ describe('스크립트 글자(htmlTextEditScript)', () => {
       }
       p.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
       expect(sent()).toEqual([])
+      // 타이머를 한 번도 진행하지 않는다.
       input('회의 1')
-      expect(sent()).toEqual(['회의 1'])
-      for (const text of ['회의 12', '회의 123', '회의 1234']) {
-        vi.advanceTimersByTime(200)
-        input(text)
-      }
-      expect(sent()).toEqual(['회의 1'])
-      vi.advanceTimersByTime(300)
-      expect(sent()).toEqual(['회의 1', '회의 1234'])
-      // 쉬지 않고 이어 쳐도 1초를 넘기지 않는다.
-      for (const n of [1, 2, 3, 4, 5, 6]) {
-        input(`이어 ${n}`)
-        vi.advanceTimersByTime(200)
-      }
-      expect(sent()).toEqual(['회의 1', '회의 1234', '이어 5'])
+      input('회의 12')
+      input('회의 123')
+      expect(sent()).toEqual(['회의 1', '회의 12', '회의 123'])
     } finally {
+      stop()
       vi.useRealTimers()
+      post.mockRestore()
+      raf.mockRestore()
+      document.body.innerHTML = ''
+    }
+  })
+
+  // WP-3505 — 부모가 「iframe 에 남은 것이 없다」를 알 수 있는 것은 flush 에 답한 메시지뿐이다.
+  it('flush 에는 남은 것이 없어도 받은 번호를 flushed 로 달아 답하고, 보통 입력에는 달지 않는다', () => {
+    const post = vi.spyOn(window, 'postMessage').mockImplementation(() => undefined)
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(0)
+    let stop = () => {}
+    try {
+      document.body.innerHTML = `<p data-wp-src="1" data-wp-t="${htmlTextSignature('회의')}">회의</p>`
+      stop = runScript(scriptBody())
+      const sent = () => post.mock.calls.map(([m]) => m as { event: string; flushed?: unknown }).filter((m) => m.event === 'edits')
+      const p = document.querySelector('p')!
+      p.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+      p.textContent = '회의록'
+      p.dispatchEvent(new Event('input', { bubbles: true }))
+      expect(sent()).toHaveLength(1)
+      expect(sent()[0]).not.toHaveProperty('flushed')
+      window.dispatchEvent(new MessageEvent('message', { source: window.parent, data: { type: HTML_TEXT_EDIT_MESSAGE, token: 'tok', cmd: 'flush', id: 7 } }))
+      expect(sent()).toHaveLength(2)
+      expect(sent()[1]).toMatchObject({ items: [], flushed: 7 })
+    } finally {
+      stop()
       post.mockRestore()
       raf.mockRestore()
       document.body.innerHTML = ''
