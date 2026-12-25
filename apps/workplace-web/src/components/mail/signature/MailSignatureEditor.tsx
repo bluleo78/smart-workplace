@@ -52,6 +52,8 @@ function editorValue(editor: Editor): string {
 export interface MailSignatureEditorProps {
   /** 처음 내용 — 마운트할 때 한 번만 쓴다. 그 뒤 갈아 끼우기는 손잡이의 reset 으로 한다. */
   initialHtml: string;
+  /** 열리자마자 글 끝에 초점을 받는다 — 초점이 있던 칸이 이 편집기로 바뀔 때(WP-3562). 마운트할 때 한 번만 본다. */
+  autoFocus?: boolean;
   /**
    * 내용이 바뀔 때 저장 값(빈 서명은 '')을 알린다. initial=true 는 처음 내용·reset 으로 갈아 끼운 직후의 값이다 —
    * 서버 HTML 과 편집기 출력은 글자 단위로 다를 수 있으므로(속성 순서·빈 태그) 「바뀜」 판정의 기준은 이 값으로 잡는다.
@@ -75,7 +77,7 @@ export interface MailSignatureEditorHandle {
 
 /** 서식 있는 서명 입력칸 — 툴바(굵게·기울임·밑줄·링크·이미지)와 본문. */
 export const MailSignatureEditor = forwardRef<MailSignatureEditorHandle, MailSignatureEditorProps>(
-  function MailSignatureEditor({ initialHtml, onChange, onRichPaste }, ref) {
+  function MailSignatureEditor({ initialHtml, autoFocus = false, onChange, onRichPaste }, ref) {
     const [linkDialog, setLinkDialog] = useState(false);
     const [linkUrl, setLinkUrl] = useState('');
     /** 링크 주소 오류 문구 — 작성창과 같이, 거절된 주소를 확인했을 때만 채운다(WP-2710). */
@@ -129,6 +131,7 @@ export const MailSignatureEditor = forwardRef<MailSignatureEditorHandle, MailSig
     const editor = useEditor({
       extensions: signatureEditorExtensions,
       content: initialHtml,
+      autofocus: autoFocus ? 'end' : false,
       onCreate: ({ editor }) => onChangeRef.current(editorValue(editor), true),
       onUpdate: ({ editor }) => onChangeRef.current(editorValue(editor), false),
       editorProps,

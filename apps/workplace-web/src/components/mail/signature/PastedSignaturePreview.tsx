@@ -16,6 +16,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { useRestoreFocusOnExit } from '@/hooks/useRestoreFocusOnExit';
 import { HTML_DOCUMENT_CANVAS_CLASS } from '@/lib/sandboxedHtml';
 import { cn } from '@/lib/utils';
 
@@ -30,6 +31,8 @@ export interface SignatureClipboard {
 export interface PastedSignaturePreviewProps {
   /** 그릴 서명 HTML(붙여 넣은 원본을 클래스 서식만 풀어 둔 것, 저장 뒤엔 서버가 정리한 것). */
   html: string;
+  /** 열리자마자 「다시 붙여넣기」 단추가 초점을 받는다 — 초점이 있던 편집기가 이 미리 보기로 바뀔 때(WP-3562). */
+  autoFocus?: boolean;
   /** 「다시 붙여넣기」 칸에 붙여 넣었다 — 무엇으로 바꿀지(미리 보기·편집기)는 카드가 정한다. */
   onRepaste: (data: SignatureClipboard) => void;
   /** 확인 대화상자에서 「바꾸기」를 눌렀다 — 카드가 편집기 모드로 바꾸고 이 HTML 로 편집기를 연다. */
@@ -48,16 +51,20 @@ function previewDocument(html: string): string {
 }
 
 /** 붙여넣은 서명 미리 보기 카드 — 머리 문구, 흰 바탕 격리 iframe, 「다시 붙여넣기」·「편집기로 바꾸기」. */
-export function PastedSignaturePreview({ html, onRepaste, onSwitchToEditor }: PastedSignaturePreviewProps) {
+export function PastedSignaturePreview({ html, autoFocus = false, onRepaste, onSwitchToEditor }: PastedSignaturePreviewProps) {
   const [repasting, setRepasting] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const repasteButton = useRef<HTMLButtonElement>(null);
+
+  // 붙여넣기 칸이 닫히면 초점을 연 단추로 돌려준다(WP-3562).
+  useRestoreFocusOnExit(repasting, repasteButton);
 
   return (
     <div data-testid="mail-signature-pasted" className="flex flex-col gap-2 rounded-md border border-input p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm font-medium">붙여넣은 서명 · 원본 그대로</p>
         <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={() => setRepasting((v) => !v)}>
+          <Button ref={repasteButton} autoFocus={autoFocus} variant="outline" size="sm" onClick={() => setRepasting((v) => !v)}>
             다시 붙여넣기
           </Button>
           <Button variant="outline" size="sm" onClick={() => setConfirming(true)}>

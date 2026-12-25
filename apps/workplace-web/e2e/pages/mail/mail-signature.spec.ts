@@ -1,9 +1,11 @@
 // 메일 서명 설정 E2E(WP-1517) — 브라우저가 있어야 판정되는 것만 둔다.
 // @input·@layout: 실제 붙여넣기(ClipboardEvent + DataTransfer text/html)로 Outlook 서명이 「붙여넣은 서명 · 원본 그대로」 미리 보기로
 //   바뀌고(WP-1726), 격리 iframe 안에서 클래스 서식·링크 원본 색이 실제로 그려지는가(계산된 스타일은 jsdom 이 잴 수 없다).
-// @input: 키보드로 저장해도 초점이 「저장」에 남는다(WP-3562) — 꺼진 단추의 초점이 body 로 떨어지는 것은 브라우저만 재현한다.
+// @input: 키보드로 저장·비우기·붙여넣기를 해도 초점이 남는다(WP-3562) — 꺼지거나 사라진 칸의 초점이 body 로 떨어지는 것은 브라우저만 재현한다.
 // @wiring: /settings/mail 진입 → 서명 조회 API → 「서명」 카드에 저장된 서명·스위치가 보인다.
 // 스위치·저장 payload·비우기·오류·이미지 인증 요청은 src/pages/settings/mailSignature.test.tsx(화면 테스트)가 지킨다.
+import type { Locator } from '@playwright/test';
+
 import { createMailSignature } from '../../factories/mailSignature.factory';
 import { mockApi } from '../../fixtures/api-mock';
 import { expect, test } from '../../fixtures/auth.fixture';
@@ -21,6 +23,15 @@ const OUTLOOK_HTML =
   `<p class=MsoNormal><a href="https://example.com" style="color:black;text-decoration:none">example</a></p>` +
   `<p><img src="${PNG_DATA_URI}" width="40" height="40"></p></td></tr></table><!--EndFragment--></body></html>`;
 
+/** 초점이 있는 칸에 Outlook 서명을 붙여 넣는다 — 실제 브라우저의 paste 이벤트. */
+const pasteOutlook = (target: Locator) =>
+  target.evaluate((el, html) => {
+    const data = new DataTransfer();
+    data.setData('text/html', html);
+    data.setData('text/plain', '홍길동\nexample');
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, OUTLOOK_HTML);
+
 test.describe('메일 서명 설정', () => {
   test.beforeEach(async ({ authenticatedPage: page }) => {
     // 같은 화면의 계정 목록이 부르는 조회 — 미스텁이면 dev 프록시로 샌다.
@@ -37,12 +48,7 @@ test.describe('메일 서명 설정', () => {
     await expect(editor).toBeVisible();
     await editor.click();
     // 실제 브라우저의 paste 이벤트 — 편집기가 ProseMirror 보다 먼저 받아 「원본 그대로」 모드로 넘긴다.
-    await editor.evaluate((el, html) => {
-      const data = new DataTransfer();
-      data.setData('text/html', html);
-      data.setData('text/plain', '홍길동\nexample');
-      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
-    }, OUTLOOK_HTML);
+    await pasteOutlook(editor);
 
     const preview = page.getByTestId('mail-signature-pasted');
     await expect(preview.getByText('붙여넣은 서명 · 원본 그대로')).toBeVisible();
@@ -115,5 +121,23 @@ test.describe('메일 서명 설정', () => {
     await expect(save).toHaveText('저장');
     await expect(save).toHaveAttribute('aria-disabled', 'true');
     await expect(save).toBeFocused();
+  });
+
+  test('키보드로 비우거나 붙여 넣어도 초점이 문서 처음으로 떨어지지 않는다', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
+    await mockApi(page, 'GET', '/api/v1/mail/signature', createMailSignature({ html: '<p>홍길동</p>' }));
+    await page.goto('/settings/mail');
+
+    const card = page.getByTestId('mail-signature-card');
+    const editor = card.getByTestId('mail-signature-editor');
+    await expect(editor).toContainText('홍길동');
+    const clear = card.getByRole('button', { name: '비우기' });
+    await clear.press('Enter');
+    await expect(clear).toHaveAttribute('aria-disabled', 'true');
+    await expect(clear).toBeFocused();
+
+    // 편집기 → 미리 보기: 붙여 넣던 편집기가 사라진다.
+    await editor.focus();
+    await pasteOutlook(editor);
+    await expect(card.getByRole('button', { name: '다시 붙여넣기' })).toBeFocused();
   });
 });
