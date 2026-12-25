@@ -50,8 +50,8 @@ import org.springframework.transaction.annotation.Transactional;
  * 부른다(함께 커밋되거나 함께 롤백된다). 예외는 워크플로우 노드 담당 정리 하나다(WP-2413) — 커밋 뒤 따로 돌아 잠깐 동안 빠진 AI 가 노드 담당에 남을 수
  * 있고(그 AI 는 이미 구성원이 아니라 이동·보고가 막힌다), 그 정리가 실패해도 이 정리는 되돌아가지 않는다.
  *
- * <p>잠금 순서(이 트랜잭션): 부르는 쪽이 project_member·부서 행을 먼저 지운다 → 이슈 담당 행(한 문장) → 반복 → AI 작업. 이슈·실행 행은 잡지
- * 않는다.
+ * <p>잠금 순서(이 트랜잭션): 직접 멤버·부서 행을 빼는 부르는 쪽은 조직도 공유 락을 가장 먼저 잡았고({@code ProjectMemberLocks}, WP-3564),
+ * 그 뒤 project_member·부서 행을 먼저 지운다 → 이슈 담당 행(한 문장) → 반복 → AI 작업. 이슈·실행 행은 잡지 않는다.
  */
 @Slf4j
 @Component

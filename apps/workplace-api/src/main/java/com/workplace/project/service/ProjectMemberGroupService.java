@@ -55,6 +55,7 @@ public class ProjectMemberGroupService {
   private final ProjectMemberGroupRepository groups;
   private final IssueAssigneeRepository issueAssigneeRepository;
   private final ProjectMemberDeparture departure;
+  private final ProjectMemberLocks memberLocks;
   private final ProjectChangeNotifier changeNotifier;
   private final ApplicationEventPublisher publisher;
 
@@ -178,6 +179,8 @@ public class ProjectMemberGroupService {
    */
   @Transactional
   public void remove(Long callerId, String projectKey, long groupId) {
+    // 조직도 변경과 줄 선다(WP-3564) — 다른 행·락보다 먼저. 아래 검사가 잠근 뒤의 OWNER 재확인이다.
+    memberLocks.lockForGroupRemoval(callerId, projectKey);
     ProjectRow project = accessGuard.assertWithRole(projectKey, callerId, "OWNER");
     // 없는 부서 행(두 번 누르기 등)이면 부서 구성원 전원을 모으는 무거운 조회 전에 404 로 끝낸다(WP-1129).
     if (!groups.exists(project.id(), groupId)) {

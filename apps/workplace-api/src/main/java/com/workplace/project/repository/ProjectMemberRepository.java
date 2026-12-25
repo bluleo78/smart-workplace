@@ -10,6 +10,7 @@ import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_GROUP_MEMBER;
 import static org.jooq.impl.DSL.count;
 
+import com.workplace.global.org.Departments;
 import com.workplace.global.share.ProjectMembership;
 import com.workplace.global.tenant.WorkspaceActive;
 import com.workplace.global.util.NameOrder;
@@ -270,6 +271,14 @@ public class ProjectMemberRepository {
         .on(WorkspaceActive.join(PROJECT_MEMBER.USER_ID, PROJECT_MEMBER.TENANT_ID))
         .where(PROJECT_MEMBER.PROJECT_ID.eq(projectId).and(PROJECT_MEMBER.USER_ID.eq(userId)))
         .fetchOptional(this::mapToMemberResponse);
+  }
+
+  /**
+   * 조직도 트리의 공유 잠금({@link Departments#lockTreeShared}, WP-3564) — 사람·부서를 빼는 변경이 부서를 떠나는 변경과 줄 선다.
+   * 순서는 {@code ProjectMemberLocks} 참고.
+   */
+  public void lockDepartmentTreeShared(long tenantId) {
+    Departments.lockTreeShared(dsl, tenantId);
   }
 
   /** 멤버 추가. */

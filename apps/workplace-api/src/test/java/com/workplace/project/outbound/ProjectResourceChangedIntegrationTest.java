@@ -20,6 +20,7 @@ import com.workplace.component.dto.UpdateComponentRequest;
 import com.workplace.component.service.ComponentService;
 import com.workplace.global.outbound.AiAgentEventClient;
 import com.workplace.global.realtime.SseRegistry;
+import com.workplace.global.tenant.TenantContext;
 import com.workplace.label.dto.CreateLabelRequest;
 import com.workplace.label.service.LabelService;
 import com.workplace.milestone.dto.CreateMilestoneRequest;
@@ -171,7 +172,8 @@ class ProjectResourceChangedIntegrationTest extends ExternalClientMockedTestBase
   @DisplayName("멤버 제거 알림은 제거된 사용자도 받는다")
   void removeMember_includesRemovedUser() {
     clearInvocations(registry);
-    projectService.removeMember(owner, key, viewer);
+    // 빼기는 테넌트의 조직도 락을 잡는다(WP-3564) — 요청처럼 테넌트를 세운다.
+    TenantContext.runAs(1L, () -> projectService.removeMember(owner, key, viewer));
     assertThat(captureRecipients("project-member", "deleted")).contains(viewer, owner);
   }
 
