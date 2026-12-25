@@ -620,6 +620,7 @@ public class ProjectService {
     if ("OWNER".equals(current.role()) && !"OWNER".equals(req.role()) && target.owners() <= 1) {
       throw new ProjectConflictException("소유자가 최소 1명 이상 있어야 합니다");
     }
+    if (lock) requireStillOwner(callerId, projectKey);
     return project;
   }
 
@@ -703,7 +704,16 @@ public class ProjectService {
     if ("OWNER".equals(current.role()) && target.owners() <= 1) {
       throw new ProjectConflictException("소유자가 최소 1명 이상 있어야 합니다");
     }
+    if (lock) requireStillOwner(callerId, projectKey);
     return project;
+  }
+
+  /**
+   * 소유자 행을 잠근 뒤의 OWNER 재확인(WP-3564) — 그 잠금을 기다리는 사이 소유자에서 내려오거나 빠진 사람이 멤버를 빼거나 역할(자기 것 포함)을 바꾸지 못하게
+   * 한다. 「마지막 소유자」 판정 뒤에 부른다 — 두 소유자가 서로를 빼거나 내리는 겹침에서 나중 요청이 권한 오류 대신 그 판정의 409 를 받게.
+   */
+  private void requireStillOwner(Long callerId, String projectKey) {
+    accessGuard.assertWithRole(projectKey, callerId, "OWNER");
   }
 
   /** 역할 변경·제거 대상 멤버십과 그때의 소유자 수. */

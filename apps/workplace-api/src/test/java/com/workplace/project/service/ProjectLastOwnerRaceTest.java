@@ -14,6 +14,7 @@ import com.workplace.global.tenant.TenantContext;
 import com.workplace.project.dto.AddMemberRequest;
 import com.workplace.project.dto.CreateProjectRequest;
 import com.workplace.project.dto.UpdateMemberRoleRequest;
+import com.workplace.project.exception.ProjectAccessDeniedException;
 import com.workplace.project.exception.ProjectConflictException;
 import com.workplace.project.exception.ProjectNotFoundException;
 import com.workplace.support.IntegrationTestBase;
@@ -21,6 +22,7 @@ import com.workplace.support.RowLockWaits;
 import com.workplace.support.TestFixtures;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -31,6 +33,8 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -158,6 +162,70 @@ class ProjectLastOwnerRaceTest extends IntegrationTestBase {
         .isInstanceOf(ProjectNotFoundException.class)
         .asInstanceOf(THROWABLE)
         .hasMessage(ProjectNotFoundException.MEMBER_NOT_FOUND_MESSAGE);
+  }
+
+  /** 소유자 행 잠금을 기다리는 동안 권한을 잃은 bob 이 보낸 요청. */
+  enum BobRequest {
+    다른_멤버_제거,
+    다른_멤버_역할_변경,
+    자기를_다시_소유자로,
+    스스로_나가기
+  }
+
+  /** 요청을 보낼 때는 소유자였어도, 기다리는 사이 내려왔으면 순차 호출과 같은 403 이고 아무것도 바뀌지 않는다(WP-3564). */
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(BobRequest.class)
+  void 기다리는_사이_소유자에서_내려온_사람의_요청은_403(BobRequest request) throws Exception {
+    long carol = user("carol");
+    projectService.addMember(alice, projectKey, new AddMemberRequest(carol, "MEMBER"));
+    Object r =
+        race(
+            () ->
+                projectService.updateMemberRole(
+                    alice, projectKey, bob, new UpdateMemberRoleRequest("MEMBER")),
+            () -> sendAsBob(request, carol));
+    assertThat(r).isInstanceOf(ProjectAccessDeniedException.class);
+    assertThat(roles())
+        .containsExactlyInAnyOrderEntriesOf(Map.of(alice, "OWNER", bob, "MEMBER", carol, "MEMBER"));
+  }
+
+  /** 기다리는 사이 프로젝트에서 빠졌으면 볼 수 없는 프로젝트와 같은 404 이고, 다른 멤버는 그대로다(WP-3564). */
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(
+      value = BobRequest.class,
+      names = {"다른_멤버_제거", "다른_멤버_역할_변경"})
+  void 기다리는_사이_프로젝트에서_빠진_사람의_요청은_404(BobRequest request) throws Exception {
+    long carol = user("carol");
+    projectService.addMember(alice, projectKey, new AddMemberRequest(carol, "MEMBER"));
+    Object r =
+        race(
+            () -> projectService.removeMember(alice, projectKey, bob),
+            () -> sendAsBob(request, carol));
+    assertThat(r).isInstanceOf(ProjectNotFoundException.class);
+    assertThat(roles()).containsExactlyInAnyOrderEntriesOf(Map.of(alice, "OWNER", carol, "MEMBER"));
+  }
+
+  private Object sendAsBob(BobRequest request, long carol) {
+    switch (request) {
+      case 다른_멤버_제거 -> projectService.removeMember(bob, projectKey, carol);
+      case 다른_멤버_역할_변경 ->
+          projectService.updateMemberRole(
+              bob, projectKey, carol, new UpdateMemberRoleRequest("OWNER"));
+      case 자기를_다시_소유자로 ->
+          projectService.updateMemberRole(
+              bob, projectKey, bob, new UpdateMemberRoleRequest("OWNER"));
+      case 스스로_나가기 -> projectService.removeMember(bob, projectKey, bob);
+    }
+    return "성공";
+  }
+
+  /** 프로젝트의 직접 멤버와 역할. */
+  private Map<Long, String> roles() {
+    return baseDsl
+        .select(PROJECT_MEMBER.USER_ID, PROJECT_MEMBER.ROLE)
+        .from(PROJECT_MEMBER)
+        .where(PROJECT_MEMBER.PROJECT_ID.eq(projectId))
+        .fetchMap(PROJECT_MEMBER.USER_ID, PROJECT_MEMBER.ROLE);
   }
 
   private List<Long> owners() {
