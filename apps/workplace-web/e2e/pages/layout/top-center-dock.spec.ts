@@ -336,14 +336,15 @@ test.describe('드라이브 머리 줄 — 접힌 단추의 이름 툴팁', { ta
     await openHelpPanel(page)
     await expect.poll(async () => (await measureBox(page.getByTestId('trash-toggle'), '휴지통')).width).toBeLessThanOrEqual(33)
     await page.getByTestId('copy-link-button').focus()
+    // 배열형 단언 — 닫힘 애니메이션 동안 앞 툴팁이 남는데, 단수형은 strict 위반이면 재시도 없이 실패한다.
     for (const [id, name] of [['drive-new-folder', '새 폴더'], ['drive-upload', '업로드'], ['trash-toggle', '휴지통']]) {
       await page.keyboard.press('Tab')
       await expect(page.getByTestId(id)).toBeFocused()
-      await expect(tooltip).toHaveText(name)
+      await expect(tooltip).toHaveText([name])
     }
 
     await page.getByTestId('drive-upload').hover()
-    await expect(tooltip).toHaveText('업로드')
+    await expect(tooltip).toHaveText(['업로드'])
   })
 
   test('보관된 공간의 접힌 비활성 단추에도 마우스를 올리면 이름이 뜬다', async ({ authenticatedPage: page }) => {
