@@ -486,3 +486,26 @@ test('starring in other views shows no undo toast', async () => {
   expect(screen.getByTestId('mail-row-10')).toBeInTheDocument()
   expect(screen.queryByText('별표를 해제했습니다')).not.toBeInTheDocument()
 })
+
+test('WP-3560 별표 보기 보관 → 행은 남고 단추만 사라지므로 초점은 그 행의 열기 단추', async () => {
+  const { handlers } = flaggedServer(ROWS)
+  renderMail('/mail/1?flagged=true', { handlers })
+  const user = userEvent.setup()
+  const button = await screen.findByTestId('mail-row-archive-10')
+  act(() => button.focus())
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(screen.getByTestId('mail-row-open-10')).toHaveFocus())
+  expect(screen.queryByTestId('mail-row-archive-10')).not.toBeInTheDocument()
+})
+
+test('WP-3560 별표 보기의 하나뿐인 메일 삭제 → 초점은 빈 상태 안내', async () => {
+  const { handlers } = flaggedServer([ROWS[0]])
+  // 토스트 대기가 끝나면 나가는 옮기기 요청도 받아 둔다.
+  const moves = record('post', '/api/v1/mail/accounts/1/messages/move', () => HttpResponse.json({ results: [] } satisfies MailMoveResponse))
+  renderMail('/mail/1?flagged=true', { handlers: [moves.handler, ...handlers] })
+  const user = userEvent.setup()
+  const button = await screen.findByTestId('mail-row-trash-10')
+  act(() => button.focus())
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(screen.getByTestId('mail-flagged-empty')).toHaveFocus())
+})

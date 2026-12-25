@@ -307,3 +307,12 @@ test('서버 메일함 보기 — 보관·옮기기·삭제는 있고 분류 바
   const menu = await openMenu(10)
   expect(itemNames(menu)).toEqual(['답장', '전체답장', '전달', '읽음으로 표시', '보관', '옮기기', '삭제', '링크 복사', '채팅·이슈로 보내기…'])
 })
+
+test('WP-3560 우클릭 메뉴로 보관 → 초점은 다음 행(메뉴가 닫힌 뒤에도 그대로)', async () => {
+  const { user } = renderList()
+  await openMenu(10)
+  await user.click(screen.getByTestId('mail-row-menu-archive'))
+  await waitFor(() => expect(screen.getByTestId('mail-row-open-11')).toHaveFocus())
+  await act(() => new Promise((r) => setTimeout(r, 100)))
+  expect(screen.getByTestId('mail-row-open-11')).toHaveFocus()
+})

@@ -5,7 +5,7 @@
 // 행 우클릭 메뉴(링크 항목 포함, WP-1236·WP-1730)는 mailRowContextMenu.test.tsx 가 본다.
 // 남은 E2E: 토글의 호버/포커스 투명도·터치 오탭(@input), 실제 SSE 변경 알림(@platform), 옮기기 메뉴 들여쓰기(@layout).
 // 메일 모듈만 renderScreen 으로 띄운다(testkit-b4). 행의 ✉·보관·옮기기 버튼은 호버로 드러나지만 DOM 에는 늘 있어 바로 누른다.
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -13,6 +13,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { setAccessToken } from '@/api/client'
 import { UNDO_DELETE_DELAY_MS } from '@/lib/deleteWithUndo'
 import { resetMailMoveQueueForTest } from '@/lib/mailMoveQueue'
+import { withStaleHistoryKey } from '@/test/history'
 import { openMailMore, record, renderMail, unreadCounts } from '@/test/kits/mail/testkit-b4'
 import type { MailMoveRequest, MailMoveResponse, MailServerFolder } from '@/types/mailFolder'
 import type { EmailMessageSummary } from '@/types/mailMessage'
@@ -736,4 +737,106 @@ test('상세 동작 줄 끝 🔗 는 이 메일 링크(계정·messageId)를 복
   await user.click(within(panel).getByRole('button', { name: /^링크 복사 / }))
   await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/mail/1?messageId=10`))
   expect(await screen.findByText('링크를 복사했어요')).toBeInTheDocument()
+})
+
+// ── 행 작업 뒤 초점(WP-3560) ─────────────────────────────────────────────────
+// 행이 빠지면 눌렀던 단추도 사라져 초점이 body 로 떨어졌다 — 이어지는 행의 열기 단추가 받는다.
+
+const THREE = () => [
+  summary({ id: 10, seen: true, subject: '첫째' }),
+  summary({ id: 11, seen: true, subject: '둘째' }),
+  summary({ id: 12, seen: true, subject: '셋째' }),
+]
+/** 키보드로 누르기 — 단추에 초점을 주고 Enter. */
+async function press(user: ReturnType<typeof renderMove>['user'], testId: string) {
+  const button = await screen.findByTestId(testId)
+  act(() => button.focus())
+  await user.keyboard('{Enter}')
+}
+const expectRowFocused = (id: number) => waitFor(() => expect(screen.getByTestId(`mail-row-open-${id}`)).toHaveFocus())
+const DETAIL = (id: number) =>
+  http.get(`/api/v1/mail/messages/${id}`, () => HttpResponse.json({ ...detail({ id }), seen: true }))
+
+test('WP-3560 가운데 행 보관 → 초점은 다음 행', async () => {
+  const { user } = renderMove('/mail/1', { rows: THREE() })
+  await press(user, 'mail-row-archive-11')
+  await expectRowFocused(12)
+})
+
+test('WP-3560 마지막 행 삭제 → 초점은 앞 행', async () => {
+  const { user } = renderMove('/mail/1', { rows: THREE() })
+  await press(user, 'mail-row-trash-12')
+  await expectRowFocused(11)
+})
+
+test('WP-3560 하나뿐인 행 보관 → 초점은 빈 상태 안내', async () => {
+  const { user } = renderMove('/mail/1', { rows: [summary({ id: 10, seen: true })] })
+  await press(user, 'mail-row-archive-10')
+  await waitFor(() => expect(screen.getByTestId('mail-list-empty')).toHaveFocus())
+})
+
+test('WP-3560 다른 메일을 연 채 행 보관 → 상세는 그대로, 초점은 다음 행', async () => {
+  const { user, location } = renderMove('/mail/1', { rows: THREE(), extra: { handlers: [DETAIL(12)] } })
+  await user.click(await screen.findByTestId('mail-row-12'))
+  await screen.findByTestId('mail-detail')
+  await press(user, 'mail-row-archive-10')
+  await expectRowFocused(11)
+  expect(screen.getByTestId('mail-detail')).toBeInTheDocument()
+  expect(location()).toContain('messageId=12')
+})
+
+test('WP-3560 열린 메일 자신의 행 단추로 보관 → 상세가 닫히고 초점은 다음 행', async () => {
+  const { user } = renderMove('/mail/1', { rows: THREE(), extra: { handlers: [DETAIL(11)] } })
+  await user.click(await screen.findByTestId('mail-row-11'))
+  await screen.findByTestId('mail-detail')
+  await press(user, 'mail-row-archive-11')
+  await waitFor(() => expect(screen.queryByTestId('mail-detail')).not.toBeInTheDocument())
+  await expectRowFocused(12)
+})
+
+test('WP-3560 상세가 닫히지 못한 채(낡은 주소) 열린 메일의 행을 보관해도 초점은 다음 행', async () => {
+  const { user } = renderMove('/mail/1', { rows: THREE(), extra: { handlers: [DETAIL(11)] } })
+  await user.click(await screen.findByTestId('mail-row-11'))
+  await screen.findByTestId('mail-detail')
+  await withStaleHistoryKey(async () => {
+    await press(user, 'mail-row-archive-11')
+    await expectRowFocused(12)
+  })
+})
+
+test('WP-3560 행의 「옮기기」 메뉴로 옮김 → 초점은 다음 행', async () => {
+  const { user } = renderMove('/mail/1', { rows: THREE() })
+  await press(user, 'mail-row-move-11')
+  await user.click(await screen.findByTestId('mail-move-target-folder-5'))
+  await expectRowFocused(12)
+  await wait(100)
+  expect(screen.getByTestId('mail-row-open-12')).toHaveFocus()
+})
+
+test('WP-3560 보관 직후 검색칸으로 옮긴 초점은 빼앗지 않는다', async () => {
+  renderMove('/mail/1', { rows: THREE() })
+  const button = await screen.findByTestId('mail-row-archive-11')
+  act(() => button.focus())
+  // 초점 이동은 다음 프레임이라, 그 전에 사용자가 검색칸으로 옮긴다.
+  fireEvent.click(button)
+  act(() => screen.getByTestId('mail-search').focus())
+  await wait(100)
+  expect(screen.getByTestId('mail-search')).toHaveFocus()
+})
+
+test('WP-3560 실행 취소로 행이 돌아와도 초점이 튀지 않는다', async () => {
+  const { user } = renderMove('/mail/1', { rows: THREE() })
+  await press(user, 'mail-row-archive-11')
+  await expectRowFocused(12)
+  // fireEvent 는 초점을 토스트 단추로 옮기지 않는다 — 행이 돌아오는 것만으로 초점이 움직이는지 본다.
+  fireEvent.click(await screen.findByRole('button', { name: '실행 취소' }))
+  expect(await screen.findByTestId('mail-row-11')).toBeInTheDocument()
+  await wait(100)
+  expect(screen.getByTestId('mail-row-open-12')).toHaveFocus()
+})
+
+test('WP-3560 휴지통 보기 되살리기 → 초점은 다음 행', async () => {
+  const { user } = renderTrash()
+  await press(user, 'mail-row-restore-10')
+  await expectRowFocused(11)
 })

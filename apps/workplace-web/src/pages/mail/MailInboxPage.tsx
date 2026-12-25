@@ -1105,7 +1105,7 @@ function MessageDetailPanel({
 // 목록 영역(스크롤 칸) — 빈 상태가 아닐 때 초점을 받는 대체 자리(WP-3019 초점 대체·가드가 함께 쓴다).
 const MAIL_LIST_SCROLL_SELECTOR = '[data-testid="mail-list-scroll"]'
 // 목록이 빈 상태로 바뀔 때 초점을 받는 안내(일괄 작업으로 보이는 메일을 모두 옮긴 직후).
-const MAIL_EMPTY_STATE_SELECTOR = '[data-testid="mail-box-empty"],[data-testid="mail-needsreply-empty"],[data-testid="mail-view-empty"],[data-testid="mail-category-empty"],[data-testid="mail-list-empty"]'
+const MAIL_EMPTY_STATE_SELECTOR = '[data-testid="mail-box-empty"],[data-testid="mail-flagged-empty"],[data-testid="mail-needsreply-empty"],[data-testid="mail-view-empty"],[data-testid="mail-category-empty"],[data-testid="mail-list-empty"]'
 // 목록도 빈 상태도 없을 때(첫 조회 실패·끊김) 초점을 받는 다시 시도 단추(WP-3473).
 const MAIL_LIST_RETRY_SELECTOR = '[data-testid="mail-list-error"] [data-load-error-retry]'
 /**
@@ -1653,7 +1653,8 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
   )
   const visibleOrder = useMemo(() => (messages ?? []).map((m) => m.id), [messages])
   // WP-3019 상세가 닫힌 뒤 초점을 받을 행(null 이면 목록 영역 → 빈 상태). 상세가 실제로 닫힌 렌더 뒤에 한 번 쓰고 비운다.
-  const [closeFocus, setCloseFocus] = useState<{ rowId: number | null; closedId: number; key: string } | null>(null)
+  // WP-3560 openId 는 예약 때 읽기 창에 열려 있어도 되는 메일 — 행 작업은 다른 메일을 연 채로도 초점을 옮긴다(상세 닫기 예약은 null).
+  const [closeFocus, setCloseFocus] = useState<{ rowId: number | null; closedId: number; key: string; openId: number | null } | null>(null)
   // 직전 렌더의 열린 메일 — 닫혔다가(null) 다시 열리는 순간을 렌더 중에 알아챈다.
   const [prevSelectedId, setPrevSelectedId] = useState(selectedId)
   /**
@@ -1673,7 +1674,7 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
     return pickCloseFocusRowId(order, closedId, removed)
   }
   const focusAfterDetailClose = (order: readonly number[], closedId: number, removed: boolean, bundleStays = false) => {
-    setCloseFocus({ rowId: pickCloseFocusRow(order, closedId, removed, bundleStays), closedId, key: closeFocusKey })
+    setCloseFocus({ rowId: pickCloseFocusRow(order, closedId, removed, bundleStays), closedId, key: closeFocusKey, openId: null })
   }
   // 상세 닫기 공통 — 실제로 닫혔을 때만 받을 행을 예약한다(뒤로·Esc·명시적 닫기 모두).
   const closeDetail = (id: number | null, removed = false) => {
@@ -1691,15 +1692,18 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
     // popstate(뒤로가기)·계정/메일함 전환으로 열린 메일이 사라지는 경로도 같은 판정을 쓴다 — 초점은 아래 effect 의
     // body/떨어진 요소 판정을 통과했을 때만 옮긴다(열린 화면에서 이미 초점이 다른 데 있으면 건드리지 않는다).
     if (prevSelectedId != null && selectedId == null && !closeFocus) {
-      setCloseFocus({ rowId: pickCloseFocusRow(visibleOrder, prevSelectedId, false), closedId: prevSelectedId, key: closeFocusKey })
+      setCloseFocus({ rowId: pickCloseFocusRow(visibleOrder, prevSelectedId, false), closedId: prevSelectedId, key: closeFocusKey, openId: null })
     }
   }
-  if (closeFocus && ((selectedId != null && selectedId !== closeFocus.closedId) || closeFocus.key !== closeFocusKey)) setCloseFocus(null)
+  // WP-3560 행 작업 예약은 그때 열려 있던 메일(openId)이 그대로 열려 있어도 버리지 않는다.
+  const openedOther = selectedId != null && selectedId !== closeFocus?.closedId && selectedId !== closeFocus?.openId
+  if (closeFocus && (openedOther || closeFocus.key !== closeFocusKey)) setCloseFocus(null)
   useEffect(() => {
     // 상세가 닫히면 목록 보기(분류 탭 등)가 바뀌어 새 목록을 받는 동안 행이 없다 — 목록이 준비된 뒤에 한 번 준다.
     // 새 목록 조회가 실패하거나 끊겨 멈추면(WP-3473) 기다려도 행이 오지 않으니 바로 대체한다.
     // 서버 메일함은 끊긴 동안 초점을 이어 줄 단추 없이 빈 상태만 있으므로 목록을 받을 때까지 기다린다.
-    if (!closeFocus || selectedId != null || (!listFailed && !(listInterrupted && !folderView) && (listLoading || listPending))) return
+    // WP-3560 열린 메일이 남아 있으면 기다린다 — 행 작업 예약의 openId 만 예외다.
+    if (!closeFocus || (selectedId != null && selectedId !== closeFocus.openId) || (!listFailed && !(listInterrupted && !folderView) && (listLoading || listPending))) return
     // 목록이 그려진 뒤(다음 프레임)의 DOM 에서 찾는다. 열기 단추는 outline-none 이라 마우스 사용자에게 링이 생기지 않는다.
     const frame = requestAnimationFrame(() => {
       setCloseFocus(null)
@@ -2117,8 +2121,9 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
   /**
    * 옮기기 예약 — 열린 메일이면 상세를 닫고, 유지 스냅샷에서도 빼 행이 되살아나지 않게 한 뒤 대기열에 넣는다.
    * 서버 요청은 실행 취소 토스트가 닫힐 때 나간다(lib/mailMoveQueue).
+   * WP-3560 fromRow 는 단추·우클릭 메뉴를 쓴 목록 행 — 눌렀던 단추가 사라져 초점이 body 로 떨어지므로 이어받을 행을 예약한다(묶음이면 ids 는 여러 통).
    */
-  const startMove = (ids: number[], target: MailMoveTarget) => {
+  const startMove = (ids: number[], target: MailMoveTarget, fromRow: number | null = null) => {
     if (accountIdNum == null) return
     // 옮기려고 숨기는 메일은 선택에서도 뺀다 — 남겨 두면 실행 취소로 돌아올 때 체크된 채 나타난다(별표 보기는 행을 숨기지 않으니 둔다).
     if (!(flaggedView && target.kind !== 'TRASH')) {
@@ -2127,17 +2132,29 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
     // WP-1742 별표 보기에서 휴지통이 아닌 곳(보관·받은편지함·내 메일함)으로 옮기면 별표는 그대로라 메일이 목록에 남는다 — 행을 숨기지 않고
     // (사라졌다 다시 나타나는 깜박임 방지) 상세도 닫지 않으며, 옮긴 뒤 목록을 다시 받아 메일함 배지만 바뀐다. 토스트·실행 취소는 그대로.
     const keepsRows = flaggedView && target.kind !== 'TRASH'
+    const moving = new Set(ids)
+    // WP-3019 함께 옮겨 사라질 다른 메일(선택 막대로 고른 이웃)은 초점을 받을 행에서 뺀다.
+    const orderFrom = (from: number) => visibleOrder.filter((id) => id === from || !moving.has(id))
+    // 이 옮기기로 실제로 닫힌 상세의 메일.
+    let closedId: number | null = null
     if (!keepsRows) {
       if (selectedId != null && ids.includes(selectedId)) {
-        // WP-3019 함께 옮겨 사라질 다른 메일(선택 막대로 고른 이웃)은 받을 행에서 뺀다.
-        const moving = new Set(ids)
         // WP-3019 리뷰 후속: 열린 메일이 묶음 행의 대표이고, 그 대화의 이 메일함 메일(folderMessageIds — 다른 메일함 회신은 빼고) 중
         // 옮기지 않는 메일이 남으면 묶음 행이 다른 대표로 다시 나타난다. 선택 막대로 함께 옮긴 다른 메일은 대화 밖이라 세지 않는다.
         const openedRow = findRow(selectedId)
         const bundleStays = !!openedRow && grouping && isConversationRow(openedRow) && expandRow(openedRow).ids.some((id) => !moving.has(id))
-        if (mailParam.close()) focusAfterDetailClose(visibleOrder.filter((id) => id === selectedId || !moving.has(id)), selectedId, true, bundleStays)
+        if (mailParam.close()) {
+          closedId = selectedId
+          if (fromRow == null) focusAfterDetailClose(orderFrom(selectedId), selectedId, true, bundleStays)
+        }
       }
       dropKept(ids)
+    }
+    if (fromRow != null) {
+      // 별표 보기의 휴지통 아닌 이동은 행이 남고 단추만 사라진다 — 그 행 자신이 받는다.
+      const rowId = keepsRows ? fromRow : pickCloseFocusRowId(orderFrom(fromRow), fromRow, true)
+      // 상세가 닫히면 닫기 예약과 같은 모양(닫힌 뒤 옮긴다), 닫히지 않으면 연 채로(openId) 바로 옮긴다.
+      setCloseFocus({ rowId, closedId: closedId ?? fromRow, key: closeFocusKey, openId: closedId == null ? selectedId : null })
     }
     // 숨기지 않는 행은 대기 중에 목적지 메일함으로 보이게 한다(배지·보관 단추 판정 — 대기열이 읽을 때 얹는다).
     const rowPatch = keepsRows ? mailMoveRowPatch(target, folders) : null
@@ -2278,13 +2295,13 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
    * 묶음 행의 보관·옮기기·삭제 — hover 단추와 우클릭 메뉴가 같은 묶음을 쓴다(MessageRow 가 하나로 넘긴다). 대상은 대화의 지금 메일함 메일 전부.
    * 「삭제」는 휴지통으로 옮기기다. 휴지통·별표 보기는 묶지 않으므로 되살리기·완전히 삭제는 없다.
    */
-  const conversationMoveActions = (m: EmailMessageSummary): MailMoveActions | null => {
+  const conversationMoveActions = (m: EmailMessageSummary, fromRow: number | null = null): MailMoveActions | null => {
     const { avail, targets } = rowMove(m.id)
     if (!(avail.archive || avail.move || avail.trash)) return null
     const run = (target: MailMoveTarget) => {
       const r = withinBulkLimit(expandRow(m))
       if (!r) return
-      startMove(r.ids, target)
+      startMove(r.ids, target, fromRow)
       notifyPartial(r.truncated)
     }
     return {
@@ -2404,17 +2421,18 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
       },
     })
   }
-  const moveActionsFor = (id: number): MailMoveActions | null => {
+  // WP-3560 목록 행만 fromRow 를 넘겨 초점을 예약한다(읽기 창 단추는 넘기지 않는다).
+  const moveActionsFor = (id: number, fromRow: number | null = null): MailMoveActions | null => {
     const { avail, targets } = rowMove(id)
     return avail.archive || avail.move || avail.trash || avail.restore
       ? {
           avail,
           targets,
-          onArchive: () => startMove([id], { kind: 'ARCHIVE' }),
-          onTrash: () => startMove([id], { kind: 'TRASH' }),
-          onMove: (t) => startMove([id], t),
+          onArchive: () => startMove([id], { kind: 'ARCHIVE' }, fromRow),
+          onTrash: () => startMove([id], { kind: 'TRASH' }, fromRow),
+          onMove: (t) => startMove([id], t, fromRow),
           // WP-1681 되살리기도 같은 이동 대기열 — 실행 취소 토스트가 닫힐 때 RESTORE 로 나간다.
-          onRestore: () => startMove([id], { kind: 'RESTORE' }),
+          onRestore: () => startMove([id], { kind: 'RESTORE' }, fromRow),
           // WP-1682 휴지통 보기에서만 — 미지원 서버면 꺼지고, 처리 중엔 연타를 막는다.
           permanentDelete: avail.restore
             ? {
@@ -3106,7 +3124,7 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
                             // WP-2982 읽음 전환·보관·옮기기·삭제는 대화 메일 전부에(대화 기준 방향), 별표는 대표 한 통.
                             onToggleRead={() => toggleConversationRead(m)}
                             onToggleFlag={() => toggleFlagFromView(m.id, !m.flagged)}
-                            moveActions={touchShell ? null : conversationMoveActions(m)}
+                            moveActions={touchShell ? null : conversationMoveActions(m, m.id)}
                             menu={!touchShell && accountIdNum != null ? () => rowMenuHandlers(accountIdNum, m) : undefined}
                             selectable={selectable}
                             checked={selectedSet.has(m.id)}
@@ -3147,7 +3165,7 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
                           // 상태만 뒤집는다 — 열린 메일이어도 상세는 그대로 둔다(조회가 읽음 처리하지 않는다, WP-214).
                           onToggleRead={() => toggleRow(m)}
                           onToggleFlag={() => toggleFlagFromView(m.id, !m.flagged)}
-                          moveActions={touchShell ? null : moveActionsFor(m.id)}
+                          moveActions={touchShell ? null : moveActionsFor(m.id, m.id)}
                           menu={!touchShell && accountIdNum != null ? () => rowMenuHandlers(accountIdNum, m) : undefined}
                           selectable={selectable}
                           checked={selectedSet.has(m.id)}
