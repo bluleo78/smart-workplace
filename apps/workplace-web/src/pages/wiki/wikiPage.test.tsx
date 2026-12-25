@@ -274,6 +274,49 @@ describe('공간 첫 화면', () => {
     expect(within(empty).queryByText(NONE)).not.toBeInTheDocument()
   })
 
+  // WP-3535 리뷰 후속: 역할을 모르는 동안(공간 목록을 받는 중·실패)에는 소유자·편집자에게도 읽기 전용이라고 하지 않는다.
+  test.each([
+    { count: 1, title: PICK, description: '목록에서 고르세요' },
+    { count: 0, title: NONE, description: null },
+  ])('공간 목록을 받는 동안은 읽기 전용이라고 하지 않는다 — 페이지 $count개(WP-3535)', async ({ count, title, description }) => {
+    const { promise: held, release } = gate()
+    const { queryClient } = open({
+      path: '/wiki/spaces/1',
+      tree: () => (count === 0 ? [] : ONE_PAGE()),
+      handlers: [
+        http.get('/api/v1/wiki/spaces', async () => {
+          await held
+          return HttpResponse.json([PERSONAL])
+        }),
+      ],
+    })
+    try {
+      const empty = await screen.findByTestId('wiki-empty-state')
+      // 페이지 목록이 온 뒤의 문구를 본다 — 「1개」의 문구는 받기 전과 같다.
+      await waitFor(() => expect(queryClient.getQueryState(wikiKeys.tree(1))?.status).toBe('success'))
+      expect(await within(empty).findByText(title)).toBeInTheDocument()
+      if (description != null) expect(within(empty).getByText(description)).toBeInTheDocument()
+      expect(within(empty).queryByText(/읽기만 할 수 있습니다/)).not.toBeInTheDocument()
+      expect(within(empty).queryByRole('button')).not.toBeInTheDocument()
+    } finally {
+      release()
+    }
+    // 역할이 오면 소유자용 안내와 만들기 단추로 바뀐다.
+    expect(await within(screen.getByTestId('wiki-empty-state')).findByRole('button', { name: '새 페이지 만들기' })).toBeInTheDocument()
+  })
+
+  test('공간 목록을 못 받으면 읽기 전용이라고 하지 않는다(WP-3535)', async () => {
+    const { queryClient } = open({
+      path: '/wiki/spaces/1',
+      handlers: [http.get('/api/v1/wiki/spaces', () => HttpResponse.json({ status: 500, message: '서버 오류' }, { status: 500 }))],
+    })
+    const empty = await screen.findByTestId('wiki-empty-state')
+    await waitFor(() => expect(queryClient.getQueryState(wikiKeys.spaces())?.status).toBe('error'))
+    expect(await within(empty).findByText(NONE)).toBeInTheDocument()
+    expect(within(empty).queryByText(/읽기만 할 수 있습니다/)).not.toBeInTheDocument()
+    expect(within(empty).queryByRole('button')).not.toBeInTheDocument()
+  })
+
   test('보는 중 목록이 바뀌면 문구도 바뀐다(WP-3535)', async () => {
     let pages = ONE_PAGE()
     const { queryClient } = open({ path: '/wiki/spaces/1', tree: () => pages })
