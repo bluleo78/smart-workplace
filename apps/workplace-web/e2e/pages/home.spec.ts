@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 
 import { expect, test } from '../fixtures/auth.fixture'
 import { mockApi } from '../fixtures/api-mock'
@@ -239,9 +239,14 @@ test('대시보드 — 저장 레이아웃 순서로 5종 위젯이 렌더된다
 // 카탈로그 위젯 헤더도 시스템 위젯처럼 링크여야 하며, 위젯 params 가 대상 화면 URL 쿼리로 반영된다.
 // 대상 화면에 대응 쿼리가 없는 params(unreadOnly/range/query 등)는 폐기하고 모듈 루트로 폴백한다.
 
+/** 위젯 id 로 카드를 찾는다 — 같은 타입의 위젯이 여럿일 때(타입으로 찾는 것은 아래 widgetCard). */
+function widgetCardById(page: Page, id: string) {
+  return page.locator(`[data-testid="dashboard-widget"][data-widget-id="${id}"]`)
+}
+
 /** 카탈로그 위젯 카드의 헤더 링크(본문 내부 링크와 구분하기 위해 카드 직속 헤더만 조회). */
 function catalogHeaderLink(page: Page, id: string) {
-  return page.locator(`[data-testid="dashboard-widget"][data-widget-id="${id}"] > [data-slot="card-header"] a`)
+  return widgetCardById(page, id).locator('> [data-slot="card-header"] a')
 }
 
 // 표시 이름 입력 40자 상한은 화면 테스트 src/pages/home/dashboardEdit.test.tsx 가 지킨다 — 여기는 실제 폭에서 아이콘 크기만 잰다.
@@ -265,6 +270,140 @@ test('카탈로그 위젯 — 긴 표시 이름에도 헤더 아이콘은 16px �
   const icon = await header.locator('svg').first().boundingBox()
   expect(icon?.width).toBe(16)
   expect(icon?.height).toBe(16)
+})
+
+// 줄을 바꿀 자리(띄어쓰기)가 없는 표시 이름 40자 — 입력 상한을 꽉 채운다(WP-3529).
+const UNBROKEN_LABEL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMN'
+
+/** 요소 안 글자가 실제로 차지하는 영역 — 요소 상자는 넘친 글자를 세지 않아 Range 로 잰다. */
+function textRect(locator: Locator) {
+  return locator.evaluate((el) => {
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    const { left, right, height } = range.getBoundingClientRect()
+    return { left, right, height }
+  })
+}
+
+test('카탈로그 위젯 — 공백 없는 긴 표시 이름도 1024px 에서 카드 안에서 줄바꿈된다 (WP-3529)', { tag: '@layout' }, async ({
+  authenticatedPage: page,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 900 })
+  await mockWidgets(page)
+  await mockApi(
+    page,
+    'GET',
+    '/api/v1/me/dashboard',
+    layout([
+      { id: 'w-long', type: 'issue_list', count: 0, hidden: false, params: { assignee: 'me' }, label: UNBROKEN_LABEL },
+      'unread_mail',
+    ]),
+  )
+  await page.goto('/')
+
+  const header = catalogHeaderLink(page, 'w-long')
+  await expect(header).toContainText(UNBROKEN_LABEL)
+  const card = await measureBox(widgetCardById(page, 'w-long'), '카드')
+  const title = await textRect(header.locator('[data-slot="card-title"]'))
+  // 글자가 카드 안 여백(16px) 안쪽에서 끝나고, 한 줄(20px)보다 높다 — 곧 두 줄 이상이다.
+  expect(title.right).toBeLessThanOrEqual(card.x + card.width - 16)
+  expect(title.height).toBeGreaterThan(20)
+  const icon = await header.locator('svg').first().boundingBox()
+  expect(icon?.width).toBe(16)
+})
+
+/** 편집 카드의 제목 글자와 머리 단추가 모두 카드 안(오른쪽은 안 여백 16px 안쪽)에 있는지 본다(WP-3529). */
+async function expectHeaderInsideCard(card: Locator, label: string, buttonCount: number) {
+  await expect(card.getByTestId('widget-remove')).toBeVisible()
+  // 선택자가 어긋나 빈 배열이면 아래 반복이 단언 없이 지나가므로 개수부터 본다.
+  const buttons = card.locator('[data-slot="card-header"] button')
+  await expect(buttons, `${label} 머리 단추 수`).toHaveCount(buttonCount)
+  const box = await measureBox(card, `${label} 카드`)
+  const limit = box.x + box.width - 16
+  const title = await textRect(card.locator('h2[data-slot="card-title"]'))
+  expect(title.left, `${label} 제목 왼쪽`).toBeGreaterThanOrEqual(box.x)
+  expect(title.right, `${label} 제목 오른쪽`).toBeLessThanOrEqual(limit)
+  for (const button of await buttons.all()) {
+    const name = `${label} ${await button.getAttribute('data-testid')}`
+    const b = await measureBox(button, name)
+    expect(b.x, `${name} 왼쪽`).toBeGreaterThanOrEqual(box.x)
+    expect(b.x + b.width, `${name} 오른쪽`).toBeLessThanOrEqual(limit)
+  }
+}
+
+// 긴 이름·짧은 이름이 섞인 편집 화면 — 머리 단추는 시스템 카드 6개, 설정이 있는 카탈로그 카드 7개.
+const EDIT_CARDS = [
+  ['w-long', 7],
+  ['unread_mail', 6],
+  ['w-plain', 7],
+] as const
+
+/** 위 세 카드를 띄우고 편집을 켠다. */
+async function openLongLabelEdit(page: Page) {
+  await mockWidgets(page)
+  await mockApi(
+    page,
+    'GET',
+    '/api/v1/me/dashboard',
+    layout([
+      { id: 'w-long', type: 'issue_list', count: 0, hidden: false, params: { assignee: 'me' }, label: UNBROKEN_LABEL },
+      'unread_mail',
+      { id: 'w-plain', type: 'issue_list', count: 0, hidden: false, params: { assignee: 'me' } },
+    ]),
+  )
+  await page.goto('/')
+  await page.getByTestId('dashboard-edit-toggle').click()
+  await expectWidgetBodiesLoaded(page, ['unread_mail'])
+}
+
+test('편집 — 긴 표시 이름에도 제목과 단추가 모두 카드 안에 있다 (WP-3529)', { tag: '@layout' }, async ({
+  authenticatedPage: page,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 900 })
+  await openLongLabelEdit(page)
+
+  for (const [id, buttonCount] of EDIT_CARDS) {
+    const card = widgetCardById(page, id)
+    await expectHeaderInsideCard(card, id, buttonCount)
+    // 긴 제목에 눌려 핸들·아이콘이 찌그러지지 않는다.
+    expect((await measureBox(card.getByTestId('widget-drag-handle'), `${id} 핸들`)).width).toBe(24)
+    const icon = card.locator('h2[data-slot="card-title"]').locator('xpath=preceding-sibling::*[local-name()="svg"]')
+    expect((await measureBox(icon, `${id} 아이콘`)).width).toBe(16)
+  }
+  // 짧은 이름은 한 줄(20px)이다 — 「메/일」로 꺾이지 않는다.
+  expect((await textRect(widgetCardById(page, 'unread_mail').locator('h2'))).height).toBeLessThanOrEqual(20)
+
+  // 넓은 창의 보통 길이 이름은 전처럼 제목과 단추가 한 줄이다(세로 가운데가 같다).
+  await resizeAndSettle(page, { width: 1440, height: 900 })
+  const plain = widgetCardById(page, 'w-plain')
+  await expect
+    .poll(async () => {
+      const h = (await plain.locator('h2').boundingBox())!
+      const r = (await plain.getByTestId('widget-remove').boundingBox())!
+      return Math.abs(h.y + h.height / 2 - (r.y + r.height / 2))
+    })
+    .toBeLessThanOrEqual(2)
+
+  // 긴 이름 카드의 삭제 단추는 실제로 눌린다.
+  await resizeAndSettle(page, { width: 1024, height: 900 })
+  await widgetCardById(page, 'w-long').getByTestId('widget-remove').click()
+  await expect(widgetCardById(page, 'w-long')).toHaveCount(0)
+})
+
+test('편집 — AI 패널을 연 1024px 의 좁은 카드에서도 제목과 단추가 카드 안에 있다 (WP-3529)', { tag: '@layout' }, async ({
+  authenticatedPage: page,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 900 })
+  await mockApi(page, 'GET', '/api/v1/home/sessions', { items: [], nextCursor: null })
+  await openLongLabelEdit(page)
+  await page.getByTestId('chat-launcher').click()
+  await expect(page.getByTestId('ai-side-panel')).toBeVisible()
+
+  // 패널이 본문을 밀어 카드가 단추 6개 한 줄(212px + 좌우 여백 32px)보다 좁아진 뒤에 잰다 — 겹쳐 뜨면 여기서 실패한다.
+  for (const [id] of EDIT_CARDS) {
+    await expect.poll(async () => (await widgetCardById(page, id).boundingBox())!.width, { message: `${id} 카드 폭` }).toBeLessThan(244)
+  }
+  for (const [id, buttonCount] of EDIT_CARDS) await expectHeaderInsideCard(widgetCardById(page, id), id, buttonCount)
 })
 
 // ── 최소 터치 타겟 24px (WP-2735) ─────────────────────────────────────────

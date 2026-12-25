@@ -80,14 +80,17 @@ export function EditableWidgetCard({
       data-drop-over={isDropTarget ? 'true' : undefined}
     >
       <CardHeader className="px-4">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-muted-foreground">
+        {/* WP-3529: 제목과 단추가 한 줄에 안 들어가면 단추 묶음이 아랫줄로 내려간다(flex-wrap) —
+            전에는 긴 표시 이름이 단추를 카드 밖으로 밀어 누를 수 없었다. */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* min-w-0: 제목 묶음이 카드 폭까지 줄 수 있어야 안의 제목이 줄바꿈된다. */}
+          <div className="flex min-w-0 items-center gap-2 text-muted-foreground">
             {/* WP-2735: 아이콘은 16px 그대로, 단추 박스만 24×24 로 — 최소 타겟(디자인 시스템 §I, WCAG 2.5.8). */}
             {/* 핸들을 activator 로 등록 — 놓은 뒤 dnd-kit 이 초점을 카드가 아니라 핸들로 돌려준다(열을 옮겨 새로 만들어져도, WP-3327). */}
             <button
               ref={setActivatorNodeRef}
               type="button"
-              className={`inline-flex size-6 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground hover:text-foreground ${HOME_FOCUS_RING}`}
+              className={`inline-flex size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground hover:text-foreground ${HOME_FOCUS_RING}`}
               data-testid="widget-drag-handle"
               aria-label={`드래그 핸들: ${title}`}
               {...attributes}
@@ -95,15 +98,19 @@ export function EditableWidgetCard({
             >
               <GripVertical className="h-4 w-4" />
             </button>
-            <Icon className="h-4 w-4" />
+            <Icon className="h-4 w-4 shrink-0" />
             {/* WP-1885: 위젯 제목을 h2 로(CardTitle 과 같은 data-slot). 핸들·이동 단추는 헤딩 밖.
-                WP-1941: 일반 모드(WidgetCard)와 같은 섹션 제목 토큰(14px/20px/600)으로 맞춘다 — 이전 font-medium(500) 불일치 해소. */}
-            <h2 data-slot="card-title" className={bodySectionTitleClass}>
+                WP-1941: 일반 모드(WidgetCard)와 같은 섹션 제목 토큰(14px/20px/600)으로 맞춘다 — 이전 font-medium(500) 불일치 해소.
+                WP-3529: wrap-anywhere — 띄어쓰기 없는 긴 표시 이름도 어디서든 줄을 바꿔 카드를 넘지 않게. */}
+            <h2 data-slot="card-title" className={`${bodySectionTitleClass} wrap-anywhere`}>
               {title}
             </h2>
           </div>
           <TooltipProvider delayDuration={300}>
-            <div className="flex items-center gap-1">
+            {/* ml-auto: 아랫줄로 내려가도 오른쪽 끝에 남는다.
+                flex-wrap·min-w-0: AI 패널을 연 1024px 처럼 카드가 단추 한 줄보다 좁으면 단추끼리도 줄을 바꾼다 —
+                줄지 않으면 뒤쪽 단추가 카드 밖으로 나간다(WP-3529). */}
+            <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
               <WidgetControlTooltip label={`위로 이동: ${title}`}>
                 <Button
                   ref={upRef}
