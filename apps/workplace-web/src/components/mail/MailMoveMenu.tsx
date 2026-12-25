@@ -15,6 +15,7 @@ import {
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { folderIndentPx } from '@/lib/mailFolders'
 import type { MailMoveTargetOption } from '@/lib/mailMoveActions'
+import { treeIndentPx } from '@/lib/treeIndent'
 import { cn } from '@/lib/utils'
 import type { MailMoveTarget } from '@/types/mailFolder'
 
@@ -148,7 +149,7 @@ export function MailMoveTargetSheet({
                   onClose()
                   onPick(t.target)
                 }}
-                style={t.section === 'user' ? { paddingLeft: 16 + Math.min(t.depth, 4) * 16 } : undefined}
+                style={t.section === 'user' ? { paddingLeft: treeIndentPx(t.depth, 16, 16) } : undefined}
                 className={cn(
                   'flex min-h-11 w-full items-center gap-3 px-4 text-left text-base text-foreground active:bg-accent disabled:text-muted-foreground [&_svg]:size-5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground',
                 )}
