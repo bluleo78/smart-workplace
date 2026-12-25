@@ -38,11 +38,11 @@ async function gotoIssue(page: Page) {
  * useAiChipClamp 의 최소 폭(120px)보다 좁은 119px 로 줄어든다(WP-1612). 공간 조회(spaces/1)가 있어야 경로 이름과 🔗 가 실측과 같다.
  * 그러면 틀이 옮겨 가도 좌측 그룹 크기가 안 바뀌어, 틀 left 전환 종료에서 다시 재지 않으면 헤더 넣기에 못 들어간다.
  */
-async function gotoDrive(page: Page) {
+async function gotoDrive(page: Page, space = personalSpace({ id: 1 })) {
   await page.route((u) => u.pathname === '/api/v1/drive/quota', (r) => r.fulfill({ json: { usedBytes: 0, quotaBytes: 1024 ** 3 } }))
-  await page.route((u) => u.pathname === '/api/v1/drive/spaces/1', (r) => r.fulfill({ json: personalSpace({ id: 1 }) }))
+  await page.route((u) => u.pathname === '/api/v1/drive/spaces/1', (r) => r.fulfill({ json: space }))
   await page.route((u) => u.pathname === '/api/v1/drive/spaces', (r) =>
-    r.request().method() === 'GET' ? r.fulfill({ json: [personalSpace({ id: 1 })] }) : r.fallback())
+    r.request().method() === 'GET' ? r.fulfill({ json: [space] }) : r.fallback())
   await page.route((u) => /\/api\/v1\/drive\/spaces\/\d+\/items$/.test(u.pathname), (r) => r.fulfill({ json: { folders: [], files: [] } }))
   await mockHelpBundle(page)
   await page.goto('/drive')
@@ -323,5 +323,49 @@ test.describe('상단 가운데 틀 Tab 순서', { tag: '@input' }, () => {
     expect(await page.evaluate(() => !!document.activeElement?.closest('[data-ai-chip]'))).toBe(true)
     // 틀이 앱 셸(페이지 영역) 안에 있다
     await expect(page.locator('[data-ai-page-root] > [data-ai-chip]')).toHaveCount(1)
+  })
+})
+
+// WP-3514 리뷰 후속: 접힌 단추는 아이콘뿐이라 이름을 툴팁으로 알린다. 비활성 단추의 마우스 통과와 실제 폭(컨테이너 쿼리)은 브라우저에서만 드러난다.
+test.describe('드라이브 머리 줄 — 접힌 단추의 이름 툴팁', { tag: '@input' }, () => {
+  test('좁은 머리 줄에서는 키보드 초점과 마우스에 이름이 뜨고, 넓으면 뜨지 않는다', async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 1024, height: 900 })
+    await gotoDrive(page)
+    const tooltip = page.getByRole('tooltip')
+
+    // 넓을 때 — 옆의 링크 복사 툴팁이 떴다가 닫히는 것으로 초점이 옮겨진 뒤임을 확인한다.
+    await page.getByTestId('copy-link-button').focus()
+    await page.keyboard.press('Tab')
+    await expect(page.getByTestId('drive-new-folder')).toBeFocused()
+    await expect(tooltip).toHaveCount(0)
+    await page.getByTestId('drive-upload').hover()
+    // eslint-disable-next-line playwright/no-wait-for-timeout -- 뜨지 않음을 보려면 툴팁 지연(300ms)이 지나야 한다. 기다릴 다른 신호가 없다.
+    await page.waitForTimeout(500)
+    await expect(tooltip).toHaveCount(0)
+
+    await openHelpPanel(page)
+    await expect.poll(async () => (await measureBox(page.getByTestId('trash-toggle'), '휴지통')).width).toBeLessThanOrEqual(33)
+    await page.getByTestId('copy-link-button').focus()
+    for (const [id, name] of [['drive-new-folder', '새 폴더'], ['drive-upload', '업로드'], ['trash-toggle', '휴지통']]) {
+      await page.keyboard.press('Tab')
+      await expect(page.getByTestId(id)).toBeFocused()
+      await expect(tooltip).toHaveText(name)
+    }
+
+    await page.getByTestId('drive-upload').hover()
+    await expect(tooltip).toHaveText('업로드')
+  })
+
+  test('보관된 공간의 접힌 비활성 단추에도 마우스를 올리면 이름이 뜬다', async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 1024, height: 900 })
+    await gotoDrive(page, personalSpace({ id: 1, archived: true }))
+    await openHelpPanel(page)
+    const upload = page.getByTestId('drive-upload')
+    await expect(upload).toBeDisabled()
+    await expect.poll(async () => (await measureBox(upload, '업로드')).width).toBeLessThanOrEqual(33)
+    // 비활성 단추 위의 한 점으로 마우스를 옮긴다 — 단추를 통과해 바깥 칸이 받는지가 요점이라 locator.hover 의 검사를 거치지 않는다.
+    const box = await measureBox(upload, '업로드')
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await expect(page.getByRole('tooltip')).toHaveText('업로드')
   })
 })
