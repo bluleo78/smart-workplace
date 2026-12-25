@@ -13,6 +13,7 @@ import { ChatEmptyState } from '@/components/chat/ChatEmptyState'
 import { FileTypeIcon } from '@/components/drive/FileTypeIcon'
 import { emptyStateIconClass } from '@/components/layout/empty-state'
 import { Page, pageGutterClass } from '@/components/layout/Page'
+import { ListPausedStatus } from '@/components/ListPausedStatus'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import type { MobileSheetAction } from '@/components/mobile/MobileActionSheet'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu'
@@ -27,9 +28,9 @@ import { driveKeys } from '@/hooks/queries/driveKeys'
 import { useDriveRecent } from '@/hooks/queries/useDriveRecent'
 import { useSetDriveStar } from '@/hooks/queries/useDriveStars'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
+import { useListUnavailable } from '@/hooks/useListUnavailable'
 import { appUrl } from '@/lib/appUrl'
 import { groupRecent, RECENT_BUCKET_LABEL, recentActivityLabel, recentPathLine, ROW_ICON_BUTTON } from '@/lib/driveRecent'
-import { failedWithoutData } from '@/lib/queryFailure'
 import { cn } from '@/lib/utils'
 import type { DriveFile, DriveRecentFile, DriveRecentPage } from '@/types/drive'
 
@@ -97,8 +98,9 @@ export function DriveRecentView() {
     list: items,
     toItem: recentViewerItem,
     currentKey: previewId != null ? driveViewerKey(previewId) : null,
-    // 끝 페이지까지 받은 뒤(또는 실패)에만 「찾을 수 없음」으로 판정한다 — 아직 안 받은 쪽에 있을 수 있다.
-    ready: (query.isSuccess && !query.hasNextPage) || query.isError,
+    // 끝 페이지까지 받은 뒤에만 「찾을 수 없음」으로 판정한다 — 아직 안 받은 쪽에 있을 수 있고,
+    // 첫 조회·다음 쪽 실패는 「없는 파일」의 근거가 아니다(WP-3513).
+    ready: query.data !== undefined && !query.hasNextPage,
     openKey: (key) => {
       const parsed = parseViewerKey(key)
       if (parsed?.kind === 'drive') previewParam.open(String(parsed.id))
@@ -149,10 +151,13 @@ export function DriveRecentView() {
     ]
   }
 
+  // 첫 조회 실패·연결 끊김 안내 — 끊겨 멈춘 목록을 「비어 있음」·「불러오는 중…」으로 보이지 않는다(WP-3513).
+  const { paused, errorProps } = useListUnavailable(query, 'recent', '최근 파일을 불러오지 못했습니다')
+
   let body
   // 실패 먼저 — 다시 시도하면 status 가 pending 으로 돌아가 안내·초점을 잃는다(WP-881·WP-1788, lib/queryFailure).
-  if (failedWithoutData(query)) {
-    body = <LoadErrorState title="최근 파일을 불러오지 못했습니다" queries={[query]} testId="drive-recent-error" />
+  if (errorProps) {
+    body = <LoadErrorState {...errorProps} testId="drive-recent-error" />
   } else if (query.isPending) {
     body = <div className="flex items-center justify-center py-16 text-sm text-muted-foreground">불러오는 중…</div>
   } else if (items.length === 0) {
@@ -209,6 +214,8 @@ export function DriveRecentView() {
 
   return (
     <Page data-testid="drive-recent-view">
+      {/* 끊김 안내 읽기 — 본문이 바뀌어도 남는 자리(WP-3513). */}
+      <ListPausedStatus paused={paused} />
       {/* WP-2460: 형제 화면과 같은 머리글 보조 문구(좁은 폭에서는 숨김). */}
       <Page.Header title="최근" meta={<span className="hidden text-xs text-muted-foreground sm:inline">내가 열거나 올린 파일</span>} />
       <Page.Body inset={false} scrollRef={setScrollEl}>

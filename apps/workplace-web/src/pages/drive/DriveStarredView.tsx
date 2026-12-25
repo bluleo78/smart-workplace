@@ -14,6 +14,7 @@ import { ChatEmptyState } from '@/components/chat/ChatEmptyState'
 import { FileTypeIcon } from '@/components/drive/FileTypeIcon'
 import { emptyStateIconClass } from '@/components/layout/empty-state'
 import { Page, pageGutterClass } from '@/components/layout/Page'
+import { ListPausedStatus } from '@/components/ListPausedStatus'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import type { MobileSheetAction } from '@/components/mobile/MobileActionSheet'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu'
@@ -29,13 +30,13 @@ import type { ViewerStar } from '@/components/viewer/ViewerStarButton'
 import { useSetDriveStar, useStarredDriveItems } from '@/hooks/queries/useDriveStars'
 import { useFetchAllPages } from '@/hooks/queries/useFetchAllPages'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
+import { useListUnavailable } from '@/hooks/useListUnavailable'
 import { appUrl, driveFolderPath } from '@/lib/appUrl'
 import { DRIVE_MISSING_ORIGINAL_MESSAGE } from '@/lib/driveRowActions'
 import { sharedOpenedLabel } from '@/lib/driveSharedWithMe'
 import { isStarredMissing, starredLocationPath, starredMetaLine, starredViewerFile } from '@/lib/driveStarred'
 import { parseId } from '@/lib/historyParam'
 import { HIT_AREA_COARSE } from '@/lib/hitArea'
-import { failedWithoutData } from '@/lib/queryFailure'
 import { cn } from '@/lib/utils'
 import type { DriveFile, DriveStarredItem } from '@/types/drive'
 
@@ -84,8 +85,8 @@ export function DriveStarredView() {
     toItem: driveFileItem,
     currentKey: previewId != null ? driveViewerKey(previewId) : null,
     // 남은 묶음이 없을 때만 「찾을 수 없음」으로 판정한다 — 아직 안 받은 묶음에 있을 수 있다(WP-3407).
-    // 다음 묶음을 받다 실패한 것도 「없음」이 아니다 — 안내로 덮지 않고 목록 끝의 「다시 시도」로 이어 받게 한다.
-    ready: !query.isPending && !query.hasNextPage,
+    // 첫 조회·다음 묶음 실패도 「없음」이 아니다 — 안내로 덮지 않고 화면의 「다시 시도」로 이어 받게 한다(WP-3513).
+    ready: query.data !== undefined && !query.hasNextPage,
     openKey: (key) => {
       const parsed = parseViewerKey(key)
       if (parsed?.kind === 'drive') previewParam.open(String(parsed.id))
@@ -163,10 +164,13 @@ export function DriveStarredView() {
   }
   const viewerItemSource = viewer.current ? knownFile(viewer.current.id) : null
 
+  // 첫 조회 실패·연결 끊김 안내 — 끊겨 멈춘 목록을 「비어 있음」·「불러오는 중…」으로 보이지 않는다(WP-3513).
+  const { paused, errorProps } = useListUnavailable(query, 'starred', '별표한 항목을 불러오지 못했습니다')
+
   let body
   // 실패 먼저 — 다시 시도하면 status 가 pending 으로 돌아가 안내·초점을 잃는다(WP-881·WP-1788, lib/queryFailure).
-  if (failedWithoutData(query)) {
-    body = <LoadErrorState title="별표한 항목을 불러오지 못했습니다" queries={[query]} testId="drive-starred-error" />
+  if (errorProps) {
+    body = <LoadErrorState {...errorProps} testId="drive-starred-error" />
   } else if (query.isPending) {
     body = <div className="flex items-center justify-center py-16 text-sm text-muted-foreground">불러오는 중…</div>
   } else if (items.length === 0) {
@@ -210,6 +214,8 @@ export function DriveStarredView() {
 
   return (
     <Page data-testid="drive-starred-view">
+      {/* 끊김 안내 읽기 — 본문이 바뀌어도 남는 자리(WP-3513). */}
+      <ListPausedStatus paused={paused} />
       <Page.Header title="별표" meta={<span className="hidden text-xs text-muted-foreground sm:inline">별표한 파일과 폴더</span>} />
       <Page.Body inset={false} scrollRef={setScrollEl}>
         {body}

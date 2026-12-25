@@ -326,4 +326,29 @@ describe('조회하지 않는 경우 (WP-3317)', () => {
     expect(await screen.findByText('폴더를 찾을 수 없습니다', {}, { timeout: PAGE_LOAD_TIMEOUT })).toBeInTheDocument()
     expect(s.calls).toEqual([])
   })
+
+  // WP-3513: 위치를 조회하지 않아도 목록 조회 실패는 「없는 파일」의 근거가 아니다.
+  test('채널 파일 탭에서 목록 조회가 실패하면 「없음」 없이 오류만 알리고, 다시 시도가 성공하면 파일이 열린다', async () => {
+    let broken = true
+    const s = server({ listings: {} })
+    s.handlers.unshift(
+      http.get(`${API}/spaces/:id/items`, () =>
+        broken ? HttpResponse.json({ message: 'x' }, { status: 500 }) : HttpResponse.json(movedListing),
+      ),
+    )
+    const { user } = renderScreen(
+      <AIAssistantProvider hotkeysEnabled={false}>
+        <DriveUploadProvider>
+          <DrivePage spaceId={OLD} />
+        </DriveUploadProvider>
+      </AIAssistantProvider>,
+      { path: '/chat?filesFolder=30&preview=80', handlers: s.handlers },
+    )
+    const retry = await screen.findByTestId('drive-items-error-retry', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    expect(screen.queryByTestId('preview-not-found')).toBeNull()
+    broken = false
+    await user.click(retry)
+    expect(await screen.findByRole('dialog', { name: /moved\.txt/ })).toBeInTheDocument()
+    expect(s.calls).toEqual([])
+  })
 })

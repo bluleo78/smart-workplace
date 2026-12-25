@@ -1,16 +1,10 @@
 // 임시보관함·예약됨·할 일 제안 목록과 메일 상세가 「불러오지 못함」인지와 그 안내(LoadErrorState)의 props(WP-3473·WP-3491).
 import type { UseQueryResult } from '@tanstack/react-query'
 
+import { useListUnavailable } from '@/hooks/useListUnavailable'
 import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
-import {
-  failedWithoutData,
-  pausedAfterFailure,
-  pausedWithoutData,
-  useInterruptedAfterFailure,
-  useInterruptedWithoutData,
-} from '@/lib/queryFailure'
+import { pausedAfterFailure, useInterruptedAfterFailure } from '@/lib/queryFailure'
 
-import { MAIL_PAUSED_DESCRIPTION } from './mailEmptyCopy'
 import { useMailLoadErrorProps } from './mailLoadError'
 
 /** 재조회 실패 배너의 다시 시도가 끊긴 모양(WP-3517) — 서버 사유는 빼고 해결 단추는 남겨 다시 시도 단추가 다시 마운트되지 않는다. */
@@ -31,20 +25,15 @@ export function useMailListUnavailable(
   failedTitle: string,
   refetchFailedTitle?: string,
 ) {
-  const interrupted = useInterruptedWithoutData(query, key)
   const failedProps = useMailLoadErrorProps(query, key)
   const bannerInterrupted = useInterruptedAfterFailure(query, key)
-  const paused = pausedWithoutData(query)
-  if (!interrupted && !failedWithoutData(query)) {
-    if (!refetchFailedTitle || !query.isError) return { paused, errorProps: null, bannerProps: null }
-    const stalled = pausedAfterFailure(query)
-    const bannerProps = {
-      queries: [query],
-      paused: stalled,
-      ...(bannerInterrupted ? interruptedBannerProps(failedProps.action) : { title: refetchFailedTitle, ...failedProps }),
-    }
-    return { paused: stalled, errorProps: null, bannerProps }
+  const { paused, errorProps } = useListUnavailable(query, key, failedTitle, failedProps)
+  if (errorProps || !refetchFailedTitle || !query.isError) return { paused, errorProps, bannerProps: null }
+  const stalled = pausedAfterFailure(query)
+  const bannerProps = {
+    queries: [query],
+    paused: stalled,
+    ...(bannerInterrupted ? interruptedBannerProps(failedProps.action) : { title: refetchFailedTitle, ...failedProps }),
   }
-  const copy = interrupted ? { title: LIST_PAUSED_LABEL, description: MAIL_PAUSED_DESCRIPTION } : { title: failedTitle, ...failedProps }
-  return { paused, errorProps: { queries: [query], paused, muted: interrupted, ...copy }, bannerProps: null }
+  return { paused: stalled, errorProps: null, bannerProps }
 }

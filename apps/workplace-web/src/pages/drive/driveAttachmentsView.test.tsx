@@ -6,14 +6,17 @@
 // e2e/pages/drive/drive-attachments-grouped.spec.ts·drive-preview-attachment.spec.ts·drive-cross-link.spec.ts 에서 옮겼다.
 // 화면 배선(@wiring)·키보드 포커스로 보이는 다운로드(@input)·헤더/AI 칩 기하(@layout)는 drive-attachments-grouped.spec.ts 가 지킨다.
 // 같은 교차링크(#80)의 반대 방향 — 이슈 첨부 스트립(IssueAttachmentStrip)의 「드라이브에서 링크」 payload — 도 여기 둔다(파일당 모듈 로딩 비용을 아끼려 한 파일에 모음).
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { describe, expect, test } from 'vitest'
 
 import { AIAssistantProvider } from '@/components/ai/AIAssistantContext'
+import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { DriveAttachmentsView } from '@/pages/drive/DriveAttachmentsView'
 import { IssueAttachmentStrip } from '@/pages/projects/components/IssueAttachmentStrip'
+import { controlIntersection } from '@/test/kits/layout'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
+import { controlOnline, pausedStatuses } from '@/test/offline'
 import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
 import { renderScreen } from '@/test/renderScreen'
 import type { VirtualAttachment, VirtualAttachmentSource } from '@/types/drive'
@@ -568,10 +571,36 @@ describe('미리보기', () => {
     expect(screen.queryByTestId('preview-not-found')).not.toBeInTheDocument()
   })
 
-  // WP-277: 목록 조회가 실패해도 딥링크를 방치하지 않고 찾을 수 없음 안내를 보인다.
-  test('목록 조회 실패(403) 시 딥링크는 찾을 수 없음 안내', async () => {
-    renderView({ search: '?preview=file:77', list: () => HttpResponse.json({ message: 'forbidden' }, { status: 403 }) })
-    expect(await screen.findByTestId('preview-not-found', {}, { timeout: PAGE_LOAD_TIMEOUT })).toBeInTheDocument()
+  // WP-3513: 받은 적 없는 목록은 「없는 첨부」의 근거가 아니다 — 오류만 알리고 ?preview 를 남겨, 다시 시도가 성공하면 그 첨부를 연다.
+  test('첫 조회가 실패(403)한 딥링크는 「찾을 수 없음」 없이 오류만 알리고, 다시 시도가 성공하면 그 첨부를 연다', async () => {
+    let calls = 0
+    const file = att(77, 'old.txt', 'ISSUE', 'WP-1', '/projects/WP/issues/1', '/api/v1/files/77/download', { mimeType: 'text/plain' })
+    const { user, location } = renderView({
+      search: '?preview=file:77',
+      list: () => (++calls === 1 ? HttpResponse.json({ message: 'forbidden' }, { status: 403 }) : { items: [file], nextCursor: null }),
+      handlers: [http.get('/api/v1/files/77/download', () => new HttpResponse('DEEP', { headers: { 'Content-Type': 'text/plain' } }))],
+    })
+    const error = await screen.findByTestId('drive-attachments-error', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    expect(screen.queryByTestId('preview-not-found')).not.toBeInTheDocument()
+    expect(location()).toMatch(/preview=file(%3A|:)77/)
+
+    await user.click(within(error).getByRole('button', { name: /다시 시도/ }))
+    await waitFor(() => expect(screen.getByTestId('preview-body')).toHaveTextContent('DEEP'))
+    expect(screen.queryByTestId('preview-not-found')).not.toBeInTheDocument()
+  })
+
+  // WP-3513: 다음 쪽 조회만 실패한 것은 끝까지 받은 것이 아니다 — 받은 목록을 두고 「삭제됨」 창을 띄우지 않는다.
+  test('다음 쪽 조회가 실패하면 받은 목록이 남고, 아직 못 받은 첨부의 딥링크를 「찾을 수 없음」이라 하지 않는다', async () => {
+    const io = controlIntersection()
+    renderView({
+      search: '?preview=file:999',
+      list: (url) =>
+        url.searchParams.has('cursor') ? new HttpResponse(null, { status: 500 }) : { items: GROUPED, nextCursor: 'c1' },
+    })
+    await screen.findByTestId('drive-attachment-row-1', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    await io.setUntil(() => expect(screen.getByRole('button', { name: '불러오지 못했습니다 — 다시 시도' })).toBeInTheDocument())
+    expect(screen.getByTestId('drive-attachment-row-1')).toBeInTheDocument()
+    expect(screen.queryByTestId('preview-not-found')).not.toBeInTheDocument()
   })
 })
 
@@ -620,5 +649,62 @@ describe('긴 이름 툴팁', () => {
 
     expect(await screen.findByText(longLabel, {}, { timeout: PAGE_LOAD_TIMEOUT })).toHaveAttribute('title', longLabel)
     expect(await screen.findByText(longName)).toHaveAttribute('title', longName)
+  })
+})
+
+describe('연결이 끊긴 채 열기(WP-3513)', () => {
+  const { goOffline, goOnline } = controlOnline()
+
+  // 받기 전에 끊기면 「불러오는 중…」·빈 안내가 아니라 끊김 안내를 보이고, 다시 연결돼 받는 동안에도 안내를 남긴다.
+  test('끊김을 안내하고, 다시 연결되면 안내를 남긴 채 받아 와 목록을 보인다', async () => {
+    goOffline()
+    const hold = gate()
+    let calls = 0
+    renderView({
+      handlers: [
+        // 응답을 붙들었다가 아무것도 돌려주지 않아 뒤의 기본 목록 핸들러가 답하게 한다.
+        http.get('/api/v1/drive/attachments', async () => {
+          calls++
+          await hold.promise
+          return undefined
+        }),
+      ],
+    })
+
+    const error = await screen.findByTestId('drive-attachments-error', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    expect(error).toHaveTextContent(LIST_PAUSED_LABEL)
+    expect(error).toHaveTextContent('다시 연결되면 저절로 불러옵니다.')
+    expect(screen.queryByText('첨부가 없습니다')).toBeNull()
+    expect(screen.queryByText('불러오는 중…')).toBeNull()
+    expect(within(error).getByRole('button', { name: /다시 시도/ })).toHaveAttribute('aria-disabled', 'true')
+    await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
+    expect(calls).toBe(0)
+
+    goOnline()
+    await waitFor(() => expect(calls).toBe(1))
+    expect(screen.getByTestId('drive-attachments-error')).toHaveTextContent(LIST_PAUSED_LABEL)
+    expect(screen.queryByText('불러오는 중…')).toBeNull()
+
+    act(() => hold.release())
+    expect(await screen.findByTestId('drive-attachment-row-1')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-attachments-error')).toBeNull()
+    expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(0)
+  })
+
+  // 출처 칩을 바꾸면 그 조건은 받은 적이 없다 — 끊김 안내를 보이고, 받아 둔 조건으로 돌아오면 목록을 그대로 보인다.
+  test('끊긴 채 출처 칩을 바꾸면 끊김을 안내하고, 받아 둔 「전체」로 돌아오면 목록을 둔다', async () => {
+    const { user } = renderView()
+    await screen.findByTestId('drive-attachment-row-1', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    goOffline()
+
+    await user.click(screen.getByTestId('drive-attachment-filter-mail'))
+    const error = await screen.findByTestId('drive-attachments-error')
+    expect(error).toHaveTextContent(LIST_PAUSED_LABEL)
+    expect(screen.queryByText('첨부가 없습니다')).toBeNull()
+    expect(screen.queryByTestId('drive-attachment-row-1')).toBeNull()
+
+    await user.click(screen.getByTestId('drive-attachment-filter-all'))
+    expect(screen.getByTestId('drive-attachment-row-1')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-attachments-error')).toBeNull()
   })
 })

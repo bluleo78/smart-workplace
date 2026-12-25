@@ -6,7 +6,10 @@ import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
 import { DriveSidebar } from '@/components/drive/DriveSidebar'
+import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
+import { controlOnline, pausedStatuses } from '@/test/offline'
+import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
 import { renderScreen } from '@/test/renderScreen'
 import type { SharedWithMeItem } from '@/types/drive'
 
@@ -279,5 +282,45 @@ describe('공유받은 항목 화면 — 실패 뒤 다시 시도하는 동안 �
     expect(await screen.findByText('불러오는 중…')).toBeInTheDocument()
     await act(async () => { release() })
     expect(await screen.findByTestId('drive-shared-empty')).toBeInTheDocument()
+  })
+})
+
+describe('연결이 끊긴 채 열기(WP-3513)', () => {
+  const { goOffline, goOnline } = controlOnline()
+
+  // 받기 전에 끊기면 「불러오는 중…」·빈 안내가 아니라 끊김 안내를 보이고, 다시 연결돼 받는 동안에도 안내를 남긴다.
+  test('끊김을 안내하고, 다시 연결되면 안내를 남긴 채 받아 와 목록을 보인다', async () => {
+    goOffline()
+    const hold = gate()
+    let calls = 0
+    renderScreen(<DriveSharedWithMeView />, {
+      path: '/drive/shared',
+      handlers: [
+        http.get('/api/v1/drive/shared-with-me', async () => {
+          calls++
+          await hold.promise
+          return HttpResponse.json([openItem])
+        }),
+      ],
+    })
+
+    const error = await screen.findByTestId('drive-shared-error', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    expect(error).toHaveTextContent(LIST_PAUSED_LABEL)
+    expect(error).toHaveTextContent('다시 연결되면 저절로 불러옵니다.')
+    expect(screen.queryByText('공유받은 항목이 없습니다')).toBeNull()
+    expect(screen.queryByText('불러오는 중…')).toBeNull()
+    expect(within(error).getByRole('button', { name: /다시 시도/ })).toHaveAttribute('aria-disabled', 'true')
+    await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
+    expect(calls).toBe(0)
+
+    goOnline()
+    await waitFor(() => expect(calls).toBe(1))
+    expect(screen.getByTestId('drive-shared-error')).toHaveTextContent(LIST_PAUSED_LABEL)
+    expect(screen.queryByText('불러오는 중…')).toBeNull()
+
+    act(() => hold.release())
+    expect(await screen.findByTestId('drive-shared-row-11')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-shared-error')).toBeNull()
+    expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(0)
   })
 })
