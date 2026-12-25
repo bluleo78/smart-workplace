@@ -26,8 +26,8 @@ export function WidgetCard({ entry, body }: { entry: ResolvedEntry; body: ReactN
       <Icon className="h-4 w-4 shrink-0" />
       {/* WP-1885: CardTitle(div) 대신 span — 헤딩 의미는 바깥 h2 가 맡는다.
           WP-1941: 글꼴 클래스는 두지 않는다 — h2 의 섹션 제목 토큰을 상속(span 이 덮으면 토큰이 무력화).
-          WP-3529: wrap-anywhere — 띄어쓰기 없는 긴 표시 이름도 어디서든 줄을 바꿔 카드를 넘지 않게. */}
-      <span data-slot="card-title" className="wrap-anywhere">
+          WP-3529: 한글은 낱말 단위로 줄을 바꾸고(break-keep), 띄어쓰기 없는 긴 이름만 어디서든 끊어 카드를 넘지 않게(wrap-anywhere). */}
+      <span data-slot="card-title" className="wrap-anywhere break-keep">
         {title}
       </span>
       {entry.kind === 'system' && entry.def.HeaderBadge && <entry.def.HeaderBadge />}
