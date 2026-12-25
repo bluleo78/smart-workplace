@@ -104,6 +104,11 @@ function notifications(): NotificationResponse[] {
   ]
 }
 
+// 멘션 1건 — 「먼저 볼 일」에 행이 하나 생긴다(기본 알림은 할당이라 행이 없다).
+function mentionNotifications(): NotificationResponse[] {
+  return [{ ...notifications()[0], type: 'ISSUE_COMMENT_MENTION', commentId: 1 }]
+}
+
 // 안 읽은 메시지가 있는 채널 1건.
 function channels(): ChannelResponse[] {
   return [
@@ -308,6 +313,77 @@ test('메일 CTA 닫기 단추는 24×24 이상이고 CTA 줄 높이는 그대�
   const icon = (await close.locator('svg').boundingBox())!
   expect(icon.width).toBe(14)
   expect(icon.height).toBe(14)
+})
+
+test('합성 — 메일 안내를 키보드로 닫으면 「먼저 볼 일」 제목에 초점 링이 보이고 다음 Tab 은 첫 할 일로 간다 (WP-3549)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await mockWidgets(page)
+  await mockApi(page, 'GET', '/api/v1/notifications', mentionNotifications())
+  await mockApi(page, 'GET', '/api/v1/me/dashboard', layout(['synthesis']))
+  await page.goto('/')
+
+  const cta = page.getByTestId('dashboard-mail-cta')
+  await expect(cta).toBeVisible()
+  // 안내는 목록보다 먼저 그려진다 — 목록이 온 뒤 눌러야 마지막 Tab 이 갈 곳이 있다.
+  await expect(page.getByTestId('dashboard-attention-focus')).toBeVisible()
+  await cta.getByRole('link', { name: '켜기' }).focus()
+  await page.keyboard.press('Tab')
+  await expect(cta.getByRole('button', { name: '닫기' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(cta).toHaveCount(0)
+
+  const heading = page.getByRole('heading', { name: /^먼저 볼 일/ })
+  await expect(heading).toBeFocused()
+  // 키보드 초점이라 HOME_FOCUS_RING 의 링(box-shadow)이 보인다.
+  await expect(heading).not.toHaveCSS('box-shadow', 'none')
+
+  await page.keyboard.press('Tab')
+  await expect(page.getByTestId('dashboard-attention-focus')).toBeFocused()
+})
+
+test('합성 — 낮은 창에서 메일 안내를 키보드로 닫아도 초점을 받은 「먼저 볼 일」 제목이 화면 안에 보인다 (WP-3549)', { tag: ['@input', '@layout'] }, async ({
+  authenticatedPage: page,
+}) => {
+  // 높이 480px — 안내까지 내려오면 제목은 화면 위로 벗어난다.
+  await page.setViewportSize({ width: 1280, height: 480 })
+  await mockWidgets(page)
+  await mockApi(page, 'GET', '/api/v1/notifications', mentionNotifications())
+  // 아래 위젯이 있어야 안내를 화면 맨 위까지 굴릴 수 있다.
+  await mockApi(page, 'GET', '/api/v1/me/dashboard', layout(['synthesis', 'my_tasks', 'notifications', 'recent_chats']))
+  await page.goto('/')
+
+  const heading = page.getByRole('heading', { name: /^먼저 볼 일/ })
+  const close = page.getByTestId('dashboard-mail-cta').getByRole('button', { name: '닫기' })
+  await expect(page.getByTestId('dashboard-attention-focus')).toBeVisible()
+  // 안내를 화면 맨 위로 굴려 제목이 확실히 벗어난 상태에서 시작한다.
+  await page.getByTestId('dashboard-mail-cta').evaluate((el) => el.scrollIntoView({ block: 'start' }))
+  await close.focus()
+  await expect(heading).not.toBeInViewport()
+  await page.keyboard.press('Enter')
+
+  await expect(heading).toBeFocused()
+  await expect(heading).toBeInViewport({ ratio: 1 })
+})
+
+test('합성 — 메일 안내를 마우스로 닫으면 「먼저 볼 일」 제목에 초점은 가도 키보드 초점 링은 보이지 않는다 (WP-3549)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await mockWidgets(page)
+  await mockApi(page, 'GET', '/api/v1/me/dashboard', layout(['synthesis']))
+  await page.goto('/')
+
+  const cta = page.getByTestId('dashboard-mail-cta')
+  await expect(cta).toBeVisible()
+  await cta.getByRole('button', { name: '닫기' }).click()
+  await expect(cta).toHaveCount(0)
+
+  const heading = page.getByRole('heading', { name: /^먼저 볼 일/ })
+  await expect(heading).toBeFocused()
+  // 마우스로 누른 뒤의 초점은 :focus-visible 이 아니어야 한다 — 링이 그려지지 않는다.
+  expect(await heading.evaluate((el) => el.matches(':focus-visible'))).toBe(false)
 })
 
 // ── 편집 모드 — 아이콘 버튼 호버 툴팁 (WP-3133) ─────────────────────────────

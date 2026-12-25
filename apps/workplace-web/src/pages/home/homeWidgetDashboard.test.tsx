@@ -13,6 +13,7 @@ import { NotificationGroupRow } from '@/components/home/widgets/dashboard/Notifi
 import { InboxProvider, useInboxPanel } from '@/components/layout/InboxContext'
 import { formatRelativeTime } from '@/lib/formatters'
 import { groupNotifications } from '@/lib/notifGrouping'
+import { gate } from '@/test/loadErrorRetry'
 import { server } from '@/test/msw/server'
 import { renderScreen } from '@/test/renderScreen'
 import type { Calendar, CalendarEvent } from '@/types/calendar'
@@ -737,6 +738,48 @@ test('합성 — 메일 분류가 꺼져 있으면 회신 필요 CTA 가 뜨고,
   renderHome(layout(['synthesis']))
   await screen.findByTestId('dashboard-attention')
   expect(screen.queryByTestId('dashboard-mail-cta')).toBeNull()
+})
+
+test('합성 — 메일 안내를 키보드로 닫으면 초점이 「먼저 볼 일」 제목으로 간다 (WP-3549)', async () => {
+  localStorage.removeItem('home.mailCta.dismissed')
+  const first = renderHome(layout(['synthesis']))
+  const close = within(await screen.findByTestId('dashboard-mail-cta')).getByRole('button', { name: '닫기' })
+  await screen.findByTestId('dashboard-attention-empty')
+  close.focus()
+  await first.user.keyboard('{Enter}')
+  expect(screen.queryByTestId('dashboard-mail-cta')).toBeNull()
+  // 닫기 단추가 사라지므로 바로 위 「먼저 볼 일」 제목으로 옮긴다(목록이 비어 있어도 제목은 있다).
+  expect(screen.getByRole('heading', { name: /^먼저 볼 일/ })).toHaveFocus()
+  // 이미 닫은 상태로 다시 열면 초점을 건드리지 않는다.
+  first.unmount()
+  renderHome(layout(['synthesis']))
+  await screen.findByTestId('dashboard-attention')
+  expect(document.body).toHaveFocus()
+})
+
+test('합성 — 메일 분류가 켜져 있으면 홈을 열어 안내가 저절로 사라져도 초점을 옮기지 않는다 (WP-3549)', async () => {
+  localStorage.removeItem('home.mailCta.dismissed')
+  const mailGate = gate()
+  // 메일 요약 응답을 게이트로 늦춘다 — 도착 전에는 classifyOn 이 false 라 안내가 먼저 보인다.
+  // renderScreen 이 핸들러를 server.use 로 올리므로, 같은 목록 맨 앞에 넣어 기본 응답보다 먼저 걸리게 한다.
+  const gatedMail = http.get(`${API}/me/mail-summary`, async () => {
+    await mailGate.promise
+    return HttpResponse.json({ ...baseMail, needsReplyCount: 1, classificationActive: true })
+  })
+  const h = home(layout(['synthesis']))
+  renderScreen(
+    <InboxProvider>
+      <Dashboard />
+      <InboxProbe />
+    </InboxProvider>,
+    { handlers: [gatedMail, ...h.handlers] },
+  )
+  expect(await screen.findByTestId('dashboard-mail-cta')).toBeInTheDocument()
+  mailGate.release()
+  await screen.findByRole('link', { name: /^회신 필요/ })
+  expect(screen.queryByTestId('dashboard-mail-cta')).toBeNull()
+  // 사용자가 닫은 게 아니므로 초점은 body 에 그대로 둔다.
+  expect(document.body).toHaveFocus()
 })
 
 // ── AI 우선순위 위젯 ──────────────────────────────────────────────────────

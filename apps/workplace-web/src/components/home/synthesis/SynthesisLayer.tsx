@@ -5,7 +5,7 @@
 // 페치 정책: notifications·mail·calendar 훅은 ③ 위젯 바디와 동일 키 → TanStack Query 가 dedupe(이중 페치 없음).
 //   단 useMyIssueDues 는 어느 ③ 바디도 쓰지 않는 합성 전용 추가 쿼리다(마감 마커 — 스펙 허용).
 import { AlertTriangle, CalendarClock, CheckCircle2, Mail, MessageCircle, MessageSquare, X } from 'lucide-react'
-import { useId, useState } from 'react'
+import { type MouseEvent, useId, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import type { PriorityItem } from '@/api/priorityItems'
@@ -22,6 +22,7 @@ import { useMyIssueDues } from '@/hooks/queries/useMyIssueDues'
 import { flattenNotificationPages, useNotifications } from '@/hooks/queries/useNotifications'
 import { usePriorityItems } from '@/hooks/queries/usePriorityItems'
 import { useVisibleCalendarEvents } from '@/hooks/queries/useVisibleCalendarEvents'
+import { isKeyboardClick } from '@/hooks/useRestoreFocusOnExit'
 import { onTodayEvents, todayRange } from '@/lib/calendarRange'
 import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea'
 import { failedWithoutData, showsLoadError } from '@/lib/queryFailure'
@@ -123,7 +124,14 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
   const [ctaDismissed, setCtaDismissed] = useState(
     () => localStorage.getItem('home.mailCta.dismissed') === '1',
   )
-  const dismissCta = () => {
+  const attentionHeadingRef = useRef<HTMLHeadingElement>(null)
+  // 닫으면 단추가 사라져 초점이 body 로 빠지므로, 사라지기 전에 늘 그려져 있는 「먼저 볼 일」 제목으로 옮긴다(WP-3549).
+  // 안내가 저절로 사라질 때(메일 요약 도착)는 옮기지 않는다 — 홈을 열기만 했는데 초점이 튄다.
+  const dismissCta = (e: MouseEvent<HTMLButtonElement>) => {
+    const byKeyboard = isKeyboardClick(e)
+    attentionHeadingRef.current?.focus({ preventScroll: true })
+    // 낮은 창에서는 제목이 화면 위로 벗어나 있어, 키보드로 닫았으면 보이는 데까지만 굴린다.
+    if (byKeyboard) attentionHeadingRef.current?.scrollIntoView({ block: 'nearest' })
     localStorage.setItem('home.mailCta.dismissed', '1')
     setCtaDismissed(true)
   }
@@ -290,7 +298,13 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
         {/* 먼저 볼 일 — 크로스앱(이슈·멘션) 급한 것만. 최상위 1건은 포커스 카드로 강조. 비면 차분한 빈 상태. */}
         <div data-testid="dashboard-attention">
           {/* WP-1885: 요약 위젯(h2) 아래 소제목이므로 h3. */}
-          <h3 className="mb-2 flex items-center gap-2 text-sm font-medium">
+          <h3
+            ref={attentionHeadingRef}
+            // 안내를 닫은 뒤 초점을 받을 수 있게 tabIndex -1 — Tab 순서에는 끼지 않는다(WP-3549).
+            tabIndex={-1}
+            // scroll-mt: 굴려 맨 위에 붙어도 초점 링 위쪽이 잘리지 않게 띄운다.
+            className={`mb-2 flex scroll-mt-2 items-center gap-2 rounded text-sm font-medium ${HOME_FOCUS_RING}`}
+          >
             {/* 빈 상태(0건)면 경고 색 제거 — 경고 아이콘이 긍정 메시지와 모순되지 않도록. */}
             <AlertTriangle
               className={`h-4 w-4 ${top.length > 0 ? 'text-destructive' : 'text-muted-foreground'}`}
