@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HTML_TEXT_EDIT_FLUSH_GIVE_UP_MS } from '@/hooks/useHtmlTextEdit'
 import { emitAiStreamEvent } from '@/lib/aiEventBus'
 import { IN_PROGRESS_POLLS } from '@/lib/driveSummary'
+import { registerUnsavedInputSource } from '@/lib/unsavedInput'
 import { moveIframe, sendPickerMessage } from '@/test/kits/wiki/htmlEditFrame'
 import { doneView, htmlScriptsCheckHandlers, htmlScriptsHash } from '@/test/kits/wiki/htmlScriptsCheck'
 import { server } from '@/test/msw/server'
@@ -22,8 +23,9 @@ import { type WikiHtmlEmbedAi, WikiHtmlEmbedAiProvider } from './WikiHtmlEmbedAi
 import { HTML_EMBED_DEFAULT_HEIGHT, HTML_EMBED_HEIGHT_SCRIPT, HTML_EMBED_MAX_HEIGHT } from './wikiHtmlEmbedFrame'
 import { HIGHLIGHT_MAX_CHARS } from './wikiHtmlEmbedHighlight'
 import { insertHtmlEmbed } from './wikiHtmlEmbedNode'
-import { PREVIEW_DEBOUNCE_MS, REMOTE_PREVIEW_DEBOUNCE_MS, TEXT_EDIT_CONFLICT_MESSAGE, TEXT_EDIT_RELOADED_MESSAGE, TEXT_EDIT_UNANSWERED_MESSAGE } from './WikiHtmlEmbedView'
+import { PREVIEW_DEBOUNCE_MS, REMOTE_PREVIEW_DEBOUNCE_MS, TEXT_EDIT_CONFLICT_MESSAGE, TEXT_EDIT_REJECTED_MESSAGE, TEXT_EDIT_RELOADED_MESSAGE, TEXT_EDIT_UNANSWERED_MESSAGE } from './WikiHtmlEmbedView'
 import { HTML_IMPORT_MAX_BYTES } from './wikiHtmlImportInsert'
+import { WikiInputRejectedProvider } from './WikiInputRejectedContext'
 import { wikiRenderExtensions } from './wikiRenderExtensions'
 import { WikiRevisionPreview } from './WikiRevisionPreview'
 
@@ -1031,6 +1033,117 @@ describe('HTML 블록 글자 고치기', () => {
     await act(async () => {})
     expect(toast.warning).not.toHaveBeenCalled()
     expect(embedSources(ed)).toEqual([headingReplaced('받은 고침')])
+  })
+
+  /** 새로고침·탭 닫기 — 브라우저가 묻게 됐는지(preventDefault)를 돌려준다. */
+  const beforeUnload = () => {
+    const e = new Event('beforeunload', { cancelable: true })
+    act(() => void window.dispatchEvent(e))
+    return e.defaultPrevented
+  }
+
+  /** 읽기 전용이 된 서버가 입력을 버리는 노트 화면 — rejected 로 버렸는지를 정한다. */
+  const mountWithSync = async (rejected: () => boolean) => {
+    let ed: Editor | null = null
+    render(
+      <WikiInputRejectedProvider isRejected={rejected}>
+        <Body markdown={TEXT_BODY} editable onEditor={(e) => (ed = e)} />
+      </WikiInputRejectedProvider>,
+    )
+    await waitFor(() => expect(ed).not.toBeNull())
+    vi.mocked(toast.warning).mockClear()
+    return ed!
+  }
+
+  it('편집이 꺼질 때 서버가 마지막 글자를 버렸으면 저장되지 않았다고 알린다(WP-3588)', async () => {
+    // 모으던 글자를 넣은 뒤에야 버려진 입력이 생긴다 — 넣기 전에 물으면 놓친다.
+    const ed: Editor = await mountWithSync(() => embedSources(ed)[0] === headingReplaced('회고 가나다'))
+    await startTextEdit()
+    editHeading('회고 가')
+    editHeading('회고 가나다')
+    act(() => ed.setEditable(false))
+    expect(embedSources(ed)).toEqual([headingReplaced('회고 가나다')])
+    expect(toast.warning).toHaveBeenCalledExactlyOnceWith(TEXT_EDIT_REJECTED_MESSAGE, expect.anything())
+    // 글자가 이 화면에만 남아 있는 동안 새로고침을 묻고, 편집이 돌아오면(동기화가 다시 보낸다) 묻지 않는다.
+    expect(beforeUnload()).toBe(true)
+    act(() => ed.setEditable(true))
+    expect(beforeUnload()).toBe(false)
+  })
+
+  it('편집이 꺼져도 버려진 글자가 없거나 글자 고치기 중이 아니면 알리지 않는다(WP-3588)', async () => {
+    let rejected = false
+    const ed = await mountWithSync(() => rejected)
+    await startTextEdit()
+    editHeading('회고 가')
+    act(() => ed.setEditable(false)) // 버전 미리보기로 가려짐 등 — 글자는 서버로 간다
+    act(() => ed.setEditable(true))
+    rejected = true
+    act(() => ed.setEditable(false))
+    expect(toast.warning).not.toHaveBeenCalled()
+  })
+
+  it('친 직후 새로고침하면 모으던 글자를 먼저 넣고, 못 보낸 입력이 생겼으면 묻는다(WP-3588)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    const unregister = registerUnsavedInputSource(() => embedSources(ed)[0] === headingReplaced('회고 가나다'))
+    try {
+      await startTextEdit()
+      editHeading('회고 가')
+      expect(beforeUnload()).toBe(false) // 모으던 것도 못 보낸 것도 없다
+      editHeading('회고 가나다')
+      expect(embedSources(ed)).toEqual([headingReplaced('회고 가')])
+      expect(beforeUnload()).toBe(true)
+      expect(embedSources(ed)).toEqual([headingReplaced('회고 가나다')])
+    } finally {
+      unregister()
+    }
+  })
+
+  it('beforeunload 없이 화면이 닫혀도(pagehide) 모으던 글자를 넣는다(WP-3588)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await startTextEdit()
+    editHeading('회고 가')
+    editHeading('회고 가나다')
+    act(() => void window.dispatchEvent(new Event('pagehide')))
+    expect(embedSources(ed)).toEqual([headingReplaced('회고 가나다')])
+  })
+
+  it('「다시 올리기」는 글자 고치기를 먼저 끝내고 창을 연다 — 바꾼 뒤 옛 화면에 이어 쓰지 않는다(WP-3588)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    const iframe = await startTextEdit()
+    editHeading('회고 가')
+    act(() => void ed.commands.setNodeSelection(embedTextPos(ed) - 1))
+    const postSpy = vi.spyOn(iframe.contentWindow!, 'postMessage')
+    fireEvent.click(await screen.findByTestId('wiki-html-embed-reupload'))
+    expect(screen.queryByTestId('wiki-html-embed-reupload-dialog')).not.toBeInTheDocument()
+    sendEdit(iframe, {
+      event: 'edits',
+      items: [{ ref: 's:' + indexOf(iframe, 'h1'), html: '회고 가나다' }],
+      flushed: lastFlushId(postSpy),
+    })
+    const dialog = await screen.findByTestId('wiki-html-embed-reupload-dialog')
+    expect(screen.getByTestId('wiki-html-embed')).not.toHaveAttribute('data-text-edit')
+    expect(embedSources(ed)).toEqual([headingReplaced('회고 가나다')])
+    fireEvent.change(within(dialog).getByTestId('wiki-html-embed-reupload-text'), { target: { value: '<h1>새 파일</h1>' } })
+    fireEvent.click(within(dialog).getByTestId('wiki-html-embed-reupload-apply'))
+    expect(embedSources(ed)).toEqual(['<h1>새 파일</h1>'])
+  })
+
+  it('「AI로 고치기」에서 뜬 알림의 「그대로 마치기」는 끝낸 뒤 AI 칸을 연다(WP-3588)', async () => {
+    render(
+      <WikiHtmlEmbedAiProvider value={{ pageId: 7, commit: async () => true }}>
+        <Body markdown={TEXT_BODY} editable />
+      </WikiHtmlEmbedAiProvider>,
+    )
+    await screen.findByTestId('wiki-html-embed-text-edit')
+    await startTextEdit()
+    editHeading('회고 가')
+    vi.mocked(toast.warning).mockClear()
+    fireEvent.click(screen.getByTestId('wiki-html-embed-ai-toggle'))
+    await waitForUnanswered()
+    const { action } = vi.mocked(toast.warning).mock.calls[0][1] as unknown as { action: { onClick: () => void } }
+    act(() => action.onClick())
+    expect(textEditButton()).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByTestId('wiki-html-embed-ai')).toBeInTheDocument()
   })
 
   it('폭이 바뀐 뒤에도 높이 보고와 고른 요소를 이어 받는다(WP-3488)', async () => {
