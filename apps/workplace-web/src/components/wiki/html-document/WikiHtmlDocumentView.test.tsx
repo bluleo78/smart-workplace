@@ -3,7 +3,7 @@
 // 편집 잠금(WP-1308): 남이 편집 중 띠·막힌 단추, 편집 → 저장/취소, 이어 고치기 묻기, 잠금 풀기(소유자), 남이 가져가면 편집 끝.
 // 편집기 쪽 조회(멘션·요약·동기화)는 핸들러를 주지 않는다 — 편집기가 뜨면 처리되지 않은 요청으로 테스트가 실패한다.
 import type { QueryClient } from '@tanstack/react-query'
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { expect, test, vi } from 'vitest'
@@ -2067,4 +2067,139 @@ test('HtmlDocumentView 편집 중에는 「수정 잠금」 스위치가 막히�
   expect(toggle).toBeDisabled()
   expect(toggle).toHaveAttribute('title', reason)
   expect(toggle).toHaveAttribute('aria-description', reason)
+})
+
+// ── 겹친 임시 저장의 순서(WP-3482) ─────────────────────────────────────────
+
+/** 신호 본문 — 소스를 실은 것에만 html·seq 가 있다. */
+type Beat = { html?: string; seq?: number }
+
+/** 신호 본문을 모으고, n번째(0부터) 신호의 응답은 reply(n) 이 정한다. */
+function recordBeats(reply: (n: number) => Response | Promise<Response> = () => HttpResponse.json(MY_LOCK)) {
+  const beats: Beat[] = []
+  const handler = http.put(`/api/v1/wiki/pages/${PAGE_ID}/html-lock`, async ({ request }) => {
+    const n = beats.length
+    beats.push((await request.json()) as Beat)
+    return reply(n)
+  })
+  return { beats, handler }
+}
+
+/** hold 를 풀 때까지 내 잠금 응답을 붙잡는다. */
+const heldBeat = (hold: { promise: Promise<void> }) => hold.promise.then(() => HttpResponse.json(MY_LOCK))
+
+/** 다음 신호 간격까지 보내고, count 번째 신호가 닿아 응답이 처리될 틈을 준다. */
+async function nextBeat(beats: Beat[], count: number) {
+  await advance(HTML_EDIT_HEARTBEAT_MS)
+  await waitFor(() => expect(beats).toHaveLength(count))
+  await advance(1000)
+}
+
+/** 소스 칸의 값을 통째로 바꾼다. */
+const setSource = (value: string) => fireEvent.change(screen.getByTestId('wiki-html-source'), { target: { value } })
+
+test('앞 임시 저장의 응답이 오지 않아도 다음 간격에 더 큰 순번으로 보낸다(WP-3482)', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const first = deferred()
+  try {
+    const { beats, handler } = recordBeats((n) => (n === 0 ? heldBeat(first) : HttpResponse.json(MY_LOCK)))
+    const { user } = open({ handlers: [handler] })
+    await editSource(user, '<p>A</p>')
+    await nextBeat(beats, 1)
+    setSource('<p>B</p>')
+    await nextBeat(beats, 2)
+    expect(beats[1].html).toBe('<p>B</p>')
+    expect(beats[1].seq).toBeGreaterThan(beats[0].seq!)
+  } finally {
+    first.resolve()
+    vi.useRealTimers()
+  }
+})
+
+test('앞 임시 저장의 늦은 응답을 받은 뒤 그 내용으로 되돌려도 소스를 실어 보낸다(WP-3482)', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const first = deferred()
+  try {
+    const { beats, handler } = recordBeats((n) => (n === 0 ? heldBeat(first) : HttpResponse.json(MY_LOCK)))
+    const { user } = open({ handlers: [handler] })
+    await editSource(user, '<p>A</p>')
+    const a = sourceValue()
+    await nextBeat(beats, 1)
+    setSource('<p>B</p>')
+    await nextBeat(beats, 2)
+    first.resolve()
+    await advance(1000)
+    setSource(a)
+    await nextBeat(beats, 3)
+    expect(beats[2].html).toBe(a)
+    expect(beats[2].seq).toBeGreaterThan(beats[1].seq!)
+  } finally {
+    first.resolve()
+    vi.useRealTimers()
+  }
+})
+
+test('끊긴 임시 저장 뒤 앞 내용으로 되돌려도 소스를 실어 보낸다(WP-3482)', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    const { beats, handler } = recordBeats((n) => (n === 1 ? HttpResponse.error() : HttpResponse.json(MY_LOCK)))
+    const { user } = open({ handlers: [handler] })
+    await editSource(user, '<p>A</p>')
+    const a = sourceValue()
+    await nextBeat(beats, 1)
+    setSource('<p>B</p>')
+    await nextBeat(beats, 2)
+    setSource(a)
+    await nextBeat(beats, 3)
+    expect(beats[2].html).toBe(a)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('끊긴 임시 저장 뒤 앞 내용으로 되돌린 채 잠금이 풀리면 남은 것으로 보지 않고 편집을 닫지 않는다(WP-3482)', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    // 끊긴 두 번째 신호는 서버에 닿았을 수 있다 — 그러면 임시 저장본은 B 다.
+    const { beats, handler } = recordBeats((n) =>
+      n === 1 ? HttpResponse.error() : HttpResponse.json(n === 0 ? MY_LOCK : wikiHtmlLock()),
+    )
+    const { user, queryClient } = open({ handlers: [handler] })
+    await editSource(user, '<p>A</p>')
+    const a = sourceValue()
+    await nextBeat(beats, 1)
+    setSource('<p>B</p>')
+    await nextBeat(beats, 2)
+    setSource(a)
+    unlockBySse(queryClient)
+    expect(await screen.findByTestId('wiki-html-lock-lost')).toBeInTheDocument()
+    expect(sourceValue()).toBe(a)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('앞 임시 저장이 응답하지 않은 채 화면을 떠나면 마지막 내용을 바로 보내고, 그 응답 뒤 잠금을 푼다(WP-3482)', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const first = deferred()
+  const last = deferred()
+  try {
+    const { beats, handler } = recordBeats((n) => heldBeat(n === 0 ? first : last))
+    const { user, lockCalls, unmount } = open({ handlers: [handler] })
+    await editSource(user, '<p>A</p>')
+    await nextBeat(beats, 1)
+    setSource('<p>B</p>')
+    unmount()
+    await waitFor(() => expect(beats).toHaveLength(2))
+    expect(beats[1].html).toBe('<p>B</p>')
+    expect(beats[1].seq).toBeGreaterThan(beats[0].seq!)
+    await advance(1000)
+    expect(lockCalls).toEqual([{ method: 'POST' }])
+    last.resolve()
+    await waitFor(() => expect(lockCalls).toEqual([{ method: 'POST' }, { method: 'DELETE', query: `?force=false&keepDraft=true&token=${TOKEN}` }]))
+  } finally {
+    first.resolve()
+    last.resolve()
+    vi.useRealTimers()
+  }
 })

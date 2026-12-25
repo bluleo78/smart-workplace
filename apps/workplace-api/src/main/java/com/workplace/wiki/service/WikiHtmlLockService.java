@@ -117,6 +117,9 @@ public class WikiHtmlLockService {
    * <p>세션이 맞지 않으면(남·다른 창이 가져감, 저장·취소·강제 풀기로 풀림, 10분 지나 만료) 아무것도 바꾸지 않고 지금 상태(mine=false)를 돌려준다 —
    * 잠금을 다시 쥐지 않고(「편집」만 쥔다) 임시 저장본도 건드리지 않는다(저장·취소 직전에 떠난 늦은 신호가 지운 저장본을 되살리거나, 다른 창의 저장본을 덮지 않게).
    * 화면은 이 응답을 보고 편집이 끝났음을 알린다.
+   *
+   * <p>같은 세션의 늦게 닿은 옛 소스(seq 가 더 크지 않음)는 임시 저장본에 쓰지 않는다(WP-3482). 그래도 세션은 살아 있으니 잠금은 잇고 mine=true
+   * 다.
    */
   @Transactional
   public WikiHtmlLockStatus heartbeat(long callerId, long pageId, HtmlLockHeartbeatRequest req) {
@@ -131,7 +134,7 @@ public class WikiHtmlLockService {
         req.token() != null && locks.touch(pageId, req.token(), now, now.minus(IDLE_TIMEOUT));
     if (mine && req.html() != null) {
       int base = req.baseVersion() != null ? req.baseVersion() : access.page().version();
-      locks.upsertDraft(pageId, callerId, req.html(), base, now);
+      locks.upsertDraft(pageId, callerId, req.html(), base, req.token(), req.seq(), now);
     }
     return live(locks.find(pageId), now)
         .map(l -> statusOf(l, mine && l.token().equals(req.token()), access.role()))

@@ -16,6 +16,7 @@ import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.UUID;
 
 import org.jooq.Condition;
 import org.jooq.Field;
@@ -91,6 +92,16 @@ public class WikiHtmlDraft extends TableImpl<WikiHtmlDraftRecord> {
      * The column <code>public.wiki_html_draft.updated_at</code>.
      */
     public final TableField<WikiHtmlDraftRecord, OffsetDateTime> UPDATED_AT = createField(DSL.name("updated_at"), SQLDataType.TIMESTAMPWITHTIMEZONE(6).nullable(false), this, "");
+
+    /**
+     * The column <code>public.wiki_html_draft.session_token</code>.
+     */
+    public final TableField<WikiHtmlDraftRecord, UUID> SESSION_TOKEN = createField(DSL.name("session_token"), SQLDataType.UUID, this, "");
+
+    /**
+     * The column <code>public.wiki_html_draft.session_seq</code>.
+     */
+    public final TableField<WikiHtmlDraftRecord, Long> SESSION_SEQ = createField(DSL.name("session_seq"), SQLDataType.BIGINT, this, "");
 
     private WikiHtmlDraft(Name alias, Table<WikiHtmlDraftRecord> aliased) {
         this(alias, aliased, (Field<?>[]) null, null);

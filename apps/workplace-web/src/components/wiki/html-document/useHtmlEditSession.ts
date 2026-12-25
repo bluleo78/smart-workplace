@@ -121,13 +121,16 @@ export function useHtmlEditSession(
   const [resume, setResume] = useState<HtmlResumePrompt | null>(null)
   // 쥔 편집 세션 — 「편집」 성공부터 저장·취소·끝내기까지(이어 고칠지 묻는 동안도 쥐고 있다).
   const sessionRef = useRef<LockSession | null>(null)
-  // 마지막 입력 시각·마지막 신호 뒤 입력이 있었는지·마지막으로 서버에 남긴 소스 — 렌더와 무관한 타이머 판정용이라 ref 에 둔다.
+  // 마지막 입력 시각·마지막 신호 뒤 입력이 있었는지·마지막으로 서버에 남긴 소스(모르면 null) — 렌더와 무관한 타이머 판정용이라 ref 에 둔다.
   const lastInputAt = useRef(0)
   const unsent = useRef(false)
   const lastSentHtml = useRef<string | null>(null)
   // 서버에 남아 있는 것으로 아는 소스(WP-3476) — 편집 시작 소스, 또는 mine=true 를 받은 신호의 소스. lastSentHtml 은 「보낼지」만 가려서
-  // 이어 고치기 직후 비어 있으므로 따로 둔다.
+  // 이어 고치기 직후 비어 있으므로 따로 둔다. 둘 다 소스를 보내면 비우고(keptHtml 은 다른 소스일 때만),
+  // 가장 나중에 보낸 소스가 남았다는 응답으로만 다시 채운다(WP-3482).
   const keptHtml = useRef<string | null>(null)
+  // 소스를 실은 신호의 순번(WP-3482) — 겹친 요청이 늦게 닿아도 서버가 옛 소스를 버리게 한다. 이 화면이 사는 동안 되돌리지 않는다.
+  const htmlSeq = useRef(0)
   // 마지막 신호의 결과를 기다리며 끝내는 중인 세션 — 그사이 또 끝내라는 판정이 와도 한 번만 끝낸다.
   const endingRef = useRef<LockSession | null>(null)
   const [ending, setEndingState] = useState(false)
@@ -200,19 +203,26 @@ export function useHtmlEditSession(
     [setEditing],
   )
 
-  // 편집 중 신호 — 마지막으로 남긴 소스와 같으면 소스 없이(시각만 미룬다) 보낸다. 남기면 lastSentHtml 을 바꾼다.
+  // 편집 중 신호 — 마지막으로 남긴 소스와 같으면 소스 없이(시각만 미룬다) 보낸다. 소스를 실으면 순번을 함께 싣고, 그 뒤로 더 보낸 소스가 없을 때
+  // 남았다는 응답을 받으면 lastSentHtml·keptHtml 을 바꾼다(WP-3482).
   // 403·404 는 다시 보내도 같다 — 아직 이 세션을 편집 중이면 여기서 권한 상실로 표시한다(WP-3469). 부르는 쪽은 그 밖의 실패만 정한다.
   // probe 면 늘 소스 없이 보낸다 — 권한이 남아 있는지만 본다.
   const sendHeartbeat = useCallback(
     (s: LockSession, cur: HtmlEditing, probe = false) => {
       const html = probe || cur.html === lastSentHtml.current ? undefined : cur.html
+      const seq = html != null ? ++htmlSeq.current : undefined
+      if (html != null) {
+        // 응답을 받기 전에는 서버에 무엇이 남았는지 모른다 — 앞 내용으로 되돌려도 「이미 남았다」로 보아 소스를 빼지 않게(WP-3482).
+        lastSentHtml.current = null
+        if (html !== keptHtml.current) keptHtml.current = null
+      }
       const sent = wikiApi
-        .heartbeatHtmlLock(pageId, { token: s.token, ...(html != null ? { html, baseVersion: cur.baseVersion } : {}) })
+        .heartbeatHtmlLock(pageId, { token: s.token, ...(html != null ? { html, baseVersion: cur.baseVersion, seq } : {}) })
         .then((r) => {
-          if (html != null && r.data.mine) {
+          // 끝난 세션이나 그 뒤에 더 보낸 소스가 있는 늦은 응답은 기록을 바꾸지 않는다.
+          if (html != null && r.data.mine && sessionRef.current === s && seq === htmlSeq.current) {
             lastSentHtml.current = html
-            // 끝난 세션의 늦은 응답이 새 편집의 기준을 바꾸지 않게.
-            if (sessionRef.current === s) keptHtml.current = html
+            keptHtml.current = html
           }
           return r.data
         })

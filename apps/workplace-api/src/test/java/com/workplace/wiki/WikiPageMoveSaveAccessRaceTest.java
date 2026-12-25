@@ -1072,7 +1072,7 @@ class WikiPageMoveSaveAccessRaceTest extends IntegrationTestBase {
   /** 겹친 편집 중 신호 — 고치던 소스를 함께 보낸다. */
   private Object heartbeatAsEditor(UUID token) {
     return htmlLockService.heartbeat(
-        editor, pageId, new HtmlLockHeartbeatRequest(token, "<p>고치던 원본</p>", 1));
+        editor, pageId, new HtmlLockHeartbeatRequest(token, "<p>고치던 원본</p>", 1, null));
   }
 
   /** 겹친 강제 풀기 — 끝났음을 값으로 알린다. */
