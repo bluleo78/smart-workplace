@@ -193,7 +193,15 @@ export function useDeleteEvent() {
       qc.invalidateQueries({ queryKey: calendarKeys.all })
       toast.success('일정을 삭제했습니다')
     },
-    onError: (e) => handleApiError(e, '일정 삭제에 실패했습니다'),
+    onError: (e) => {
+      // 화면이 본 것과 반복 여부가 어긋나 서버가 막은 삭제(WP-3558) — 알리고 다시 받아 최신 모양을 보게 한다.
+      if (isEventConflict(e)) {
+        toast.error(extractApiError(e, '일정의 반복 설정이 바뀌어 삭제하지 않았습니다'))
+        qc.invalidateQueries({ queryKey: calendarKeys.all })
+        return
+      }
+      handleApiError(e, '일정 삭제에 실패했습니다')
+    },
   })
 }
 

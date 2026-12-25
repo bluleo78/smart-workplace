@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.workplace.calendar.dto.CalendarEventRequest;
 import com.workplace.calendar.dto.EditScope;
+import com.workplace.calendar.exception.CalendarEventConflictException;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
 import com.workplace.support.RowLockWaits;
@@ -30,6 +31,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>순서를 결정적으로 맞춘다: A 가 시리즈를 나누고 커밋 전에 멈춤 → B 가 같은 원본을 고치려다 원본 행 잠금을 기다림(관측) → A 커밋. 수정 결과가 커밋돼야 하는
  * 흐름이라 롤백 격리 대신 @AfterEach 로 정리한다.
+ *
+ * <p>반복을 켜거나 끄는 수정과 삭제의 경합(WP-3558)도 같은 순서로 확인한다.
  */
 class CalendarRecurrenceSplitRaceTest extends IntegrationTestBase {
 
@@ -83,6 +86,39 @@ class CalendarRecurrenceSplitRaceTest extends IntegrationTestBase {
     assertThat(eventCount()).isEqualTo(2);
   }
 
+  @Test
+  void 반복을_끄는_중에_회차를_삭제하면_늦은_삭제는_409_이고_남은_일정은_지워지지_않는다() throws Exception {
+    long master = createSeries();
+    Throwable late =
+        race(
+            () -> setRecurrence(master, ""),
+            () -> {
+              service.delete(userId, master, EditScope.THIS, OCC3);
+              return null;
+            });
+
+    // 사전검증 때는 아직 반복이라 통과한다 — 잠근 뒤 다시 보지 않으면 단일이 된 일정이 통째로 지워진다(WP-3558).
+    assertThat(late).isInstanceOf(CalendarEventConflictException.class);
+    assertThat(eventCount()).isEqualTo(1);
+  }
+
+  @Test
+  void 반복을_켜는_중에_단일로_본_일정을_삭제하면_늦은_삭제는_409_이고_시리즈가_남는다() throws Exception {
+    long id = createSeries();
+    inTenant(() -> setRecurrence(id, ""));
+    Throwable late =
+        race(
+            () -> setRecurrence(id, "FREQ=WEEKLY;COUNT=5"),
+            () -> {
+              service.delete(userId, id, EditScope.THIS, null);
+              return null;
+            });
+
+    // 회차 날짜가 없다는 400 이 아니라 화면이 알아보는 충돌이어야 한다(WP-3558).
+    assertThat(late).isInstanceOf(CalendarEventConflictException.class);
+    assertThat(eventCount()).isEqualTo(1);
+  }
+
   /** 매주 5회 반복 일정을 만들어 id 를 돌려준다. */
   private long createSeries() {
     userId = TestFixtures.createHuman(baseDsl);
@@ -104,6 +140,17 @@ class CalendarRecurrenceSplitRaceTest extends IntegrationTestBase {
                         null,
                         null))
                 .id());
+  }
+
+  /** 일정 전체의 반복 규칙을 바꾼다 — 빈 문자열이 「반복 끄기」다(null 은 「안 보냄」, WP-3351). */
+  private Object setRecurrence(long master, String rule) {
+    return service.update(
+        userId,
+        master,
+        new CalendarEventRequest(
+            "주간 회의", null, BASE, BASE.plusHours(1), false, null, null, null, rule, null, null),
+        EditScope.ALL,
+        null);
   }
 
   /** 3번째 회차부터 제목을 바꿔 시리즈를 나눈다. */
