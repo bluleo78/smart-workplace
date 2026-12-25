@@ -248,6 +248,7 @@ export interface WorkplaceApiClient {
   // WP-989: 반복 회차 결과 보고 — 실행한 AI(agentId) 대행. runId 는 이벤트가 준 값 그대로(같은 runId 두 번째 보고는 API 가 무시한다).
   // question(WP-1311)이 true 면 API 가 결과 글을 질문(답변 대기)으로 남긴다. pausedActions(WP-1313)는 테스트 실행이 멈춘 되돌릴 수 없는
   // 쓰기 — API 가 질문과 함께 보관했다가 답을 받은 이어 처리에 허락된 쓰기로 돌려준다.
+  // WP-3613: 막힌 실행이 멈춘 쓰기 없이 물으면 허락 없음 표지([{ tool: 'no_permit' }])를 싣는다 — 아무것도 허락하지 않고 계속 막는다.
   reportRecurringRun(
     agentId: number,
     issueId: number,

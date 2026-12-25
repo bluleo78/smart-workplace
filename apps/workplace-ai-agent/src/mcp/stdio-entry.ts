@@ -155,7 +155,7 @@ async function postBridge(
   bridgeUrl: string,
   runId: string,
   internalToken: string,
-  kind: 'proposal' | 'submit_response' | 'unassign',
+  kind: 'proposal' | 'permit_used' | 'submit_response' | 'unassign',
   data: unknown,
 ): Promise<void> {
   try {
@@ -180,6 +180,9 @@ export function buildHostBridge(bridgeUrl: string, runId: string, internalToken:
     onProposal(p) {
       // WP-1313: Promise 를 돌려줘 테스트 실행 래퍼가 멈춘 쓰기 기록이 호스트에 닿을 때까지 기다리게 한다(postBridge 는 실패를 삼킨다).
       return postBridge(bridgeUrl, runId, internalToken, 'proposal', p);
+    },
+    onPermitUsed(p) {
+      return postBridge(bridgeUrl, runId, internalToken, 'permit_used', p);
     },
     onSubmitResponse(text) {
       void postBridge(bridgeUrl, runId, internalToken, 'submit_response', text);

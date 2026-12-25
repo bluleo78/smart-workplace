@@ -11,6 +11,7 @@
 // WP-1407: 반복 실행은 대화형(5분·30턴)과 따로의 상한(기본 30분·60턴)을 쓴다 — 이슈 수십 개를 고치는 회차가 5분에 끊겨 연속 실패로 멈췄다.
 // 같은 AI 의 회차는 API 가 줄 세워 하나씩 보내므로 여기서는 기다리지 않고 받은 대로 바로 돌린다. 실행 기록(모델 호출·도구 호출·마지막 단계)을
 // 러너 이벤트 스트림에서 모아(run-trace) 끝날 때 로그 한 줄로 남기고, 실패 글에 원인·걸린 시간·줄 대기·요약을 붙인다.
+import { isDeepStrictEqual } from 'node:util';
 import axios from 'axios';
 import { normalizeTimezone } from '@smart-workplace/mcp-tools-shared';
 import { RECURRING_QUESTION_MARKER, RECURRING_RUN_SYSTEM_PROMPT, RECURRING_TEST_RUN_SYSTEM_PROMPT } from './system-prompt.js';
@@ -28,8 +29,8 @@ import { RunTraceRecorder, formatDuration, formatLimit, summaryLine, type TraceS
 import { log } from '../logger.js';
 import type { IssueRecurringRunPayload } from '../types/issue-events.js';
 import type { WorkplaceApiClient } from '../clients/workplace-api.js';
-import { DELETE_SCOPE_NOTICE, type HostBridge } from '../mcp/tools.js';
-import { hasOccurrence, NO_PERMIT } from '../mcp/recurring-permits.js';
+import { DELETE_SCOPE_NOTICE, RECURRING_TEST_GATED_TOOLS, type HostBridge } from '../mcp/tools.js';
+import { checksTarget, hasOccurrence, NO_PERMIT, takePermit } from '../mcp/recurring-permits.js';
 
 // WP-1407: 반복 실행 상한 — 대화형 실행(WORKPLACE_AI_TIMEOUT_MS 5분·WORKPLACE_AI_MAX_TURNS 30)과 따로 둔다. 정기 회차·이어 처리·테스트
 // 실행 모두 이 값이다. 시간 상한을 바꾸면 API 의 결과 대기(WORKPLACE_RECURRENCE_PENDING_TIMEOUT, 기본 40분)를 (이 값 + 약 5분) 이상으로 맞춘다.
@@ -182,10 +183,19 @@ export async function runRecurring(
   // WP-1313: 테스트 실행이 멈춘 되돌릴 수 없는 쓰기 — recurring-test 도구 래퍼가 onProposal 로 알린다(opencode 는 HTTP 브리지 경유).
   // 카드·답 제출·담당 해제는 이 실행에 없어 무시한다.
   const paused: PausedAction[] = [];
+  // WP-3613: 앞 질문에서 확인을 받으려던 쓰기와 이번에 성공한 쓰기 — 이어 처리가 중간에 끝나거나 답이 비면 남은 것을 글에 적는다(허락은 되살리지 않는다).
+  const asked = (gated ? (p.followUp?.permittedActions ?? []) : [])
+    .filter((a) => RECURRING_TEST_GATED_TOOLS.has(a.tool))
+    .map((a) => ({ tool: a.tool, args: a.args ?? undefined }));
+  const done: PausedAction[] = [];
+  const note = () => unconfirmedNote(asked, done);
   const hostBridge: HostBridge | undefined = gated
     ? {
         onProposal: (x) => {
           paused.push({ tool: x.actionType, args: x.params });
+        },
+        onPermitUsed: (x) => {
+          done.push({ tool: x.tool, args: x.params });
         },
         onSubmitResponse: () => {},
         onUnassignResult: () => {},
@@ -241,8 +251,9 @@ export async function runRecurring(
     const snap = trace.snapshot(Date.now());
     logTrace(outcome, snap);
     const why = failureText(cause, snap);
-    if (paused.length > 0) await report(true, endedEarlyQuestion(why, paused), true, paused);
-    else await report(false, why);
+    // 안내는 질문 앞에 — 긴 글은 API 가 뒤를 자르고, 「진행해도 될까요?」 뒤에 두면 그 답에 포함된 것처럼 읽힌다.
+    if (paused.length > 0) await report(true, note() + endedEarlyQuestion(why, paused), true, paused);
+    else await report(false, note() + why);
   };
 
   let text: string;
@@ -323,13 +334,13 @@ export async function runRecurring(
   // 않은 채 「끝났다」로 보이지 않게. 멈춘 쓰기 목록을 함께 보내 답을 받으면 그 쓰기만 허락한다.
   if (paused.length > 0) {
     logTrace('question', snap);
-    const asked = asking ? (splitQuestion(asking) ?? asking) : '';
-    await report(true, asked || pausedFallback(paused), true, paused);
+    const question = asking ? (splitQuestion(asking) ?? asking) : '';
+    await report(true, question || note() + pausedFallback(paused), true, paused);
     return;
   }
   if (!text) {
     logTrace('no_text', snap);
-    await report(false, 'AI가 결과를 만들지 못했습니다');
+    await report(false, `${note()}AI가 결과를 만들지 못했습니다`);
     return;
   }
   // WP-1311: 본문이 확인을 받으라고 해 쓰기를 멈춘 회차 — 표지를 떼고 질문으로 보고해 이슈 챗에 답변 대기 글로 남긴다.
@@ -539,14 +550,49 @@ const PAUSED_ARGS_SHOWN_CHARS = 200;
 // WP-1313: 멈춘 쓰기가 있는 테스트 실행이 중간에 끝났을 때 남기는 질문 — 끝난 사유와 멈춘 쓰기(사람 말 이름·도구 이름·인자 요약)를 적고
 // 진행해도 될지 묻는다. 답하면 이어 처리가 이 쓰기만 허락받아 실행한다.
 export function endedEarlyQuestion(why: string, paused: PausedAction[]): string {
-  const lines = paused.slice(0, PAUSED_ACTIONS_MAX).map((a) => {
-    const label = TEST_GATED_LABELS[a.tool];
-    const args = a.args && Object.keys(a.args).length ? JSON.stringify(a.args) : '';
-    const shown = args.length > PAUSED_ARGS_SHOWN_CHARS ? `${args.slice(0, PAUSED_ARGS_SHOWN_CHARS)}…` : args;
-    return `- ${label ? `${label} (\`${a.tool}\`)` : `\`${a.tool}\``}${shown ? ` ${shown}` : ''}`;
-  });
   return (
     `실행이 중간에 끝났습니다(${why}). 그 전에 지금 실행이라 아래 되돌릴 수 없는 쓰기는 하지 않고 멈춰 두었습니다.\n` +
-    `${lines.join('\n')}\n\n진행해도 될까요? 답하시면 이 쓰기만 이어서 처리합니다.`
+    `${actionLines(paused)}\n\n진행해도 될까요? 답하시면 이 쓰기만 이어서 처리합니다.`
   );
+}
+
+// 확인하지 못한 쓰기 안내에 적는 줄 수·인자 길이 — 뒤에 붙는 질문이 잘리지 않게 짧게.
+const UNCONFIRMED_MAX = 5;
+const UNCONFIRMED_ARGS_CHARS = 100;
+
+// WP-3613: 앞 질문에서 확인을 받으려던 쓰기 중 성공이 확인되지 않은 것. 답이 거절했을 수도, 호출 중에 끊겨 실행됐을 수도 있어 「허락했다」
+// 「하지 않았다」로 단정하지 않는다. 이름만 보는 도구는 성공한 호출의 인자가 바뀌었으면 어느 것인지 알 수 없어 그 도구의 것을 모두 적는다. 없으면 빈 글.
+function unconfirmedNote(asked: PausedAction[], done: PausedAction[]): string {
+  let left = [...asked];
+  const unmatched: PausedAction[] = [];
+  for (const d of done) {
+    // 지우기는 게이트와 같은 규칙(takePermit)으로, 이름만 보는 도구는 인자가 똑같을 때만 어느 것인지 안다.
+    const known = checksTarget(d.tool) || left.some((a) => a.tool === d.tool && isDeepStrictEqual(a.args, d.args));
+    if (!known || !takePermit(left, d.tool, d.args)) unmatched.push(d);
+  }
+  const hints: string[] = [];
+  for (const tool of new Set(unmatched.map((d) => d.tool))) {
+    const same = left.filter((a) => a.tool === tool).length;
+    const ran = unmatched.filter((d) => d.tool === tool).length;
+    if (ran >= same) {
+      left = left.filter((a) => a.tool !== tool);
+    } else hints.push(`(\`${tool}\` 은 아래 ${same}건 중 ${ran}건이 실행됐지만 어느 것인지 알 수 없습니다)`);
+  }
+  if (left.length === 0) return '';
+  const rest = left.length > UNCONFIRMED_MAX ? `\n- 외 ${left.length - UNCONFIRMED_MAX}건` : '';
+  return (
+    `앞 질문에서 확인을 받으려던 쓰기 중 실행을 마쳤는지 확인하지 못한 것입니다. 다시 하려면 이미 처리됐는지 먼저 확인하세요.\n` +
+    `${actionLines(left.slice(0, UNCONFIRMED_MAX), UNCONFIRMED_ARGS_CHARS)}${rest}${hints.length ? `\n${hints.join('\n')}` : ''}\n\n`
+  );
+}
+
+// 쓰기 목록 — 사람 말 이름·도구 이름·인자 요약.
+function actionLines(actions: PausedAction[], maxArgs = PAUSED_ARGS_SHOWN_CHARS): string {
+  const lines = actions.slice(0, PAUSED_ACTIONS_MAX).map((a) => {
+    const label = TEST_GATED_LABELS[a.tool];
+    const args = a.args && Object.keys(a.args).length ? JSON.stringify(a.args) : '';
+    const shown = args.length > maxArgs ? `${args.slice(0, maxArgs)}…` : args;
+    return `- ${label ? `${label} (\`${a.tool}\`)` : `\`${a.tool}\``}${shown ? ` ${shown}` : ''}`;
+  });
+  return lines.join('\n');
 }
