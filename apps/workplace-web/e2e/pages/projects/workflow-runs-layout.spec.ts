@@ -6,7 +6,7 @@ import { createProject } from '../../factories/project.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { expectInside, expectStartAligned } from '../../fixtures/layout'
 import { expectNoHorizontalOverflow } from '../../fixtures/mobile.fixture'
-import { measureBox } from '../../fixtures/wait'
+import { measureBox, nextFrame } from '../../fixtures/wait'
 
 const runUser = { id: 3, username: 'kim', name: '김', kind: 'HUMAN' }
 const runNode = (key: string, type: string, extra: object = {}) => ({
@@ -362,6 +362,8 @@ test('workflowRuns_narrow_openFromScrolledList_startsAtTop', { tag: '@layout' },
   await page.goBack()
   await expect(lastRow).toBeVisible()
   await grid.evaluate((el) => { el.scrollTop = 150 })
+  // 화면은 scroll 이벤트에서 자리를 적고 그 이벤트는 다음 프레임에 온다 — 사람이 본 자리가 된 뒤에 떠난다(WP-3594).
+  await nextFrame(page)
   await page.goForward()
   await expect(back).toBeInViewport()
   await page.goBack()
