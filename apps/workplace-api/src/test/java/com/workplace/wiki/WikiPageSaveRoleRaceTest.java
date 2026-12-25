@@ -21,7 +21,7 @@ import com.workplace.wiki.dto.SaveHtmlPageRequest;
 import com.workplace.wiki.dto.SavePageRequest;
 import com.workplace.wiki.dto.WikiPageDetail;
 import com.workplace.wiki.dto.WikiPageShareRequest;
-import com.workplace.wiki.exception.WikiConflictException;
+import com.workplace.wiki.exception.WikiAccessChangingException;
 import com.workplace.wiki.exception.WikiForbiddenException;
 import com.workplace.wiki.exception.WikiPageNotFoundException;
 import com.workplace.wiki.exception.WikiSpaceNotFoundException;
@@ -259,7 +259,7 @@ class WikiPageSaveRoleRaceTest extends IntegrationTestBase {
                           targetId,
                           editor)));
 
-      assertThat(result).isInstanceOf(WikiConflictException.class);
+      assertThat(result).isInstanceOf(WikiAccessChangingException.class);
       assertThat(read().title()).isEqualTo("원래 제목");
     } finally {
       if (changing.get() != null) {

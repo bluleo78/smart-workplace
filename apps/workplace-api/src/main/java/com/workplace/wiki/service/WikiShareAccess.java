@@ -2,7 +2,7 @@ package com.workplace.wiki.service;
 
 import com.workplace.wiki.dto.WikiPageEntryResponse;
 import com.workplace.wiki.dto.WikiShareGrant;
-import com.workplace.wiki.exception.WikiConflictException;
+import com.workplace.wiki.exception.WikiAccessChangingException;
 import com.workplace.wiki.exception.WikiForbiddenException;
 import com.workplace.wiki.exception.WikiPageNotFoundException;
 import com.workplace.wiki.exception.WikiShareForbiddenException;
@@ -140,7 +140,7 @@ public class WikiShareAccess {
    * @return 잠근 뒤 노트가 있는 스페이스 id
    * @throws WikiPageNotFoundException 없는 노트이거나, 기다리는 사이 지워졌을 때. 그 밖의 거절은 {@link #effectiveRole} 과
    *     같다
-   * @throws WikiConflictException 노트가 옮겨 간 스페이스의 권한이 마침 바뀌는 중(409 — 다시 시도)
+   * @throws WikiAccessChangingException 노트가 옮겨 간 스페이스의 권한이 마침 바뀌는 중(409 — 다시 시도)
    */
   public long lockForEdit(long pageId, long userId, String token) {
     long spaceId =
@@ -154,7 +154,7 @@ public class WikiShareAccess {
     effectiveRole(lockedSpaceId, pageId, userId, token, "EDITOR");
     // 새 스페이스에 권한이 없으면 409 가 아니라 위의 404·403 이 먼저다.
     if (!held) {
-      throw new WikiConflictException(pageId);
+      throw new WikiAccessChangingException();
     }
     return lockedSpaceId;
   }

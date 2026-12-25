@@ -1,4 +1,4 @@
-import { isPermanentClientStatus } from '@/lib/api-error'
+import { extractApiErrorCode, isPermanentClientStatus } from '@/lib/api-error'
 import { backoffDelay } from '@/lib/backoff'
 import { toSingleLine } from '@/lib/singleLine'
 
@@ -139,8 +139,14 @@ export const TITLE_RETRY_MAX_MS = 30_000
 /** 같은 제목의 자동 재시도 횟수 상한 — 넘으면 멈추고 blur·언마운트·다음 입력 때 다시 보낸다. */
 export const TITLE_RETRY_MAX_ATTEMPTS = 6
 
-/** 다시 보내도 결과가 같은 실패인가 — 4xx(요청 시간 초과 408·요청 과다 429 제외). 네트워크 오류·5xx 는 일시 실패. */
+/** 노트가 옮겨 간 스페이스의 권한이 바뀌는 중이라 서버가 판정하지 못한 409 의 errors.code(WP-3498) — 잠시 뒤 다시 보내면 된다. */
+export const PAGE_ACCESS_CHANGING_CODE = 'PAGE_ACCESS_CHANGING'
+
+/**
+ * 다시 보내도 결과가 같은 실패인가 — 4xx(요청 시간 초과 408·요청 과다 429·권한이 바뀌는 중 409 제외). 네트워크 오류·5xx 는 일시 실패.
+ */
 export function isPermanentTitleSaveError(err: unknown): boolean {
+  if (extractApiErrorCode(err) === PAGE_ACCESS_CHANGING_CODE) return false
   return isPermanentClientStatus((err as { response?: { status?: number } } | null)?.response?.status)
 }
 

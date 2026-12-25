@@ -239,6 +239,8 @@ public class ProjectNoteSpaceService {
         .distinct()
         .sorted()
         .forEach(spaces::lockForLink);
+    // 공간 행을 기다리는 사이 소유자에서 내려왔거나 내보내졌을 수 있다 — 사람의 역할 변경은 같은 공간 행을 잠그므로 잠근 뒤의 역할로 다시 본다(WP-3498).
+    perms.requireRole(targetSpaceId, callerId, OWNER);
     String type =
         spaces
             .findType(targetSpaceId)

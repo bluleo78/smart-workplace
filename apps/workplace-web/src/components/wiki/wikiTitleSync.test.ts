@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { httpError } from '@/test/httpError'
+
 import {
   createTitleSaver,
   ECHO_WINDOW_MS,
   initTitleSync,
   needsTitleSave,
+  PAGE_ACCESS_CHANGING_CODE,
   TITLE_RETRY_MAX_ATTEMPTS,
   type TitleSyncAction,
   titleSyncReducer,
@@ -234,13 +237,14 @@ describe('createTitleSaver', () => {
   const SLOW_FAIL_MS = 5000
 
   /** send 결과를 호출마다 정해 주는 가짜 저장 — setup·setupSynced 가 함께 쓴다. */
-  function fakeSend(results: ('ok' | 'fail' | 'slow-fail' | 'slow-ok' | 'forbidden')[], sent: string[]) {
+  function fakeSend(results: ('ok' | 'fail' | 'slow-fail' | 'slow-ok' | 'forbidden' | 'access-changing')[], sent: string[]) {
     return (title: string): Promise<unknown> => {
       sent.push(title)
       const r = results.shift() ?? 'ok'
       if (r === 'ok') return Promise.resolve()
       if (r === 'slow-ok') return new Promise((resolve) => setTimeout(resolve, SLOW_OK_MS))
       if (r === 'slow-fail') return new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), SLOW_FAIL_MS))
+      if (r === 'access-changing') return Promise.reject(httpError(409, { errors: { code: PAGE_ACCESS_CHANGING_CODE } }))
       return Promise.reject(r === 'forbidden' ? { response: { status: 403 } } : new Error('network'))
     }
   }
@@ -313,6 +317,14 @@ describe('createTitleSaver', () => {
     expect(errors).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(60_000)
     expect(sent).toHaveLength(3)
+  })
+
+  it('권한이 바뀌는 중이라 거절된 409 는 제목을 포기하지 않고 다시 보낸다(WP-3498)', async () => {
+    const { saver, sent, events } = setup(['access-changing', 'ok'])
+    saver.schedule('제목')
+    await vi.advanceTimersByTimeAsync(1400)
+    expect(sent).toEqual(['제목', '제목'])
+    expect(events).toEqual(['sent:제목', 'failed', 'sent:제목', 'settled'])
   })
 
   it('새 입력 뒤 실패는 다시 알리고, 그 제목의 자동 재시도는 다시 알리지 않는다', async () => {

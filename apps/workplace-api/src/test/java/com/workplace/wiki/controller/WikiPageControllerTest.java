@@ -25,6 +25,7 @@ import com.workplace.wiki.dto.WikiBacklinksResponse;
 import com.workplace.wiki.dto.WikiMentionRef;
 import com.workplace.wiki.dto.WikiPageDetail;
 import com.workplace.wiki.dto.WikiPageKind;
+import com.workplace.wiki.exception.WikiAccessChangingException;
 import com.workplace.wiki.exception.WikiConflictException;
 import com.workplace.wiki.exception.WikiInvalidMoveException;
 import com.workplace.wiki.exception.WikiPageNotFoundException;
@@ -78,7 +79,7 @@ class WikiPageControllerTest extends WebMvcSliceTestBase {
     when(permissionService.getUserPermissions(1L)).thenReturn(Set.of());
   }
 
-  /** stale 버전 저장 → WikiConflictException → 409. */
+  /** stale 버전 저장 → WikiConflictException → 409. 코드 없는 409 가 판 충돌이다. */
   @Test
   void save_staleVersion_returns409() throws Exception {
     when(pageService.save(
@@ -95,7 +96,30 @@ class WikiPageControllerTest extends WebMvcSliceTestBase {
                 .header("Authorization", "Bearer test-token")
                 .contentType("application/json")
                 .content("{\"title\":\"t\",\"body\":\"b\",\"version\":1,\"snapshot\":false}"))
-        .andExpect(status().isConflict());
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.errors.code").doesNotExist());
+  }
+
+  /** WP-3498: 옮겨 간 스페이스의 권한이 바뀌는 중 → 판 충돌과 다른 문구·코드의 409(아무도 먼저 저장하지 않았다). */
+  @Test
+  void save_accessChanging_returns409_withOwnCodeAndMessage() throws Exception {
+    when(pageService.save(
+            anyLong(),
+            anyLong(),
+            org.mockito.ArgumentMatchers.any(SavePageRequest.class),
+            org.mockito.ArgumentMatchers.anyBoolean(),
+            isNull()))
+        .thenThrow(new WikiAccessChangingException());
+
+    mockMvc
+        .perform(
+            put("/api/v1/wiki/pages/7")
+                .header("Authorization", "Bearer test-token")
+                .contentType("application/json")
+                .content("{\"title\":\"t\",\"body\":null,\"version\":null,\"snapshot\":false}"))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.errors.code").value("PAGE_ACCESS_CHANGING"))
+        .andExpect(jsonPath("$.message").value("노트 권한이 바뀌는 중입니다. 잠시 뒤 다시 시도해 주세요"));
   }
 
   /**
