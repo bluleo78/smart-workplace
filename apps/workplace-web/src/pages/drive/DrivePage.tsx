@@ -1,12 +1,14 @@
 import { useQueryClient } from '@tanstack/react-query'
 import axios from 'axios'
 import {
+  ArrowLeft,
   Copy,
   Download,
   FileText,
   Folder,
   FolderInput,
   FolderOpen,
+  FolderPlus,
   FolderX,
   History,
   Link2,
@@ -107,6 +109,7 @@ import { useDriveSpaces } from '../../hooks/queries/useDriveSpaces'
 import { useSetDriveStar } from '../../hooks/queries/useDriveStars'
 import { useDriveTrash } from '../../hooks/queries/useDriveTrash'
 import type { BulkMoveBody, BulkSelection, DriveFile, DriveFolderPathSegment, DriveItemList, DriveTrashItem } from '../../types/drive'
+import { DriveHeaderButton } from './DriveHeaderButton'
 import type { DriveRowEnv, RowTarget } from './DriveListRows'
 import { DriveRowList } from './DriveRowList'
 import { readDroppedTree } from './folderUpload'
@@ -1638,6 +1641,9 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
       <Page.Header
         // 휴지통 화면은 숨은 h1 도 휴지통을 알린다(WP-3258) — 탭 제목과 같은 판정(trash).
         srTitle={srSuffix ? `드라이브 — ${srSuffix}` : '드라이브'}
+        // WP-3514: 데스크톱 풀페이지 머리 줄은 이름 있는 컨테이너 — 480px 보다 좁으면 DriveHeaderButton 이 아이콘으로 줄어든다.
+        // 모바일·채널 서랍에는 컨테이너가 없어 ⋯ 메뉴의 글자가 그대로 보인다.
+        className={headerPath ? '@container/drive-header' : undefined}
         // 데스크톱 풀페이지는 경로를 제목 자리에(§B-1 「위치」, WP-979). 모바일·채널 서랍은 아래 경로 줄을 쓴다.
         leadingGrow={headerPath}
         leading={headerPath ? <Breadcrumb items={pathItems} renderItem={renderPathItem} aria-label="폴더 경로" data-testid="drive-breadcrumb" /> : undefined}
@@ -1646,43 +1652,38 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         actions={
           <>
             {/* WP-3100 헤더 단추 높이 통일 — 링크 복사는 className size-8 이 twMerge 로 기본 size-9(36px) 를 덮고, 새 폴더·업로드·휴지통은 원시 button(30·28px) 대신
-                공용 Button(sm)=h-8(32px) 를 쓴다. 업로드만 variant 를 넘기지 않아 기본 유색(bg-primary) 을 유지한다. */}
+                공용 Button(sm)=h-8(32px) 를 감싼 DriveHeaderButton 을 쓴다(WP-3514 — 좁으면 아이콘 단추). 업로드만 variant 를 넘기지 않아 기본 유색(bg-primary) 을 유지한다. */}
             {!isMobile && folderShareTarget && <CopyLinkButton target={folderShareTarget} className="size-8" />}
             {canCreateHere && (
-              <Button
-                type="button"
+              <DriveHeaderButton
+                icon={FolderPlus}
+                label="새 폴더"
                 variant="outline"
-                size="sm"
                 onClick={onNewFolder}
                 data-testid="drive-new-folder"
                 disabled={!!space?.archived}
-              >
-                새 폴더
-              </Button>
+              />
             )}
             {/* 업로드 중엔 휴지통 화면이어도 진행 표시를 남긴다 — 패널의 「취소」가 무엇을 취소하는지 보이게(WP-1101). 올리는 중이라 눌리지 않는다.
                 진행률·취소는 오른쪽 아래 업로드 패널이 맡는다(WP-1531). */}
             {(canCreateHere || uploadQueue.busy) && (
-              <Button
-                type="button"
-                size="sm"
+              <DriveHeaderButton
+                icon={Upload}
+                label={uploadQueue.busy ? '업로드 중…' : '업로드'}
+                busy={uploadQueue.busy}
                 onClick={openUploadPicker}
                 data-testid="drive-upload"
                 disabled={uploadQueue.busy || !!space?.archived}
-              >
-                {uploadQueue.busy ? '업로드 중…' : '업로드'}
-              </Button>
+              />
             )}
             <input ref={fileInput} type="file" multiple hidden onChange={onUpload} data-testid="file-input" />
-            <Button
-              type="button"
+            <DriveHeaderButton
+              icon={trash != null ? ArrowLeft : Trash2}
+              label={trash != null ? '← 드라이브' : '휴지통'}
               variant="outline"
-              size="sm"
               onClick={trash != null ? closeTrash : openTrash}
               data-testid="trash-toggle"
-            >
-              {trash != null ? '← 드라이브' : '휴지통'}
-            </Button>
+            />
           </>
         }
       />

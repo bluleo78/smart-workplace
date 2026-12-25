@@ -1,7 +1,7 @@
 // top-center-dock.spec.ts — 좁은 본문에서 상단 가운데 검색·「?」(·AI 칩)가 헤더 안으로 들어가는 마지막 밀도 단계(WP-1611)의 브라우저 판정.
 // 도움말 패널을 연 채 1024~1280px 이슈 상세에서, 떠 있는 틀이 min() 항에 밀려 브레드크럼(이슈 키)을 덮던 회귀를 잡는다.
 // jsdom 이 잴 수 없는 기하(실제 상자 교차)만 본다 — 단계 순서·이력은 headerDensity.test.ts 가 지킨다.
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 
 import { createChatThread } from '../../factories/chat.factory'
 import { createUser } from '../../factories/auth.factory'
@@ -12,6 +12,8 @@ import { restoreAnimations } from '../../fixtures/animations'
 import { mockApi } from '../../fixtures/api-mock'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { mockHelpBundle } from '../../fixtures/help-bundle-mock'
+import { expectInside } from '../../fixtures/layout'
+import { measureBox } from '../../fixtures/wait'
 
 /** 이슈 상세(WP-7)에 필요한 조회를 모두 막는다 — page-frame.spec 의 이슈 상세 목과 같은 구성. 프로젝트 이름은 길게 둬 경로가 자리를 다툰다. */
 async function gotoIssue(page: Page) {
@@ -127,6 +129,34 @@ async function expectNoCollision(page: Page, ai: boolean) {
   }).toPass()
 }
 
+/** 상단 칩으로 AI 사이드 패널을 연다(top-center.spec·help-panel.spec 과 같은 방식). */
+async function openAiPanel(page: Page) {
+  await page.getByTestId('chat-launcher').click()
+  await expect(page.getByTestId('ai-side-panel')).toBeVisible()
+}
+
+/**
+ * 드라이브 머리 줄 단추가 잘리지 않고 눌리는지(WP-3514) — 오른쪽 끝이 헤더 안이고, 32×32 이상이며,
+ * 왼쪽 끝·가운데·오른쪽 끝(2px 안쪽)에 실제로 그려진 것이 그 단추다(잘리거나 덮인 부분은 점 판정에 걸리지 않는다).
+ */
+async function expectHeaderButtonFits(button: Locator, name: string) {
+  await expect(async () => {
+    await expectInside(button, button.page().getByTestId('page-header'), 0.5)
+    const result = await button.evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      const y = r.top + r.height / 2
+      return {
+        width: r.width,
+        height: r.height,
+        hits: [r.left + 2, r.left + r.width / 2, r.right - 2].map((x) => el.contains(document.elementFromPoint(x, y))),
+      }
+    })
+    expect(result.width, `${name} 폭`).toBeGreaterThanOrEqual(32)
+    expect(result.height, `${name} 높이`).toBeGreaterThanOrEqual(32)
+    expect(result.hits, `${name} 왼쪽·가운데·오른쪽 지점이 눌린다`).toEqual([true, true, true])
+  }).toPass()
+}
+
 /** 넓은 폭에서는 가운데 떠 있는 틀로 보인다 — 숨김 표식이 없고, 단추가 헤더 밖, 앱 셸 안(레일과 본문 사이의 [data-ai-chip])에 있다. */
 async function expectFloating(page: Page) {
   const frame = page.locator('[data-ai-chip]')
@@ -165,6 +195,49 @@ for (const ai of [true, false]) {
       await openHelpPanel(page)
       await expectNoCollision(page, ai)
       await expect(page.getByTestId('page-header').getByTestId('global-search-toggle')).toBeVisible()
+    })
+
+    // WP-3514: 패널을 열면 머리 줄이 좁아지고, 비서가 있으면 AI·검색·「?」까지 헤더에 들어와 오른쪽 끝 휴지통이 잘렸다.
+    // AI 패널은 비서가 있어야 열 수 있다.
+    for (const panel of ai ? (['도움말', 'AI', '도움말·AI'] as const) : (['도움말'] as const)) {
+      test(`1024px 드라이브 + ${panel} 패널 — 머리 줄 단추가 잘리지 않고 눌린다`, async ({ authenticatedPage: page }) => {
+        await page.setViewportSize({ width: 1024, height: 900 })
+        await gotoDrive(page)
+        if (panel !== 'AI') await openHelpPanel(page)
+        if (panel !== '도움말') await openAiPanel(page)
+        for (const id of ['copy-link-button', 'drive-new-folder', 'drive-upload', 'trash-toggle']) {
+          await expectHeaderButtonFits(page.getByTestId(id), id)
+        }
+        await expectNoCollision(page, ai)
+      })
+    }
+
+    test('1024px 드라이브 휴지통 + 도움말 패널 — 「← 드라이브」가 잘리지 않고 눌린다', async ({ authenticatedPage: page }) => {
+      await page.setViewportSize({ width: 1024, height: 900 })
+      await page.route((u) => u.pathname === '/api/v1/drive/spaces/1/trash', (r) => r.fulfill({ json: { items: [] } }))
+      await gotoDrive(page)
+      await openHelpPanel(page)
+      await page.getByTestId('trash-toggle').click()
+      await expect(page.getByTestId('trash-view')).toBeVisible()
+      // 아이콘으로 줄어도 접근 이름은 글자 그대로다.
+      const back = page.getByTestId('page-header').getByRole('button', { name: '← 드라이브' })
+      await expectHeaderButtonFits(back, '← 드라이브')
+      // 잘리지 않는 폭이어도 좁은 머리 줄에서는 다른 단추처럼 아이콘(32px)으로 줄어 있다.
+      expect((await measureBox(back, '← 드라이브')).width, '← 드라이브 폭').toBeLessThanOrEqual(33)
+      await expectNoCollision(page, ai)
+    })
+
+    test('1024px 드라이브 패널 닫힘 — 머리 줄은 글자 단추 그대로다', async ({ authenticatedPage: page }) => {
+      await page.setViewportSize({ width: 1024, height: 900 })
+      await gotoDrive(page)
+      for (const [id, label] of [['drive-new-folder', '새 폴더'], ['drive-upload', '업로드'], ['trash-toggle', '휴지통']]) {
+        const button = page.getByTestId(id)
+        await expect(async () => {
+          expect((await measureBox(button, id)).width, `${id} 폭`).toBeGreaterThanOrEqual(50)
+          // 화면에서 숨긴(sr-only) 글자 칸은 폭 1px 다 — 보이는 글자인지 폭으로 가린다.
+          expect((await measureBox(button.getByText(label, { exact: true }), `${label} 글자 칸`)).width, `${label} 글자 칸 폭`).toBeGreaterThan(20)
+        }).toPass()
+      }
     })
 
     test('1440px 패널 닫힘 — 가운데 떠 있는 틀로 보인다', async ({ authenticatedPage: page }) => {
