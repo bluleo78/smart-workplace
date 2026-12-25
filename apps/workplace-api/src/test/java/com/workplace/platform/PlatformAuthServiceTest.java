@@ -9,6 +9,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.workplace.auth.exception.InvalidCredentialsException;
 import com.workplace.auth.exception.InvalidTokenException;
+import com.workplace.auth.service.AuthService;
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.platform.dto.PlatformLoginRequest;
 import com.workplace.platform.exception.PlatformAccessDeniedException;
@@ -34,6 +35,7 @@ class PlatformAuthServiceTest extends IntegrationTestBase {
   private static final String RAW_PASSWORD = "Platform1!";
 
   @Autowired PlatformAuthService platformAuthService;
+  @Autowired AuthService authService;
   @Autowired JwtTokenProvider jwtTokenProvider;
   @Autowired PasswordEncoder passwordEncoder;
   @Autowired DSLContext dsl;
@@ -135,6 +137,26 @@ class PlatformAuthServiceTest extends IntegrationTestBase {
     assertThatThrownBy(() -> platformAuthService.refresh(tenantRefresh))
         .isInstanceOf(InvalidTokenException.class)
         .hasMessageContaining("운영자 토큰");
+  }
+
+  /**
+   * 평면 교차 차단(반대 방향): 운영자 refresh 토큰으로 일반 refresh 시도 → 거부. 거부가 토큰을 회전·폐기하지 않아 같은 토큰으로 운영자 갱신은 그대로
+   * 되어야 한다.
+   */
+  @Test
+  void tenantRefresh_platformRefreshToken_isRejectedAndKeepsPlatformSession() {
+    String username = createHumanUser("admin", true, true);
+    String platformRefresh =
+        platformAuthService.login(new PlatformLoginRequest(username, RAW_PASSWORD)).refreshToken();
+
+    assertThatThrownBy(() -> authService.refresh(platformRefresh))
+        .isInstanceOf(InvalidTokenException.class);
+
+    // 이미 폐기된 토큰도 grace(2초) 안이면 갱신되므로, 거절이 토큰을 건드렸다면 드러나도록 grace 를 먼저 만료시킨다.
+    expireRefreshGrace();
+    PlatformAuthService.PlatformLoginResult refreshed =
+        platformAuthService.refresh(platformRefresh);
+    assertThat(jwtTokenProvider.isPlatformToken(refreshed.accessToken())).isTrue();
   }
 
   @Test

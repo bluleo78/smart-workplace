@@ -277,6 +277,11 @@ public class AuthService {
   /** 재사용(탈취 의심)으로 family 를 폐기한 뒤 던지는 401 은 롤백하지 않는다(WP-819) — 폐기가 남아야 훔친 토큰으로 받은 새 토큰도 끊긴다. */
   @Transactional(noRollbackFor = RefreshTokenReuseException.class)
   public TokenResponse refresh(String rawRefreshToken) {
+    // 평면 교차 차단: 운영자 콘솔 refresh 토큰으로 일반 토큰을 발급받는 것을 가장 먼저 거부한다(PlatformAuthService.refresh 의 반대 방향).
+    // 행을 건드리기 전이라 거절된 뒤에도 운영자 세션은 그대로 산다(WP-3484).
+    if (jwtTokenProvider.isPlatformToken(rawRefreshToken)) {
+      throw new InvalidTokenException("유효하지 않은 토큰입니다. 다시 로그인해 주세요.");
+    }
     if (!jwtTokenProvider.validateRefreshToken(rawRefreshToken)) {
       // 만료되었거나 유효하지 않은 리프레시 토큰 — 한국어 메시지 반환
       throw new InvalidTokenException("유효하지 않거나 만료된 토큰입니다.");
