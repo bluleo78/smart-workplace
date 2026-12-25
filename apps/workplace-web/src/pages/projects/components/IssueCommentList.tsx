@@ -19,7 +19,6 @@ import { renderIssueKeyRef } from '@/components/issues/renderIssueKeyRef';
 import { countApiImages, withImagePlaceholders } from '@/components/mentions/apiImageSegments';
 import { IssueMentionChip } from '@/components/mentions/IssueMentionChip';
 import { messagePlainText, type RenderMention } from '@/components/mentions/parseMessageSegments';
-import { RichInput } from '@/components/mentions/RichInput';
 import { type MentionCandidate, type MentionUser, toMentionUser } from '@/components/mentions/types';
 import type { MobileSheetAction } from '@/components/mobile/MobileActionSheet';
 import { TouchRowActionsMenu } from '@/components/mobile/TouchRowActionsMenu';
@@ -42,7 +41,6 @@ import { openSendToChat } from '@/lib/sendToChat';
 import type { ShareTarget } from '@/lib/shareTarget';
 import { cn } from '@/lib/utils';
 
-import { uploadIssueImage } from '../../../api/issueImages';
 import { commentReactorSource } from '../../../hooks/queries/commentReactorSource';
 import { useAppHosts } from '../../../hooks/queries/useAppLinks';
 import { useDeleteComment, useUpdateComment } from '../../../hooks/queries/useIssueComments';
@@ -53,12 +51,13 @@ import { type ActivityOrder, DEFAULT_ACTIVITY_ORDER, orderActivity } from '../..
 import { handleApiError } from '../../../lib/api-error';
 import { copyToClipboard } from '../../../lib/copyToClipboard';
 import { formatDateTimeMinute } from '../../../lib/formatters';
+import { editCommentDraftKey, writeCommentDrafts } from '../../../lib/issueCommentDraft';
 import { issueCommentPath } from '../../../lib/issueCommentLink';
-import { commentOverLimitMessage, ISSUE_BODY_MAX_LENGTH } from '../../../lib/validations/issue';
 import type { IssueCommentResponse } from '../../../types/issue';
 import type { MentionResponse } from '../../../types/messaging';
 import { AddReactionButton, CommentReactions } from './CommentReactions';
 import { IssueCommentComposer } from './IssueCommentComposer';
+import { IssueCommentEditor } from './IssueCommentEditor';
 
 /**
  * 코멘트 한 개의 멘션 이름표(WP-1095). 서버가 그 본문에서 풀어 준 멘션을 먼저 두고, 거기 없는 id 만 프로젝트 멤버에서 더한다(id 하나에 이름표
@@ -106,6 +105,7 @@ const CommentItem = memo(function CommentItem({
   canReact,
   touch,
   currentUserId,
+  tenantId,
   onOpenReactors,
   highlighted = false,
 }: {
@@ -126,6 +126,8 @@ const CommentItem = memo(function CommentItem({
   // 폭에 따라 시트(<1024)/드롭다운(≥1024)을 연다. 삭제 확인창은 메뉴 밖에서 state 로 연다(메뉴가 닫혀도 유지).
   touch: boolean;
   currentUserId: number;
+  // 지금 워크스페이스 — 삭제 뒤 수정 초안 키를 만든다(WP-3472). 행이 컨텍스트를 구독하지 않게 값만 받는다.
+  tenantId: number | null;
   // 반응자 전체 보기 열기(데스크톱 호버 카드 모두 보기) — 오버레이는 목록이 하나만 가진다(WP-504).
   // 목록의 안정적 콜백을 그대로 받으되 대상 코멘트 id 를 함께 받는다 — 감싸기는 이 컴포넌트 안에서만 해야
   // 목록 맵이 매 렌더 새 클로저를 만들지 않아 memo 가 무력화되지 않는다(WP-2073).
@@ -203,6 +205,8 @@ const CommentItem = memo(function CommentItem({
   const handleDelete = async () => {
     try {
       await remove.mutateAsync(comment.id);
+      // 지운 코멘트를 고치던 초안은 다시 열 곳이 없다 — 함께 지운다(WP-3472).
+      writeCommentDrafts(editCommentDraftKey({ userId: currentUserId, tenantId }, projectKey, issueNumber, comment.id), []);
       toast.success('코멘트를 삭제했습니다');
     } catch (e) {
       handleApiError(e, '코멘트 삭제에 실패했습니다');
@@ -378,26 +382,14 @@ const CommentItem = memo(function CommentItem({
       {/* 본문: 편집 모드면 인라인 RichInput(@멘션), 아니면 멘션 칩 포함 텍스트 */}
       <div className="px-2.5 py-1.5 md:px-3 md:py-2">
         {editing ? (
-          <RichInput
-            ariaLabel="코멘트 수정"
-            // 코멘트 수정칸도 본문 글자 크기(WP-2269).
-            bodyText
-            members={mentionCandidates}
-            initialBody={comment.body}
-            initialMentions={commentMentionUsers}
-            onSubmit={handleSave}
+          <IssueCommentEditor
+            comment={comment}
+            projectKey={projectKey}
+            issueNumber={issueNumber}
+            mentionUsers={commentMentionUsers}
+            mentionCandidates={mentionCandidates}
+            onSave={handleSave}
             onCancel={() => setEditing(false)}
-            submitLabel="저장"
-            // 내용을 비우면 「저장」을 막는다 — 활성인데 눌러도 아무 반응이 없었다(WP-1552). 새 코멘트 입력과 같은 규칙.
-            disableWhenEmpty
-            maxLength={ISSUE_BODY_MAX_LENGTH}
-            overLimitMessage={commentOverLimitMessage}
-            autoFocus
-            inputTestId="issue-comment-edit-input"
-            submitTestId="issue-comment-edit-save"
-            cancelTestId="issue-comment-edit-cancel"
-            // WP-362: 기존 이미지는 원래 자리에 썸네일로 복원되고, 새로 붙여넣을 수도 있다.
-            imageUpload={(file) => uploadIssueImage(projectKey, file)}
           />
         ) : (
           /* WP-254·WP-1015: 사람·AI 코멘트 모두 마크다운(제목·굵게·목록·표·코드·링크)으로 렌더 — 웹 입력과 MCP·API 원문이 같은 모습이다
@@ -565,7 +557,8 @@ export function IssueCommentList({
   /** 새 코멘트를 올렸다(본문) — 워크플로우 배너의 「답으로 보내기」용(WP-1989). */
   onBodyPosted?: (body: string) => void;
 }) {
-  const { user } = useAuth();
+  const { user, activeTenant } = useAuth();
+  const tenantId = activeTenant?.tenantId ?? null;
   const currentUserId = user?.id ?? 0;
   const isCoarse = useIsCoarsePointer();
   const isMobile = useIsMobile();
@@ -796,6 +789,7 @@ export function IssueCommentList({
             canReact={canReact}
             touch={touch}
             currentUserId={currentUserId}
+            tenantId={tenantId}
             // 목록의 openReactors 는 useCallback 안정 참조 — 맵에서 감싸면 매 렌더 새 클로저가 되어 memo 가 무력화된다(WP-2073).
             // id 묶음은 각 행 CommentItem 안에서만 한다.
             onOpenReactors={openReactors}

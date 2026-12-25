@@ -7,6 +7,7 @@ import { http, HttpResponse } from 'msw'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { editCommentDraftKey, readCommentDrafts, writeCommentDrafts } from '@/lib/issueCommentDraft'
 import { setRichText } from '@/test/kits/projects/issueDetailRef'
 import { server } from '@/test/msw/server'
 import { renderWithProviders } from '@/test/renderWithProviders'
@@ -861,5 +862,18 @@ describe('IssueCommentList — 삭제 확인 문구는 열릴 때만 만든다 (
     await userEvent.setup().click(screen.getByRole('button', { name: '코멘트 삭제' }))
 
     expect(await screen.findByRole('alertdialog')).toHaveTextContent('"짧은 코멘트" 코멘트를 정말 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.')
+  })
+})
+
+describe('IssueCommentList — 수정 초안 (WP-3472)', () => {
+  it('코멘트를 지우면 그 코멘트의 수정 초안도 지운다', async () => {
+    const key = editCommentDraftKey({ userId: 1, tenantId: 1 }, 'WP', 1, 1)
+    writeCommentDrafts(key, [{ text: '고치던 글', mentions: [] }])
+    renderList([createComment({ id: 1, authorKind: 'HUMAN', authorId: 1 })])
+
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: '코멘트 삭제' }))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '삭제' }))
+    await waitFor(() => expect(readCommentDrafts(key)).toEqual([]))
   })
 })

@@ -45,6 +45,15 @@ test('로그아웃하면 이슈 본문 초안(옛 키 포함)이 지워지고 �
   expect(window.localStorage.getItem('theme')).toBe('dark')
 })
 
+// WP-3472 — 등록하지 않은 코멘트 초안(새 작성칸·수정칸)도 로그아웃 때 지워져야 한다.
+test('로그아웃하면 코멘트 초안이 지워진다', async () => {
+  window.localStorage.setItem('issue-comment-draft:new:1:-:WP:1', '{"v":1,"entries":[]}')
+  window.localStorage.setItem('issue-comment-draft:edit:1:-:WP:1:7', '{"v":1,"entries":[]}')
+  const view = renderPage('/', { handlers: loginPageHandlers })
+  await logoutViaRail(view)
+  expect(Object.keys(window.localStorage).filter((k) => k.startsWith('issue-comment-draft:'))).toEqual([])
+})
+
 test('로그아웃하면 이 탭의 워크플로우 초안을 지우고 다른 세션 값은 남긴다', async () => {
   window.sessionStorage.setItem('workflow-drafts:1:none:7', JSON.stringify([[42, { edit: { yaml: '초안' }, conflict: false }]]))
   window.sessionStorage.setItem('workflow-drafts:1:3:7', JSON.stringify([[43, { edit: { yaml: '다른 테넌트' }, conflict: false }]]))
