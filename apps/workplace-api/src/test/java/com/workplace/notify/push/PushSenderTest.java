@@ -144,6 +144,23 @@ class PushSenderTest extends ExternalClientMockedTestBase {
     verify(gateway, never()).deliver(eq(ep), any(), anyMap());
   }
 
+  /** 발송 전 검사는 지났지만 접속 순간 내부 주소로 풀린 경우(DNS 재바인딩) — 발송 전 BLOCKED 와 같게 바로 삭제한다. */
+  @Test
+  void send_blockedAtConnect_deletesImmediately(CapturedOutput output) {
+    String ep = addSub();
+    when(gateway.deliver(eq(ep), any(), anyMap()))
+        .thenReturn(new PushGateway.Result(PushGateway.BLOCKED, ""));
+
+    sender.send(List.of(user), msg());
+
+    assertThat(subs.findOwner(ep)).isEmpty();
+    verify(gateway).deliver(eq(ep), any(), anyMap());
+    assertThat(output)
+        .contains("[push] 접속 순간 내부 주소로 풀려")
+        .contains("host=203.0.113.10")
+        .doesNotContain(ep.substring(ep.lastIndexOf('/')));
+  }
+
   @Test
   void send_oneSubscriptionThrows_othersStillDelivered() {
     // 잘못 저장된 키(검증 우회 데이터) — 길이부터 틀린 값은 EcKeys.decodePublic 에서, 길이는 맞지만 곡선 위에 없는 값은
