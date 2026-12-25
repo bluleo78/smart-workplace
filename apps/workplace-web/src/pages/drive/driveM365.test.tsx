@@ -1586,4 +1586,22 @@ describe('끊김·목록 조회 실패(WP-3565)', () => {
     expect(await screen.findByRole('dialog')).toHaveTextContent('뒤쪽.docx')
     expect(screen.queryByTestId('drive-m365-error')).toBeNull()
   })
+
+  test('권한 요청 안내는 다시 조회하는 동안에도 그대로다', async () => {
+    const hold = gate()
+    let calls = 0
+    const { queryClient } = renderAll('/drive/m365/drives/b!t1?account=7', [
+      http.get('/api/v1/drive/m365/drives/:driveId/children', async () => {
+        if (++calls > 1) await hold.promise
+        return HttpResponse.json({ message: 'x', errors: { code: 'SHAREPOINT_CONSENT_REQUIRED' } }, { status: 409 })
+      }),
+    ])
+    expect(await screen.findByRole('button', { name: '권한 요청' })).toBeInTheDocument()
+
+    act(() => void queryClient.refetchQueries({ type: 'active', predicate: (q) => q.state.status === 'error' }))
+    await waitFor(() => expect(calls).toBe(2))
+    expect(screen.getByRole('button', { name: '권한 요청' })).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-m365-error')).toBeNull()
+    act(() => hold.release())
+  })
 })

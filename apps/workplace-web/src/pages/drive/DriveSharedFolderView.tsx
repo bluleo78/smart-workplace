@@ -21,7 +21,7 @@ import { driveKeys } from '@/hooks/queries/driveKeys'
 import { useSharedWithMe } from '@/hooks/queries/useSharedWithMe'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useIsMobile } from '@/hooks/useIsMobile'
-import { useListUnavailable } from '@/hooks/useListUnavailable'
+import { useListUnavailable, useListUnavailableKind } from '@/hooks/useListUnavailable'
 import { resolveSharedTarget, SHARED_CLOSED_MESSAGE } from '@/lib/driveSharedWithMe'
 import { cn } from '@/lib/utils'
 import type { SharedWithMeItem } from '@/types/drive'
@@ -73,9 +73,9 @@ export function DriveSharedFolderView() {
   if (errorProps) {
     return (
       <>
-        {/* 끊김 안내 읽기(WP-3565). */}
-        <ListPausedStatus paused={paused} />
         <LoadErrorState {...errorProps} testId="drive-shared-error" />
+        {/* 끊김 안내 읽기(WP-3565) — 초점을 옮길 기준(안내의 앞 형제)이 되지 않게 안내 뒤에 둔다. */}
+        <ListPausedStatus paused={paused} />
       </>
     )
   }
@@ -125,12 +125,10 @@ function SharedFolderGate({ item, token }: { item: SharedWithMeItem; token: stri
     gcTime: 0,
   })
 
-  const { paused, errorProps } = useListUnavailable(info, `${item.shareLinkId}:${token}`, '공유 폴더를 열지 못했습니다')
+  const { paused, errorProps, kind: status } = useListUnavailableKind(info, `${item.shareLinkId}:${token}`, '공유 폴더를 열지 못했습니다', statusOf)
 
   // 실패 먼저 — 다시 시도하면 status 가 pending 으로 돌아가 안내·초점을 잃는다(WP-881·WP-1788, lib/queryFailure).
   if (errorProps) {
-    // 끊김(WP-3565)은 상태 코드와 무관하게 끊김 안내 — 실패일 때만 코드로 가른다.
-    const status = errorProps.muted ? null : statusOf(info.error)
     // 막힘(폐기·만료·없음)과 다른 워크스페이스(403)는 안내 + 「공유받은 항목으로」, 그 밖은 다시 시도.
     const closed = status === 410 || status === 404
     if (closed || status === 403) {
@@ -146,8 +144,8 @@ function SharedFolderGate({ item, token }: { item: SharedWithMeItem; token: stri
     // 막다른 화면이 되지 않게 「공유받은 항목으로」는 함께 둔다.
     return (
       <>
-        <ListPausedStatus paused={paused} />
         <LoadErrorState {...errorProps} testId="drive-shared-folder-error" />
+        <ListPausedStatus paused={paused} />
         <div className="flex justify-center pb-8">
           <BackToSharedLink />
         </div>

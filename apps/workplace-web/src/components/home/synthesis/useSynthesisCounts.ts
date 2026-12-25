@@ -6,6 +6,7 @@ import { useMyIssueDues } from '@/hooks/queries/useMyIssueDues'
 import { flattenNotificationPages, useNotifications } from '@/hooks/queries/useNotifications'
 import { useVisibleCalendarEvents } from '@/hooks/queries/useVisibleCalendarEvents'
 import { onTodayEvents, todayRange } from '@/lib/calendarRange'
+import { pausedWithoutData } from '@/lib/queryFailure'
 
 import { computeSynthesisCounts } from './computeSynthesisCounts'
 import { dateFromKey, dueQueryFrom, dueQueryTo } from './synthesisDates'
@@ -19,8 +20,8 @@ export interface SynthesisCountCell {
   error: boolean
 }
 
-/** KPI 5종 건수. 하나라도 로딩 중이면 loading(한 줄 스켈레톤), 실패한 칸만 error. */
-export function useSynthesisCounts(): { loading: boolean; cells: SynthesisCountCell[] } {
+/** KPI 5종 건수. 하나라도 로딩 중이면 loading(한 줄 스켈레톤), 받기 전에 끊겨 멈췄으면 paused(WP-3565 — 이때 loading 은 끝나지 않을 수 있다), 실패한 칸만 error. */
+export function useSynthesisCounts(): { loading: boolean; paused: boolean; cells: SynthesisCountCell[] } {
   // 「오늘」 은 내 작업 위젯과 같은 서버(워크스페이스) 날짜(WP-2564). 값이 없으면 로컬 날짜.
   const { todayKey, ready: todayReady, localKey } = useSynthesisToday()
   // 오늘 일정 범위·거르기는 SynthesisLayer 와 같은 기기 날짜 키로 — 같은 쿼리 키로 합쳐지고 자정 직후에도 두 위젯이 같은 날을 본다(WP-2574 리뷰 후속).
@@ -34,7 +35,9 @@ export function useSynthesisCounts(): { loading: boolean; cells: SynthesisCountC
   const messaging = useMessagingSummary()
 
   // 기준일(서버 오늘)이 확정되기 전에는 마감 조회를 보류하므로 로딩으로 둔다 — 로컬 날짜로 센 값이 바뀌는 점프 방지.
-  const loading = !todayReady || [dues, notifs, mail, events, messaging].some((q) => q.isLoading)
+  const queries = [dues, notifs, mail, events, messaging]
+  const loading = !todayReady || queries.some((q) => q.isLoading)
+  const paused = queries.some((q) => pausedWithoutData(q))
   const counts = computeSynthesisCounts({
     dues: dues.data ?? [],
     notifications: flattenNotificationPages(notifs.data?.pages),
@@ -51,5 +54,5 @@ export function useSynthesisCounts(): { loading: boolean; cells: SynthesisCountC
     { key: 'event', short: '일정', count: counts.event, error: events.isError },
     { key: 'chat', short: '확인', count: counts.chat, error: messaging.isError },
   ]
-  return { loading, cells }
+  return { loading, paused, cells }
 }

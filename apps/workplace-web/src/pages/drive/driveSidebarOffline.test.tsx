@@ -1,14 +1,18 @@
-// 드라이브 사이드바의 공간 목록 — 연결이 끊긴 채 열면 빈 목록이 아니라 끊김을 알린다(WP-3565). 화면 컴포넌트 테스트(renderScreen).
+// 드라이브 사이드바의 공간 목록과 첫 화면(/drive) — 연결이 끊긴 채 열면 빈 목록·빈 본문이 아니라 끊김을 알린다(WP-3565). 화면 컴포넌트 테스트(renderScreen).
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import { Link, Route, Routes } from 'react-router-dom'
 import { describe, expect, test } from 'vitest'
 
 import { DriveSidebar } from '@/components/drive/DriveSidebar'
+import { driveKeys } from '@/hooks/queries/driveKeys'
 import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { gate } from '@/test/loadErrorRetry'
-import { controlOnline } from '@/test/offline'
+import { controlOnline, pausedStatuses } from '@/test/offline'
 import { renderScreen } from '@/test/renderScreen'
 import type { DriveSpace } from '@/types/drive'
+
+import { DriveIndexRedirect } from './DriveIndexRedirect'
 
 const space: DriveSpace = { id: 1, name: '디자인팀', type: 'TEAM', ownerId: 1, role: 'VIEWER', archived: false, createdAt: '2024-01-01T00:00:00Z' }
 
@@ -46,5 +50,34 @@ describe('드라이브 사이드바 — 연결이 끊긴 채 열기(WP-3565)', (
     await act(async () => { hold.release() })
     expect(await screen.findByTestId('drive-space-list')).toHaveTextContent('디자인팀')
     expect(screen.queryByTestId('drive-spaces-error')).toBeNull()
+  })
+})
+
+describe('드라이브 첫 화면 — 연결이 끊긴 채 열기(WP-3565)', () => {
+  const { goOffline, goOnline } = controlOnline()
+
+  test.each([
+    { name: '받은 공간 목록이 없으면', cached: false },
+    { name: '캐시된 공간 목록이 있어도', cached: true },
+  ])('$name 빈 본문 대신 끊김을 알리고, 다시 연결되면 공간으로 옮긴다', async ({ cached }) => {
+    goOffline()
+    // 캐시가 있는 경우를 위해 화면을 그리기 전에 넣는다 — 첫 화면은 다른 주소에서 옮겨 온다.
+    const { queryClient, location, user } = renderScreen(
+      <Routes>
+        <Route path="/start" element={<Link to="/drive">드라이브</Link>} />
+        <Route path="/drive" element={<DriveIndexRedirect />} />
+        <Route path="*" element={null} />
+      </Routes>,
+      { path: '/start', handlers: [http.get('/api/v1/drive/spaces', () => HttpResponse.json([space]))] },
+    )
+    if (cached) queryClient.setQueryData(driveKeys.spaces(), [space])
+    await user.click(screen.getByRole('link', { name: '드라이브' }))
+
+    expect(await screen.findByTestId('drive-index-error')).toHaveTextContent(LIST_PAUSED_LABEL)
+    await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
+    expect(location()).toBe('/drive')
+
+    goOnline()
+    await waitFor(() => expect(location()).toBe('/drive/spaces/1'))
   })
 })

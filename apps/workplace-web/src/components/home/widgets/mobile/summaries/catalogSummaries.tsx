@@ -14,11 +14,9 @@ import { useMyChannels } from '@/hooks/queries/useMyChannels'
 import { useProjects } from '@/hooks/queries/useProjects'
 import { useWidgetSavedView } from '@/hooks/queries/useWidgetSavedView'
 import { useWikiSpaces } from '@/hooks/queries/useWikiSpaces'
-import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { channelHashName } from '@/lib/channelHashName'
 import { parseContactTypeFilter } from '@/lib/contactTypeFilter'
 import { mailDisplaySubject } from '@/lib/mailConfidentialSubject'
-import { pausedWithoutData } from '@/lib/queryFailure'
 import type { MailFolder } from '@/types/mailMessage'
 
 import { mailSender } from '../../dashboard/bodyRules'
@@ -35,32 +33,33 @@ export function IssueListSummary({ params, render }: MobileSummaryProps) {
 
   if (saved.viewMode) {
     // 로딩·오류 판정은 데스크톱과 같다 — 뷰 목록을 받는 중이거나 결과를 기다리는 중이면 로딩, 어느 조회든 실패면 오류.
-    if (saved.status === 'error') return render({ status: 'error' })
-    if (saved.status === 'loading') return render({ status: 'loading' })
-    if (saved.status === 'missing') {
-      return render({
+    const state = { isLoading: saved.status === 'loading', isError: saved.status === 'error', paused: saved.paused }
+    return summarize(render, [state], () => {
+      if (saved.status === 'missing') {
+        return {
+          status: 'ready',
+          text: (
+            <>
+              <Muted>뷰를 찾을 수 없음</Muted> <Muted>설정에서 다른 뷰를 고르세요</Muted>
+            </>
+          ),
+        }
+      }
+      const items = saved.items ?? []
+      const top = items[0]
+      if (!top) return { status: 'ready', text: <Muted>이슈 없음</Muted> }
+      return {
         status: 'ready',
-        text: (
-          <>
-            <Muted>뷰를 찾을 수 없음</Muted> <Muted>설정에서 다른 뷰를 고르세요</Muted>
-          </>
+        count: items.length,
+        // 뷰 결과는 첫 쪽만 받는다 — 서버가 더 있다고 하면 「N+」(데스크톱 본문과 같은 기준).
+        countMore: saved.hasMore,
+        prefix: (
+          <span className="text-xs text-muted-foreground">
+            {top.projectKey}-{top.number}
+          </span>
         ),
-      })
-    }
-    const items = saved.items ?? []
-    const top = items[0]
-    if (!top) return render({ status: 'ready', text: <Muted>이슈 없음</Muted> })
-    return render({
-      status: 'ready',
-      count: items.length,
-      // 뷰 결과는 첫 쪽만 받는다 — 서버가 더 있다고 하면 「N+」(데스크톱 본문과 같은 기준).
-      countMore: saved.hasMore,
-      prefix: (
-        <span className="text-xs text-muted-foreground">
-          {top.projectKey}-{top.number}
-        </span>
-      ),
-      text: top.title,
+        text: top.title,
+      }
     })
   }
 
@@ -93,8 +92,15 @@ export function MailListSummary({ params, render }: MobileSummaryProps) {
   // 요약은 최신 1건만 보므로 1건만 받는다(WP-160). 필터(폴더·검색어·안 읽음)는 MailListWidget 과 같다.
   const messages = useMailMessagesHead(accountId, folder, query, unreadOnly, 1)
   // 메일 목록 쿼리는 계정이 정해졌을 때만 돈다 — 계정이 없으면 그 쿼리의 로딩은 기다리지 않는다(오류는 둘 다 본다).
-  const messagesState = { isLoading: Boolean(accountId) && messages.isLoading, isError: messages.isError }
-  return summarize(render, [accounts, messagesState], () => {
+  const messagesState = {
+    isLoading: Boolean(accountId) && messages.isLoading,
+    isError: messages.isError,
+    data: messages.data,
+    fetchStatus: messages.fetchStatus,
+  }
+  // 계정이 정해진 위젯은 계정 목록의 끊김을 보지 않는다 — 받아 둔 메일을 가리지 않게(WP-3565).
+  const accountsState = params?.accountId == null ? accounts : { isLoading: accounts.isLoading, isError: accounts.isError, paused: false }
+  return summarize(render, [accountsState, messagesState], () => {
     if (!accountId) return { status: 'ready', text: <Muted>연결된 메일 계정 없음</Muted> }
     const first = messages.data?.[0]
     if (!first) return { status: 'ready', text: <Muted>메일 없음</Muted> }
@@ -177,8 +183,6 @@ export function ProjectsSummary({ render }: MobileSummaryProps) {
 /** 드라이브 — 공간 이름 나열. */
 export function DriveSummary({ render }: MobileSummaryProps) {
   const q = useDriveSpaces()
-  // 끊겨 멈춘 조회는 로딩도 실패도 아니다 — 「공간 없음」이 아니라 끊김을 알린다(WP-3565).
-  if (pausedWithoutData(q)) return render({ status: 'ready', text: <Muted>{LIST_PAUSED_LABEL}</Muted> })
   return summarize(render, [q], () => ({
     status: 'ready',
     text: joinNames((q.data ?? []).map((s) => s.name)) || <Muted>드라이브 공간 없음</Muted>,
