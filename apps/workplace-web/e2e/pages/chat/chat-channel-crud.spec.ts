@@ -5,7 +5,9 @@
 import type { Page } from '@playwright/test';
 
 import { expect, test } from '../../fixtures/auth.fixture';
-import { createChannel, createMessage } from '../../factories/messaging.factory';
+import type { DriveItemList } from '../../../src/types/drive';
+import { createSpace } from '../../factories/drive.factory';
+import { createChannel, createChannelDriveSpace, createMessage } from '../../factories/messaging.factory';
 import { trackRequests } from '../../fixtures/requests';
 import { expectStays, stableBox } from '../../fixtures/wait';
 
@@ -43,12 +45,13 @@ async function stubChannelView(
 
 // 서랍이 쓰는 파일 공간 라우트 — 채널 id 별로 공간을 하나씩 내준다.
 async function stubDrawer(page: Page, channelId: number, spaceId: number) {
+  const items: DriveItemList = { folders: [], files: [] }
   await page.route((u) => u.pathname === `/api/v1/messaging/channels/${channelId}/drive-space`, (r) =>
-    r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ spaceId, archived: false }) }))
+    r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(createChannelDriveSpace({ spaceId })) }))
   await page.route((u) => u.pathname === `/api/v1/drive/spaces/${spaceId}`, (r) =>
-    r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: spaceId, type: 'CHANNEL', name: '공간', ownerId: 1, role: 'EDITOR', archived: false, createdAt: '2026-06-01T00:00:00Z' }) }))
+    r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(createSpace({ id: spaceId, type: 'CHANNEL', name: '공간', role: 'EDITOR' })) }))
   await page.route((u) => u.pathname === `/api/v1/drive/spaces/${spaceId}/items`, (r) =>
-    r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ folders: [], files: [] }) }))
+    r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(items) }))
 }
 
 test.describe('messaging 채널 헤더·아카이브', () => {
