@@ -18,7 +18,9 @@ import com.workplace.wiki.exception.CollabBodyRejectedException;
 import com.workplace.wiki.exception.CollabMergeFailedException;
 import com.workplace.wiki.exception.CollabRequestRejectedException;
 import com.workplace.wiki.exception.CollabUnavailableException;
+import com.workplace.wiki.exception.WikiAccessChangingException;
 import com.workplace.wiki.exception.WikiConflictException;
+import com.workplace.wiki.exception.WikiEditPermissionLostException;
 import com.workplace.wiki.exception.WikiForbiddenException;
 import com.workplace.wiki.exception.WikiPageEditLockedException;
 import com.workplace.wiki.exception.WikiPageKindMismatchException;
@@ -316,6 +318,7 @@ public class MinutesService {
     return e instanceof WikiConflictException
         || e instanceof WikiPageEditLockedException
         || e instanceof WikiForbiddenException
+        || e instanceof WikiEditPermissionLostException
         || e instanceof WikiPageNotFoundException
         || e instanceof WikiSpaceNotFoundException
         || e instanceof WikiPageKindMismatchException
@@ -856,6 +859,10 @@ public class MinutesService {
       log.info("동기화 서버가 멈춰 회의록 넣기를 미룹니다 id={}", job.id());
       postpone(c);
       return Sent.ENDED;
+    } catch (WikiAccessChangingException e) {
+      // 권한이 마침 바뀌는 중(409)이라 판정하지 못했다 — 본문 충돌이 아니니 다시 조립하지 않고 잠시 뒤 넣기만 다시 한다(WP-3524).
+      postpone(c);
+      return Sent.ENDED;
     } catch (WikiConflictException e) {
       // 동기화 서버가 꺼진 설치 — 지금 본문이 기준본과 다르다. 넣은 뒤 기록(markApplied)에 실패해 다시 잡은 작업이면 이 작업의 항목 줄이
       // 이미 본문에 있다(그새 동료가 고쳤어도): 다시 조립하면 그 본문을 기준으로 회의록을 또 붙이므로 넣은 것으로 마친다.
@@ -872,6 +879,7 @@ public class MinutesService {
               });
       return Boolean.FALSE.equals(landed) ? Sent.RECOMPOSE : Sent.ENDED;
     } catch (WikiForbiddenException
+        | WikiEditPermissionLostException
         | WikiPageNotFoundException
         | WikiSpaceNotFoundException
         | WikiPageKindMismatchException e) {

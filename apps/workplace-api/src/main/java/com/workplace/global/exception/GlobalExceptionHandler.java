@@ -530,6 +530,8 @@ public class GlobalExceptionHandler {
     com.workplace.drive.exception.DriveUploadSessionException.class,
     com.workplace.wiki.recording.exception.RecordingException.class,
     com.workplace.wiki.exception.WikiAccessChangingException.class,
+    com.workplace.wiki.exception.WikiEditPermissionLostException.class,
+    com.workplace.wiki.exception.WikiCheckedStoreExpiredException.class,
     com.workplace.wiki.report.ProjectReportGenerateException.class,
     com.workplace.issue.exception.IssueAiDisabledException.class,
     com.workplace.calendar.exception.CalendarEventConflictException.class,

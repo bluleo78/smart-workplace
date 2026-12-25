@@ -78,7 +78,8 @@ class CollabClientRealSocketTest {
   @Test
   void apply_markdown은_h2c_업그레이드_없이_HTTP1로_보내고_응답을_받는다() {
     var res =
-        client.applyMarkdown(1L, 7L, new MergeBase("기준", null), "본문", 3L, "협업자", false, false);
+        client.applyMarkdown(
+            1L, 7L, new MergeBase("기준", null), "본문", 3L, "협업자", false, false, false, false, null);
 
     assertThat(res.version()).isEqualTo(4);
     assertThat(res.body()).isEqualTo("본문");

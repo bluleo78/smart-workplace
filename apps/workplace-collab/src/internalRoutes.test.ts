@@ -15,10 +15,11 @@ import { AiMarkerBoard } from './aiMarkers'
 import type { CollabConfig } from './config'
 import { FRAGMENT, normalizeMarkdown, yDocToMarkdown } from './markdownCodec'
 import type { MergeRunner } from './mergeRunner'
-import { APPLY_STORE_MIN_MS, apiAuthenticator, createCollabServer, type CollabDeps, type CollabServer } from './server'
+import { APPLY_DEADLINE_MS, APPLY_STORE_MIN_MS, apiAuthenticator, createCollabServer, type CollabDeps, type CollabServer } from './server'
 import { ApiClient } from './apiClient'
 import { connectClient, replaceTextAt, typeAt, type TestClient } from './testing/clients'
 import { startFakeApi, type FakeApi } from './testing/fakeApi'
+import { typeIn } from './testing/liveDoc'
 import { manualClock, type ManualClock } from './testing/manualClock'
 import { createTestMergeRunner, type TestMergeRunnerOptions, type TestMergeRunner } from './testing/testMergeRunner'
 import { WORKER_BOOT_LIMIT_MS } from './testing/workerBoot'
@@ -923,6 +924,536 @@ describe('internal routes', () => {
       expect(yDocToMarkdown(serverDoc()!)).toBe(BODY)
       expect(yDocToMarkdown(a.doc)).toBe(BODY)
       expect(api.stores).toHaveLength(1)
+    })
+  })
+
+  describe('apply-markdown (requireEditor) — 저장이 받아들여진 뒤에만 실시간 문서에 합친다 (WP-3524)', () => {
+    /** 기준 본문의 첫 문단만 바꾼 적용 — 둘째 문단은 그대로다. */
+    const APPLIED = '# 제목\n\n첫 문단 적용\n\n둘째 문단'
+    const MODES = ['merge', 'replace'] as const
+    type Mode = (typeof MODES)[number]
+    /** 권한 확인 적용(mode 별) — 사람 저장(ai=false)이라 적용 직전 저장이 끼지 않는다. */
+    const checked = (mode: Mode, base: string, body: string, over: Record<string, unknown> = {}) =>
+      mode === 'merge'
+        ? merge(base, body, { ai: false, requireEditor: true, ...over })
+        : apply(body, { requireEditor: true, ...over })
+    /** 지연 저장이 끼지 않는 서버에 지켜보는 a(5)와 다른 편집자 b(8)를 붙인다. */
+    const open = async (body = BODY, over: Partial<CollabConfig> = {}) => {
+      api.page(1, { tenantId: TENANT, body, version: 1 })
+      await app.destroy()
+      await startApp({ ...cfg(), debounceMs: 10000, maxDebounceMs: 20000, ...over })
+      const a = connect('editor-token')
+      const b = connect('editor2-token')
+      await synced(a)
+      await synced(b)
+      await expect.poll(() => api.stores.length, ARRIVAL).toBe(1) // 처음 열 때의 이관 저장
+      return { a, b }
+    }
+    /** 적용을 보내고 그 PUT 이 API 에 붙잡힐 때까지 기다린다 — 이 뒤의 입력은 모두 「PUT 동안」이다(풀기는 api.releaseStores). */
+    const holdApply = async (request: () => Promise<Response>) => {
+      api.holdStores()
+      const attempts = api.storeAttempts
+      const pending = request()
+      await expect.poll(() => api.storeAttempts, ARRIVAL).toBe(attempts + 1)
+      // Promise 를 그대로 돌려주면 await 가 응답까지 기다리므로 객체로 감싼다.
+      return { pending }
+    }
+    const serverMd = () => yDocToMarkdown(serverDoc()!)
+
+    it.each(MODES)('권한 확인 적용은 PUT 성공 전에는 다른 편집자에게 보이지 않는다 (%s)', async (mode) => {
+      const { a, b } = await open()
+      const origins: unknown[] = []
+      serverDoc()!.on('update', (_u: Uint8Array, origin: unknown) => origins.push(origin))
+      const { pending } = await holdApply(() => checked(mode, BODY, APPLIED, { shareToken: 'wsh_abc' }))
+      expect(serverMd()).toBe(BODY)
+      // a 의 awareness 가 b 에 닿았으면 그보다 먼저 보냈을 적용 내용도 이미 닿았다(같은 소켓의 순서).
+      await flushThrough(a, b, 'during-put')
+      expect(yDocToMarkdown(b.doc)).toBe(BODY)
+      expect(origins).toEqual([])
+      api.releaseStores()
+      const res = await pending
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ version: api.get(1).version, body: APPLIED, persisted: true })
+      await expect.poll(() => yDocToMarkdown(b.doc), ARRIVAL).toBe(APPLIED)
+      // 합치기는 지금과 같은 출처의 한 트랜잭션이고, 저장된 상태가 곧 실시간 상태라 다시 저장하지 않는다.
+      expect(origins).toHaveLength(1)
+      expect(origins[0]).toMatchObject({ source: 'local', skipStoreHooks: true, context: { actor: ACTOR } })
+      a.provider.destroy()
+      b.provider.destroy()
+      await unloaded()
+      expect(api.stores).toHaveLength(2)
+      expect(api.stores[1]).toMatchObject({
+        body: APPLIED,
+        editorIds: [5],
+        requireEditorUserId: 5,
+        requireEditorShareToken: 'wsh_abc',
+      })
+    })
+
+    it.each(MODES)('권한 확인 저장에는 남은 대기 시간에서 여유를 뺀 commitWithinMs 를 싣는다 (%s)', async (mode) => {
+      await open()
+      expect((await checked(mode, BODY, APPLIED)).status).toBe(200)
+      // 손 시계라 남은 시간은 요청 기한 전체다. 확인하지 않는 저장(이관)에는 싣지 않는다.
+      expect(api.stores.at(-1)?.commitWithinMs).toBe(APPLY_DEADLINE_MS - 1_000)
+      expect(api.stores[0].commitWithinMs).toBeUndefined()
+    })
+
+    it('API 가 기한 초과(503 CHECKED_STORE_EXPIRED)로 답하면 503 이고 아무것도 반영하지 않는다', async () => {
+      const { a, b } = await open()
+      typeAt(b.doc, 1, '먼저 ')
+      await expect.poll(serverMd, ARRIVAL).toContain('먼저 첫 문단')
+      api.rejectStores('CHECKED_STORE_EXPIRED')
+      expect((await checked('merge', BODY, '# 제목 적용\n\n첫 문단\n\n둘째 문단')).status).toBe(503)
+      const want = '# 제목\n\n먼저 첫 문단\n\n둘째 문단'
+      expect(serverMd()).toBe(want)
+      // 가져갔던 편집자(8)가 돌아와 다음 지연 저장에 실린다.
+      a.provider.destroy()
+      b.provider.destroy()
+      await unloaded()
+      expect(api.stores.at(-1)?.body).toBe(want)
+      expect(api.stores.at(-1)?.editorIds).toEqual([8])
+    })
+
+    it.each(MODES)('PUT 동안 다른 블록에 친 글자가 합친 뒤 남는다 (%s)', async (mode) => {
+      const { a, b } = await open()
+      const { pending } = await holdApply(() => checked(mode, BODY, APPLIED))
+      typeAt(b.doc, 2, '도중 ')
+      await expect.poll(serverMd, ARRIVAL).toContain('도중 둘째 문단')
+      api.releaseStores()
+      expect((await pending).status).toBe(200)
+      const want = '# 제목\n\n첫 문단 적용\n\n도중 둘째 문단'
+      await expect.poll(() => yDocToMarkdown(a.doc), ARRIVAL).toBe(want)
+      await expect.poll(() => yDocToMarkdown(b.doc), ARRIVAL).toBe(want)
+      // 저장된 판에는 도중 입력이 없으므로 다시 저장된다 — 그 판의 편집자는 도중에 친 사람뿐(적용한 5 는 이미 저장됐다).
+      await expect.poll(() => api.stores.at(-1)?.body, ARRIVAL).toBe(want)
+      expect(api.stores.at(-1)?.editorIds).toEqual([8])
+      expect(api.stores.at(-1)?.requireEditorUserId).toBeUndefined()
+    })
+
+    it.each(MODES)('PUT 동안 같은 블록에 친 글자가 합친 뒤 남는다 (%s)', async (mode) => {
+      const { a, b } = await open('alpha beta')
+      const { pending } = await holdApply(() => checked(mode, 'alpha beta', 'ALPHA beta'))
+      typeIn(b.doc.getXmlFragment(FRAGMENT), [0], ' gamma')
+      await expect.poll(serverMd, ARRIVAL).toBe('alpha beta gamma')
+      api.releaseStores()
+      expect((await pending).status).toBe(200)
+      await expect.poll(() => yDocToMarkdown(a.doc), ARRIVAL).toBe('ALPHA beta gamma')
+      await expect.poll(() => yDocToMarkdown(b.doc), ARRIVAL).toBe('ALPHA beta gamma')
+      await expect.poll(() => api.stores.at(-1)?.body, ARRIVAL).toBe('ALPHA beta gamma')
+    })
+
+    /**
+     * PUT 동안 다른 편집자(8)가 path 블록 끝에 ' TYPED' 를 친 뒤 합쳐진 결과를 본다 — 서버·두 접속자·다음 저장이 모두 want 이고,
+     * 저장된 복제본 상태(DB)와 접속자 문서를 다시 합쳐도(재시작 뒤 재접속) 글이 겹치지 않는다.
+     */
+    const typeDuringPut = async (mode: Mode, base: string, body: string, block: number, want: string) => {
+      const { a, b } = await open(base)
+      const { pending } = await holdApply(() => checked(mode, base, body))
+      typeIn(b.doc.getXmlFragment(FRAGMENT), [block], ' TYPED')
+      await expect.poll(serverMd, ARRIVAL).toContain('TYPED')
+      api.releaseStores()
+      const res = await pending
+      expect(res.status).toBe(200)
+      expect(((await res.json()) as { body: string }).body).toBe(body)
+      expect(serverMd()).toBe(want)
+      await expect.poll(() => yDocToMarkdown(a.doc), ARRIVAL).toBe(want)
+      await expect.poll(() => yDocToMarkdown(b.doc), ARRIVAL).toBe(want)
+      await expect.poll(() => api.stores.at(-1)?.body, ARRIVAL).toBe(want)
+      expect(api.stores.at(-1)?.editorIds).toEqual([8])
+      const reloaded = new Y.Doc()
+      Y.applyUpdate(reloaded, Buffer.from(api.stores[1].state, 'base64'))
+      Y.applyUpdate(reloaded, Y.encodeStateAsUpdate(b.doc))
+      expect(yDocToMarkdown(reloaded)).toBe(want)
+    }
+
+    it.each(MODES)('적용이 문단을 제목으로 바꾸는 동안 그 블록에 친 글자가 그 블록에 남는다 (%s)', (mode) =>
+      typeDuringPut(mode, 'aaa\n\nbbb', 'aaa\n\n# bbb', 1, 'aaa\n\n# bbb TYPED'))
+
+    it.each(MODES)('적용이 앞뒤를 고치고 블록을 끼워 넣어도 친 글자가 자기 블록에 남는다 (%s)', (mode) =>
+      typeDuringPut(
+        mode,
+        'aaa\n\nbbb\n\nccc\n\nddd',
+        'aaa X\n\nnew\n\nbbb\n\nccc\n\nddd Y',
+        1,
+        'aaa X\n\nnew\n\nbbb TYPED\n\nccc\n\nddd Y',
+      ))
+
+    it.each(MODES)('적용이 지운 블록에 친 글자는 그 블록째 남는다 (%s)', (mode) =>
+      typeDuringPut(mode, 'aaa\n\nbbb ccc\n\nddd', 'aaa\n\nddd', 1, 'aaa\n\nbbb ccc TYPED\n\nddd'))
+
+    it.each(MODES)('적용이 통째로 고쳐 쓴 블록에 친 글자는 실시간 블록으로 남는다 (%s)', (mode) =>
+      typeDuringPut(mode, 'aaa\n\nbbb ccc', 'aaa\n\n전혀 다른 문장', 1, 'aaa\n\n전혀 다른 문장\n\nbbb ccc TYPED'))
+
+    it('다시 병합하는 동안 또 친 글자도 남는다 (바뀐 실시간 문서로 다시 병합)', async () => {
+      const { a, b } = await open('aaa\n\nbbb\n\nccc')
+      let jobs = 0
+      sharedHooks = { testHold: (job) => job.kind === 'resync' && jobs++ === 0 }
+      const before = sharedMerger.held()
+      const { pending } = await holdApply(() => checked('replace', '', 'aaa\n\n# bbb\n\nccc'))
+      typeIn(b.doc.getXmlFragment(FRAGMENT), [1], ' ONE')
+      await expect.poll(serverMd, ARRIVAL).toContain('ONE')
+      api.releaseStores()
+      await expect.poll(() => sharedMerger.held(), ARRIVAL).toBeGreaterThan(before)
+      typeIn(b.doc.getXmlFragment(FRAGMENT), [1], ' TWO')
+      await expect.poll(serverMd, ARRIVAL).toContain('TWO')
+      sharedMerger.release()
+      expect((await pending).status).toBe(200)
+      expect(jobs).toBe(2)
+      await expect.poll(() => yDocToMarkdown(a.doc), ARRIVAL).toBe('aaa\n\n# bbb ONE TWO\n\nccc')
+    })
+
+    it.each(MODES)('워커가 다시 병합하지 못해도 적용이 종류를 바꾼 블록에 친 글자가 그 블록에 남는다 (%s)', async (mode) => {
+      const { a, b } = await open('aaa\n\nbbb')
+      sharedHooks = { testFault: (job) => (job.kind === 'resync' ? 'exit' : undefined) }
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        const { pending } = await holdApply(() => checked(mode, 'aaa\n\nbbb', 'aaa\n\n# bbb'))
+        typeIn(b.doc.getXmlFragment(FRAGMENT), [1], ' TYPED')
+        await expect.poll(serverMd, ARRIVAL).toContain('TYPED')
+        api.releaseStores()
+        expect((await pending).status).toBe(200)
+        expect(serverMd()).toBe('aaa\n\n# bbb TYPED')
+        await expect.poll(() => yDocToMarkdown(a.doc), ARRIVAL).toBe('aaa\n\n# bbb TYPED')
+        expect(warn.mock.calls.map((c) => String(c[0])).some((m) => m.includes('main thread'))).toBe(true)
+      } finally {
+        warn.mockRestore()
+      }
+    }, WORKER_BOOT_LIMIT_MS)
+
+    it('다시 병합할 때마다 계속 쳐서 횟수를 다 써도 친 글자가 모두 그 블록에 남는다', async () => {
+      const { a, b } = await open('aaa\n\n회의 안건을 정리한 문단입니다')
+      sharedHooks = { testHold: (job) => job.kind === 'resync' }
+      let held = sharedMerger.held()
+      const { pending } = await holdApply(() => checked('replace', '', 'aaa\n\n# 회의 안건을 정리한 문단입니다'))
+      const type = async (text: string) => {
+        typeIn(b.doc.getXmlFragment(FRAGMENT), [1], text)
+        await expect.poll(serverMd, ARRIVAL).toContain(text)
+      }
+      await type(' T0')
+      api.releaseStores()
+      // 회차마다 워커가 계산하는 동안 친다 — 5회(MAX_MERGE_ROUNDS) 모두 낡은 계획이 된다.
+      for (let round = 1; round <= 5; round++) {
+        await expect.poll(() => sharedMerger.held(), ARRIVAL).toBe(held + 1)
+        held += 1
+        await type(` T${round}`)
+        sharedMerger.release()
+      }
+      expect((await pending).status).toBe(200)
+      await expect.poll(() => yDocToMarkdown(a.doc), ARRIVAL).toBe('aaa\n\n# 회의 안건을 정리한 문단입니다 T0 T1 T2 T3 T4 T5')
+    })
+
+    it.each([200, 403])('뒤에 줄 선 다른 작업이 저장 잠금을 쥐고 있어도 응답이 기다리지 않는다 (%i)', async (status) => {
+      await open()
+      if (status === 403) api.rejectStores('EDIT_PERMISSION_LOST')
+      const { pending } = await holdApply(() => checked('replace', BODY, APPLIED))
+      // 적용 다음 차례로 잠금을 얻어 놓지 않는 작업 — 연결 해제가 거는 저장은 그 뒤에 줄 선다.
+      let release!: () => void
+      const gate = new Promise<void>((r) => (release = r))
+      const mutex = serverDoc()!.saveMutex
+      const blocker = mutex.runExclusive(() => gate)
+      let answered: number | undefined
+      void pending.then((r) => (answered = r.status))
+      try {
+        api.releaseStores()
+        await expect.poll(() => answered, ARRIVAL).toBe(status)
+        expect(mutex.isLocked()).toBe(true)
+      } finally {
+        release()
+        await blocker
+      }
+      await expect.poll(() => serverDoc()!.directConnectionsCount, ARRIVAL).toBe(0)
+    })
+
+    it('커밋 뒤 합치기가 던져도 저장된 변경을 그대로 합쳐 성공으로 답하고, PUT 동안 편집한 사람을 잃지 않는다', async () => {
+      // 지금 문서와 맞지 않는 계획 — 목표를 만들다 던진다.
+      const resync = vi
+        .spyOn(sharedMerger, 'resync')
+        .mockResolvedValue({ markdown: '', conflicts: 0, plan: { liveCount: 99, blocks: [] } })
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        const { b } = await open()
+        const { pending } = await holdApply(() => checked('replace', BODY, APPLIED))
+        typeAt(b.doc, 2, '도중 ')
+        await expect.poll(serverMd, ARRIVAL).toContain('도중 둘째 문단')
+        api.releaseStores()
+        expect((await pending).status).toBe(200)
+        const want = '# 제목\n\n첫 문단 적용\n\n도중 둘째 문단'
+        expect(serverMd()).toBe(want)
+        await expect.poll(() => api.stores.at(-1)?.body, ARRIVAL).toBe(want)
+        expect(api.stores.at(-1)?.editorIds).toEqual([8])
+      } finally {
+        resync.mockRestore()
+        warn.mockRestore()
+      }
+    })
+
+    it.each([
+      ['EDIT_PERMISSION_LOST', 403],
+      ['PAGE_ACCESS_CHANGING', 409],
+      ['PAGE_EDIT_LOCKED', 409],
+    ] as const)('거절되면 적용 내용은 없고 동시 편집은 남아 다음 저장에 실린다 (%s)', async (code, status) => {
+      const { a, b } = await open()
+      // 적용 전 미저장 입력(8) — 거절된 저장이 가져갔던 편집자 목록이 돌아와야 한다.
+      typeAt(b.doc, 1, '먼저 ')
+      await expect.poll(serverMd, ARRIVAL).toContain('먼저 첫 문단')
+      api.rejectStores(code)
+      const { pending } = await holdApply(() => checked('merge', BODY, '# 제목 적용\n\n첫 문단\n\n둘째 문단'))
+      typeAt(b.doc, 2, '도중 ')
+      await expect.poll(serverMd, ARRIVAL).toContain('도중 둘째 문단')
+      api.releaseStores()
+      const res = await pending
+      expect(res.status).toBe(status)
+      expect(((await res.json()) as { code?: string }).code).toBe(code)
+      const want = '# 제목\n\n먼저 첫 문단\n\n도중 둘째 문단'
+      await expect.poll(() => api.stores.at(-1)?.body, ARRIVAL).toBe(want)
+      // 거절된 요청의 사용자(5)는 아무것도 바꾸지 않았다 — 편집자에 남지 않는다.
+      expect(api.stores.at(-1)?.editorIds).toEqual([8])
+      expect(serverMd()).toBe(want)
+      await flushThrough(b, a, 'after-reject')
+      expect(yDocToMarkdown(a.doc)).toBe(want)
+      expect(a.disconnects).toEqual([])
+    })
+
+    it('거절되기 전 미저장 편집만 있어도 그 편집자가 다음 저장에 남는다', async () => {
+      const { b } = await open()
+      typeAt(b.doc, 1, '먼저 ')
+      await expect.poll(serverMd, ARRIVAL).toContain('먼저 첫 문단')
+      api.rejectStores('EDIT_PERMISSION_LOST')
+      expect((await checked('merge', BODY, '# 제목 적용\n\n첫 문단\n\n둘째 문단')).status).toBe(403)
+      await expect.poll(() => api.stores.at(-1)?.body, ARRIVAL).toBe('# 제목\n\n먼저 첫 문단\n\n둘째 문단')
+      expect(api.stores.at(-1)?.editorIds).toEqual([8])
+    })
+
+    it('거절은 저장 실패로 세지 않는다', async () => {
+      // 재시도 백오프는 손 시계가 아니라 실제 setTimeout 으로 건다 — 다른 데서 쓰지 않는 간격을 주고 그 간격의 타이머가 걸리는지 본다.
+      const RETRY_MS = 54_321
+      const { b } = await open(BODY, { storeRetryBaseMs: RETRY_MS, storeRetryMaxMs: RETRY_MS * 4 })
+      const timers = vi.spyOn(globalThis, 'setTimeout')
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const retries = () => timers.mock.calls.map((c) => c[1]).filter((ms) => ms != null && ms >= RETRY_MS && ms <= RETRY_MS * 4)
+      try {
+        api.rejectStores('EDIT_PERMISSION_LOST')
+        expect((await checked('replace', BODY, APPLIED)).status).toBe(403)
+        await expect.poll(() => serverDoc()!.directConnectionsCount, ARRIVAL).toBe(0)
+        expect(retries()).toEqual([])
+        // 요청 기한·저장 상한 타이머도 남지 않는다.
+        expect(serverClock.pendingCount()).toBe(0)
+        expect(errors).not.toHaveBeenCalled()
+        // 뒤이은 진짜 저장 실패가 첫 번째 실패로 세어진다(거절이 횟수를 올렸으면 attempt 2 와 두 배 간격).
+        api.failStores = true
+        typeAt(b.doc, 1, '나중 ')
+        await expect.poll(serverMd, ARRIVAL).toContain('나중 첫 문단')
+        expect((await apply('# 제목\n\n나중 첫 문단\n\n둘째 문단 끝')).status).toBe(200)
+        expect(errors.mock.calls.map((c) => String(c[0])).find((m) => m.includes('apply store failed'))).toContain('attempt 1')
+        expect(retries()[0]).toBe(RETRY_MS)
+      } finally {
+        timers.mockRestore()
+        errors.mockRestore()
+        api.failStores = false
+      }
+    })
+
+    it('확인 경로의 PUT 일시 실패는 반영하지 않고 503', async () => {
+      const { a, b } = await open()
+      typeAt(b.doc, 2, '사람 ')
+      await expect.poll(serverMd, ARRIVAL).toContain('사람 둘째 문단')
+      api.failStores = true
+      const res = await checked('merge', BODY, APPLIED)
+      expect(res.status).toBe(503)
+      const want = '# 제목\n\n첫 문단\n\n사람 둘째 문단'
+      expect(serverMd()).toBe(want)
+      await flushThrough(b, a, 'after-503')
+      expect(yDocToMarkdown(a.doc)).toBe(want)
+      api.failStores = false
+      // 나중에 저장되는 것은 사람 입력뿐 — 확인받지 못한 적용이 재시도에 실려 저장되지 않는다.
+      await expect.poll(() => api.stores.at(-1)?.body, ARRIVAL).toBe(want)
+      expect(api.stores.at(-1)?.editorIds).toEqual([8])
+      expect(api.stores.some((s) => s.body?.includes('적용'))).toBe(false)
+    })
+
+    it('PUT 이 시간 상한을 넘기면 끊고, 저장되지 않았음을 확인해 503', async () => {
+      const { a } = await open(BODY, { applyDeadlineMs: 400 })
+      const { pending } = await holdApply(() => checked('replace', BODY, APPLIED))
+      serverClock.advance(APPLY_STORE_MIN_MS)
+      expect((await pending).status).toBe(503)
+      expect(serverMd()).toBe(BODY)
+      expect(yDocToMarkdown(a.doc)).toBe(BODY)
+    })
+
+    it('실패한 PUT 뒤 확인 조회도 멈추면 시간 상한에서 끊고 503', async () => {
+      await open()
+      api.failStores = true
+      api.holdLoads()
+      const pending = checked('replace', BODY, APPLIED)
+      await expect.poll(() => api.heldLoads, ARRIVAL).toBe(1)
+      serverClock.advance(APPLY_STORE_MIN_MS)
+      expect((await pending).status).toBe(503)
+      expect(serverMd()).toBe(BODY)
+    })
+
+    it('PUT 응답을 잃어도 API 가 커밋했으면 실시간에 반영하고 성공', async () => {
+      const { a, b } = await open()
+      api.loseNextStoreResponse()
+      const res = await checked('merge', BODY, APPLIED)
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ version: api.get(1).version, body: APPLIED, persisted: true })
+      await expect.poll(() => yDocToMarkdown(b.doc), ARRIVAL).toBe(APPLIED)
+      a.provider.destroy()
+      b.provider.destroy()
+      await unloaded()
+      expect(api.stores).toHaveLength(2)
+    })
+
+    it('PUT 이 실패했는데 다른 저장으로 version 만 앞섰으면 성공으로 보지 않는다', async () => {
+      await open()
+      // 응답을 잃은 앞선 저장·collab 밖 저장 흉내 — 동기화 서버가 아는 version 은 실제보다 뒤다.
+      api.page(1, { ...api.get(1), version: 9, bodyVersion: 9 })
+      api.failStores = true
+      expect((await checked('replace', BODY, APPLIED)).status).toBe(503)
+      expect(serverMd()).toBe(BODY)
+    })
+
+    it('저장 때 페이지가 없으면 404 이고 연결을 삭제로 닫는다', async () => {
+      const { a } = await open()
+      api.remove(1)
+      expect((await checked('replace', BODY, APPLIED)).status).toBe(404)
+      await expect.poll(() => a.disconnects.map((d) => d.code), ARRIVAL).toContain(CLOSE_DELETED.code)
+    })
+
+    it('요청한 사용자가 편집자 목록의 마지막이고, 저장 뒤 목록에 남지 않는다', async () => {
+      const { a, b } = await open()
+      typeAt(a.doc, 1, '나 ')
+      await expect.poll(serverMd, ARRIVAL).toContain('나 첫 문단')
+      typeAt(b.doc, 2, '남 ')
+      await expect.poll(serverMd, ARRIVAL).toContain('남 둘째 문단')
+      expect((await checked('replace', BODY, '# 제목\n\n나 첫 문단\n\n남 둘째 문단\n\n추가')).status).toBe(200)
+      expect(api.stores.at(-1)?.editorIds).toEqual([8, 5])
+      await expect.poll(() => yDocToMarkdown(b.doc), ARRIVAL).toContain('추가')
+      typeAt(b.doc, 2, '또 ')
+      await expect.poll(serverMd, ARRIVAL).toContain('또 남 둘째 문단')
+      b.provider.destroy()
+      a.provider.destroy()
+      await unloaded()
+      expect(api.stores.at(-1)?.editorIds).toEqual([8])
+    })
+
+    it('AI 적용은 사유·요청자를 싣고, ✦ 표식은 PUT 동안 위에 끼어든 블록을 따라간다', async () => {
+      const { a, b } = await open()
+      const { pending } = await holdApply(() => merge(BODY, '# 제목\n\n첫 문단\n\n둘째 문단 AI', { requireEditor: true }))
+      const para = new Y.XmlElement('paragraph')
+      para.insert(0, [new Y.XmlText('맨 앞')])
+      b.doc.getXmlFragment(FRAGMENT).insert(0, [para])
+      await expect.poll(serverMd, ARRIVAL).toContain('맨 앞')
+      const markers = () =>
+        [...a.provider.awareness!.getStates().values()].flatMap(
+          (s) => (s[COLLAB_AI_MARKERS_FIELD] as CollabAiMarker[] | null | undefined) ?? [],
+        )
+      expect(markers()).toEqual([])
+      api.releaseStores()
+      expect((await pending).status).toBe(200)
+      expect(api.stores[1]).toMatchObject({ snapshot: true, snapshotReason: 'AI', aiActorId: 5, requireEditorUserId: 5 })
+      await expect.poll(() => markers().length, ARRIVAL).toBe(1)
+      const frag = a.doc.getXmlFragment(FRAGMENT)
+      const abs = Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(markers()[0].anchor), a.doc)
+      expect(abs?.type).toBe(frag)
+      expect(abs?.index).toBe(3)
+    })
+
+    it('바뀐 것 없는 AI 적용은 지금처럼 저장 없이 지금 판으로 답한다', async () => {
+      await open()
+      const res = await merge(BODY, BODY, { requireEditor: true })
+      expect(res.status).toBe(200)
+      // 저장 없는 답 — API 가 권한을 다시 확인하게 unchanged 를 싣는다.
+      expect(await res.json()).toEqual({ version: api.get(1).version, body: BODY, persisted: true, unchanged: true })
+      expect(api.stores).toHaveLength(1)
+      // 확인을 요청하지 않은 저장 없는 답은 지금처럼 — 키가 없다.
+      expect(await (await merge(BODY, BODY)).json()).toEqual({ version: api.get(1).version, body: BODY, persisted: true })
+    })
+
+    /** 지켜보는 접속자에게 한 번이라도 보인 ✦ 표식 id — 나중에 내려간 표식도 남는다. */
+    const watchMarkers = (c: TestClient) => {
+      const seen = new Map<string, CollabAiMarker>()
+      c.provider.awareness!.on('change', () => {
+        for (const s of c.provider.awareness!.getStates().values()) {
+          for (const m of (s[COLLAB_AI_MARKERS_FIELD] as CollabAiMarker[] | null | undefined) ?? []) seen.set(m.id, m)
+        }
+      })
+      return seen
+    }
+    const blockOf = (c: TestClient, m: CollabAiMarker) =>
+      Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(m.anchor), c.doc)?.index
+
+    /** 접속자가 block 문단의 'ccc'(넷째 글자부터 세 글자)를 word 로 고쳐 쓴다 — 같은 낱말을 고친 적용과 충돌한다. */
+    const rewriteWord = (c: TestClient, block: number, word: string) => {
+      const text = (c.doc.getXmlFragment(FRAGMENT).get(block) as Y.XmlElement).get(0) as Y.XmlText
+      c.doc.transact(() => {
+        text.delete(4, 3)
+        text.insert(4, word)
+      })
+    }
+
+    it('재병합에서 실시간 쪽이 모두 이기면 ✦ 표식을 올리지 않는다', async () => {
+      const { a, b } = await open('aaa\n\nbbb ccc')
+      const seen = watchMarkers(a)
+      const { pending } = await holdApply(() => merge('aaa\n\nbbb ccc', 'aaa\n\nbbb DDD', { requireEditor: true }))
+      rewriteWord(b, 1, 'fff')
+      await expect.poll(serverMd, ARRIVAL).toBe('aaa\n\nbbb fff')
+      api.releaseStores()
+      expect((await pending).status).toBe(200)
+      expect(serverMd()).toBe('aaa\n\nbbb fff')
+      await flushThrough(a, b, 'after-apply')
+      await flushThrough(b, a, 'after-apply-back')
+      expect([...seen.values()]).toEqual([])
+    })
+
+    it('재병합해도 AI 변경이 일부 남으면 ✦ 표식이 남은 자리에 붙는다', async () => {
+      const { a, b } = await open('aaa\n\nbbb ccc\n\neee')
+      const seen = watchMarkers(a)
+      const { pending } = await holdApply(() => merge('aaa\n\nbbb ccc\n\neee', 'aaa\n\nbbb DDD\n\neee AI', { requireEditor: true }))
+      rewriteWord(b, 1, 'fff')
+      await expect.poll(serverMd, ARRIVAL).toContain('fff')
+      api.releaseStores()
+      expect((await pending).status).toBe(200)
+      expect(serverMd()).toBe('aaa\n\nbbb fff\n\neee AI')
+      await expect.poll(() => seen.size, ARRIVAL).toBe(1)
+      expect(blockOf(a, [...seen.values()][0])).toBe(2)
+    })
+
+    it('커밋 뒤 합치기가 던져 복제본 변경을 그대로 합치면 ✦ 표식은 복제본 자리로 남는다', async () => {
+      const resync = vi
+        .spyOn(sharedMerger, 'resync')
+        .mockResolvedValue({ markdown: '', conflicts: 0, plan: { liveCount: 99, blocks: [] } })
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        const { a, b } = await open()
+        const seen = watchMarkers(a)
+        const { pending } = await holdApply(() => merge(BODY, '# 제목\n\n첫 문단\n\n둘째 문단 AI', { requireEditor: true }))
+        typeAt(b.doc, 1, '도중 ')
+        await expect.poll(serverMd, ARRIVAL).toContain('도중 첫 문단')
+        api.releaseStores()
+        expect((await pending).status).toBe(200)
+        await expect.poll(() => seen.size, ARRIVAL).toBe(1)
+        expect(blockOf(a, [...seen.values()][0])).toBe(2)
+      } finally {
+        resync.mockRestore()
+        warn.mockRestore()
+      }
+    })
+
+    it('requireEditor 가 없으면 지금처럼 동작 — PUT 전에 보이고 확인 필드를 싣지 않는다', async () => {
+      const { b } = await open()
+      const { pending } = await holdApply(() => apply(APPLIED, { shareToken: 'wsh_abc' }))
+      await expect.poll(() => yDocToMarkdown(b.doc), ARRIVAL).toBe(APPLIED)
+      api.releaseStores()
+      expect((await pending).status).toBe(200)
+      expect(api.stores[1].requireEditorUserId).toBeUndefined()
+      expect(api.stores[1].requireEditorShareToken).toBeUndefined()
+    })
+
+    it('잘못된 requireEditor·shareToken 자료형은 400', async () => {
+      expect((await apply('x', { requireEditor: 'yes' })).status).toBe(400)
+      expect((await apply('x', { requireEditor: true, shareToken: 3 })).status).toBe(400)
+      expect(api.stores).toEqual([])
     })
   })
 

@@ -85,17 +85,26 @@ export function replaceWithMarkdown(doc: Y.Doc, md: string, origin: unknown): nu
   return applyRoot(doc, markdownToDoc(md), origin)
 }
 
+/** prev → next 에서 바뀐 첫 최상위 블록 인덱스(next 기준). 같으면 null. */
+function firstChangedBlock(prev: PMNode, next: PMNode): number | null {
+  const diff = prev.content.findDiffStart(next.content)
+  return diff == null ? null : Math.min(blockIndexAt(next, diff), Math.max(0, next.childCount - 1))
+}
+
+/** 문서 조각을 next 로 최소 변경해 쓴다(트랜잭션 안에서 부른다). */
+function writeRoot(doc: Y.Doc, next: PMNode): void {
+  // 4번째 인자는 y-prosemirror 의 바인딩 메타(노드↔Y 타입 매핑). 바인딩 없이 쓰므로 빈 맵.
+  updateYFragment(doc, doc.getXmlFragment(FRAGMENT), next, { mapping: new Map(), isOMark: new Map() })
+}
+
 /** 문서를 next 와 같게 최소 변경 적용(공통 본체) — 바뀐 첫 최상위 블록 인덱스, 바뀐 게 없으면 null. */
 function applyRoot(doc: Y.Doc, next: PMNode, origin: unknown, before?: PMNode): number | null {
   const frag = doc.getXmlFragment(FRAGMENT)
   const prev = before ?? yXmlFragmentToProseMirrorRootNode(frag, getMarkdownSchema())
-  const diff = prev.content.findDiffStart(next.content)
-  if (diff == null) return null
-  doc.transact(() => {
-    // 4번째 인자는 y-prosemirror 의 바인딩 메타(노드↔Y 타입 매핑). 바인딩 없이 쓰므로 빈 맵.
-    updateYFragment(doc, frag, next, { mapping: new Map(), isOMark: new Map() })
-  }, origin)
-  return Math.min(blockIndexAt(next, diff), Math.max(0, next.childCount - 1))
+  const changed = firstChangedBlock(prev, next)
+  if (changed == null) return null
+  doc.transact(() => writeRoot(doc, next), origin)
+  return changed
 }
 
 /**
@@ -132,6 +141,29 @@ export function planKeepLive(live: PMNode, md: string): KeepLivePlan {
  * @returns 바뀐 첫 최상위 블록 인덱스(✦ 표식 위치). 바뀐 게 없으면 null.
  */
 export function applyKeepLivePlan(doc: Y.Doc, plan: KeepLivePlan, origin: unknown): number | null {
+  const { before, target } = planTarget(doc, plan)
+  return applyRoot(doc, target, origin, before)
+}
+
+/**
+ * 복제본의 변경(update)을 합치고, 같은 트랜잭션에서 문서를 계획대로 맞춘다(WP-3524).
+ * update 만 합치면 글자가 이웃 블록에 붙거나 사라질 수 있다 — 최소 변경 적용은 블록의 Y 요소를 순서대로 돌려 써서, 그 요소에 동시에 친
+ * 글자가 요소를 따라간다. 그래서 합치기 전 실시간 노드로 목표를 먼저 만들고(계획의 인덱스가 그 문서를 가리킨다) 합친 뒤 목표로 맞춘다.
+ * update 를 빼고 목표만 적용하지 않는 이유: DB 엔 복제본의 이력이 저장돼 있어, 실시간 문서가 다른 이력으로 같은 글을 만들면 둘이 만날 때
+ * (재시작 뒤 재접속) 글이 두 번 들어간다. 한 트랜잭션이라 어긋난 중간 모습은 아무에게도 보이지 않는다.
+ * @returns 합치기 전 문서와 견줘 바뀐 첫 최상위 블록 인덱스(✦ 표식 위치). 바뀐 게 없으면 null.
+ */
+export function mergeUpdateWithPlan(doc: Y.Doc, update: Uint8Array, plan: KeepLivePlan, origin: unknown): number | null {
+  const { before, target } = planTarget(doc, plan)
+  doc.transact(() => {
+    Y.applyUpdate(doc, update, origin)
+    writeRoot(doc, target)
+  }, origin)
+  return firstChangedBlock(before, target)
+}
+
+/** 계획을 지금 문서의 노드로 풀어 목표 문서를 만든다(문서는 바꾸지 않는다). 계획과 블록 수가 다르면 던진다. */
+function planTarget(doc: Y.Doc, plan: KeepLivePlan): { before: PMNode; target: PMNode } {
   const schema = getMarkdownSchema()
   const before = yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment(FRAGMENT), schema)
   if (before.childCount !== plan.liveCount) {
@@ -139,7 +171,7 @@ export function applyKeepLivePlan(doc: Y.Doc, plan: KeepLivePlan, origin: unknow
     throw new Error(`keepLive plan for ${plan.liveCount} blocks, document has ${before.childCount}`)
   }
   const children = plan.blocks.map((b) => (typeof b === 'number' ? before.child(b) : schema.nodeFromJSON(b)))
-  return applyRoot(doc, schema.topNodeType.create(null, children), origin, before)
+  return { before, target: schema.topNodeType.create(null, children) }
 }
 
 /** 노드 하나를 문서로 감싸는 함수 — 하위 블록(목록 항목·표 셀 등)을 조상 구조째 직렬화해 비교 키를 만든다. */

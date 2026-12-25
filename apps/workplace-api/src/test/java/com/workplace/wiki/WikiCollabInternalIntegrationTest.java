@@ -9,6 +9,7 @@ import static com.workplace.jooq.Tables.WIKI_PAGE_DOC;
 import static com.workplace.jooq.Tables.WIKI_REVISION;
 import static com.workplace.jooq.Tables.WIKI_SPACE;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
@@ -22,20 +23,27 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.workplace.global.security.JwtTokenProvider;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.support.IntegrationTestBase;
+import com.workplace.support.RowLockWaits;
 import com.workplace.support.TestFixtures;
 import com.workplace.wiki.dto.CreatePageRequest;
 import com.workplace.wiki.dto.SavePageRequest;
 import com.workplace.wiki.dto.WikiAttachmentResponse;
+import com.workplace.wiki.dto.WikiPageShareRequest;
 import com.workplace.wiki.outbound.WikiDomainEvents.WikiPageUpdatedEvent;
 import com.workplace.wiki.service.WikiAttachmentService;
 import com.workplace.wiki.service.WikiHydrationService;
 import com.workplace.wiki.service.WikiPageService;
+import com.workplace.wiki.service.WikiShareService;
 import com.workplace.wiki.service.WikiSpaceService;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import org.jooq.DSLContext;
 import org.jooq.Field;
@@ -49,6 +57,9 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.event.ApplicationEvents;
 import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.ResultMatcher;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import tools.jackson.databind.ObjectMapper;
 
@@ -73,6 +84,7 @@ class WikiCollabInternalIntegrationTest extends IntegrationTestBase {
   @Autowired JwtTokenProvider jwt;
   @Autowired ObjectMapper objectMapper;
   @Autowired WikiAttachmentService attachmentService;
+  @Autowired WikiShareService shareService;
 
   private final List<Long> seededUserIds = new ArrayList<>();
   private final List<Long> seededFileIds = new ArrayList<>();
@@ -647,6 +659,311 @@ class WikiCollabInternalIntegrationTest extends IntegrationTestBase {
             get("/api/v1/wiki/pages/{id}/collab-access", Long.MAX_VALUE)
                 .header("Authorization", "Bearer " + jwt.generateAccessToken(userId, "u", 1L)))
         .andExpect(status().isNotFound());
+  }
+
+  // ── 저장을 확정하는 요청자의 편집 권한 재확인(WP-3524) ───────────────────────────────────
+
+  /** 스페이스에서 내보낸 사람이 요청한 저장은 403 이고 본문·version·판 기록이 그대로다. */
+  @Test
+  void storeRequiredByRemovedMemberIsForbiddenAndChangesNothing() throws Exception {
+    long editor = seedUser();
+    TeamPage team = teamPage(editor);
+    tenant1();
+    spaceService.removeMember(userId, team.spaceId(), editor);
+
+    assertEditLost(team.pageId(), requireEditor(editor, null));
+  }
+
+  /** VIEWER 로 강등한 사람이 요청한 저장도 403 이고 아무것도 바뀌지 않는다. */
+  @Test
+  void storeRequiredByDemotedViewerIsForbiddenAndChangesNothing() throws Exception {
+    long editor = seedUser();
+    TeamPage team = teamPage(editor);
+    tenant1();
+    spaceService.changeRole(userId, team.spaceId(), editor, "VIEWER");
+
+    assertEditLost(team.pageId(), requireEditor(editor, null));
+  }
+
+  /** 편집 권한이 남아 있으면 저장된다. */
+  @Test
+  void storeRequiredByEditorSucceeds() throws Exception {
+    long editor = seedUser();
+    TeamPage team = teamPage(editor);
+
+    putDoc(team.pageId(), editor, requireEditor(editor, null)).andExpect(status().isOk());
+    assertThat(currentBody(team.pageId())).isEqualTo("바뀐 본문");
+  }
+
+  /** 편집 공유 링크 없이 비멤버가 요청하면 403. */
+  @Test
+  void storeRequiredByNonMemberWithoutShareIsForbidden() throws Exception {
+    long stranger = seedUser();
+    TeamPage team = teamPage(seedUser());
+
+    assertEditLost(team.pageId(), requireEditor(stranger, null));
+  }
+
+  /** 필드가 없는 저장(디바운스 저장)은 지금처럼 권한을 묻지 않는다. */
+  @Test
+  void storeWithoutRequiredEditorDoesNotCheckPermission() throws Exception {
+    long stranger = seedUser();
+    TeamPage team = teamPage(seedUser());
+
+    putDoc(team.pageId(), stranger, "").andExpect(status().isOk());
+    assertThat(currentBody(team.pageId())).isEqualTo("바뀐 본문");
+  }
+
+  /** 없는 페이지는 권한 상실이 아니라 404 — 토큰이 있어도 같다. */
+  @Test
+  void storeRequiredOnMissingPageIsNotFound() throws Exception {
+    putDoc(999_999_999L, userId, requireEditor(userId, null)).andExpect(status().isNotFound());
+    putDoc(999_999_999L, userId, requireEditor(userId, "no-such-token"))
+        .andExpect(status().isNotFound());
+  }
+
+  /** 유효한 편집 공유 토큰을 함께 실으면 비멤버도 저장된다. */
+  @Test
+  void storeRequiredByShareEditorWithTokenSucceeds() throws Exception {
+    long stranger = seedUser();
+    TeamPage team = teamPage(seedUser());
+    String token = shareToken(team.pageId(), "EDIT");
+
+    putDoc(team.pageId(), stranger, requireEditor(stranger, token)).andExpect(status().isOk());
+    assertThat(currentBody(team.pageId())).isEqualTo("바뀐 본문");
+  }
+
+  /** 공유 링크가 더는 열어 주지 않는 토큰(해제·재발급)이면 있는 페이지는 404 가 아니라 권한 상실 403 이다. */
+  @Test
+  void storeRequiredWithDeadShareTokenIsForbidden() throws Exception {
+    long stranger = seedUser();
+    TeamPage team = teamPage(seedUser());
+
+    assertEditLost(team.pageId(), requireEditor(stranger, "no-such-token"));
+  }
+
+  /** 지정한 사람 공유에서 빠진 사람도 같은 403 코드를 받는다. */
+  @Test
+  void storeRequiredByUnlistedPeopleShareIsForbidden() throws Exception {
+    long stranger = seedUser();
+    long listed = seedUser();
+    TeamPage team = teamPage(seedUser());
+    tenant1();
+    String token =
+        shareService
+            .save(
+                userId,
+                team.pageId(),
+                new WikiPageShareRequest(
+                    "PEOPLE", "EDIT", false, List.of(listed), null, null, null))
+            .token();
+
+    assertEditLost(team.pageId(), requireEditor(stranger, token));
+  }
+
+  /** 위임한 뒤 노트가 잠겼으면 편집 권한이 있어도 저장은 409 PAGE_EDIT_LOCKED 이고 아무것도 바뀌지 않는다. */
+  @Test
+  void 위임한_뒤_잠긴_노트의_확인_저장은_409이고_아무것도_바뀌지_않는다() throws Exception {
+    long editor = seedUser();
+    TeamPage team = teamPage(editor);
+    tenant1();
+    pageService.setEditLock(userId, team.pageId(), true, null);
+
+    assertRejected(
+        team.pageId(), requireEditor(editor, null), status().isConflict(), "PAGE_EDIT_LOCKED");
+  }
+
+  /** 필드가 없는 저장(디바운스 저장)은 잠긴 노트에도 지금처럼 저장된다. */
+  @Test
+  void 확인하지_않는_저장은_잠금을_묻지_않는다() throws Exception {
+    TeamPage team = teamPage(seedUser());
+    tenant1();
+    pageService.setEditLock(userId, team.pageId(), true, null);
+
+    putDoc(team.pageId(), userId, "").andExpect(status().isOk());
+    assertThat(currentBody(team.pageId())).isEqualTo("바뀐 본문");
+  }
+
+  /** userId 가 OWNER 인 팀 공간의 페이지. editor 는 EDITOR 멤버. */
+  private TeamPage teamPage(long editor) {
+    tenant1();
+    long spaceId = spaceService.createTeamSpace(userId, "t-" + UUID.randomUUID()).id();
+    spaceService.addMember(userId, spaceId, editor, "EDITOR");
+    var created = pageService.create(userId, spaceId, new CreatePageRequest(null, "페이지"));
+    pageService.save(
+        userId, created.id(), new SavePageRequest(null, "원래 본문", created.version(), false));
+    return new TeamPage(spaceId, created.id());
+  }
+
+  private record TeamPage(long spaceId, long pageId) {}
+
+  /** 동기화 서버가 포기한 뒤에 커밋하지 않게, 확인 저장은 잠금을 기본값(10초)보다 짧게 기다린다(WP-3524). */
+  @Test
+  void 확인_저장은_잠긴_노트를_오래_기다리지_않는다() throws Exception {
+    long pageId = seedPage("원래 본문");
+    try (var held =
+        RowLockWaits.holdingRow("select id from wiki_page where id = ? for update", pageId)) {
+      // 요청이 끝나지 않으면 잠금을 쥔 이 스레드도 멈추므로, 다른 스레드에서 보내고 시간을 정해 기다린다.
+      var attempt =
+          CompletableFuture.runAsync(
+              () -> {
+                try {
+                  store(pageId, "뒤늦은 본문", List.of(userId), requireEditor(userId, null));
+                } catch (Exception e) {
+                  throw new IllegalStateException(e);
+                }
+              });
+      assertThatThrownBy(() -> attempt.get(8, TimeUnit.SECONDS))
+          .isInstanceOf(ExecutionException.class);
+      held.rollback();
+    }
+    assertThat(currentBody(pageId)).isEqualTo("원래 본문");
+  }
+
+  // ── 확인 저장의 전체 기한(WP-3524) ────────────────────────────────────────────
+
+  /** 잠금마다 2초 안이어도 합이 동기화 서버의 대기를 넘으면, 뒤늦게 커밋하지 않고 503 이고 아무것도 남지 않는다. */
+  @Test
+  void 잠금_두_개를_차례로_기다려_기한을_넘긴_확인_저장은_503이고_아무것도_바뀌지_않는다() throws Exception {
+    long editor = seedUser();
+    TeamPage team = teamPage(editor);
+    int version = currentVersion(team.pageId());
+    int revisionCount = revisions(team.pageId()).size();
+
+    MvcResult result =
+        putBehindTwoLocks(team, editor, requireEditor(editor, null) + ",\"commitWithinMs\":1000");
+
+    assertThat(result.getResponse().getStatus()).isEqualTo(503);
+    assertThat(result.getResponse().getContentAsString()).contains("CHECKED_STORE_EXPIRED");
+    assertThat(currentVersion(team.pageId())).isEqualTo(version);
+    assertThat(currentBody(team.pageId())).isEqualTo("원래 본문");
+    assertThat(revisions(team.pageId())).hasSize(revisionCount);
+    assertNoDocState(team.pageId());
+  }
+
+  /** 기한 필드가 없는 확인 저장(구 동기화 서버)은 같은 대기를 겪어도 지금처럼 저장된다. */
+  @Test
+  void 기한이_없는_확인_저장은_잠금을_기다린_뒤에도_저장된다() throws Exception {
+    long editor = seedUser();
+    TeamPage team = teamPage(editor);
+
+    MvcResult result = putBehindTwoLocks(team, editor, requireEditor(editor, null));
+
+    assertThat(result.getResponse().getStatus()).isEqualTo(200);
+    assertThat(currentBody(team.pageId())).isEqualTo("바뀐 본문");
+  }
+
+  /** 기한 안에 끝나면 저장된다. */
+  @Test
+  void 기한_안에_끝난_확인_저장은_저장된다() throws Exception {
+    long editor = seedUser();
+    TeamPage team = teamPage(editor);
+
+    putDoc(team.pageId(), editor, requireEditor(editor, null) + ",\"commitWithinMs\":60000")
+        .andExpect(status().isOk());
+    assertThat(currentBody(team.pageId())).isEqualTo("바뀐 본문");
+  }
+
+  /** 본문이 그대로라 상태만 쓰는 경로도 기한이 지났으면 남기지 않는다. */
+  @Test
+  void 기한이_지난_확인_저장은_본문이_같아도_상태를_남기지_않는다() throws Exception {
+    long pageId = seedPage("바뀐 본문");
+
+    putDoc(pageId, userId, requireEditor(userId, null) + ",\"commitWithinMs\":0")
+        .andExpect(status().isServiceUnavailable())
+        .andExpect(jsonPath("$.errors.code").value("CHECKED_STORE_EXPIRED"));
+    assertNoDocState(pageId);
+  }
+
+  /** 권한 행(편집자의 멤버 행)과 노트 행을 쥔 채 확인 저장을 보내고, 각 잠금을 2초보다 짧게(0.7초)씩 차례로 놓는다. */
+  private MvcResult putBehindTwoLocks(TeamPage team, long editor, String extraJson)
+      throws Exception {
+    try (var member =
+            RowLockWaits.holdingRow(
+                "select user_id from wiki_space_member where space_id = ? and user_id = ? for update",
+                team.spaceId(),
+                editor);
+        var page =
+            RowLockWaits.holdingRow(
+                "select id from wiki_page where id = ? for update", team.pageId())) {
+      var attempt =
+          CompletableFuture.supplyAsync(
+              () -> {
+                try {
+                  return putDoc(team.pageId(), editor, extraJson).andReturn();
+                } catch (Exception e) {
+                  throw new IllegalStateException(e);
+                }
+              });
+      RowLockWaits.awaitLockWaiter(attempt);
+      Thread.sleep(700); // 기한을 쓰는 지연 자체가 시험 대상이라 시간으로 잡는다.
+      member.rollback();
+      RowLockWaits.awaitLockWaiter(attempt);
+      Thread.sleep(700);
+      page.rollback();
+      return attempt.get(10, TimeUnit.SECONDS);
+    }
+  }
+
+  private void assertNoDocState(long pageId) throws Exception {
+    mvc.perform(internal(get("/internal/wiki/pages/{id}/doc", pageId)))
+        .andExpect(content().string(not(containsString("\"state\""))));
+  }
+
+  private String shareToken(long pageId, String permission) {
+    tenant1();
+    return shareService
+        .save(
+            userId,
+            pageId,
+            new WikiPageShareRequest("WORKSPACE", permission, false, null, null, null, null))
+        .token();
+  }
+
+  /** 요청자 확인 필드(앞에 쉼표 포함). */
+  private static String requireEditor(long editor, String token) {
+    String json = ",\"requireEditorUserId\":" + editor;
+    return token == null ? json : json + ",\"requireEditorShareToken\":\"" + token + "\"";
+  }
+
+  /** 본문을 바꾸는 파생 저장(강제 스냅샷 포함 — 거절 때 판 기록이 남지 않는지 보려고). */
+  private ResultActions putDoc(long pageId, long editor, String extraJson) throws Exception {
+    return mvc.perform(
+        internal(put("/internal/wiki/pages/{id}/doc", pageId))
+            .contentType(APPLICATION_JSON)
+            .content(
+                "{\"state\":\"AQ==\",\"body\":\"바뀐 본문\",\"snapshot\":true,\"editorIds\":["
+                    + editor
+                    + "]"
+                    + extraJson
+                    + "}"));
+  }
+
+  /** 403 EDIT_PERMISSION_LOST 이고 본문·version·판 기록·문서 상태가 그대로인지 확인한다. */
+  private void assertEditLost(long pageId, String extraJson) throws Exception {
+    assertRejected(pageId, extraJson, status().isForbidden(), "EDIT_PERMISSION_LOST");
+  }
+
+  /** 그 상태·코드로 거절되고 본문·version·판 기록·문서 상태가 그대로인지 확인한다. */
+  private void assertRejected(long pageId, String extraJson, ResultMatcher expected, String code)
+      throws Exception {
+    int version = currentVersion(pageId);
+    String body = currentBody(pageId);
+    int revisionCount = revisions(pageId).size();
+
+    putDoc(pageId, userId, extraJson)
+        .andExpect(expected)
+        .andExpect(jsonPath("$.errors.code").value(code));
+
+    assertThat(currentVersion(pageId)).isEqualTo(version);
+    assertThat(currentBody(pageId)).isEqualTo(body);
+    assertThat(revisions(pageId)).hasSize(revisionCount);
+    assertNoDocState(pageId);
+  }
+
+  private String currentBody(long pageId) {
+    tenant1();
+    return pageService.get(userId, pageId).body();
   }
 
   /** 편집자 userId 의 파생 저장(본문 변경). */

@@ -67,11 +67,13 @@ public class WikiCollabInternalController {
       @RequestHeader(value = "X-Tenant-Id", required = false) String tenantId,
       @PathVariable("id") long pageId,
       @Valid @RequestBody StoreCollabDocRequest req) {
+    // WP-3524: 확인 저장의 기한은 요청을 받은 때부터 잰다 — 테넌트 확인·커넥션·트랜잭션 대기도 동기화 서버가 기다리는 시간에 든다.
+    long receivedNanos = System.nanoTime();
     return withTenant(
         auth,
         tenantId,
         () -> {
-          int version = service.store(pageId, req);
+          int version = service.store(pageId, req, receivedNanos);
           recordEditors(pageId, req);
           return ResponseEntity.ok(Map.of("version", version));
         });

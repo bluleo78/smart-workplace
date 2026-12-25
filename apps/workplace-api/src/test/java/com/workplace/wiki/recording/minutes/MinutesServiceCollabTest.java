@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.times;
@@ -18,7 +19,10 @@ import static org.mockito.Mockito.when;
 import com.workplace.calendar.repository.CalendarEventNoteRepository;
 import com.workplace.global.tenant.TenantContext;
 import com.workplace.wiki.exception.CollabUnavailableException;
+import com.workplace.wiki.exception.WikiAccessChangingException;
 import com.workplace.wiki.exception.WikiConflictException;
+import com.workplace.wiki.exception.WikiEditPermissionLostException;
+import com.workplace.wiki.exception.WikiForbiddenException;
 import com.workplace.wiki.outbound.CollabClient;
 import com.workplace.wiki.outbound.CollabClient.CollabApplyResult;
 import com.workplace.wiki.outbound.CollabClient.MergeBase;
@@ -75,7 +79,9 @@ class MinutesServiceCollabTest extends MinutesServiceTestBase {
             anyString(),
             anyBoolean(),
             anyBoolean(),
-            anyBoolean()))
+            anyBoolean(),
+            anyBoolean(),
+            any()))
         .thenAnswer(this::mergeAnswer);
   }
 
@@ -123,7 +129,9 @@ class MinutesServiceCollabTest extends MinutesServiceTestBase {
             anyString(),
             anyBoolean(),
             anyBoolean(),
-            anyBoolean());
+            anyBoolean(),
+            anyBoolean(),
+            any());
   }
 
   /** 작업의 넣기 시도 횟수를 정한다. */
@@ -274,7 +282,9 @@ class MinutesServiceCollabTest extends MinutesServiceTestBase {
             anyString(),
             anyBoolean(),
             anyBoolean(),
-            anyBoolean());
+            anyBoolean(),
+            anyBoolean(),
+            any());
     long jobId = write(owner, pageId, null);
     assertThat(job(jobId).getStatus()).isEqualTo("GENERATED");
     String base = job(jobId).getBaseBody();
@@ -511,5 +521,123 @@ class MinutesServiceCollabTest extends MinutesServiceTestBase {
                 .where(WIKI_MINUTES_JOB.ID.eq(jobId))
                 .execute());
     TenantContext.set(1L);
+  }
+
+  // ── 넣기·되돌리기가 동기화 서버를 거치는 동안의 권한 거절(WP-3524) ──
+
+  /** 저장 확정이 권한 상실로 거절된 것처럼 — 그사이 {@code meanwhile} 을 커밋한다. */
+  private void rejectApply(Runnable meanwhile, RuntimeException error) {
+    clearInvocations(collab);
+    doAnswer(
+            inv -> {
+              meanwhile.run();
+              TenantContext.set(1L);
+              throw error;
+            })
+        .when(collab)
+        .applyMarkdown(
+            anyLong(),
+            anyLong(),
+            any(),
+            anyString(),
+            anyLong(),
+            anyString(),
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any());
+  }
+
+  private void verifyApplyCount(int count) {
+    verify(collab, times(count))
+        .applyMarkdown(
+            anyLong(),
+            anyLong(),
+            any(),
+            anyString(),
+            anyLong(),
+            anyString(),
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            anyBoolean(),
+            any());
+  }
+
+  @Test
+  void 넣는_도중_노트_공간에서_빠지면_FORBIDDEN_으로_끝내고_다시_보내지_않는다() {
+    recording(pageId, utterances(2, 10));
+    rejectApply(
+        () -> spaceService.removeMember(owner, spaceId, colleague),
+        new WikiEditPermissionLostException());
+
+    long jobId = write(colleague, pageId, null);
+
+    assertThat(job(jobId).getStatus()).isEqualTo("FAILED");
+    assertThat(job(jobId).getErrorCode()).isEqualTo("FORBIDDEN");
+    assertThat(body(pageId)).isEqualTo("메모");
+    verifyApplyCount(1);
+  }
+
+  @Test
+  void 넣는_도중_보기_전용이_되면_FORBIDDEN_으로_끝낸다() {
+    recording(pageId, utterances(2, 10));
+    rejectApply(
+        () -> spaceService.changeRole(owner, spaceId, colleague, "VIEWER"),
+        new WikiEditPermissionLostException());
+
+    long jobId = write(colleague, pageId, null);
+
+    assertThat(job(jobId).getStatus()).isEqualTo("FAILED");
+    assertThat(job(jobId).getErrorCode()).isEqualTo("FORBIDDEN");
+    verifyApplyCount(1);
+  }
+
+  /** 409 는 본문 충돌이 아니다 — 곧바로 되풀이해 CONFLICT 로 끝내지 않고 잠시 뒤 넣기만 다시 한다. */
+  @Test
+  void 권한이_바뀌는_중이면_실패로_끝내지_않고_넣기를_미룬다() {
+    recording(pageId, utterances(2, 10));
+    rejectApply(() -> {}, new WikiAccessChangingException());
+
+    long jobId = write(owner, pageId, null);
+
+    assertThat(job(jobId).getStatus()).isEqualTo("GENERATED");
+    assertThat(body(pageId)).isEqualTo("메모");
+    verifyApplyCount(1);
+  }
+
+  @Test
+  void 되돌리는_도중_권한을_잃으면_권한_오류를_내고_되돌린_것으로_적지_않는다() {
+    recording(pageId, utterances(2, 10));
+    spaceService.addMember(owner, spaceId, human(), "EDITOR");
+    long jobId = write(colleague, pageId, null);
+    String inserted = body(pageId);
+    rejectApply(
+        () -> spaceService.changeRole(owner, spaceId, colleague, "VIEWER"),
+        new WikiEditPermissionLostException());
+
+    assertThatThrownBy(() -> minutes.undo(colleague, pageId, jobId))
+        .isInstanceOf(WikiForbiddenException.class);
+
+    assertThat(job(jobId).getStatus()).isEqualTo("APPLIED");
+    assertThat(body(pageId)).isEqualTo(inserted);
+    verifyApplyCount(1);
+  }
+
+  @Test
+  void 되돌리는_도중_권한이_바뀌는_중이면_409를_내고_선점을_풀어_다시_할_수_있다() {
+    recording(pageId, utterances(2, 10));
+    long jobId = write(owner, pageId, null);
+    String inserted = body(pageId);
+    rejectApply(() -> {}, new WikiAccessChangingException());
+
+    assertThatThrownBy(() -> minutes.undo(owner, pageId, jobId))
+        .isInstanceOf(WikiAccessChangingException.class);
+
+    assertThat(job(jobId).getStatus()).isEqualTo("APPLIED");
+    assertThat(body(pageId)).isEqualTo(inserted);
+    assertThat(minutes.state(owner, pageId).canUndo()).isTrue();
+    verifyApplyCount(1);
   }
 }

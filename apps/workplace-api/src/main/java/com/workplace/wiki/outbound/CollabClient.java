@@ -6,6 +6,9 @@ import com.workplace.wiki.exception.CollabBodyRejectedException;
 import com.workplace.wiki.exception.CollabMergeFailedException;
 import com.workplace.wiki.exception.CollabRequestRejectedException;
 import com.workplace.wiki.exception.CollabUnavailableException;
+import com.workplace.wiki.exception.WikiAccessChangingException;
+import com.workplace.wiki.exception.WikiEditPermissionLostException;
+import com.workplace.wiki.exception.WikiPageEditLockedException;
 import com.workplace.wiki.exception.WikiPageNotFoundException;
 import java.util.List;
 import java.util.Map;
@@ -24,7 +27,10 @@ import org.springframework.web.client.RestClientException;
  * <p>테넌트는 헤더가 아니라 본문 {@code tenantId} 로 싣는다 — API 는 이미 테넌트 컨텍스트 안에서 호출하고, 동기화 서버는 그 값을 문서 컨텍스트에
  * 보관했다가 되돌려 호출(PUT /internal/wiki/pages/{id}/doc)할 때 {@code X-Tenant-Id} 로 쓴다(스펙 §4.1). 무재시도 — 호출자가
  * 판단한다. apply-markdown 실패 매핑(WP-289 계약): 404·410(페이지 없어짐) → {@link WikiPageNotFoundException}(404),
- * 400 + 본문 거부 코드({@code empty_body}·{@code unparseable_body}) → {@link
+ * 403+{@code EDIT_PERMISSION_LOST} → {@link WikiEditPermissionLostException}(403), 409+{@code
+ * PAGE_ACCESS_CHANGING} → {@link WikiAccessChangingException}(409), 409+{@code PAGE_EDIT_LOCKED} →
+ * {@link com.workplace.wiki.exception.WikiPageEditLockedException}(409, 셋 다 권한 확인 적용의 거절 —
+ * WP-3524), 400 + 본문 거부 코드({@code empty_body}·{@code unparseable_body}) → {@link
  * CollabBodyRejectedException}(400, 한국어 문구만 — 동기화 서버 원문은 싣지 않는다), 그 밖의 400·4xx(우리 계약 위반 — 서버 버그) →
  * {@link CollabRequestRejectedException}(500), 500(병합 계산 실패) → {@link
  * CollabMergeFailedException}(502), 연결 실패·타임아웃·그 밖의 5xx 는 {@link CollabUnavailableException}(503).
@@ -56,24 +62,14 @@ public class CollabClient {
    * @param base 쓴 쪽이 읽은 판의 기준본 후보(필수)
    * @param ai MCP·채팅 비서 등 AI 경로면 true(✦ 표시·적용 직전 미저장분 저장), 사람(구버전 웹)이면 false
    * @param snapshot 적용 저장 직전 판을 리비전으로 남긴다(AI 적용 또는 사람의 명시 snapshot 요청)
+   * @param allowEmpty true 면 빈 본문도 거절하지 않는다(회의록 되돌리기가 넣었던 내용만 빼고 그사이 쓴 줄은 남기는 용도, WP-3233)
+   * @param requireEditor true 면 동기화 서버가 저장을 확정할 때 actorId 의 편집 권한을 다시 확인하고, 거절되면 아무것도 반영하지
+   *     않는다(WP-3524). 서버가 쓰는 본문은 false
+   * @param shareToken requireEditor 일 때 확인에 쓸 공유 토큰, 멤버 권한으로 쓰면 null(로그 금지)
    * @return 동기화 서버가 저장한 version 과 그 version 의 body
-   */
-  public CollabApplyResult applyMarkdown(
-      long tenantId,
-      long pageId,
-      MergeBase base,
-      String body,
-      long actorId,
-      String actorName,
-      boolean ai,
-      boolean snapshot) {
-    return applyMarkdown(tenantId, pageId, base, body, actorId, actorName, ai, snapshot, false);
-  }
-
-  /**
-   * {@link #applyMarkdown(long, long, MergeBase, String, long, String, boolean, boolean)} +
-   * allowEmpty — true 면 빈 본문도 거절하지 않는다(회의록 되돌리기가 넣었던 내용만 빼고 그사이 쓴 줄은 남기는 용도, WP-3233). false 면 요청에
-   * 필드를 싣지 않아 기존 요청과 같다.
+   * @throws com.workplace.wiki.exception.WikiEditPermissionLostException 저장 확정 때 편집 권한이 없었다
+   * @throws com.workplace.wiki.exception.WikiAccessChangingException 권한이 바뀌는 중이라 판정하지 못했다
+   * @throws com.workplace.wiki.exception.WikiPageEditLockedException 저장 확정 때 수정 잠금이 켜져 있었다
    */
   public CollabApplyResult applyMarkdown(
       long tenantId,
@@ -84,8 +80,11 @@ public class CollabClient {
       String actorName,
       boolean ai,
       boolean snapshot,
-      boolean allowEmpty) {
+      boolean allowEmpty,
+      boolean requireEditor,
+      String shareToken) {
     Objects.requireNonNull(base, "base");
+    // false 인 선택 필드는 싣지 않는다 — 기존 요청과 같은 모양.
     return post(
         pageId,
         new ApplyMarkdownRequest(
@@ -97,16 +96,24 @@ public class CollabClient {
             new Actor(actorId, actorName),
             ai,
             snapshot,
-            allowEmpty ? Boolean.TRUE : null));
+            allowEmpty ? Boolean.TRUE : null,
+            requireEditor ? Boolean.TRUE : null,
+            shareToken));
   }
 
   /**
    * 버전 복원(WP-297) — 실시간 문서 본문을 통째로 body 로 바꾼다(mode=replace, 기준본 없음). 사람의 복원이라 ai=false,
    * snapshot=true: 동기화 서버가 미저장 입력을 먼저 저장한 뒤 복원 본문을 RESTORE 사유로 저장해, API 저장 경로가 복원 직전 판을 리비전으로 남긴다.
-   * 본문이 현재와 같으면 동기화 서버는 저장 없이 현재 version 을 돌려준다. 오류 매핑은 {@link #applyMarkdown} 과 같다.
+   * 본문이 현재와 같으면 동기화 서버는 저장 없이 현재 version 을 돌려준다. 권한 확인 인자와 오류 매핑은 {@link #applyMarkdown} 과 같다.
    */
   public CollabApplyResult replaceMarkdown(
-      long tenantId, long pageId, String body, long actorId, String actorName) {
+      long tenantId,
+      long pageId,
+      String body,
+      long actorId,
+      String actorName,
+      boolean requireEditor,
+      String shareToken) {
     return post(
         pageId,
         new ApplyMarkdownRequest(
@@ -118,7 +125,9 @@ public class CollabClient {
             new Actor(actorId, actorName),
             false,
             true,
-            null));
+            null,
+            requireEditor ? Boolean.TRUE : null,
+            shareToken));
   }
 
   /** apply-markdown 호출 + 실패 매핑(클래스 주석의 WP-289 계약) — merge·replace 공용. */
@@ -141,6 +150,21 @@ public class CollabClient {
       if (e.getStatusCode().isSameCodeAs(HttpStatus.NOT_FOUND)
           || e.getStatusCode().isSameCodeAs(HttpStatus.GONE)) {
         throw new WikiPageNotFoundException(pageId);
+      }
+      // 권한 확인 적용의 저장 거절(WP-3524) — 아무것도 반영되지 않았다. 상태와 코드가 함께 맞을 때만 옮긴다(다른 403·409 는 서버 버그).
+      String rejected = errorCodeOf(e);
+      if (e.getStatusCode().isSameCodeAs(HttpStatus.FORBIDDEN)
+          && WikiEditPermissionLostException.CODE.equals(rejected)) {
+        throw new WikiEditPermissionLostException();
+      }
+      if (e.getStatusCode().isSameCodeAs(HttpStatus.CONFLICT)) {
+        if (WikiAccessChangingException.CODE.equals(rejected)) {
+          throw new WikiAccessChangingException();
+        }
+        // 위임한 뒤 노트가 잠겨 거절된 저장 — 「권한 바뀌는 중」과 달리 다시 시도해도 풀리지 않는다.
+        if (WikiPageEditLockedException.CODE.equals(rejected)) {
+          throw new WikiPageEditLockedException(pageId);
+        }
       }
       // 400 + 본문 거부 코드 = 제출 본문 문제(빈 AI 본문·해석 불가) — 호출자가 고칠 문제라 400. 문구는 우리가 정한 한국어만 싣는다.
       // 그 밖의 400(잘못된 tenantId·mode 등 우리 계약 위반)은 호출자 잘못이 아니라 서버 버그 — 아래 500 으로.
@@ -214,7 +238,9 @@ public class CollabClient {
       Actor actor,
       boolean ai,
       boolean snapshot,
-      Boolean allowEmpty) {}
+      Boolean allowEmpty,
+      Boolean requireEditor,
+      String shareToken) {}
 
   /** 적용 주체 — 동기화 서버가 awareness 이름표·updated_by 에 쓴다. */
   record Actor(long userId, String name) {}
@@ -224,9 +250,18 @@ public class CollabClient {
    * 시간 안에 끝나지 않았다(동기화 서버가 재시도로 저장한다) — 그때 version 은 마지막으로 저장된 판(적용분 미포함)이다. 키가 없으면(구버전 동기화 서버) 저장된
    * 것으로 본다.
    */
-  public record CollabApplyResult(int version, String body, Boolean persisted) {
+  public record CollabApplyResult(int version, String body, Boolean persisted, Boolean unchanged) {
     public CollabApplyResult(int version, String body) {
       this(version, body, true);
+    }
+
+    public CollabApplyResult(int version, String body, Boolean persisted) {
+      this(version, body, persisted, null);
+    }
+
+    /** 바뀐 것이 없어 저장 없이 답했는가 — 저장 확정의 권한 확인을 거치지 않았다(WP-3524). 키가 없으면 false. */
+    public boolean isUnchanged() {
+      return Boolean.TRUE.equals(unchanged);
     }
 
     /** 적용 저장까지 끝났는가 — 키가 없으면 true. */

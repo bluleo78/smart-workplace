@@ -28,12 +28,15 @@ import com.workplace.wiki.dto.CreateHtmlPageRequest;
 import com.workplace.wiki.dto.CreatePageRequest;
 import com.workplace.wiki.dto.MovePageRequest;
 import com.workplace.wiki.dto.SavePageRequest;
+import com.workplace.wiki.dto.StoreCollabDocRequest;
 import com.workplace.wiki.dto.WikiPageDetail;
 import com.workplace.wiki.dto.WikiPageShareRequest;
 import com.workplace.wiki.dto.WikiPageShareResponse;
+import com.workplace.wiki.exception.WikiEditPermissionLostException;
 import com.workplace.wiki.exception.WikiForbiddenException;
 import com.workplace.wiki.service.ProjectNoteSpaceService;
 import com.workplace.wiki.service.WikiAttachmentService;
+import com.workplace.wiki.service.WikiCollabDocService;
 import com.workplace.wiki.service.WikiHtmlLockService;
 import com.workplace.wiki.service.WikiHtmlPageService;
 import com.workplace.wiki.service.WikiPageService;
@@ -73,6 +76,7 @@ class WikiMembershipSuspendRaceTest extends IntegrationTestBase {
   @Autowired FileStore fileStore;
   @Autowired ProjectService projectService;
   @Autowired ProjectNoteSpaceService noteSpaces;
+  @Autowired WikiCollabDocService collabDocService;
 
   private final List<Long> users = new ArrayList<>();
   private final List<Long> departments = new ArrayList<>();
@@ -240,6 +244,37 @@ class WikiMembershipSuspendRaceTest extends IntegrationTestBase {
     assertThat(result).isInstanceOf(WikiForbiddenException.class);
     assertThat(htmlLockCount()).isEqualTo(1);
     assertThat(statusOf(owner2)).isEqualTo("SUSPENDED");
+  }
+
+  /** 동기화 서버로 넘긴 본문의 확정 저장도, 겹친 정지의 커밋을 기다린 뒤 거절한다(WP-3524). */
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(Who.class)
+  void 정지와_겹친_동기화_서버의_확정_저장은_거절되고_본문이_그대로다(Who who) throws Exception {
+    long user = userOf(who);
+    String before = bodyOfPage();
+
+    Object result =
+        race(
+            () -> suspend(user),
+            () ->
+                collabDocService.store(
+                    pageId,
+                    new StoreCollabDocRequest(
+                        "AQ==",
+                        "정지 뒤 본문",
+                        List.of(user),
+                        null,
+                        false,
+                        null,
+                        null,
+                        user,
+                        null,
+                        null),
+                    System.nanoTime()));
+
+    assertThat(result).isInstanceOf(WikiEditPermissionLostException.class);
+    assertThat(bodyOfPage()).isEqualTo(before);
+    assertThat(statusOf(user)).isEqualTo("SUSPENDED");
   }
 
   @Test
@@ -487,6 +522,17 @@ class WikiMembershipSuspendRaceTest extends IntegrationTestBase {
                 .from(WIKI_PAGE)
                 .where(WIKI_PAGE.ID.eq(pageId))
                 .fetchSingle(WIKI_PAGE.TITLE));
+  }
+
+  private String bodyOfPage() {
+    return callInTenant(
+        1L,
+        () ->
+            baseDsl
+                .select(WIKI_PAGE.BODY)
+                .from(WIKI_PAGE)
+                .where(WIKI_PAGE.ID.eq(pageId))
+                .fetchSingle(WIKI_PAGE.BODY));
   }
 
   private int attachmentCount() {

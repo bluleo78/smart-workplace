@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import { REVALIDATE_REASON_DELETED } from '@smart-workplace/wiki-editor-schema'
 
+import type { StoreRejectionCode } from './apiClient'
 import { pageIdOf } from './docRegistry'
 
 /** HTTP 처리기 — 응답했으면 true(이후 처리기·기본 응답 생략), 자기 경로가 아니면 false. */
@@ -12,8 +13,10 @@ export type RequestHandler = (req: IncomingMessage, res: ServerResponse) => Prom
  * 오류 응답의 기계 판독 코드 — API 가 상태 매핑에 쓴다(사람용 문구 error 는 바뀔 수 있다).
  * - empty_body·unparseable_body: 제출 본문 문제 → API 가 호출자에게 400.
  * - invalid_request: API 가 보낸 요청이 계약에 어긋남(우리 쪽 버그) → API 는 500 으로 기록한다.
+ * - EDIT_PERMISSION_LOST(403)·PAGE_ACCESS_CHANGING·PAGE_EDIT_LOCKED(409): 권한 확인 적용(requireEditor)을 API 저장이 거절함 — 저장 API 의 코드를 그대로
+ *   돌려준다(WP-3524). 아무것도 반영되지 않았다.
  */
-export type HttpErrorCode = 'empty_body' | 'unparseable_body' | 'invalid_request'
+export type HttpErrorCode = 'empty_body' | 'unparseable_body' | 'invalid_request' | StoreRejectionCode
 
 /** 상태 코드(와 기계 판독 코드)를 실어 던지는 오류 — 처리기가 그 코드로 응답한다. */
 export class HttpError extends Error {
@@ -53,6 +56,13 @@ export interface ApplyRequest {
    * 사람 merge 에 snapshot 이 와도 사유가 없어 스냅샷을 싣지 않는다.
    */
   snapshot: boolean
+  /**
+   * true = 저장을 확정할 때 actor 의 편집 권한을 다시 확인한다(WP-3524) — 본문을 복제본에 적용해 저장하고, API 가 받아들인 뒤에만 실시간
+   * 문서에 합친다. 거절은 403·409(HttpErrorCode), 확인하지 못한 일시 실패는 503 이고 둘 다 아무것도 반영하지 않는다. 기본 false.
+   */
+  requireEditor: boolean
+  /** requireEditor 일 때 actor 가 공유 링크로 편집 중이면 그 공유 토큰(로그 금지). requireEditor 가 아니면 쓰지 않는다. */
+  shareToken?: string
   /** 테스트 모드에서만 허용 — E2E 의 네임스페이스 문서(`{ns}/wiki-page:{id}`)를 겨눈다. */
   docName?: string
 }
@@ -80,6 +90,8 @@ export interface ApplyResult {
   version: number
   body: string
   persisted: boolean
+  /** requireEditor 적용이 바뀐 것 없이 저장을 건너뛰었을 때만 true(WP-3524) — 저장 확정의 권한 확인이 없었으니 API 가 다시 확인한다. */
+  unchanged?: boolean
 }
 
 export interface InternalDeps {
@@ -149,6 +161,9 @@ function parseApply(raw: unknown, pageId: number, testMode: boolean): ApplyReque
   if (typeof b.ai !== 'boolean') throw bad('invalid ai')
   if (b.snapshot != null && typeof b.snapshot !== 'boolean') throw bad('invalid snapshot')
   if (b.allowEmpty != null && typeof b.allowEmpty !== 'boolean') throw bad('invalid allowEmpty')
+  // 확인 요청을 못 알아듣고 확인 없이 저장하는 일이 없게, 다른 자료형은 무시하지 않고 거절한다.
+  if (b.requireEditor != null && typeof b.requireEditor !== 'boolean') throw bad('invalid requireEditor')
+  if (b.shareToken != null && typeof b.shareToken !== 'string') throw bad('invalid shareToken')
   const out: ApplyRequest = {
     tenantId: b.tenantId,
     pageId,
@@ -158,7 +173,9 @@ function parseApply(raw: unknown, pageId: number, testMode: boolean): ApplyReque
     ai: b.ai,
     allowEmpty: b.allowEmpty === true,
     snapshot: typeof b.snapshot === 'boolean' ? b.snapshot : b.ai,
+    requireEditor: b.requireEditor === true,
   }
+  if (typeof b.shareToken === 'string') out.shareToken = b.shareToken
   if (b.mode === 'merge') {
     out.baseBody = b.baseBody as string
     if (typeof b.altBaseBody === 'string') out.altBaseBody = b.altBaseBody

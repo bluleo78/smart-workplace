@@ -22,6 +22,7 @@ import com.workplace.support.TestFixtures;
 import com.workplace.wiki.dto.CreatePageRequest;
 import com.workplace.wiki.dto.MovePageRequest;
 import com.workplace.wiki.dto.WikiShareGrant;
+import com.workplace.wiki.exception.WikiEditPermissionLostException;
 import com.workplace.wiki.exception.WikiForbiddenException;
 import com.workplace.wiki.exception.WikiPageNotFoundException;
 import com.workplace.wiki.exception.WikiShareForbiddenException;
@@ -33,6 +34,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 import org.jooq.DSLContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -43,7 +45,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -58,6 +62,7 @@ import tools.jackson.databind.ObjectMapper;
 @Transactional
 class WikiShareAccessTest extends IntegrationTestBase {
 
+  @Autowired PlatformTransactionManager txManager;
   @Autowired MockMvc mvc;
   @Autowired ObjectMapper om;
   @Autowired DSLContext dsl;
@@ -428,6 +433,31 @@ class WikiShareAccessTest extends IntegrationTestBase {
                 .andExpect(status().isOk()));
     assertThat(member).hasSize(2);
     assertThat(member.get(1).get("label").asString()).isEqualTo("인사 평가");
+  }
+
+  /** WP-3524 — 저장 없는 적용 뒤의 편집 권한 재확인은 공유 토큰으로도 통과한다. 토큰이 없거나 보기 전용이거나 공유가 해제됐으면 권한 상실 하나로 답한다. */
+  @Test
+  void 편집_권한_재확인은_편집_공유_토큰이면_통과하고_해제되면_권한_상실이다() {
+    String edit = share(rootId, "WORKSPACE", "EDIT", false, null);
+    String view = share(childId, "WORKSPACE", "VIEW", false, null);
+    var tx = new TransactionTemplate(txManager);
+    Consumer<String> recheck =
+        token ->
+            tx.executeWithoutResult(s -> shareAccess.lockForEditOrLost(rootId, strangerId, token));
+
+    TenantContext.set(1L);
+    recheck.accept(edit);
+    assertThatThrownBy(() -> recheck.accept(null))
+        .isExactlyInstanceOf(WikiEditPermissionLostException.class);
+    assertThatThrownBy(
+            () ->
+                tx.executeWithoutResult(
+                    s -> shareAccess.lockForEditOrLost(childId, strangerId, view)))
+        .isExactlyInstanceOf(WikiEditPermissionLostException.class);
+
+    dsl.deleteFrom(WIKI_PAGE_SHARE).where(WIKI_PAGE_SHARE.TOKEN.eq(edit)).execute();
+    assertThatThrownBy(() -> recheck.accept(edit))
+        .isExactlyInstanceOf(WikiEditPermissionLostException.class);
   }
 
   // ── 시드·요청 도우미 ─────────────────────────────────────────────────────

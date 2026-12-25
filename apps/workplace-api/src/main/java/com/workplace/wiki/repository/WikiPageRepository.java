@@ -298,6 +298,15 @@ public class WikiPageRepository {
   }
 
   /**
+   * 이 트랜잭션의 잠금 대기를 2초로 줄인다(WP-3524). 확인 저장을 부른 동기화 서버의 제한 시간(최소 3초)이 지난 뒤에 커밋하면 "저장 안 됨"으로 답한 내용이
+   * DB 에만 남는다. 기본값(10초)보다 짧게 끊어 잠금 하나를 오래 기다리지 않는다(잠금마다의 상한이라, 합까지 묶는 전체 기한은 {@code commitWithinMs}
+   * 가 맡는다). 트랜잭션이 끝나면 원래 값으로 돌아간다.
+   */
+  public void limitLockWaitForCheckedStore() {
+    dsl.execute("set local lock_timeout = '2s'");
+  }
+
+  /**
    * 노트 행을 트랜잭션 끝까지 잠그고 그 공간 id 를 돌려준다(WP-3416). 다른 트랜잭션(스페이스 이동·삭제)이 행을 쥐고 있으면 그 커밋을 기다린 뒤 최신 행의 값을
    * 돌려주며, 그 사이 지워졌으면 비어 있다. FOR UPDATE 가 아닌 NO KEY UPDATE 는 첨부·백링크 FK 의 KEY SHARE 와 부딪히지 않게 하려는
    * 것이다. 잠금이 남아야 뜻이 있으므로 트랜잭션 안에서 부른다.

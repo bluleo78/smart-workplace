@@ -242,7 +242,8 @@ class WikiPageTitleBodyRaceTest extends IntegrationTestBase {
                 collabDocs.store(
                     pageId,
                     new StoreCollabDocRequest(
-                        "AQ==", "새 본문", List.of(owner), null, false, null, null)));
+                        "AQ==", "새 본문", List.of(owner), null, false, null, null, null, null, null),
+                    System.nanoTime()));
 
     assertThat(result).isEqualTo(seeded.version() + 1);
     assertThat(read().title()).isEqualTo("새 제목");
@@ -302,7 +303,17 @@ class WikiPageTitleBodyRaceTest extends IntegrationTestBase {
                   collabDocs.store(
                       pageId,
                       new StoreCollabDocRequest(
-                          "AQ==", "새 본문", List.of(owner), null, false, null, null));
+                          "AQ==",
+                          "새 본문",
+                          List.of(owner),
+                          null,
+                          false,
+                          null,
+                          null,
+                          null,
+                          null,
+                          null),
+                      System.nanoTime());
         };
     long before = updatedEventSpaces().size();
 
@@ -358,7 +369,8 @@ class WikiPageTitleBodyRaceTest extends IntegrationTestBase {
                 collabDocs.store(
                     pageId,
                     new StoreCollabDocRequest(
-                        "AQ==", "새 본문", List.of(owner), null, false, null, null)),
+                        "AQ==", "새 본문", List.of(owner), null, false, null, null, null, null, null),
+                    System.nanoTime()),
             () -> pageService.setEditLock(owner, pageId, false, null));
 
     assertThat(result).isInstanceOf(WikiPageDetail.class);
