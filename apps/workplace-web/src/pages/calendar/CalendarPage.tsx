@@ -1147,9 +1147,9 @@ export function CalendarPage() {
       return
     }
     const stillOpen = watchOpen(editing)
-    const version = latestOf(editing).updatedAt
+    const { updatedAt: version, startsAt: openedStartsAt } = latestOf(editing)
     update.mutate(
-      { id: editing.id, body, expectedUpdatedAt: version },
+      { id: editing.id, body, expectedUpdatedAt: version, openedStartsAt },
       // 다른 사람이 먼저 고친 충돌이면 옛 내용 폼을 닫는다 — 안내 토스트·목록 갱신은 훅이 한다(WP-1920).
       {
         onSuccess: (updated) => {
@@ -1278,9 +1278,9 @@ export function CalendarPage() {
     const id = editing.masterEventId ?? editing.id
     const occurrenceDate = editing.occurrenceDate
     if (scopeMode === 'edit' && pendingBody) {
-      const version = latestOf(editing).updatedAt
+      const { updatedAt: version, startsAt: openedStartsAt } = latestOf(editing)
       update.mutate(
-        { id, body: pendingBody, scope, occurrenceDate, expectedUpdatedAt: version },
+        { id, body: pendingBody, scope, occurrenceDate, expectedUpdatedAt: version, openedStartsAt },
         updateScopeCallbacks(watchOpen(editing), { target: editing, version, body: pendingBody, scope }),
       )
     } else if (scopeMode === 'delete') {
@@ -1379,7 +1379,7 @@ export function CalendarPage() {
         setPendingMove({ event: e, body })
         return
       }
-      moveMutate({ id: e.id, body, expectedUpdatedAt: e.updatedAt })
+      moveMutate({ id: e.id, body, expectedUpdatedAt: e.updatedAt, openedStartsAt: e.startsAt })
     },
     // mutate 는 참조가 고정이라 viewProps 메모이제이션이 매 렌더 무너지지 않는다(WP-2799).
     [setPendingMove, moveMutate],
@@ -1393,6 +1393,7 @@ export function CalendarPage() {
       scope,
       occurrenceDate: e.occurrenceDate,
       expectedUpdatedAt: e.updatedAt,
+      openedStartsAt: e.startsAt,
     })
     setPendingMove(null)
   }

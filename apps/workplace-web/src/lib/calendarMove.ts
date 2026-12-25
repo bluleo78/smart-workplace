@@ -22,7 +22,7 @@ export function snappedMinuteDelta(deltaY: number): number {
 }
 
 /** 같은 길이를 지킨 채 시작을 새 시각으로 옮긴 범위 — 길이는 밀리초로 그대로 둔다. */
-function withSameLength(event: Pick<CalendarEvent, 'startsAt' | 'endsAt'>, newStart: Date): MovedRange {
+export function withSameLength(event: Pick<CalendarEvent, 'startsAt' | 'endsAt'>, newStart: Date): MovedRange {
   const length = new Date(event.endsAt).getTime() - new Date(event.startsAt).getTime()
   return { startsAt: newStart.toISOString(), endsAt: new Date(newStart.getTime() + length).toISOString() }
 }
