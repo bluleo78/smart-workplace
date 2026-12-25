@@ -6,7 +6,16 @@ import { COVER_TITLE_MODAL, HEADER_DOCK_ATTR } from './headerDensity'
 import { HeaderDensityProvider, useHeaderDensity, useHeaderDensityHeader } from './HeaderDensityContext'
 import { useAiActionsWidth } from './useAiActionsWidth'
 
-function Fixture({ mounted, chipMounted = mounted, ai = true, dock = false }: { mounted: boolean; chipMounted?: boolean; ai?: boolean; dock?: boolean }) {
+function Fixture({ mounted, chipMounted = mounted, ai = true, dock = false, aux = true, title = false }: {
+  mounted: boolean
+  chipMounted?: boolean
+  ai?: boolean
+  dock?: boolean
+  /** 접을 보조 액션이 있는지. */
+  aux?: boolean
+  /** 좌측 그룹에 제목 표식(data-ai-title)을 가진 h1 을 둘지(WP-3539). */
+  title?: boolean
+}) {
   useAiActionsWidth()
   const { folded, circle, docked } = useHeaderDensity()
   const register = useHeaderDensityHeader()
@@ -14,8 +23,8 @@ function Fixture({ mounted, chipMounted = mounted, ai = true, dock = false }: { 
   return <div data-ai-page-root>
     <output data-docked={docked}>{`${folded}/${circle}`}</output>
     {chipMounted && <div data-ai-chip>{ai && <button data-ai-density-chip />}</div>}
-    {mounted && <header ref={register} data-ai-has-auxiliary-actions="true">
-      <div data-ai-left-group />
+    {mounted && <header ref={register} data-ai-has-auxiliary-actions={aux}>
+      <div data-ai-left-group>{title && <h1 data-ai-title>2026년 12월</h1>}</div>
       {/* 헤더 넣기 자리(WP-1611) — 있을 때만 마지막 단계로 간다. */}
       {dock && <div {...{ [HEADER_DOCK_ATTR]: '' }} />}
       <div data-ai-actions>{folded ? '더보기' : '설정'}</div>
@@ -429,20 +438,38 @@ describe('HeaderDensityProvider', () => {
     await waitFor(() => expect(screen.getByRole('status').textContent).toBe('false/false'))
   })
 
+  // WP-3539: 제목 앞 요소(캘린더 「오늘 ‹ ›」)는 제목 자리가 아니다 — 그만큼 빼고 재야 말줄임 전에 단추가 비킨다.
+  it.each([
+    [true, 'true'],
+    [false, 'false'],
+  ])('제목 앞 요소가 있으면 그 폭을 빼고 재 헤더로 넣는다 (WP-3539) — 제목 표식 %s → docked %s', async (title, docked) => {
+    // 제목은 그룹 왼쪽에서 130px 뒤에 시작하고 글자는 81px — 원시 제목 자리 196px(= 212 − 16)에서 앞 요소 몫 52px 를 빼면 144px.
+    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockReturnValue(81)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const left = this.hasAttribute('data-ai-chip') ? 212 : this.hasAttribute('data-ai-title') ? 130 : 0
+      return { left, right: left + 32, width: 32 } as DOMRect
+    })
+    render(<HeaderDensityProvider><Fixture mounted dock ai={false} aux={false} title={title} /></HeaderDensityProvider>)
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)) })
+    expect(screen.getByRole('status').dataset.docked).toBe(docked)
+  })
+
   // WP-3483: 미리 보기 때문에 좁아진 단계가 닫은 뒤의 이력 구간(동그라미 268px·헤더 200px)에 걸려 남지 않게 열기 전 단계로 되돌린다.
   describe('미리 보기가 덮었다 걷힐 때(WP-3483)', () => {
     let chipLeft = 0
     /** 페이지 제목([data-ai-left-group])의 왼쪽 — 미리 보기 제목(0)과 다른 기준을 쓰는지 가를 때만 바꾼다. */
     let pageLeft = 0
+    /** 페이지 제목 글자(h1 표식, WP-3539)의 왼쪽 — 제목 앞 요소가 있는 화면을 흉내 낼 때만 바꾼다. */
+    let titleLeft = 0
     let cover: HTMLElement | null = null
     // 단계마다 250ms 를 기다린다 — 부하에 흔들리지 않게 가짜 시계로 넘긴다.
-    beforeEach(() => { pageLeft = 0; vi.useFakeTimers(); mockChipLeft() })
+    beforeEach(() => { pageLeft = 0; titleLeft = 0; vi.useFakeTimers(); mockChipLeft() })
     afterEach(() => { cover?.remove(); cover = null; vi.useRealTimers() })
 
     /** 요소 폭은 모두 32px, 틀의 왼쪽은 chipLeft, 페이지 제목의 왼쪽은 pageLeft — 제목 자리 = chipLeft - 제목 왼쪽 - 16. */
     function mockChipLeft() {
       vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-        const left = this.hasAttribute('data-ai-chip') ? chipLeft : this.hasAttribute('data-ai-left-group') ? pageLeft : 0
+        const left = this.hasAttribute('data-ai-chip') ? chipLeft : this.hasAttribute('data-ai-left-group') ? pageLeft : this.hasAttribute('data-ai-title') ? titleLeft : 0
         return { left, right: left + 32, width: 32 } as DOMRect
       })
     }
@@ -562,6 +589,18 @@ describe('HeaderDensityProvider', () => {
       render(<HeaderDensityProvider><Fixture mounted dock /></HeaderDensityProvider>)
       await settled()
       openCover(300, COVER_TITLE_MODAL)
+      await settled()
+      expect(stage()).toBe('false/false/false')
+    })
+
+    it('덮은 미리 보기(modal)는 가려진 페이지 제목의 앞 요소를 빼지 않는다 (WP-3539)', async () => {
+      chipLeft = 500
+      titleLeft = 130
+      vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockReturnValue(81)
+      render(<HeaderDensityProvider><Fixture mounted dock title /></HeaderDensityProvider>)
+      await settled()
+      // 미리 보기 제목 자리 196px — 페이지 제목의 52px 를 빼면 144px 라 동그라미로 바뀐다.
+      openCover(212, COVER_TITLE_MODAL)
       await settled()
       expect(stage()).toBe('false/false/false')
     })

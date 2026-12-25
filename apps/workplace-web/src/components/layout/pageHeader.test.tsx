@@ -88,3 +88,14 @@ test('Page 헤더: 노드 제목에는 title 속성이 없다', () => {
   renderScreen(<Page.Header title={<span>제목</span>} />)
   expect(screen.getByRole('heading', { level: 1, name: '제목' })).not.toHaveAttribute('title')
 })
+
+// WP-3539: 밀도 측정이 제목 앞 요소 폭을 빼도록 h1 에 표식을 단다. leading(뒤로 가기·경로)이 있는 헤더와 숨김 제목은 대상이 아니다.
+test.each([
+  ['제목만', { title: '캘린더' }, true],
+  ['leading 이 함께 있으면', { title: '캘린더', leading: <span>경로</span> }, false],
+  ['숨김 제목만', { srTitle: '캘린더' }, false],
+])('데스크톱 헤더 제목 표식: %s → %s', async (_name, props, marked) => {
+  renderScreen(<Page><Page.Header {...props} /></Page>, { path: '/x' })
+  const heading = await screen.findByRole('heading', { level: 1, name: '캘린더' })
+  expect(heading.hasAttribute('data-ai-title')).toBe(marked)
+})

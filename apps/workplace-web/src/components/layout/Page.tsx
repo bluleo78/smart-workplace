@@ -3,7 +3,7 @@
 import { createContext, type ReactNode, type Ref, useContext, useRef } from 'react'
 import { useLocation } from 'react-router-dom'
 
-import { HEADER_DOCK_ATTR } from '@/components/layout/headerDensity'
+import { HEADER_DOCK_ATTR, HEADER_TITLE_ATTR } from '@/components/layout/headerDensity'
 import { useHeaderDensity, useHeaderDensityHeader } from '@/components/layout/HeaderDensityContext'
 import { SidebarOpenButton } from '@/components/layout/sidebar/SidebarOpenButton'
 import { appTitleTextClass } from '@/components/layout/sidebar-link'
@@ -268,8 +268,14 @@ function DesktopPageHeader({
           {icon != null && <div className="flex shrink-0 items-center">{icon}</div>}
           {leading}
           {/* 말줄임으로 잘린 제목은 호버 시 전체 값을 툴팁으로 보인다(WP-3137) — 문자열 제목만 title 속성에 쓸 수 있고, 노드 제목은 그대로 둔다. */}
+          {/* leading 이 없는 제목에만 표식을 단다 — 밀도 측정이 제목 앞 요소(사이드바 여는 단추·icon 슬롯) 폭을 빼고 제목 자리를 잰다(WP-3539).
+              leading(경로)은 자리에 따라 스스로 줄어 앞 폭이 배치 결과를 따라 바뀌므로 빼지 않는다. */}
           {title != null && (
-            <h1 className={cn(appTitleTextClass, 'truncate')} title={typeof title === 'string' ? title : undefined}>
+            <h1
+              {...(leading == null && { [HEADER_TITLE_ATTR]: '' })}
+              className={cn(appTitleTextClass, 'truncate')}
+              title={typeof title === 'string' ? title : undefined}
+            >
               {title}
             </h1>
           )}

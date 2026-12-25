@@ -16,6 +16,14 @@ export const COVER_TITLE_SELECTOR = `[${COVER_TITLE_ATTR}]`
 /** COVER_TITLE_ATTR 속성의 값(WP-3490) — 옆 패널이 닫힌 채 화면 전체를 덮은 미리 보기. 빈 값("")은 패널을 연 배치다. */
 export const COVER_TITLE_MODAL = 'modal'
 
+/**
+ * 페이지 헤더의 보이는 제목(h1) 표식(WP-3539) — 밀도 측정이 그룹 왼쪽 끝 ~ 제목 사이의 앞 요소(캘린더 「오늘 ‹ ›」 등) 폭을 안다.
+ * leading(뒤로 가기·경로)이 없는 헤더의 제목에만 단다.
+ */
+export const HEADER_TITLE_ATTR = 'data-ai-title'
+/** HEADER_TITLE_ATTR 를 찾는 선택자 — 문자열을 곳곳에 따로 적지 않는다. */
+export const HEADER_TITLE_SELECTOR = `[${HEADER_TITLE_ATTR}]`
+
 export interface HeaderDensityState {
   folded: boolean
   circle: boolean
@@ -37,6 +45,15 @@ const MIN_TITLE_SPACE = 160
  * 헤더 ↔ 가운데를 오가지 않고, 단추 한 개 자리가 더 생겨야 돌아간다.
  */
 const UNDOCK_MARGIN = 40
+
+/**
+ * 제목 앞 요소 때문에 제목 자리에서 빼야 하는 폭(px, WP-3539). lead 는 그룹 왼쪽 끝 ~ 제목 왼쪽 끝, titleWidth 는 글자의 원래 폭.
+ * 앞 요소와 짧은 제목이 160px 안에 함께 들어가면 0 이라 문턱은 그대로고, 넘으면 넘는 만큼만 문턱을 올린다.
+ * 긴 제목은 제목 자리 160px 까지만 보장한다.
+ */
+export function titleLeadDeficit({ lead, titleWidth }: { lead: number; titleWidth: number }): number {
+  return Math.max(0, lead + Math.min(titleWidth, MIN_TITLE_SPACE) - MIN_TITLE_SPACE)
+}
 
 /** 제목 최소 공간 160px, 칩 폭 차이 108px를 복귀 여유로 사용한다. 헤더 넣기는 160 + 40px 를 넘어야 푼다. */
 export function nextHeaderDensityState({ titleSpace, hasAuxiliaryActions, hasAiChip = true, hasDockSlot = false, current, foldDisplacement }: {

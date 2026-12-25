@@ -5,7 +5,7 @@
 // 절 본문은 서로 구분되는 글로, 「API 토큰 발급」 본문의 **토큰 발급** 은 단추 이름 강조(data-help-active) 판정용이다.
 // 에이전트 상세의 「연결 방법」(WP-1507) E2E 용 「AI 에이전트 관리」 장(17장과 같은 주소 다섯)·자리표시 목록은 화면 테스트 키트(helpBundleKit)의
 // 것을 그대로 쓴다 — 외부 도구 연결 본문의 `{agent.username}` 명령 블록은 패널이 화면 값으로 채워 복사하는지(실제 클립보드) 본다.
-import type { Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 
 import type { HelpChapter, HelpIndexChapter } from '../../src/components/help/helpBundle'
 import { helpChapterFixtures, helpIndexFixture, helpVarsFixture } from '../../src/test/kits/help/helpBundleKit'
@@ -88,4 +88,10 @@ export async function mockHelpBundle(page: Page) {
       return route.fulfill({ status: 404, body: '' })
     },
   )
+}
+
+/** 상단 「?」로 도움말 패널을 연다 — 「?」가 헤더로 들어가 있어도 보이는 쪽 하나를 누른다. */
+export async function openHelpPanel(page: Page) {
+  await page.getByTestId('help-toggle').click()
+  await expect(page.getByTestId('help-panel')).toBeVisible()
 }

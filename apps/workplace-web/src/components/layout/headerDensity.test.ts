@@ -2,7 +2,7 @@
 // WP-1611: 마지막 단계(헤더 넣기, docked)의 진입 순서·이력(160 미만 진입, 200 초과 해제)·헤더 자리 없는 화면도 본다.
 import { describe, expect, it } from 'vitest'
 
-import { type HeaderDensityState, nextHeaderDensityState } from './headerDensity'
+import { type HeaderDensityState, nextHeaderDensityState, titleLeadDeficit } from './headerDensity'
 
 /** 테스트용 상태 — 생략한 단계는 꺼져 있다. */
 const state = (partial: Partial<HeaderDensityState> = {}): HeaderDensityState => ({ folded: false, circle: false, docked: false, ...partial })
@@ -125,5 +125,17 @@ describe('nextHeaderDensityState — 헤더 넣기(docked, WP-1611)', () => {
     const undocked = step(201, state({ folded: true, circle: true, docked: true }))
     expect(undocked.docked).toBe(false)
     expect(step(170, undocked).docked).toBe(false)
+  })
+})
+
+// WP-3539: 제목 앞 요소(캘린더 「오늘 ‹ ›」)가 제목 자리를 먹는 만큼만 빼는 값.
+describe('titleLeadDeficit', () => {
+  it.each([
+    ['캘린더', 130, 82, 52],
+    ['짧은 아이콘 + 짧은 제목', 28, 60, 0],
+    ['앞 요소 없음', 0, 900, 0],
+    ['긴 제목은 160px 까지만 보장', 130, 900, 130],
+  ])('%s: 앞 %ipx + 제목 %ipx → %ipx', (_name, lead, titleWidth, expected) => {
+    expect(titleLeadDeficit({ lead, titleWidth })).toBe(expected)
   })
 })
