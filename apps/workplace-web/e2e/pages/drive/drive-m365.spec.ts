@@ -191,3 +191,101 @@ for (const width of [1280, 1024]) {
     expect(scrollWidth).toBeLessThanOrEqual(clientWidth)
   })
 }
+
+/** 원본 서비스별로 라이브러리 화면이 그렇게 판정하는 응답 — OneDrive 는 children 응답의 oneDrive 로 가른다(WP-3354). */
+const HEADER_SOURCES = [
+  { source: 'SharePoint', driveId: 'b!t1', oneDrive: false, webUrl: 'https://contoso.sharepoint.com/sites/mkt/Shared Documents' },
+  { source: 'OneDrive', driveId: 'b!od', oneDrive: true, webUrl: 'https://contoso-my.sharepoint.com/personal/kim/Documents' },
+]
+
+for (const width of [1280, 1024]) {
+  for (const { source, driveId, oneDrive, webUrl } of HEADER_SOURCES) {
+    test(`AI 옆 패널을 연 ${width}px 에서도 ${source} 머리 줄 단추가 잘리지 않고 모두 누를 수 있다(WP-3429)`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+      await page.setViewportSize({ width, height: 800 })
+      await page.route((u) => u.pathname === '/api/v1/drive/m365/libraries', getJson(m365Libraries()))
+      const folder = sharePointFolder({
+        driveId,
+        oneDrive,
+        folder: sharePointItem({ id: 'ROOT', name: 'Documents', folder: true, childCount: 0, size: null, mimeType: null, webUrl }),
+      })
+      await page.route((u) => u.pathname === `/api/v1/drive/m365/drives/${driveId}/children`, getJson(folder))
+      await page.goto(`/drive/m365/drives/${driveId}`)
+
+      const header = page.getByTestId('page-header')
+      const newFolder = page.getByTestId('drive-m365-new-folder')
+      const upload = page.getByTestId('drive-m365-upload')
+      const open = page.getByTestId('drive-m365-open-sharepoint')
+      const more = header.getByTestId('mobile-header-more')
+      const expectUnfolded = async () => {
+        // 단추(목록 응답)를 먼저 기다린다 — 목록이 오기 전에는 ⋯ 가 없는 것이 당연하다.
+        for (const button of [newFolder, upload, open]) await expect(button).toBeVisible()
+        await expect(more).toHaveCount(0)
+      }
+      // 패널을 열기 전 — 자리가 넉넉하면 접지 않는다. 1024px 은 제목 자리가 접는 기준(160px)에 걸쳐 있어 목록이 온 것만 기다린다.
+      if (width === 1280) await expectUnfolded()
+      else await expect(upload).toBeVisible()
+
+      await openAiPanel(page)
+      await expect(more).toBeVisible()
+      await expectInside(upload, header)
+      await expectInside(more, header)
+      // 접은 만큼 폴더 이름이 읽힐 자리가 남고 ⋯ 를 덮지 않는다. 헤더는 한 번에 한 단계씩 줄어 끝날 때까지 기다린다.
+      const crumbRoot = page.getByTestId('drive-m365-crumb-root')
+      await expect.poll(async () => (await crumbRoot.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(40)
+      const [actions, head, moreBox, crumb] = await Promise.all([
+        boxOf(header.locator('[data-ai-actions]')),
+        boxOf(header),
+        boxOf(more),
+        boxOf(crumbRoot),
+      ])
+      expect(actions.x + actions.width).toBeLessThanOrEqual(head.x + head.width)
+      expect(crumb.x + crumb.width).toBeLessThanOrEqual(moreBox.x)
+
+      await more.click()
+      const menu = header.getByTestId('mobile-header-more-menu')
+      const newFolderItem = menu.getByRole('menuitem', { name: '새 폴더' })
+      const openItem = menu.getByRole('menuitem', { name: `${source}에서 열기` })
+      for (const item of [newFolderItem, openItem]) {
+        await expect(item).toBeInViewport({ ratio: 1 })
+        // trial — 누르지 않고 다른 것(AI 옆 패널 등)에 가려지지 않았는지만 본다.
+        await item.click({ trial: true })
+      }
+      await expect(openItem).toHaveAttribute('href', webUrl)
+
+      await newFolderItem.click()
+      const dialog = page.getByRole('dialog', { name: '새 폴더' })
+      await expect(dialog).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(dialog).toHaveCount(0)
+      // 연 단추가 닫힌 ⋯ 안에 있어 초점을 받지 못하면 목록 영역이 받는다.
+      await expect(page.getByTestId('drive-m365-dropzone')).toBeFocused()
+
+      await page.getByTestId('ai-panel-close').click()
+      await expect(page.getByTestId('ai-side-panel')).toBeHidden()
+      // 1280px 은 다시 펼쳐진다. 1024px 은 패널을 닫아도 제목 자리(212px)가 공용 헤더의 복귀 여유(268px, headerDensity.ts)에
+      // 못 미쳐 접힌 채 남는다 — 그때는 단추 묶음이 머리 줄 안에 남는지만 본다.
+      if (width === 1280) await expectUnfolded()
+      else await expectInside(header.locator('[data-ai-actions]'), header)
+    })
+  }
+}
+
+test('원본 주소가 없는 폴더도 AI 옆 패널을 연 1024px 에서 「새 폴더」가 ⋯ 안에 접힌다(WP-3429)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1024, height: 800 })
+  await page.route((u) => u.pathname === '/api/v1/drive/m365/libraries', getJson(m365Libraries()))
+  const folder = sharePointFolder({
+    folder: sharePointItem({ id: 'ROOT', name: 'Documents', folder: true, childCount: 0, size: null, mimeType: null, webUrl: null }),
+  })
+  await page.route((u) => u.pathname === '/api/v1/drive/m365/drives/b!t1/children', getJson(folder))
+  await page.goto('/drive/m365/drives/b!t1')
+  await expect(page.getByTestId('drive-m365-new-folder')).toBeVisible()
+  await openAiPanel(page)
+
+  const header = page.getByTestId('page-header')
+  const more = header.getByTestId('mobile-header-more')
+  // 보조 단추가 하나뿐이어도 헤더 글자 단추로 나오지 않고 ⋯ 안에 든다(data-keep-menu).
+  await expect(more).toBeVisible()
+  for (const button of [page.getByTestId('drive-m365-upload'), more]) await expectInside(button, header)
+  await more.click()
+  await expect(header.getByTestId('mobile-header-more-menu').getByRole('menuitem', { name: '새 폴더' })).toBeInViewport({ ratio: 1 })
+})

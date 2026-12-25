@@ -15,6 +15,7 @@ import { ChatEmptyState } from '@/components/chat/ChatEmptyState'
 import { FileTypeIcon } from '@/components/drive/FileTypeIcon'
 import { uploadPanelPadding, useDriveUploadFloatingPanelHeight } from '@/components/drive/upload/driveUploadContext'
 import { Breadcrumb, type BreadcrumbItem } from '@/components/layout/Breadcrumb'
+import { useHeaderDensity } from '@/components/layout/HeaderDensityContext'
 import { Page, pageGutterClass } from '@/components/layout/Page'
 import type { MobileSheetAction } from '@/components/mobile/MobileActionSheet'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu'
@@ -99,6 +100,8 @@ export function DriveM365LibraryView() {
   const account = parseAccount(searchParams.get('account'))
   const navigate = useNavigate()
   const isMobile = useIsMobile()
+  // 헤더가 가장 좁은 단계(상단 단추까지 헤더로 넣음)인지 — 아래 경로의 배지를 숨기는 데 쓴다.
+  const { docked } = useHeaderDensity()
   const libs = useM365Libraries()
   const query = useM365Children(driveId, itemId ?? null, account)
   const data = query.data
@@ -335,45 +338,71 @@ export function DriveM365LibraryView() {
     )
   }
 
+  // ── 머리 줄 단추(WP-3429) ── 셋을 모두 actions 에 두면 AI 옆 패널을 연 좁은 화면에서 잘린다. 보조 단추(새 폴더·원본 열기)는
+  // auxiliaryActions 로 넘겨 제목 자리가 모자랄 때 ⋯ 로 접고, 주 단추 「업로드」만 늘 보인다.
+  // data-keep-menu — 원본 주소가 없어 보조 단추가 「새 폴더」 하나뿐이어도 접히면 헤더 글자 단추가 아니라 ⋯ 안에 둔다.
+  const newFolderAction = data && (
+    <Button
+      ref={newFolderButton}
+      type="button"
+      variant="outline"
+      size="sm"
+      onClick={() => place && editDialogs?.createFolder(place)}
+      data-testid="drive-m365-new-folder"
+      data-keep-menu
+    >
+      새 폴더
+    </Button>
+  )
+  const uploadAction = data && (
+    <>
+      <Button
+        ref={uploadButton}
+        type="button"
+        size="sm"
+        disabled={upload.busy || upload.checking}
+        onClick={() => fileInput.current?.click()}
+        data-testid="drive-m365-upload"
+      >
+        {upload.busy ? '업로드 중…' : upload.checking ? '확인 중…' : '업로드'}
+      </Button>
+      {/* 입력은 접히지 않는 업로드 쪽에 둔다 — 접고 펼 때 다시 마운트되면 고르던 파일이 사라진다. 모바일 ⋯ 메뉴는 패널을 늘 마운트해 둔다. */}
+      <input ref={fileInput} type="file" multiple hidden onChange={onFilesPicked} data-testid="drive-m365-file-input" />
+    </>
+  )
+  const openAction = data?.folder.webUrl ? (
+    <Button asChild variant="outline" size="sm" data-testid="drive-m365-open-sharepoint">
+      <a href={data.folder.webUrl} target="_blank" rel="noopener noreferrer">
+        {copy.open}
+      </a>
+    </Button>
+  ) : null
+
   return (
     <Page data-testid="drive-m365-view">
       <Page.Header
         srTitle={source ? `Microsoft 365 — ${currentName}` : currentName}
         title={isMobile ? currentName : undefined}
         leadingGrow
-        leading={<Breadcrumb {...crumbProps} trailing={source && <SourceBadge name={source} />} />}
-        actions={
+        // 가장 좁은 단계에서는 줄지 않는 배지가 자리를 다 차지해 폴더 이름이 사라진다 — 배지를 숨기고 이름을 남긴다(WP-3429).
+        leading={<Breadcrumb {...crumbProps} trailing={!docked && source ? <SourceBadge name={source} /> : undefined} />}
+        actions={uploadAction}
+        // 목록을 받기 전에는 빈 조각이 아니라 undefined — 헤더는 != null 로 접을 것이 있는지 본다.
+        auxiliaryActions={
           data ? (
             <>
-              <Button
-                ref={newFolderButton}
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => place && editDialogs?.createFolder(place)}
-                data-testid="drive-m365-new-folder"
-              >
-                새 폴더
-              </Button>
-              <Button
-                ref={uploadButton}
-                type="button"
-                size="sm"
-                disabled={upload.busy || upload.checking}
-                onClick={() => fileInput.current?.click()}
-                data-testid="drive-m365-upload"
-              >
-                {upload.busy ? '업로드 중…' : upload.checking ? '확인 중…' : '업로드'}
-              </Button>
-              {/* 입력은 actions 안에 둔다 — 모바일 ⋯ 메뉴는 패널을 늘 마운트해 두어 고르는 동안 사라지지 않는다. */}
-              <input ref={fileInput} type="file" multiple hidden onChange={onFilesPicked} data-testid="drive-m365-file-input" />
-              {data.folder.webUrl && (
-                <Button asChild variant="outline" size="sm" data-testid="drive-m365-open-sharepoint">
-                  <a href={data.folder.webUrl} target="_blank" rel="noopener noreferrer">
-                    {copy.open}
-                  </a>
-                </Button>
-              )}
+              {newFolderAction}
+              {openAction}
+            </>
+          ) : undefined
+        }
+        // 휴대폰 ⋯ 메뉴는 새 폴더 · 업로드 · 원본 열기 순서.
+        mobileActions={
+          data ? (
+            <>
+              {newFolderAction}
+              {uploadAction}
+              {openAction}
             </>
           ) : undefined
         }
