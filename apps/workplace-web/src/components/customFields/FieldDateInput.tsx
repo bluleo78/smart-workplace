@@ -4,7 +4,7 @@
 import { format } from 'date-fns';
 import { ko } from 'date-fns/locale';
 import { CalendarIcon, X } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/overlay/popover';
 import { Button } from '@/components/ui/button';
@@ -30,6 +30,7 @@ export function FieldDateInput({
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   // YYYY-MM-DD 문자열 → Date 객체 변환 (로컬 타임존 기준으로 파싱하여 UTC 오프셋 문제 방지). 해석할 수 없는 값은
   // 화면 전체를 깨뜨리지 않고 「잘못된 날짜」로 보여 지울 수 있게 한다(WP-725).
@@ -45,6 +46,9 @@ export function FieldDateInput({
 
   function handleClear(e: React.MouseEvent) {
     e.stopPropagation();
+    // 지우기 단추는 값이 비면 사라지므로, 값을 알리기 전에 날짜 단추로 초점을 옮긴다(WP-3551).
+    // 이 칸은 저장하는 동안 잠기지 않아(disabled 는 권한뿐) 이슈 날짜 칸과 달리 초점을 되돌리는 훅은 필요 없다.
+    triggerRef.current?.focus({ preventScroll: true });
     // onChange 계약: string | null — 빈 값은 null (DueDatePickerPopover 의 undefined 와 다름)
     onChange(null);
   }
@@ -60,6 +64,7 @@ export function FieldDateInput({
             disabled={disabled}
             aria-label={def.name}
             data-testid={`field-input-${def.id}`}
+            ref={triggerRef}
           >
             <CalendarIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
             {selected ? (

@@ -317,8 +317,8 @@ describe('시작일·마일스톤 피커 (#620)', () => {
     updatedAt: '2026-01-01T00:00:00Z',
   })
 
-  /** PATCH 를 받아 시작일·마일스톤을 반영하는 상세. */
-  async function openWithPatch(initial: Partial<IssueResponse> = {}) {
+  /** PATCH 를 받아 시작일·마일스톤을 반영하는 상세. held 를 주면 그것이 풀릴 때까지 저장을 붙잡는다. */
+  async function openWithPatch(initial: Partial<IssueResponse> = {}, held?: Promise<unknown>) {
     const patches: Record<string, unknown>[] = []
     const state = { startDate: initial.startDate ?? null, milestoneId: initial.milestoneId ?? null }
     const summary = () => createIssue({ id: 1, number: 1, ...state })
@@ -329,6 +329,7 @@ describe('시작일·마일스톤 피커 (#620)', () => {
         http.patch(ISSUE, async ({ request }) => {
           const p = (await request.json()) as Record<string, unknown>
           patches.push(p)
+          await held
           if (typeof p.startDate === 'string') state.startDate = p.startDate
           if (p.clearStartDate === true) state.startDate = null
           if (typeof p.milestoneId === 'number') state.milestoneId = p.milestoneId
@@ -386,6 +387,30 @@ describe('시작일·마일스톤 피커 (#620)', () => {
     await waitFor(() => expect(patches).toHaveLength(1))
     expect(patches[0].clearMilestone).toBe(true)
     await waitFor(() => expect(screen.getByTestId('milestone-picker-trigger')).toHaveTextContent('없음'))
+  })
+
+  // 저장 중 단추가 잠기며 초점이 body 로 빠져도, 저장이 끝나면 마일스톤 단추로 돌아온다(WP-3551).
+  test.each([
+    ['마일스톤', 'milestone-option-2', null],
+    ['「없음」', 'milestone-option-clear', 1],
+  ])('키보드로 %s 을 고르면 저장 뒤 초점이 마일스톤 단추에 있다', async (_label, option, milestoneId) => {
+    const held = gate()
+    const { user } = await openWithPatch({ milestoneId }, held.promise)
+    const trigger = screen.getByTestId('milestone-picker-trigger')
+    trigger.focus()
+    await user.keyboard('{Enter}')
+    ;(await screen.findByTestId(option)).focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(trigger).toBeDisabled())
+    await waitFor(() => expect(screen.queryByTestId('milestone-picker-popover')).not.toBeInTheDocument())
+    // 테스트 DOM 은 막힌 단추에 초점을 그대로 둔다 — 브라우저처럼 body 로 뺀다.
+    const other = screen.getByTestId('watch-toggle')
+    other.focus()
+    other.blur()
+    expect(document.body).toHaveFocus()
+    held.release()
+    await waitFor(() => expect(trigger).toBeEnabled())
+    await waitFor(() => expect(trigger).toHaveFocus())
   })
 })
 
