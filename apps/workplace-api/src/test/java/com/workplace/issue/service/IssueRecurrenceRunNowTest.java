@@ -615,7 +615,7 @@ class IssueRecurrenceRunNowTest extends IntegrationTestBase {
 
     assertThat(row().get(ISSUE_RECURRENCE.PENDING_QUESTION_MESSAGE_ID)).isEqualTo(question);
     assertThat(row().get(ISSUE_RECURRENCE.PENDING_QUESTION_ANSWERER)).isEqualTo(owner);
-    assertAnswerHasNoPermit("확인했습니다");
+    assertAnswerHasNoPermit("확인했습니다", PAUSED_MAIL);
   }
 
   @Test
@@ -625,7 +625,18 @@ class IssueRecurrenceRunNowTest extends IntegrationTestBase {
         .andExpect(status().isNoContent());
 
     assertThat(row().get(ISSUE_RECURRENCE.PENDING_QUESTION_MESSAGE_ID)).isEqualTo(question);
-    assertAnswerHasNoPermit("보내 줘");
+    assertAnswerHasNoPermit("보내 줘", PAUSED_MAIL);
+  }
+
+  @Test
+  void 정기_회차가_두_번_돌아도_거둔_쓰기의_목록은_남는다() throws Exception {
+    askByRunNow();
+    for (int i = 0; i < 2; i++) {
+      report(dispatchScheduledRun(), true, "보고 메일을 보냈습니다", false, null)
+          .andExpect(status().isNoContent());
+    }
+
+    assertAnswerHasNoPermit("확인했습니다", PAUSED_MAIL);
   }
 
   @Test
@@ -643,7 +654,7 @@ class IssueRecurrenceRunNowTest extends IntegrationTestBase {
 
     assertThat(row().get(ISSUE_RECURRENCE.PENDING_RUN_ID)).isNull();
     assertThat(row().get(ISSUE_RECURRENCE.PENDING_QUESTION_MESSAGE_ID)).isEqualTo(question);
-    assertAnswerHasNoPermit("보내 줘");
+    assertAnswerHasNoPermit("보내 줘", PAUSED_MAIL);
   }
 
   @Test
@@ -653,7 +664,7 @@ class IssueRecurrenceRunNowTest extends IntegrationTestBase {
     failRunNow();
 
     assertThat(row().get(ISSUE_RECURRENCE.PENDING_QUESTION_MESSAGE_ID)).isEqualTo(question);
-    assertAnswerHasNoPermit("보내 줘");
+    assertAnswerHasNoPermit("보내 줘", PAUSED_MAIL);
   }
 
   @Test
@@ -676,7 +687,7 @@ class IssueRecurrenceRunNowTest extends IntegrationTestBase {
     report(row().get(ISSUE_RECURRENCE.TEST_RUN_ID), false, "메일 계정 연결이 끊겼습니다", false, null)
         .andExpect(status().isNoContent());
 
-    assertAnswerHasNoPermit("보내 줘");
+    assertAnswerHasNoPermit("보내 줘", PAUSED_MAIL);
   }
 
   @Test
@@ -769,15 +780,14 @@ class IssueRecurrenceRunNowTest extends IntegrationTestBase {
     assertThat(after.get(ISSUE_RECURRENCE.ENABLED)).isEqualTo(before.get(ISSUE_RECURRENCE.ENABLED));
   }
 
+  /** {@link #askByRunNow} 가 멈춘 쓰기. */
+  private static final Map<String, Object> PAUSED_MAIL =
+      Map.of("tool", "send_mail", "args", Map.of("to", "a@example.com"));
+
   /** 「지금 실행」이 메일 보내기를 멈추고 질문으로 끝난 상태를 만들고 그 질문 글 id 를 돌려준다. */
   private long askByRunNow() throws Exception {
     runNow(owner).andExpect(status().isAccepted());
-    report(
-            row().get(ISSUE_RECURRENCE.TEST_RUN_ID),
-            true,
-            "메일을 보낼까요?",
-            true,
-            List.of(Map.of("tool", "send_mail")))
+    report(row().get(ISSUE_RECURRENCE.TEST_RUN_ID), true, "메일을 보낼까요?", true, List.of(PAUSED_MAIL))
         .andExpect(status().isNoContent());
     return row().get(ISSUE_RECURRENCE.PENDING_QUESTION_MESSAGE_ID);
   }
@@ -803,8 +813,10 @@ class IssueRecurrenceRunNowTest extends IntegrationTestBase {
   /**
    * 남은 질문에 답하면 이어 처리는 나가되 허락 없음 표지만 싣는다(WP-3622) — null·빈 목록이면 ai-agent 가 직접 실행 + 맡긴 사람을 「막지 않음」으로
    * 본다.
+   *
+   * @param revoked 표지에 실려야 하는, 거둔 쓰기 — 멈춘 쓰기 없이 물은 질문이면 없다
    */
-  private void assertAnswerHasNoPermit(String answer) throws Exception {
+  private void assertAnswerHasNoPermit(String answer, Object... revoked) throws Exception {
     chat(owner, answer);
     assertThat(followUpEvents()).hasSize(1);
     var f = followUpEvents().get(0);
@@ -812,6 +824,9 @@ class IssueRecurrenceRunNowTest extends IntegrationTestBase {
     assertThat(f.followUp().permittedActions())
         .extracting(a -> a.tool())
         .containsExactly("no_permit");
+    // AI 가 이미 한 일인지 대조하도록 거둔 쓰기를 함께 싣는다.
+    assertThat(f.followUp().permittedActions().get(0).args())
+        .isEqualTo(Map.of("revoked", List.of(revoked)));
   }
 
   private ResultActions runNow(long as) throws Exception {

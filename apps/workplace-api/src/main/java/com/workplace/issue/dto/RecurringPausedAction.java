@@ -1,5 +1,6 @@
 package com.workplace.issue.dto;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -12,8 +13,8 @@ import java.util.Map;
  * <p>도구 이름이 {@code no_permit} 인 항목은 허락 없음 표지다(WP-3613). 막힌 실행이 멈춘 쓰기 없이 물을 때 실리며, 아무것도 허락하지 않고 이어
  * 처리를 계속 막는다.
  *
- * <p>정기 회차나 맡긴 사람의 직접 실행처럼 쓰기를 멈추지 않는 뒤 실행을 보낼 때도, API 가 앞선 「지금 실행」 질문의 목록을 이 표지({@link
- * #NO_PERMIT})로 바꾼다(WP-3622).
+ * <p>정기 회차나 맡긴 사람의 직접 실행처럼 쓰기를 멈추지 않는 뒤 실행을 보낼 때도, API 가 앞선 「지금 실행」 질문의 목록을 이 표지로 바꾼다({@link
+ * #revoked}, WP-3622). 이때만 표지에 인자가 있다.
  *
  * @param tool 도구 이름(예: send_mail)
  * @param args 모델이 넘긴 인자 — 이어 처리 지시문이 같은 쓰기를 다시 하도록 보여 주고, ai-agent 가 지우기의 허락을 대조할 때 쓴다. 목록이 너무 크면
@@ -21,7 +22,26 @@ import java.util.Map;
  */
 public record RecurringPausedAction(String tool, Map<String, Object> args) {
 
-  /** 아무것도 허락하지 않는 표지(WP-3613·WP-3622) — 도구 이름은 ai-agent 와의 약속이라 바꾸지 않는다. */
-  public static final RecurringPausedAction NO_PERMIT =
-      new RecurringPausedAction("no_permit", null);
+  /** 아무것도 허락하지 않는 표지의 도구 이름(WP-3613) — ai-agent 와의 약속이라 바꾸지 않는다. */
+  private static final String NO_PERMIT = "no_permit";
+
+  /** 허락을 거둔 표지가 거둔 쓰기 목록을 싣는 인자(WP-3622) — ai-agent 와의 약속이라 바꾸지 않는다. */
+  private static final String REVOKED = "revoked";
+
+  /**
+   * 뒤 실행 때문에 허락을 거뒀다는 표지(WP-3622) — 거둔 쓰기를 확인용으로 싣는다(허락이 아니다). ai-agent 는 이것으로 이미 한 일인지 먼저 확인하고 다시
+   * 묻는 까닭을 적으며, 멈춘 쓰기가 있던 질문인지도 가린다(없던 질문이면 목록이 빈다).
+   *
+   * @param before 거두기 전 목록
+   */
+  public static RecurringPausedAction revoked(List<RecurringPausedAction> before) {
+    return new RecurringPausedAction(
+        NO_PERMIT,
+        Map.of(REVOKED, before.stream().filter(a -> !NO_PERMIT.equals(a.tool())).toList()));
+  }
+
+  /** 뒤 실행 때문에 허락을 거뒀다는 표지인가. 이름을 is·get 으로 시작하지 않는다 — JSON 항목으로 저장되지 않게. */
+  public boolean marksRevoked() {
+    return NO_PERMIT.equals(tool) && args != null && args.containsKey(REVOKED);
+  }
 }

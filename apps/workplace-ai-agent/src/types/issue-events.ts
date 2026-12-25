@@ -140,6 +140,7 @@ export const issueRecurringRunPayload = z.object({
       // (하나당 한 번) 실제로 실행할 수 있고, 다른 되돌릴 수 없는 쓰기는 또 멈춘다. 정기 회차 질문은 없다.
       // WP-3613: 막힌 실행이 멈춘 쓰기 없이 물은 질문은 허락 없음 표지([{tool:'no_permit'}])가 실린다 — 아무것도 허락하지 않고 계속 막는다.
       // WP-3622: API 는 쓰기를 멈추지 않는 뒤 실행(정기 회차, 맡긴 사람의 직접 실행)을 보낼 때도 앞선 질문의 목록을 이 표지로 바꾼다.
+      // 그때는 거둔 쓰기를 확인용으로 args.revoked 에 싣는다(revokedPermits).
       permittedActions: z.array(recurringPermitSchema).nullish(),
     })
     .nullish(),

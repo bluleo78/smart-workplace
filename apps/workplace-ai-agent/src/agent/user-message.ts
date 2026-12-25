@@ -4,7 +4,7 @@ import { actorHandle, isSystemActor, isWorkflowNodeWake } from '../types/issue-e
 import type { IssueAssignedPayload, IssueEventEnvelope, IssueRecurringRunPayload, WorkflowWakeMark } from '../types/issue-events.js';
 import { KOREAN_ONLY_RULE, RECURRING_DECISION_HEADING, RECURRING_QUESTION_MARKER } from './system-prompt.js';
 import { hasDecisionSection } from './decision-section.js';
-import { checksTarget, NO_PERMIT } from '../mcp/recurring-permits.js';
+import { checksTarget, NO_PERMIT, revokedPermits, type RecurringPermit } from '../mcp/recurring-permits.js';
 import { RECURRING_TEST_GATED_TOOLS } from '../mcp/tools.js';
 import { clip, formatKstShort, kstParts, oneLine } from './text-format.js';
 
@@ -278,22 +278,45 @@ function testRunRule(p: IssueRecurringRunPayload): string {
   );
 }
 
+// 쓰기 하나를 지시문의 목록 줄로 — 긴 인자는 줄인다.
+function writeLine(a: RecurringPermit): string {
+  const args = a.args ? JSON.stringify(a.args) : '';
+  const shown = args.length > PERMITTED_ARGS_MAX_CHARS ? `${args.slice(0, PERMITTED_ARGS_MAX_CHARS)}…` : args;
+  return `  - ${a.tool}${shown ? ` ${shown}` : ''}`;
+}
+
+// WP-3622: 질문 뒤에 쓰기를 멈추지 않는 다른 실행이 돌아 허락을 거둔 이어 처리의 규칙 — 남은 질문 글에는 「답하면 이어서 처리한다」고 적혀 있으므로
+// 이미 한 일인지 먼저 보게 한다. 다시 묻는 까닭은 run-recurring 이 질문 앞에 붙인다(모델이 빠뜨리거나 중간에 끝나도 남게).
+function revokedRule(revoked: RecurringPermit[]): string {
+  return (
+    `확인받은 되돌릴 수 없는 쓰기는 없습니다. 질문을 남긴 뒤 다른 실행이 돌아 허락을 거뒀습니다 — ` +
+    (revoked.length
+      ? `질문이 물은 아래 쓰기를 그 실행이 이미 했을 수 있습니다(확인용 목록이며 허락이 아닙니다).\n${revoked.map(writeLine).join('\n')}\n`
+      : `질문이 물은 일을 그 실행이 이미 했을 수 있습니다.\n`) +
+    `- 답이 하지 말라고 했으면 확인하거나 다시 묻지 말고, 하지 않았다고만 적고 끝냅니다.\n` +
+    `- 답이 진행하라고 했으면 먼저 이슈 챗의 그 뒤 결과 글과 조회 도구(보낸 메일·일정 등)로 이미 했는지 한 건씩 확인하세요. ` +
+    `이미 한 것은 답이 한 번 더 하라고 분명히 적지 않은 한 다시 하거나 묻지 말고, 언제 한 일인지 적습니다. ` +
+    `하지 않았거나 확인할 수 없는 것 중 되돌릴 수 있는 쓰기는 답대로 바로 하고, 되돌릴 수 없는 쓰기는 아래대로 도구를 불러 멈춘 뒤 확인한 결과를 적어 물으세요.\n`
+  );
+}
+
 // 테스트 질문의 이어 처리 규칙 — 확인받은 쓰기(그 질문이 멈춘 도구)만 실행할 수 있다. 그 밖의 되돌릴 수 없는 쓰기는 또 멈춘다.
 function testFollowUpRule(f: NonNullable<IssueRecurringRunPayload['followUp']>): string {
   // WP-3602: 허락 없음 표지는 막힌 채 돌게 하려는 것이라 쓰기 목록에 적지 않는다.
   const permitted = (f.permittedActions ?? []).filter((a) => a.tool !== NO_PERMIT.tool);
+  const revoked = revokedPermits(f.permittedActions ?? []);
   const lines = permitted.map((a) => {
-    const args = a.args ? JSON.stringify(a.args) : '';
-    const shown = args.length > PERMITTED_ARGS_MAX_CHARS ? `${args.slice(0, PERMITTED_ARGS_MAX_CHARS)}…` : args;
     // WP-3602: 대상을 잃은 지우기 허락으로는 아무것도 지울 수 없다 — 모델이 허락된 줄 알고 멈추지 않게 알린다.
     if (!a.args && checksTarget(a.tool)) return `  - ${a.tool} (허락된 대상 없음 — 답이 지우라고 하면 대상을 적어 부르세요. 도구가 멈추고 다시 묻게 됩니다)`;
-    return `  - ${a.tool}${shown ? ` ${shown}` : ''}`;
+    return writeLine(a);
   });
   return (
     `- 이번은 「지금 실행」의 이어 처리입니다. ` +
     (lines.length
       ? `확인을 받으려고 멈췄던 쓰기는 아래와 같습니다 — 답이 허락하면 이 쓰기만 실행할 수 있습니다(답이 바꾸라고 한 부분은 바꿔서, 하지 말라고 하면 하지 않습니다).\n${lines.join('\n')}\n`
-      : `확인받은 되돌릴 수 없는 쓰기는 없습니다.\n`) +
+      : revoked
+        ? revokedRule(revoked)
+        : `확인받은 되돌릴 수 없는 쓰기는 없습니다.\n`) +
     // WP-3613: 남은 허락은 다음 질문으로 넘기지 않는다 — 다른 쓰기를 묻느라 허락된 쓰기가 말없이 사라지지 않게.
     (lines.length
       ? `- 답이 허락한 쓰기를 먼저 모두 하세요(이 허락은 이번 이어 처리에만 유효합니다). 다시 물을 때 허락받고도 하지 못한 쓰기가 있으면 그 질문에 함께 적으세요.\n`
@@ -350,9 +373,11 @@ const DECISION_FOLLOW_UP_RULE =
 const CONFIRM_FOLLOW_UP_RULE = `- 답만으로 정할 수 없거나 ${CONFIRM_REASK}`;
 
 // 남겼던 질문이 「정해 주세요」 질문인지 — 질문 글이 그 절로 끝나고, 테스트 실행이 멈춘 쓰기(확인받을 쓰기)가 없을 때(WP-3613: 허락 없음 표지만
-// 있는 것도 없는 것이다). 멈춘 쓰기가 실린 질문은 `[확인 필요]` 질문이다.
+// 있는 것도 없는 것이다). 멈춘 쓰기가 실린 질문은 `[확인 필요]` 질문이다 — 뒤 실행 때문에 그 허락을 거둔 것도 같다(WP-3622).
 function isDecisionQuestion(f: NonNullable<IssueRecurringRunPayload['followUp']>): boolean {
-  return (f.permittedActions ?? []).every((a) => a.tool === NO_PERMIT.tool) && hasDecisionSection(f.question);
+  const actions = f.permittedActions ?? [];
+  const hadWrites = actions.some((a) => a.tool !== NO_PERMIT.tool) || !!revokedPermits(actions)?.length;
+  return !hadWrites && hasDecisionSection(f.question);
 }
 
 // WP-1312: 회차가 남긴 질문에 반복을 저장한 사람이 답해 이어 하는 실행의 지시문. 회차와 같은 신원·권한·도구로 돌고 결과가 이슈 챗에 남는 것도 같다 —
@@ -368,6 +393,10 @@ function buildRecurringFollowUpMessage(
 ): string {
   // 시스템 주체(WP-2185)는 username 이 없어 「이름(@아이디)」 꼴로 쓰지 않고 actorHandle 만 쓴다.
   const who = !isSystemActor(p.actor) && p.actor.name ? `${p.actor.name}(${actorHandle(p.actor)})` : actorHandle(p.actor);
+  // WP-3622: 허락을 거둔 질문이면 「바로 하라」가 아래의 「먼저 확인하라」와 어긋난다.
+  const proceed = revokedPermits(f.permittedActions ?? [])
+    ? '답이 진행을 허락해도 아래 「지금 실행」 규칙대로 이미 했는지 먼저 확인하고'
+    : '답이 진행을 허락하면 그 쓰기를 확인 카드 없이 바로 하고';
   return (
     `[이벤트: ${recurringEventType(test)} · 이어 처리]\n` +
     `반복 작업의 회차가 남긴 질문에 ${who} 님이 이슈 챗에서 답했습니다. 그 회차를 이어서 처리하세요. 답한 시각: ${formatKst(p.runAt)}\n` +
@@ -377,7 +406,7 @@ function buildRecurringFollowUpMessage(
     `## 남겼던 질문\n${f.question.trim() || '(질문 본문 없음)'}\n\n` +
     `## ${who} 님의 답\n${f.answer.trim()}\n\n` +
     `## 이어 처리 규칙\n` +
-    `- 질문에서 멈췄던 일을 이 답에 따라 이슈 본문대로 이어서 하세요. 답이 진행을 허락하면 그 쓰기를 확인 카드 없이 바로 하고, 하지 말라고 하면 하지 않습니다. 질문·이슈 본문과 상관없는 일은 하지 않습니다.\n` +
+    `- 질문에서 멈췄던 일을 이 답에 따라 이슈 본문대로 이어서 하세요. ${proceed}, 하지 말라고 하면 하지 않습니다. 질문·이슈 본문과 상관없는 일은 하지 않습니다.\n` +
     (isDecisionQuestion(f) ? DECISION_FOLLOW_UP_RULE : CONFIRM_FOLLOW_UP_RULE) +
     (gated ? testFollowUpRule(f) : '') +
     askMarkerRule(isDecisionQuestion(f)) +
