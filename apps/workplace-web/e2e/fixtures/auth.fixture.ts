@@ -520,3 +520,8 @@ export { expect } from '@playwright/test'
 export async function dropToastPassthrough(page: Page) {
   await page.evaluate(() => document.querySelector('style[data-test-toast-passthrough]')?.remove())
 }
+
+/** 비서 없는 사용자로 바꾼다 — 기본 fixture 는 비서 있음이라 사용자 조회를 덮어쓴다(나중 등록이 이긴다). 화면을 열기 전에 부른다. */
+export async function disableAssistant(page: Page) {
+  await mockApi(page, 'GET', '/api/v1/users/me', { ...createUser({ aiAvailable: false }), roles: [MOCK_USER_ROLE] })
+}

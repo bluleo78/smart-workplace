@@ -4,7 +4,7 @@ import { createContext, type ReactNode, useContext, useEffect, useState } from '
 
 import { TOP_CENTER_FRAME_SELECTOR } from '@/components/ai/aiPanelSurface'
 
-import { COVER_TITLE_SELECTOR, HEADER_DOCK_SELECTOR, type HeaderDensityState, isModalCover, nextHeaderDensityState } from './headerDensity'
+import { COVER_TITLE_SELECTOR, HEADER_DOCK_SELECTOR, HEADER_TITLE_SELECTOR, type HeaderDensityState, isModalCover, nextHeaderDensityState, titleLeadDeficit } from './headerDensity'
 import { createShellRootObserver, touchesFrame } from './shellRootObserver'
 
 const expanded: HeaderDensityState = { folded: false, circle: false, docked: false }
@@ -77,7 +77,14 @@ export function HeaderDensityProvider({ children }: { children: ReactNode }) {
       // 제목은 clamp로 폭이 0이 되어도 시작 좌표가 유효하므로 계속 밀도를 판정한다.
       // 헤더에 넣은(docked) 동안에도 틀은 visibility 로만 숨겨 폭·위치가 남는다 — 그 자리가 돌아갔을 때의 자리다(WP-1611).
       if (!chipBox.width) return
-      const titleSpace = chipBox.left - leftBox.left - 16
+      // 제목 앞 요소(캘린더 「오늘 ‹ ›」)는 제목 자리가 아니라 그만큼 뺀다(WP-3539). left 안에서만 찾는다 —
+      // 미리 보기가 덮으면 left 는 미리 보기 제목이라, 가려진 페이지 제목의 값을 빼지 않는다.
+      const title = left.querySelector<HTMLElement>(HEADER_TITLE_SELECTOR)
+      // scrollWidth 는 정수로 반올림돼 1px 을 더한다 — 소수점 차이로 말줄임이 남지 않게.
+      const leadDeficit = title
+        ? titleLeadDeficit({ lead: title.getBoundingClientRect().left - leftBox.left, titleWidth: title.scrollWidth + 1 })
+        : 0
+      const titleSpace = chipBox.left - leftBox.left - 16 - leadDeficit
       if (unfoldedActionsWidth !== null && actions) {
         // 같은 시점의 액션 오른쪽 경계에서 펼친 액션의 정지선을 복원한다.
         // 검색 32px + 칩과 검색 간격 8px + 「?」 32px + 검색과 「?」 간격 8px + 액션 앞 간격 16px = 96px(WP-1505 에서 「?」 자리를 더했다).

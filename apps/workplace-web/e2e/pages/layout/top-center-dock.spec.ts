@@ -4,14 +4,13 @@
 import type { Locator, Page } from '@playwright/test'
 
 import { createChatThread } from '../../factories/chat.factory'
-import { createUser } from '../../factories/auth.factory'
 import { personalSpace } from '../../factories/drive.factory'
 import { createIssue, createIssueDetail } from '../../factories/issue.factory'
 import { createProject } from '../../factories/project.factory'
 import { restoreAnimations } from '../../fixtures/animations'
 import { mockApi } from '../../fixtures/api-mock'
-import { expect, test } from '../../fixtures/auth.fixture'
-import { mockHelpBundle } from '../../fixtures/help-bundle-mock'
+import { disableAssistant, expect, test } from '../../fixtures/auth.fixture'
+import { mockHelpBundle, openHelpPanel } from '../../fixtures/help-bundle-mock'
 import { expectInside } from '../../fixtures/layout'
 import { measureBox } from '../../fixtures/wait'
 
@@ -48,12 +47,6 @@ async function gotoDrive(page: Page, space = personalSpace({ id: 1 })) {
   await page.goto('/drive')
   await expect(page.getByTestId('drive-page')).toBeVisible()
   await expect(page.getByTestId('page-header').locator('[data-ai-actions]')).toBeVisible()
-}
-
-/** 상단 「?」로 도움말 패널을 연다 — 「?」가 헤더로 들어가 있어도 보이는 쪽 하나를 누른다. */
-async function openHelpPanel(page: Page) {
-  await page.getByTestId('help-toggle').click()
-  await expect(page.getByTestId('help-panel')).toBeVisible()
 }
 
 interface Rect { left: number; right: number; top: number; bottom: number }
@@ -169,10 +162,7 @@ async function expectFloating(page: Page) {
 for (const ai of [true, false]) {
   test.describe(`상단 가운데 단추 헤더 넣기 — 비서 ${ai ? '있음' : '없음'}`, { tag: '@layout' }, () => {
     test.beforeEach(async ({ authenticatedPage: page }) => {
-      // 기본 fixture 는 비서 있음 — 없음은 사용자 조회를 덮어쓴다(나중 등록이 이긴다).
-      if (!ai) {
-        await mockApi(page, 'GET', '/api/v1/users/me', { ...createUser({ aiAvailable: false }), roles: [{ id: 2, name: 'USER', description: '일반 사용자', isSystem: true }] })
-      }
+      if (!ai) await disableAssistant(page)
     })
 
     for (const width of [1024, 1100, 1280]) {
