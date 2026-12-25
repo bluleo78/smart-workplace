@@ -2943,7 +2943,8 @@ describe('목록 조회 실패 (WP-2567)', () => {
     await user.click(screen.getByRole('button', { name: '문서' }))
     expect(await screen.findByText('폴더 목록을 불러오지 못했습니다', {}, { timeout: PAGE_LOAD_TIMEOUT })).toBeInTheDocument()
     expect(screen.queryByTestId('drive-empty-folder')).toBeNull()
-    expect(screen.queryByTestId('drive-row-folder-10')).toBeNull()
+    // 행 목록은 useDeferredValue 라 안내보다 한 박자 늦게 비워진다 — 사라질 때까지 기다린다(WP-3581).
+    await waitFor(() => expect(screen.queryByTestId('drive-row-folder-10')).toBeNull())
   })
 
   test('받아 둔 목록이 있으면 다시 부르기가 실패해도 목록을 그대로 두고 오류를 보이지 않는다', async () => {
@@ -3009,7 +3010,8 @@ describe('연결이 끊긴 채 폴더 보기 (WP-3513)', () => {
   test('받은 적 없는 하위 폴더로 들어가면 앞 폴더 행 대신 끊김을 안내하고, 받아 둔 앞 폴더는 그대로 보인다', async () => {
     const { error } = await enterFolderOffline()
     expect(error).toHaveTextContent(LIST_PAUSED_LABEL)
-    expect(screen.queryByTestId('drive-row-folder-10')).toBeNull()
+    // 행 목록은 useDeferredValue 라 안내보다 한 박자 늦게 비워진다 — 사라질 때까지 기다린다(WP-3581).
+    await waitFor(() => expect(screen.queryByTestId('drive-row-folder-10')).toBeNull())
 
     // 끊긴 채 앞 폴더로 돌아가면 받아 둔 행이 보이고 안내는 없다.
     act(() => window.history.back())
@@ -3195,7 +3197,8 @@ describe('폴더를 찾을 수 없음 (WP-2569)', () => {
   test('보던 폴더를 다시 불러오다 404 가 나면(WP-2576) 캐시가 있어도 줄이 사라지고 찾을 수 없음 안내가 보인다', async () => {
     await refetchFailsAfterSuccess(404)
     expect(await screen.findByTestId('drive-folder-not-found')).toBeInTheDocument()
-    expect(screen.queryByText('안쪽.txt')).toBeNull()
+    // 행 목록은 useDeferredValue 라 안내보다 한 박자 늦게 비워진다 — 사라질 때까지 기다린다(WP-3581).
+    await waitFor(() => expect(screen.queryByText('안쪽.txt')).toBeNull())
     expect(screen.queryByTestId('drive-new-folder')).toBeNull()
   })
 
@@ -3230,6 +3233,8 @@ describe('폴더를 찾을 수 없음 (WP-2569)', () => {
     void page.queryClient.invalidateQueries({ queryKey: ['drive', 'items'] })
     expect(await screen.findByTestId('drive-folder-not-found')).toBeInTheDocument()
     expect(screen.queryByTestId('bulk-toolbar')).toBeNull()
+    // 옛 행은 안내보다 한 박자 늦게 비워진다 — 사라진 것을 보고 다시 불러와야 아래 findByText 가 옛 행을 잡지 않는다(WP-3581).
+    await waitFor(() => expect(screen.queryByText('안쪽.txt')).toBeNull())
     // 다시 성공해 줄이 돌아온다
     void page.queryClient.invalidateQueries({ queryKey: ['drive', 'items'] })
     expect(await screen.findByText('안쪽.txt')).toBeInTheDocument()

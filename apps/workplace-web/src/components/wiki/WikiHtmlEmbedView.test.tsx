@@ -1141,6 +1141,8 @@ describe('노트 HTML 블록 스크립트 스위치(WP-1290)', () => {
     })
   }
   const turnOn = async (bar: HTMLElement) => {
+    // 소스가 바뀐 직후에는 스위치가 한 렌더 늦게 꺼진다 — 꺼진 것을 보고 눌러야 켜진 스위치를 끄지 않는다(WP-3581).
+    await waitFor(() => expect(bar).toHaveAttribute('data-on', 'false'))
     fireEvent.click(within(bar).getByRole('switch', { name: '스크립트 실행' }))
     await waitFor(() => expect(bar).toHaveAttribute('data-on', 'true'))
   }
