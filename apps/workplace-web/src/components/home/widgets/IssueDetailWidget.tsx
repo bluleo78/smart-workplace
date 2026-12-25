@@ -3,8 +3,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useIssue } from '@/hooks/queries/useIssue';
 // 상태·우선순위 한글 라벨 — 원시 enum(HIGHEST 등)이 화면에 그대로 나오지 않게 한다(WP-886).
 import { priorityLabel, statusLabel } from '@/lib/issueGrouping';
-import { showsLoadError } from '@/lib/queryFailure'
 
+import { useWidgetLoadError } from './useWidgetLoadError';
 import { WidgetError } from './WidgetError';
 import { WidgetFrame } from './WidgetFrame';
 
@@ -25,13 +25,14 @@ export default function IssueDetailWidget({ params }: { params?: Record<string, 
 // 훅 조건부 호출 회피 — projectKey/number 가 확정된 뒤에만 마운트되는 내부 컴포넌트.
 function IssueDetailInner({ projectKey, number }: { projectKey: string; number: number }) {
   const query = useIssue(projectKey, number);
-  const { data, isLoading, refetch } = query;
+  const { data, isLoading } = query;
+  const loadError = useWidgetLoadError([query], `${projectKey}-${number}`);
   return (
     <WidgetFrame title={`${projectKey}-${number}`}>
-      {/* #465: fetch 실패 시 무한 스켈레톤 대신 재시도 가능한 에러 표시(다른 상세 위젯과 일관). */}
+      {/* #465: fetch 실패·끊김 시 무한 스켈레톤 대신 재시도 가능한 에러 표시(다른 상세 위젯과 일관). */}
       {/* 다시 부르는 동안에도 실패 안내를 남긴다 — 다시 시도의 초점 유지(WP-881). */}
-      {showsLoadError(query) ? (
-        <WidgetError onRetry={() => refetch()} retrying={query.isFetching} testId="issuedetail-error" />
+      {loadError ? (
+        <WidgetError {...loadError} testId="issuedetail-error" />
       ) : isLoading || !data ? (
         <Skeleton className="h-20 w-full" />
       ) : (

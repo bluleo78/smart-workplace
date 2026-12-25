@@ -8,6 +8,7 @@ import { LoadErrorState } from '@/components/LoadErrorState'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useM365Libraries } from '@/hooks/queries/useM365Drive'
+import { useListUnavailable } from '@/hooks/useListUnavailable'
 import { useM365Connect } from '@/hooks/useM365Connect'
 import { usePersistentToggle } from '@/hooks/usePersistentToggle'
 import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea'
@@ -19,7 +20,6 @@ import {
   m365SelectedAccountId,
   parseAccount,
 } from '@/lib/m365Drive'
-import { failedWithoutData, pausedWithoutData } from '@/lib/queryFailure'
 import type { M365AccountLibraries } from '@/types/m365Drive'
 
 /** 계정 이메일 소제목 모양. */
@@ -139,7 +139,7 @@ function AccountBody({
 }
 
 /**
- * 아직 데이터가 없는 본문(WP-3421) — 실패했거나 연결이 끊겨 멈췄으면 안내·다시 시도, 아니면 로딩 표시.
+ * 아직 데이터가 없는 본문(WP-3421) — 실패했거나 연결이 끊겨 멈췄으면(각각의 문구로) 안내·다시 시도, 아니면 로딩 표시.
  * 감싸는 요소를 두지 않는다 — LoadErrorState 는 부모(묶음 본문 div)에 남은 목록으로 초점을 옮긴다.
  */
 function PendingBody({
@@ -149,16 +149,10 @@ function PendingBody({
   query: ReturnType<typeof useM365Libraries>
   focusAfterRetry: () => HTMLElement | null
 }) {
-  if (failedWithoutData(query) || pausedWithoutData(query)) {
-    return (
-      <LoadErrorState
-        variant="inline"
-        title="Microsoft 365 목록을 불러오지 못했습니다"
-        queries={[query]}
-        focusAfterRetry={focusAfterRetry}
-        testId="drive-m365-group-error"
-      />
-    )
+  // 끊김 안내는 다시 연결돼 받는 동안에도 남는다 — 로딩 표시로 바꾸면 「다시 시도」에 있던 초점이 사라진다(WP-3604).
+  const { errorProps } = useListUnavailable(query, 'm365', 'Microsoft 365 목록을 불러오지 못했습니다')
+  if (errorProps) {
+    return <LoadErrorState variant="inline" {...errorProps} focusAfterRetry={focusAfterRetry} testId="drive-m365-group-error" />
   }
   return (
     <div

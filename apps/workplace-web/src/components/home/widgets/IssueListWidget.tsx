@@ -10,11 +10,11 @@ import { useWidgetSavedView } from '@/hooks/queries/useWidgetSavedView';
 import { extractApiError } from '@/lib/api-error';
 import { issueClosedTitleClass } from '@/lib/issueClosedTitle';
 import { countOverdue } from '@/lib/issueOverdue';
-import { showsLoadError } from '@/lib/queryFailure';
 // 이슈 상태 전용 배지 — 범용 StatusBadge(type 기반)가 아니라 IssueStatus 를 직접 받는다.
 import { IssueStatusBadge } from '@/pages/projects/components/IssueStatusBadge';
 import type { IssueSearchResponse } from '@/types/issue';
 
+import { useWidgetLoadError, type WidgetLoadError } from './useWidgetLoadError';
 import { WidgetError } from './WidgetError';
 import { WidgetFrame } from './WidgetFrame';
 
@@ -33,7 +33,7 @@ export default function IssueListWidget({
     params ?? { assignee: 'me' },
     { enabled: !previewData && !viewMode },
   );
-  const { data: queryData, isLoading, error, refetch } = issues;
+  const { data: queryData, isLoading, error } = issues;
   // #841: 400 은 AI 가 준 필터 값(없는 라벨명·username 등)을 서버가 해석하지 못한 것 — 재시도로 풀리지 않으므로
   // 서버 사유(사용 가능 목록 포함)를 그대로 보여준다. 그 외 실패는 기본 문구 유지.
   const errorMessage =
@@ -41,22 +41,25 @@ export default function IssueListWidget({
       ? extractApiError(error, '불러오지 못했습니다')
       : undefined;
   // 두 모드를 한 렌더 분기로 합친다 — 모드별로 어느 조회의 상태를 볼지만 다르다.
-  const loadFailed = viewMode ? saved.status === 'error' : showsLoadError(issues);
+  // 내 이슈 모드의 실패·끊김 — 뷰 모드의 판정은 useWidgetSavedView 가 한다.
+  const myIssuesError = useWidgetLoadError(previewData || viewMode ? [] : [issues], params);
+  const savedViewError: WidgetLoadError | null =
+    !previewData && viewMode && (saved.interrupted || saved.status === 'error')
+      ? { interrupted: saved.interrupted, paused: saved.paused, onRetry: saved.retry, retrying: saved.retrying }
+      : null;
+  const loadError = viewMode ? savedViewError : myIssuesError;
   const loading = viewMode ? saved.status === 'loading' : isLoading;
-  const retrying = viewMode ? saved.retrying : issues.isFetching;
-  const retry = viewMode ? saved.retry : () => void refetch();
   const data = previewData ?? (viewMode ? (saved.items ? { items: saved.items, hasMore: saved.hasMore } : undefined) : queryData);
   return (
     <WidgetFrame title="이슈">
       {/* 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881). */}
-      {!previewData && loadFailed ? (
-        // fetch 실패 — '배정된 이슈가 없습니다' 거짓 빈 상태 대신 에러+재시도 표시(#205).
+      {loadError ? (
+        // fetch 실패·끊김 — '배정된 이슈가 없습니다' 거짓 빈 상태 대신 안내+재시도 표시(#205).
         <WidgetError
+          {...loadError}
           message={errorMessage}
           // 400 은 설정한 필터 값이 틀린 것 — 다시 시도로 풀리지 않으니 설정에서 바꾸라고 안내한다(WP-3126).
           hint={errorMessage ? '홈 위의 「편집」을 누른 뒤 위젯 머리의 톱니바퀴(설정)에서 값을 바꿔 주세요' : undefined}
-          onRetry={retry}
-          retrying={retrying}
           testId="issuelist-error"
         />
       ) : !previewData && loading ? (

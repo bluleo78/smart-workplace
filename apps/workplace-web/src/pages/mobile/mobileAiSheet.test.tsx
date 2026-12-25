@@ -8,12 +8,15 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { ask, fillInput, liveChat, msg, sendButton, sessionItem, settle, summary, TITLE_A, TITLE_B, TITLE_C } from '@/test/kits/ai/testkit-b2a'
 import { renderMobile } from '@/test/kits/mobile/shell'
+import { controlOnline } from '@/test/offline'
 import { PAGE_LOAD_TIMEOUT, renderPage } from '@/test/renderPage'
 import { mockViewport } from '@/test/viewport'
 
 import { wikiPageSummary, wikiSpace } from '../../../e2e/factories/wiki.factory'
 
 mockViewport()
+// 끊는 테스트가 있어, 테스트가 끝날 때마다 다시 연결한다.
+const { goOffline, goOnline } = controlOnline()
 
 /** path 를 열고 탭바 ✦ 로 AI 시트를 연다. */
 async function openSheetAt(path: string, handlers: RequestHandler[] = []) {
@@ -54,6 +57,19 @@ describe('목록 화면 컨텍스트 칩', () => {
     const { sheet } = await openSheetAt('/', [
       http.get('/api/v1/push/config', () => HttpResponse.json({ enabled: false, vapidPublicKey: null })),
     ])
+    expect(await within(sheet).findByTestId('chat-context-chip')).toHaveTextContent('홈 대시보드')
+  })
+
+  // 받기 전에 끊긴 홈은 빈 위젯 목록을 AI 에 알리지 않는다(WP-3604) — 다시 연결돼 받으면 칩이 생긴다.
+  test('홈 배치를 받기 전에 끊기면 칩이 없고, 다시 연결되면 홈 대시보드 칩이 보인다', async () => {
+    goOffline()
+    const { sheet } = await openSheetAt('/', [
+      http.get('/api/v1/push/config', () => HttpResponse.json({ enabled: false, vapidPublicKey: null })),
+    ])
+    await screen.findByTestId('dashboard-load-error')
+    expect(within(sheet).queryByTestId('chat-context-chip')).not.toBeInTheDocument()
+
+    goOnline()
     expect(await within(sheet).findByTestId('chat-context-chip')).toHaveTextContent('홈 대시보드')
   })
 

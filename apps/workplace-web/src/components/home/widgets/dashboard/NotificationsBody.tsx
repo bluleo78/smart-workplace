@@ -10,9 +10,9 @@ import { flattenNotificationPages, useNotifications } from '@/hooks/queries/useN
 import { useListFocusRescue } from '@/hooks/useListFocusRescue'
 import { HIT_AREA_Y_COARSE } from '@/lib/hitArea'
 import { groupNotifications } from '@/lib/notifGrouping'
-import { showsLoadError } from '@/lib/queryFailure'
 import type { NotificationResponse } from '@/types/notification'
 
+import { useWidgetLoadError } from '../useWidgetLoadError'
 import { WidgetError } from '../WidgetError'
 import { NotificationGroupRow } from './NotificationGroupRow'
 import { WidgetEmptyState } from './WidgetEmptyState'
@@ -40,6 +40,8 @@ export default function NotificationsBody({
   // 대시보드 위젯은 항상 표시되므로 enabled=true 로 최근 알림을 가져온다.
   // 프리뷰 모드(previewData 지정)에서는 훅을 비활성화(enabled=false)해 실제 API 호출을 막는다.
   const list = useNotifications(!previewData)
+  // 첫 조회 실패·연결 끊김(WP-3604) — 미리보기는 조회를 쓰지 않는다.
+  const loadError = useWidgetLoadError(previewData ? [] : [list])
   const markRead = useMarkNotificationsRead()
   const markAll = useMarkAllNotificationsRead()
   const { openInbox } = useInboxActions()
@@ -104,8 +106,7 @@ export default function NotificationsBody({
   }
 
   // 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881).
-  if (!previewData && showsLoadError(list))
-    return <WidgetError onRetry={() => list.refetch()} retrying={list.isFetching} testId="dash-notif-error" />
+  if (loadError) return <WidgetError {...loadError} testId="dash-notif-error" />
   // I3(a11y): 로딩 영역에 aria-busy + 라벨.
   if (!previewData && list.isLoading)
     return (

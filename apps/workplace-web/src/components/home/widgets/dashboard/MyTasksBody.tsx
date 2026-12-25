@@ -12,9 +12,10 @@ import { useMeToday } from '@/hooks/queries/useMeOverview'
 import { formatRelativeTime } from '@/lib/formatters'
 import { HIT_AREA_COARSE_TIGHT } from '@/lib/hitArea'
 import { buildMyTaskRows, dueLabel, type MyTaskBucket, type MyTaskRow, resolveWaitingCount } from '@/lib/myTasks'
-import { failedWithoutData, showsLoadError } from '@/lib/queryFailure'
+import { failedWithoutData } from '@/lib/queryFailure'
 import type { IssueSearchResponse } from '@/types/issue'
 
+import { useWidgetLoadError } from '../useWidgetLoadError'
 import { WidgetError } from '../WidgetError'
 import { WidgetEmptyState } from './WidgetEmptyState'
 
@@ -59,7 +60,7 @@ export default function MyTasksBody({
   // 자정을 넘겨 새 날짜 응답을 기다리는 동안의 자리 데이터(어제 요약, WP-2571)는 이 줄을 숨긴다 — 목록은 그대로 보인다.
   const today = useMeToday({ enabled: !previewData })
   // 「오늘」 은 요약과 같은 서버(워크스페이스) 날짜(WP-2564) — 확정(ready) 전에는 로딩으로 둬 지남/오늘 분류가 중간에 바뀌지 않게 한다.
-  const { todayKey, ready: todayReady } = useSynthesisToday(!previewData)
+  const { todayKey, ready: todayReady, waiting: anchorWaiting } = useSynthesisToday(!previewData)
   // 요약만 실패(WP-2566) — 줄을 말없이 숨기면 0건으로 오해하므로 안내를 보인다. 위젯 전체 오류(isError)와 달리 목록은 남긴다.
   // failedWithoutData — 이전 요약(today.data)이 남은 재조회 실패는 그 줄을 그대로 두고, 보일 값이 아예 없을 때만 안내한다(재시도 중에도 유지, WP-881).
   const todayFailed = !previewData && failedWithoutData(today)
@@ -67,26 +68,26 @@ export default function MyTasksBody({
   // 스켈레톤이 되어 방금 누른 안내가 사라진다(WP-2566·WP-881). 이 동작은 이 위젯만 고른다: 같은 훅을 쓰는 요약·모바일 요약은 재시도 동안
   // 기존대로 로딩을 유지해, 로컬 날짜로 세다 서버 날짜로 바뀌는 값 점프가 없다(WP-2564).
   const loading = !previewData && (assigned.isLoading || watched.isLoading || (!todayReady && !todayFailed))
-  // 둘 중 하나라도 실패하면 분류가 거짓이 되므로 전체를 에러 처리(#205).
-  const isError = !previewData && (showsLoadError(assigned) || showsLoadError(watched))
+  // 둘 중 하나라도 실패하면 분류가 거짓이 되므로 전체를 에러 처리(#205). 끊김(WP-3604)은 기준일 조회까지 본다 — 기준일만 멈춰도 뼈대가 끝나지 않는다.
+  const loadError = useWidgetLoadError(previewData ? [] : [assigned, watched, ...anchorWaiting])
   // 본문 최소 높이 — 아래 `loading` 분기에서만 읽는다(WP-2076 리뷰 후속 ①②). 그 분기는 `!previewData &&`
   // 로 시작하므로 미리 보기엔 없고, 오류·데이터 분기는 자연 높이를 그대로 둔다. count 표를 데이터 도착 뒤에도
   // 남기면 count 10 에 항목 1~2개·빈 상태일 때 ~250px 의 빈 자리가 늘 남기 때문이다.
   const minHeight = bodyMinHeightPx(limit)
 
-  // 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881).
+  // 실패·끊김 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881).
   // 최소 높이는 넣지 않는다 — 오류도 로딩이 끝난 뒤의 분기라 자연 높이를 쓴다(빈 자리 방지, 리뷰 후속 ①).
-  if (isError)
+  if (loadError)
     return (
       <div data-testid="dash-mytasks-body">
         <WidgetError
+          {...loadError}
           onRetry={() => {
-            assigned.refetch()
-            watched.refetch()
+            loadError.onRetry()
             // 목록과 오늘 요약이 함께 실패한 경우에도 한 번에 다시 받는다 — 요약만 남아 다시 실패하는 일이 없게.
             today.refetch()
           }}
-          retrying={assigned.isFetching || watched.isFetching || today.isFetching}
+          retrying={loadError.retrying || today.isFetching}
           testId="dash-mytasks-error"
         />
       </div>

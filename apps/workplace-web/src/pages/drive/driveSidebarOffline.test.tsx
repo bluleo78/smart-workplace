@@ -7,14 +7,30 @@ import { describe, expect, test } from 'vitest'
 import { DriveSidebar } from '@/components/drive/DriveSidebar'
 import { driveKeys } from '@/hooks/queries/driveKeys'
 import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
-import { gate } from '@/test/loadErrorRetry'
+import { gate, showElementsWithin } from '@/test/loadErrorRetry'
 import { controlOnline, pausedStatuses } from '@/test/offline'
+import { expectPausedNotice, offlineWidgets } from '@/test/offlineWidgets'
 import { renderScreen } from '@/test/renderScreen'
 import type { DriveSpace } from '@/types/drive'
+import type { M365LibrariesResponse } from '@/types/m365Drive'
 
 import { DriveIndexRedirect } from './DriveIndexRedirect'
 
 const space: DriveSpace = { id: 1, name: '디자인팀', type: 'TEAM', ownerId: 1, role: 'VIEWER', archived: false, createdAt: '2024-01-01T00:00:00Z' }
+const libraries: M365LibrariesResponse = {
+  configured: true,
+  connected: true,
+  accounts: [
+    {
+      accountId: 7,
+      email: 'a@corp.com',
+      status: 'OK',
+      oneDrive: null,
+      teams: [{ id: 't1', name: '영업팀', libraries: [{ driveId: 'b!t1', name: '문서', webUrl: 'https://sp/b!t1' }] }],
+      sites: [],
+    },
+  ],
+}
 
 describe('드라이브 사이드바 — 연결이 끊긴 채 열기(WP-3565)', () => {
   const { goOffline, goOnline } = controlOnline()
@@ -50,6 +66,48 @@ describe('드라이브 사이드바 — 연결이 끊긴 채 열기(WP-3565)', (
     await act(async () => { hold.release() })
     expect(await screen.findByTestId('drive-space-list')).toHaveTextContent('디자인팀')
     expect(screen.queryByTestId('drive-spaces-error')).toBeNull()
+  })
+})
+
+describe('드라이브 사이드바 Microsoft 365 묶음 — 연결이 끊긴 채 열기(WP-3604)', () => {
+  const { goOnline, openOffline } = offlineWidgets()
+
+  /** 끊긴 채 사이드바를 연다 — 라이브러리 응답은 release 할 때까지 붙잡는다. */
+  const openM365Offline = () =>
+    openOffline(<DriveSidebar />, '/drive/m365/libraries', libraries, [
+      http.get('/api/v1/drive/quota', () => HttpResponse.json({ usedBytes: 0, quotaBytes: 1024 })),
+      http.get('/api/v1/drive/shared-with-me', () => HttpResponse.json([])),
+      http.get('/api/v1/drive/spaces', () => HttpResponse.json([space])),
+    ], '/drive')
+
+  test('끊긴 채 열면 Microsoft 365 묶음이 끊김을 알리고, 다시 연결돼 받는 동안에도 남았다가 라이브러리를 보인다', async () => {
+    const view = openM365Offline()
+    await expectPausedNotice('drive-m365-group-error')
+    expect(screen.queryByTestId('drive-m365-loading')).toBeNull()
+
+    goOnline()
+    await waitFor(() => expect(view.calls()).toBe(1))
+    expect(screen.getByTestId('drive-m365-group-error')).toHaveTextContent(LIST_PAUSED_LABEL)
+    expect(screen.queryByTestId('drive-m365-loading')).toBeNull()
+
+    await view.release()
+    expect(await screen.findByTestId('drive-m365-library-b!t1')).toHaveTextContent('영업팀')
+    expect(screen.queryByTestId('drive-m365-group-error')).toBeNull()
+  })
+
+  test('다시 연결될 때 「다시 시도」에 있던 초점이 받는 동안 남고, 받은 뒤 첫 라이브러리 줄로 간다', async () => {
+    showElementsWithin('[data-testid="drive-m365"]')
+    const view = openM365Offline()
+    await expectPausedNotice('drive-m365-group-error')
+    const retry = screen.getByTestId('drive-m365-group-error-retry')
+    act(() => retry.focus())
+
+    goOnline()
+    await waitFor(() => expect(view.calls()).toBe(1))
+    expect(retry).toHaveFocus()
+
+    await view.release()
+    await waitFor(() => expect(screen.getByTestId('drive-m365-library-b!t1')).toHaveFocus())
   })
 })
 

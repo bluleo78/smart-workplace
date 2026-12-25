@@ -7,9 +7,9 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useMailAccounts } from '@/hooks/queries/useMailAccounts';
 import { useMailMessages } from '@/hooks/queries/useMailMessages';
 import { mailDisplaySubject, mailOpenLabel } from '@/lib/mailConfidentialSubject';
-import { showsLoadError } from '@/lib/queryFailure';
 import type { EmailMessageSummary, MailFolder } from '@/types/mailMessage';
 
+import { useWidgetLoadError } from './useWidgetLoadError';
 import { WidgetError } from './WidgetError';
 import { WidgetFrame } from './WidgetFrame';
 
@@ -107,6 +107,15 @@ export default function MailListWidget({
 
   const title = folder === 'SENT' ? '보낸편지함' : '받은편지함';
 
+  // 지정한 계정의 메일을 이미 갖고 있으면 계정 조회는 화면에 쓰지 않는다 — 그 조회가 끊기거나 늦어도 메일을 가리지 않는다.
+  const hasPinnedMail = params?.accountId != null && messages.data !== undefined;
+
+  // 계정·메시지 조회의 실패·끊김을 함께 본다 — 메시지 목록은 계정이 정해진 경우에만 본다(계정이 없으면 꺼져 있다).
+  const loadError = useWidgetLoadError(
+    previewData ? [] : hasPinnedMail ? [messages] : accountId ? [accounts, messages] : [accounts],
+    params,
+  );
+
   // 프리뷰 데이터가 있으면 계정 로딩/에러/미설정 분기를 모두 건너뛰고 바로 콘텐츠를 렌더한다.
   if (previewData) {
     return (
@@ -120,25 +129,17 @@ export default function MailListWidget({
     );
   }
 
-  // fetch 실패 — 거짓 빈 상태 대신 에러+재시도(#205).
-  // 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881).
-  if (showsLoadError(accounts)) {
+  // fetch 실패·끊김 — 거짓 빈 상태 대신 안내+재시도(#205).
+  // 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881).
+  if (loadError) {
     return (
       <WidgetFrame title={title}>
-        <WidgetError onRetry={() => accounts.refetch()} retrying={accounts.isFetching} testId="maillist-error" />
-      </WidgetFrame>
-    );
-  }
-  // 메시지 목록 실패 — 계정이 정해진 경우에만(계정이 없으면 목록 쿼리는 꺼져 있다).
-  if (accountId && showsLoadError(messages)) {
-    return (
-      <WidgetFrame title={title}>
-        <WidgetError onRetry={() => messages.refetch()} retrying={messages.isFetching} testId="maillist-error" />
+        <WidgetError {...loadError} testId="maillist-error" />
       </WidgetFrame>
     );
   }
   // 계정 목록 또는 메시지 목록 로딩 — 스켈레톤.
-  if (accounts.isLoading || (accountId && messages.isLoading)) {
+  if ((!hasPinnedMail && accounts.isLoading) || (accountId && messages.isLoading)) {
     return (
       <WidgetFrame title={title}>
         <Skeleton className="h-24 w-full" />

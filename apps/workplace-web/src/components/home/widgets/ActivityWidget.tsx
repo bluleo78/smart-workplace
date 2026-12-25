@@ -5,10 +5,10 @@ import { EmptyState } from '@/components/layout/EmptyState';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useActivity } from '@/hooks/queries/useHomeQueries';
-import { showsLoadError } from '@/lib/queryFailure'
 import { historyEventPhrase } from '@/pages/projects/components/issueHistoryLabels';
 import type { ActivityPage } from '@/types/home';
 
+import { useWidgetLoadError } from './useWidgetLoadError';
 import { WidgetError } from './WidgetError';
 import { WidgetFrame } from './WidgetFrame';
 
@@ -22,13 +22,14 @@ export default function ActivityWidget({
 }) {
   const actorKind = params?.actorKind as string | undefined;
   const query = useActivity(actorKind, { enabled: !previewData });
-  const { data: queryData, isLoading, refetch } = query;
+  const { data: queryData, isLoading } = query;
   const data = previewData ?? queryData;
+  const loadError = useWidgetLoadError(previewData ? [] : [query], params);
   return (
     <WidgetFrame title={actorKind === 'AGENT' ? 'AI 활동' : '최근 활동'}>
-      {/* fetch 실패 — 거짓 '빈 상태' 대신 에러+재시도 표시(#205). 로딩보다 먼저 봐 다시 부르는 동안에도 남긴다(WP-881). */}
-      {!previewData && showsLoadError(query) ? (
-        <WidgetError onRetry={() => refetch()} retrying={query.isFetching} testId="activity-error" />
+      {/* fetch 실패·끊김 — 거짓 '빈 상태' 대신 에러+재시도 표시(#205). 로딩보다 먼저 봐 다시 부르는 동안에도 남긴다(WP-881). */}
+      {loadError ? (
+        <WidgetError {...loadError} testId="activity-error" />
       ) : !previewData && isLoading ? (
         <Skeleton className="h-24 w-full" />
       ) : data && data.items.length > 0 ? (

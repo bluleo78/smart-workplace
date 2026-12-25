@@ -8,6 +8,8 @@ import { HOME_FOCUS_RING } from '@/components/home/focusRing'
 import { Skeleton } from '@/components/ui/skeleton'
 import { usePriorityItems } from '@/hooks/queries/usePriorityItems'
 
+import { useWidgetLoadError } from '../useWidgetLoadError'
+import { WidgetError } from '../WidgetError'
 import { type QuadrantKey,quadrantOf } from './bodyRules'
 
 const SOURCE_ICON: Record<string, typeof CalendarClock> = {
@@ -38,8 +40,14 @@ export default function PriorityQuadrantBody({
   count?: number
   previewData?: PriorityItem[]
 }) {
-  const { data: queryData, isLoading, isError } = usePriorityItems({ enabled: !previewData })
+  const query = usePriorityItems({ enabled: !previewData })
+  const { data: queryData, isLoading } = query
+  // 첫 조회 실패·연결 끊김(WP-3604) — 미리보기는 조회를 쓰지 않는다.
+  const loadError = useWidgetLoadError(previewData ? [] : [query])
   const items = previewData ?? queryData?.items ?? []
+
+  // 실패·끊김 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내와 초점이 남게(WP-881).
+  if (loadError) return <WidgetError {...loadError} message="우선순위 정보를 불러오지 못했습니다" testId="priority-quadrant-error" />
 
   if (!previewData && isLoading) {
     return (
@@ -47,14 +55,6 @@ export default function PriorityQuadrantBody({
         {Array.from({ length: 4 }).map((_, i) => (
           <Skeleton key={i} className="h-20 w-full" />
         ))}
-      </div>
-    )
-  }
-
-  if (!previewData && isError) {
-    return (
-      <div className="text-sm text-muted-foreground" data-testid="priority-quadrant-error">
-        우선순위 정보를 불러오지 못했습니다
       </div>
     )
   }

@@ -4,8 +4,8 @@ import { Link } from 'react-router-dom'
 import { EmptyState } from '@/components/layout/EmptyState'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useWikiPage } from '@/hooks/queries/useWikiPage'
-import { showsLoadError } from '@/lib/queryFailure'
 
+import { useWidgetLoadError } from './useWidgetLoadError'
 import { WidgetError } from './WidgetError'
 import { WidgetFrame } from './WidgetFrame'
 
@@ -52,12 +52,13 @@ export default function WikiPageWidget({ params }: { params?: Record<string, unk
 /** pageId 가 확정된 경우의 데이터 로드·렌더 분리 컴포넌트(훅 규칙 준수). */
 function WikiPageContent({ pageId }: { pageId: number }) {
   const page = useWikiPage(pageId)
+  const loadError = useWidgetLoadError([page], pageId)
 
   // 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881).
-  if (showsLoadError(page)) {
+  if (loadError) {
     return (
       <WidgetFrame title="노트 페이지">
-        <WidgetError onRetry={() => page.refetch()} retrying={page.isFetching} testId="wiki_page-error" />
+        <WidgetError {...loadError} testId="wiki_page-error" />
       </WidgetFrame>
     )
   }

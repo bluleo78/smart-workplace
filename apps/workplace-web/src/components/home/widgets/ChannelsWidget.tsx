@@ -5,9 +5,9 @@ import { EmptyState } from '@/components/layout/EmptyState';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useMyChannels } from '@/hooks/queries/useMyChannels';
-import { showsLoadError } from '@/lib/queryFailure';
 import type { ChannelResponse } from '@/types/messaging';
 
+import { useWidgetLoadError } from './useWidgetLoadError';
 import { WidgetError } from './WidgetError';
 import { WidgetFrame } from './WidgetFrame';
 
@@ -29,12 +29,13 @@ export default function ChannelsWidget({
 }) {
   const channels = useMyChannels({ enabled: !previewData });
 
-  // fetch 실패 — 에러 + 재시도.
+  // fetch 실패·끊김 — 안내 + 재시도.
+  const loadError = useWidgetLoadError(previewData ? [] : [channels]);
   // 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881).
-  if (!previewData && showsLoadError(channels)) {
+  if (loadError) {
     return (
       <WidgetFrame title="채널 목록">
-        <WidgetError onRetry={() => channels.refetch()} retrying={channels.isFetching} testId="channels-error" />
+        <WidgetError {...loadError} testId="channels-error" />
       </WidgetFrame>
     );
   }

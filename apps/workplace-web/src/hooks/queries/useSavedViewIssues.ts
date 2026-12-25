@@ -8,9 +8,10 @@ import { useMemo } from 'react'
 import { useAllIssuesSearchKeepingPrevious,useIssueFilterOptions } from '@/hooks/queries/useAllIssues'
 import { useIssueSearch } from '@/hooks/queries/useIssueSearch'
 import { allProjectsQuery } from '@/hooks/queries/useProjects'
+import type { ListQueryWithLoading } from '@/hooks/useListUnavailable'
 import { needsFilterOptions, parseNameFilters, parseProjectKeys, splitVisibleProjectKeys } from '@/lib/allIssuesParams'
 import { parseFilters } from '@/lib/issueFilters'
-import { pausedWithoutData, showsLoadError } from '@/lib/queryFailure'
+import { showsLoadError } from '@/lib/queryFailure'
 import { savedViewQueryToParams } from '@/lib/savedViewQuery'
 import type { IssueResponse } from '@/types/issue'
 import type { AccessibleSavedView } from '@/types/savedView'
@@ -27,11 +28,11 @@ export interface SavedViewIssuesResult {
   isLoading: boolean
   /** 실패 안내를 그릴지 — 프로젝트 목록·필터 선택지·검색 중 하나라도 실패. */
   failed: boolean
-  /** 필요한 조회가 받기 전에 연결이 끊겨 멈췄는지(WP-3565). */
-  paused: boolean
   isFetching: boolean
   /** 실패한 조회를 다시 부른다. */
   refetch: () => void
+  /** 판정에 쓴 조회들 — 끊겨 멈췄는지·그 끊김이 이어지는지 묶어 보는 데 쓴다(WP-3604). 부르지 않는 경우는 빈 배열. */
+  queries: ListQueryWithLoading[]
 }
 
 /** 부르지 않았을 때의 빈 결과 — 각 분기가 필요한 필드(items·failed 등)만 덮어쓴다. */
@@ -40,9 +41,9 @@ const EMPTY: SavedViewIssuesResult = {
   hasMore: false,
   isLoading: false,
   failed: false,
-  paused: false,
   isFetching: false,
   refetch: () => {},
+  queries: [],
 }
 
 /** view 가 없으면(없는 뷰·모드 아님) 아무것도 부르지 않는다. */
@@ -87,9 +88,9 @@ export function useSavedViewIssues(view: AccessibleSavedView | undefined, size =
       hasMore: projectSearch.data?.pages[0]?.hasMore === true,
       isLoading: projectSearch.isLoading,
       failed: showsLoadError(projectSearch),
-      paused: pausedWithoutData(projectSearch),
       isFetching: projectSearch.isFetching,
       refetch: () => void projectSearch.refetch(),
+      queries: [projectSearch],
     }
   }
   if (!isAllView) {
@@ -108,8 +109,8 @@ export function useSavedViewIssues(view: AccessibleSavedView | undefined, size =
     // 뷰를 바꾸면 keepPreviousData 가 이전 뷰의 행을 남긴다 — 위젯은 그것을 새 뷰의 결과로 보이지 않게 로딩으로 본다.
     isLoading: failedQueries.length === 0 && (waiting || allSearch.isLoading || allSearch.isPlaceholderData),
     failed: failedQueries.length > 0,
-    paused: needed.some((q) => pausedWithoutData(q)),
     isFetching: projects.isFetching || filterOptions.isFetching || allSearch.isFetching,
     refetch: () => failedQueries.forEach((q) => void q.refetch()),
+    queries: needed,
   }
 }

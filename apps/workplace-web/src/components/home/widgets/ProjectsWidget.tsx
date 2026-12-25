@@ -4,9 +4,9 @@ import { Link } from 'react-router-dom'
 import { EmptyState } from '@/components/layout/EmptyState'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useProjects } from '@/hooks/queries/useProjects'
-import { showsLoadError } from '@/lib/queryFailure'
 import type { ProjectResponse } from '@/types/project'
 
+import { useWidgetLoadError } from './useWidgetLoadError'
 import { WidgetError } from './WidgetError'
 import { WidgetFrame } from './WidgetFrame'
 
@@ -22,14 +22,16 @@ export default function ProjectsWidget({
   previewData?: ProjectResponse[]
 }) {
   const query = useProjects(0, 20, { enabled: !previewData })
-  const { data: queryData, isLoading, refetch } = query
+  const { data: queryData, isLoading } = query
   const data = previewData ? { content: previewData } : queryData
+  // 실패·끊김 안내.
+  const loadError = useWidgetLoadError(previewData ? [] : [query])
 
   // 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881).
-  if (!previewData && showsLoadError(query)) {
+  if (loadError) {
     return (
       <WidgetFrame title="프로젝트">
-        <WidgetError onRetry={() => refetch()} retrying={query.isFetching} testId="projects-error" />
+        <WidgetError {...loadError} testId="projects-error" />
       </WidgetFrame>
     )
   }

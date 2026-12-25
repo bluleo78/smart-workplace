@@ -11,6 +11,9 @@ export type ListQuery = Pick<
   'data' | 'errorUpdateCount' | 'isPlaceholderData' | 'fetchStatus' | 'isError' | 'isFetching' | 'refetch'
 >
 
+/** 조회 여러 개를 묶어 볼 때 쓰는 형 — 「받는 중」(isLoading)을 더한다(WP-3604). */
+export type ListQueryWithLoading = ListQuery & Pick<UseQueryResult<unknown>, 'isLoading'>
+
 /**
  * 받은 적 없이 실패했거나 끊겨 멈췄으면 errorProps(목록 대신 그릴 안내)를 준다 — 실패 ↔ 끊김이 같은 안내라 단추·초점이 이어진다.
  * 끊김 안내는 다시 연결돼 받는 동안에도 남는다. paused 는 실제로 멈춰 있는지(ListPausedStatus 가 읽는다).

@@ -6,10 +6,10 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useContacts } from '@/hooks/queries/useContacts'
 import { contactRowKey } from '@/lib/contactRows'
 import { parseContactTypeFilter } from '@/lib/contactTypeFilter'
-import { showsLoadError } from '@/lib/queryFailure'
 import { cn } from '@/lib/utils'
 import type { ContactSummary } from '@/types/contact'
 
+import { useWidgetLoadError } from './useWidgetLoadError'
 import { WidgetError } from './WidgetError'
 import { WidgetFrame } from './WidgetFrame'
 
@@ -36,13 +36,15 @@ export default function ContactsWidget({
   const query = useContacts(search, typeFilter, org ? [org] : [], title, {
     enabled: !previewData,
   })
-  const { data, isLoading, refetch } = query
+  const { data, isLoading } = query
+  // 실패·끊김 안내 — 조건(params)이 바뀌면 앞 조건의 끊김을 잇지 않는다.
+  const loadError = useWidgetLoadError(previewData ? [] : [query], params)
 
   // 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881).
-  if (!previewData && showsLoadError(query)) {
+  if (loadError) {
     return (
       <WidgetFrame title="연락처">
-        <WidgetError onRetry={() => refetch()} retrying={query.isFetching} testId="contacts-error" />
+        <WidgetError {...loadError} testId="contacts-error" />
       </WidgetFrame>
     )
   }

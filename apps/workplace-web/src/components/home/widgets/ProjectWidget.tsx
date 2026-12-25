@@ -5,8 +5,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useProjectMembers } from '@/hooks/queries/useProjectMembers'
 import { useProject } from '@/hooks/queries/useProjects'
 import { projectRoleLabel } from '@/lib/projectRoles'
-import { showsLoadError } from '@/lib/queryFailure'
 
+import { useWidgetLoadError } from './useWidgetLoadError'
 import { WidgetError } from './WidgetError'
 import { WidgetFrame } from './WidgetFrame'
 
@@ -44,18 +44,13 @@ export default function ProjectWidget({ params }: { params?: Record<string, unkn
 function ProjectDetailContent({ projectKey }: { projectKey: string }) {
   const project = useProject(projectKey)
   const members = useProjectMembers(projectKey)
+  const loadError = useWidgetLoadError([project, members], projectKey)
 
   // 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881).
-  const failed = [project, members].filter(showsLoadError)
-  if (failed.length > 0) {
+  if (loadError) {
     return (
       <WidgetFrame title="프로젝트 상세">
-        {/* 실패한 쿼리를 모두 다시 부른다 — 둘 다 실패했을 때 두 번 누르지 않게. */}
-        <WidgetError
-          onRetry={() => failed.forEach((q) => void q.refetch())}
-          retrying={failed.some((q) => q.isFetching)}
-          testId="project-error"
-        />
+        <WidgetError {...loadError} testId="project-error" />
       </WidgetFrame>
     )
   }

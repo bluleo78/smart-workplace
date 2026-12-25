@@ -10,9 +10,9 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useMailSummary } from '@/hooks/queries/useMailSummary'
 import { mailDisplaySubject, mailOpenLabel } from '@/lib/mailConfidentialSubject'
 import { isNeedsReply } from '@/lib/mailNeedsReply'
-import { showsLoadError } from '@/lib/queryFailure'
 import type { MailSummaryItem } from '@/types/dashboard'
 
+import { useWidgetLoadError } from '../useWidgetLoadError'
 import { WidgetError } from '../WidgetError'
 import { mailSender } from './bodyRules'
 import { WidgetEmptyState } from './WidgetEmptyState'
@@ -38,13 +38,14 @@ export default function UnreadMailBody({
   // WP-1899: 행 설명 id 접두 — 훅 규칙상 early return 전에 둔다.
   const base = useId()
   const query = useMailSummary({ enabled: !previewData })
-  const { data: queryData, isLoading, refetch } = query
+  const { data: queryData, isLoading } = query
+  // 첫 조회 실패·연결 끊김(WP-3604) — 미리보기는 조회를 쓰지 않는다.
+  const loadError = useWidgetLoadError(previewData ? [] : [query])
   // "회신 필요" 토글 — 켜면 회신 필요(AI 판정 && 안 읽음) 메일만 필터(헤더 칩 클릭). 위젯 로컬 상태.
   const [needsReplyOnly, setNeedsReplyOnly] = useState(false)
 
   // 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881).
-  if (!previewData && showsLoadError(query))
-    return <WidgetError onRetry={() => refetch()} retrying={query.isFetching} testId="dash-mail-error" />
+  if (loadError) return <WidgetError {...loadError} testId="dash-mail-error" />
   // I3(a11y): 로딩 영역에 aria-busy + 라벨.
   if (!previewData && isLoading)
     return (
