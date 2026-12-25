@@ -64,6 +64,14 @@ export function mailClassificationActive(
 }
 
 /**
+ * 링크·알림·주소로 처음부터 열린 메일인가 — ?messageId 가 있는데 앱 안 행 열기(열림 마크)가 아니다.
+ * 보기 해석(아래)과 목록 결과 안내(열고 닫으며 바뀐 보기는 읽지 않는다, WP-3417)가 함께 쓴다.
+ */
+export function isLinkOpenedMail(params: URLSearchParams, inAppSelection: boolean | undefined): boolean {
+  return Number(params.get('messageId')) > 0 && !inAppSelection
+}
+
+/**
  * URL → 보기. classificationActive=false 면 분류 보기를 모두 전체로 접는다(옛 링크로도 메일이 숨지 않게).
  * inAppSelection — ?messageId 가 앱 안 행 열기(히스토리 열림 마크)로 붙은 것인가. 그렇다면 딥링크가 아니다.
  */
@@ -121,7 +129,7 @@ export function resolveMailView(
   // 딥링크(?messageId=N, category 없음)는 홈 위젯·알림 등 외부 진입이라 메일의 분류를 알 수 없다 → 전체 보기로 열어
   // 어떤 분류의 메일이든 목록에 보이게 한다. 행 열기도 ?messageId 를 push 하므로(WP-206) 앱 안 선택은 제외한다 —
   // 제외하지 않으면 업무 보기에서 행을 누르는 순간 보기·목록 쿼리가 전체로 바뀌어 목록이 갈리고 스크롤이 사라진다(WP-218).
-  const deepLink = raw == null && Number(params.get('messageId')) > 0 && !opts.inAppSelection
+  const deepLink = raw == null && isLinkOpenedMail(params, opts.inAppSelection)
   const base = { unreadOnly: unread, unreadToggleVisible: true, folderId: null }
   if (!classificationActive || raw === 'all' || deepLink) {
     return { ...base, kind: 'all', apiCategory: '', activeCategory: null, title: INBOX, breadcrumb: [{ label: INBOX }], key: `all:${unread}` }

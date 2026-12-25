@@ -7,7 +7,7 @@ import { recordAnnouncements } from '@/test/recordAnnouncements'
 
 import { ResultStatus } from './ResultStatus'
 
-type Props = { conditionKey: string; ready: boolean; text: string }
+type Props = { conditionKey: string; ready: boolean; text: string; firstFill?: 'announce' | 'hold' | 'quiet' }
 
 /** 테스트 id `rs` 로 렌더하고 props 를 바꾸는 rerender 도우미를 돌려준다. */
 function setup(initial: Props) {
@@ -152,6 +152,29 @@ describe('ResultStatus', () => {
     update({ conditionKey: 'b', ready: true, text: '연락처 1명' })
     await waitFor(() => expect(el().textContent).toBe('연락처 1명'))
     expect(live()).toBe('off')
+  })
+
+  it('hold 는 첫 안내만 미루고, 알린 뒤의 갱신은 막지 않는다(WP-3417)', async () => {
+    const { update } = setup({ conditionKey: 'a', ready: true, text: '메일 3건' })
+    update({ conditionKey: 'b', ready: true, text: '메일 2건', firstFill: 'hold' })
+    await nextFrames()
+    expect(el().textContent).toBe('')
+    update({ conditionKey: 'b', ready: true, text: '메일 5건' })
+    await waitFor(() => expect(el().textContent).toBe('메일 5건'))
+    expect(live()).toBe('polite')
+    update({ conditionKey: 'b', ready: true, text: '메일이 없습니다.', firstFill: 'hold' })
+    await waitFor(() => expect(el().textContent).toBe('메일이 없습니다.'))
+    expect(live()).toBe('off')
+  })
+
+  it('quiet 는 첫 안내를 소리 없이 채우고, 키가 바뀌면 다시 읽는다(WP-3417)', async () => {
+    const { update } = setup({ conditionKey: 'a', ready: true, text: '메일 3건' })
+    update({ conditionKey: 'b', ready: true, text: '메일이 없습니다.', firstFill: 'quiet' })
+    await waitFor(() => expect(el().textContent).toBe('메일이 없습니다.'))
+    expect(live()).toBe('off')
+    update({ conditionKey: 'c', ready: true, text: '메일 1건' })
+    await waitFor(() => expect(el().textContent).toBe('메일 1건'))
+    expect(live()).toBe('polite')
   })
 
   it('첫 키는 문구가 달라져도 읽지 않는다', async () => {
