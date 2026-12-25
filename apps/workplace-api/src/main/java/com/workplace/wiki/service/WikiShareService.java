@@ -79,7 +79,7 @@ public class WikiShareService {
   // 기록 문구의 사람 이름(사용자 id → 표시 이름).
   private final UserRepository users;
   private final WikiPermissions perms;
-  // 공유를 만들거나 넓히는 변경의 권한 판정 — 트리 락·멤버 행을 잠근 뒤 읽은 역할(WP-3489).
+  // 공유를 바꾸는 요청(만들기·바꾸기·재발급·제외·해제)의 권한 판정 — 트리 락·멤버 행을 잠근 뒤 읽은 역할(WP-3489).
   private final WikiEditorLocks editorLocks;
   private final MembershipGuard membershipGuard;
   private final WikiShareAudit audit;
@@ -219,13 +219,12 @@ public class WikiShareService {
     return toResponse(shares.findByPage(pageId).orElseThrow());
   }
 
-  /** 공유 해제 — 공유 행을 지운다(기록은 남는다). 이미 없으면 아무것도 하지 않는다(멱등). EDITOR 이상. */
+  /** 공유 해제 — 공유 행을 지운다(기록은 남는다). 이미 없으면 아무것도 하지 않는다(멱등). EDITOR 이상. 드물게 노트가 옮겨지는 중이면 409(다시 시도). */
   @Transactional
   public void revoke(long callerId, long pageId) {
-    requireEditor(callerId, pageId);
+    // 진행 중인 강등·제거·이동·삭제를 기다린 뒤의 권한으로 판정한다(WP-3489) — 공유가 없어도 권한은 필요하다.
+    editorLocks.lockPage(callerId, pageId);
     ShareDetail share = shares.findByPageForUpdate(pageId).orElse(null);
-    // 겹친 이동·삭제를 공유 행에서 기다렸을 수 있다 — 옮겨진 뒤의 스페이스 권한으로 다시 본다(WP-3458). 공유가 없어졌어도 권한은 필요하다.
-    requireEditor(callerId, pageId);
     if (share == null) {
       return;
     }

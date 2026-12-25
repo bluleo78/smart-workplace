@@ -365,8 +365,13 @@ public class ProjectNoteSpaceService {
     // 잠근다. 하나씩 정해지지 않은 순서로 잠그면 여러 행을 잠그는 쪽과 서로 기다릴 수 있다. 공간 행(KEY SHARE)이 먼저인 까닭: 부서 행을 쥔 채
     // 새 행 INSERT 의 FK 로 공간 행을 기다리면, 공간 행을 쥐고 부서 행을 기다리는 쪽(이름 바꾸기)과 교착한다.
     spaces.lockForKeyShare(spaceId);
-    if (!groupsToRemove.isEmpty() || !groupsToUpsert.isEmpty()) {
-      // 사람만 바뀌면 잠그지 않는다 — 겹친 노트 쓰기를 까닭 없이 세우지 않게.
+    // 직접 행이 없던 사람을 「보기」로 새로 넣는 것도 강등일 수 있다 — 프로젝트 공간은 직접 행이 부서 역할보다 우선한다(WP-3065). 새 행은 커밋 전에
+    // 보이지 않아 그 사람 행으로는 기다리게 할 수 없으니 부서 행을 잠가 겹친 권한 판정을 세운다.
+    boolean addsViewer =
+        peopleToSet.stream()
+            .anyMatch(u -> !havePeople.containsKey(u) && VIEWER.equals(wantPeople.get(u)));
+    if (!groupsToRemove.isEmpty() || !groupsToUpsert.isEmpty() || addsViewer) {
+      // 그 밖에 사람만 바뀌면 잠그지 않는다 — 겹친 노트 쓰기를 까닭 없이 세우지 않게.
       groups.lockForUpdate(spaceId);
     }
 
