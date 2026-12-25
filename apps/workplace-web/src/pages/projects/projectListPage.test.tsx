@@ -2,7 +2,7 @@
 // 빈 상태·목록 오류와 다시 시도·403/404 오류 화면·생성 payload(팀/공개/개인)·key 유효성·설정 검증·삭제 뒤 이동은
 // 브라우저 없이 판정되므로 e2e/pages/projects/{projects,personal-projects,open-project-create,resource-error-state}.spec.ts 에서 옮겼다.
 // 프로젝트 생성 → 이슈 생성 → 상태 변경 → 코멘트로 이어지는 화면 흐름(@flow)은 projects.spec.ts 의 E2E 가 지킨다.
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { RequestHandler } from 'msw'
 import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router-dom'
@@ -17,7 +17,9 @@ import { issueDetailSubHandlers } from '@/test/kits/projects/issueDetailStubs'
 import { projectFavoriteHandlers } from '@/test/kits/projects/projectFavorites'
 import { API, projectScreen } from '@/test/kits/projects/projectScreens'
 import { ProjectIssuesTab } from '@/test/kits/projects/projectTabs'
+import { gate } from '@/test/loadErrorRetry'
 import { shellHandlers } from '@/test/msw/baseHandlers'
+import { settleAbsence } from '@/test/nextFrames'
 import { renderScreen } from '@/test/renderScreen'
 import type { ProjectResponse } from '@/types/project'
 
@@ -232,9 +234,13 @@ describe('프로젝트 설정', () => {
   // WP-1011: 연결된 저장소를 저장해 프로젝트를 다시 받아도, 이름·설명이 그대로면 기본 정보에 쓰던 입력은 남는다.
   test('기본 정보를 고치던 중 연결된 저장소를 저장해도 고치던 이름이 지워지지 않는다', async () => {
     let project = createProject({ name: '원래 이름' })
+    let refetched = false
     const { user } = renderProjects('/projects/WP/settings', {
       handlers: [
-        http.get(`${API}/projects/WP`, () => HttpResponse.json(project)),
+        http.get(`${API}/projects/WP`, () => {
+          if (project.repositoryUrl) refetched = true
+          return HttpResponse.json(project)
+        }),
         http.patch(`${API}/projects/WP`, async ({ request }) => {
           project = { ...project, ...((await request.json()) as Partial<ProjectResponse>) }
           return HttpResponse.json(project)
@@ -252,7 +258,14 @@ describe('프로젝트 설정', () => {
     expect(await screen.findByText('연결된 저장소를 저장했습니다')).toBeInTheDocument()
 
     // 다시 받은 프로젝트(저장소 주소가 든)가 화면에 들어온 뒤에도 이름 칸은 쓰던 값이다.
-    await waitFor(() => expect(within(repo).getByRole('button', { name: '저장' })).toBeDisabled())
+    // 저장소 폼은 저장 응답으로 바로 맞춰지므로(WP-3590) 단추 상태만으로는 다시 받았는지 알 수 없다.
+    await waitFor(() => {
+      const save = within(repo).getByRole('button', { name: '저장' })
+      expect(save).toHaveAttribute('aria-disabled', 'true')
+      expect(save).not.toHaveAttribute('aria-busy')
+      expect(refetched).toBe(true)
+    })
+    await settleAbsence(50)
     expect(name).toHaveValue('고치는 중')
   })
 
@@ -285,7 +298,44 @@ describe('프로젝트 설정', () => {
     expect(screen.queryByDisplayValue('WP 에서 고치는 중')).not.toBeInTheDocument()
     const repo = screen.getByTestId('project-repository')
     expect(within(repo).getByLabelText('저장소 주소')).toHaveValue('')
-    expect(within(repo).getByRole('button', { name: '저장' })).toBeDisabled()
+    expect(within(repo).getByRole('button', { name: '저장' })).toHaveAttribute('aria-disabled', 'true')
+  })
+
+  // WP-3590: 저장이 끝나기 전에 옮긴 프로젝트의 칸·단추는 앞 프로젝트의 저장에 잠기지 않고, 늦게 끝난 저장이 덮지도 않는다.
+  test('기본 정보를 저장하는 동안 다른 프로젝트 설정으로 옮기면 그 프로젝트의 칸은 잠기지 않는다', async () => {
+    const a = createProject({ id: 1, key: 'WP', name: 'A 이름' })
+    const b = createProject({ id: 2, key: 'HR', name: 'B 이름' })
+    const held = gate()
+    const { user, location } = renderProjects('/projects/WP/settings', {
+      handlers: [
+        http.patch(`${API}/projects/WP`, async () => {
+          await held.promise
+          return HttpResponse.json({ ...a, name: 'A 새 이름' })
+        }),
+        ...settingsHandlers(a),
+        ...settingsHandlers(b),
+      ],
+    })
+    const nameA = await screen.findByDisplayValue('A 이름')
+    await waitFor(() => expect(nameA).toBeEnabled())
+    fireEvent.change(nameA, { target: { value: 'A 새 이름' } })
+    await user.click(within(nameA.closest('form')!).getByRole('button', { name: '저장' }))
+    await waitFor(() => expect(nameA).toHaveAttribute('readonly'))
+
+    act(() => {
+      window.history.pushState(null, '', '/projects/HR/settings')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await waitFor(() => expect(location()).toBe('/projects/HR/settings'))
+    const nameB = await screen.findByDisplayValue('B 이름')
+    await waitFor(() => expect(nameB).toBeEnabled())
+    expect(nameB).not.toHaveAttribute('readonly')
+    expect(within(nameB.closest('form')!).getByRole('button', { name: '저장' })).not.toHaveAttribute('aria-busy')
+    fireEvent.change(nameB, { target: { value: 'B 고치는 중' } })
+
+    held.release()
+    expect(await screen.findByText('프로젝트 정보를 저장했습니다')).toBeInTheDocument()
+    expect(nameB).toHaveValue('B 고치는 중')
   })
 
   // 삭제 확인 → DELETE → 토스트(받침 없는 이름은 「가」, WP-647) → /projects 로 이동해 빈 상태가 보인다.

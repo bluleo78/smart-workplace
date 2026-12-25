@@ -48,12 +48,13 @@ export function preventHeldEnter(e: KeyboardEvent<HTMLElement>): void {
 /**
  * 저장하는 기본(채움) 단추의 속성 — 누르기는 막지 않으므로 처리 함수가 무시해야 한다(WP-3427).
  * 단추가 꺼지지 않아, Enter 를 누르고 있는 동안 저장이 실패해 잠금이 풀리면 반복 입력이 다시 저장한다 — 그래서 반복 Enter 는 늘 막는다.
+ * @param unavailable 지금은 누를 수 없음(바뀐 것이 없는 「저장」 등) — 저장을 마친 순간 이 상태가 되는 단추는 disabled 로 끄면 초점을 잃는다(WP-3590).
  */
-export function busyPrimaryProps(busy: boolean) {
+export function busyPrimaryProps(busy: boolean, unavailable = false) {
   return {
-    'aria-disabled': busy || undefined,
+    'aria-disabled': busy || unavailable || undefined,
     'aria-busy': busy || undefined,
-    className: busy ? `cursor-progress ${BUSY_PRIMARY_CLASS}` : undefined,
+    className: busy || unavailable ? cn(busy ? 'cursor-progress' : 'cursor-not-allowed', BUSY_PRIMARY_CLASS) : undefined,
     onKeyDown: preventHeldEnter,
   }
 }

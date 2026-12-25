@@ -1,6 +1,6 @@
 // 프로젝트 설정 「리포트」(WP-1479) — 「상태 요약 간격」을 고르면 PATCH { statusSummaryInterval }, 소유자·관리자가 아니면 바꿀 수 없음,
 // 개인 프로젝트 설정에는 섹션이 없음. 간격·기본 정보 「저장」의 저장 중 잠금(WP-3552 — 꺼지지 않고, 두 번 보내지 않음)도 여기서 본다.
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { UserEvent } from '@testing-library/user-event'
 import type { RequestHandler } from 'msw'
 import { http, HttpResponse } from 'msw'
@@ -9,7 +9,9 @@ import { expect, test } from 'vitest'
 
 import { StatusSummarySettings } from '@/pages/projects/components/StatusSummarySettings'
 import ProjectSettingsPage from '@/pages/projects/ProjectSettingsPage'
+import { gate } from '@/test/loadErrorRetry'
 import { shellHandlers } from '@/test/msw/baseHandlers'
+import { settleAbsence } from '@/test/nextFrames'
 import { renderScreen } from '@/test/renderScreen'
 import type { ProjectResponse } from '@/types/project'
 
@@ -164,12 +166,16 @@ test('저장 중에도 단추는 꺼지지 않고, 다시 누르거나 Enter 를
 })
 
 test('저장이 실패하면 알리고, 다시 누르면 다시 보낸다', async () => {
-  const { user, patch, save } = await openBasicForm()
+  const { user, patch, name, save } = await openBasicForm()
+  fireEvent.change(name, { target: { value: '고친 이름' } })
   await user.click(save)
   await waitFor(() => expect(patch.bodies).toHaveLength(1))
   patch.release(500)
   expect(await screen.findByText('서버가 저장하지 못했습니다')).toBeInTheDocument()
   await waitFor(() => expect(save).toHaveTextContent(/^저장$/))
+  // 실패하면 칸의 잠금이 풀리고 쓰던 글이 남는다(WP-3590).
+  expect(name).not.toHaveAttribute('readonly')
+  expect(name).toHaveValue('고친 이름')
 
   await user.click(save)
   await waitFor(() => expect(patch.bodies).toHaveLength(2))
@@ -184,11 +190,59 @@ test('이름을 비워 검증에 걸린 뒤 다시 쓰고 저장하면 보낸다
   await waitFor(() => expect(name).toHaveAccessibleDescription('이름은 필수입니다'))
   expect(patch.bodies).toEqual([])
 
-  await user.type(name, '새 이름')
+  fireEvent.change(name, { target: { value: '새 이름' } })
   await user.click(save)
   await waitFor(() => expect(patch.bodies).toEqual([{ name: '새 이름', description: 'v1' }]))
   patch.release()
   expect(await screen.findByText('프로젝트 정보를 저장했습니다')).toBeInTheDocument()
+})
+
+test('저장하는 동안 이름·설명을 잠그고, 저장 직후 쓴 글은 프로젝트를 다시 받아도 남는다', async () => {
+  const project = createProject({ type: 'TEAM' })
+  const patch = holdPatch(project)
+  let current = project
+  const refetch = { wait: undefined as Promise<void> | undefined, count: 0 }
+  const { user } = renderSettings(project, [
+    patch.handler,
+    // 저장 뒤의 다시 받기를 붙잡아, 응답이 오기 전에 글을 더 쓴다.
+    http.get(`/api/v1/projects/${project.key}`, async () => {
+      const { wait } = refetch
+      await wait
+      if (wait) refetch.count += 1
+      return HttpResponse.json(current)
+    }),
+  ])
+  await waitFor(() => expect(document.getElementById('settings-name')).toHaveValue('Workplace'), { timeout: 5000 })
+  const name = document.getElementById('settings-name')!
+  const description = document.getElementById('settings-desc')!
+  const save = await within(name.closest('form')!).findByRole('button', { name: '저장' })
+  fireEvent.change(name, { target: { value: '새 이름' } })
+  const heldGet = gate()
+  refetch.wait = heldGet.promise
+  current = { ...project, name: '새 이름' }
+  await user.click(save)
+
+  await waitFor(() => expect(name).toHaveAttribute('readonly'))
+  expect(description).toHaveAttribute('readonly')
+  patch.release()
+  await waitFor(() => expect(name).not.toHaveAttribute('readonly'))
+  await user.click(name)
+  await user.paste(' 더 쓴 글')
+  heldGet.release()
+  // 응답이 화면에 반영될 틈을 준 뒤에도 쓴 글이 남아야 한다.
+  await waitFor(() => expect(refetch.count).toBeGreaterThan(0))
+  await settleAbsence(50)
+  expect(name).toHaveValue('새 이름 더 쓴 글')
+  // 저장을 마쳤으니 새로 고치는 동안에는 다시 제출할 때까지 필수 오류를 보이지 않는다.
+  fireEvent.change(name, { target: { value: '' } })
+  await settleAbsence(50)
+  expect(name).not.toHaveAttribute('aria-invalid')
+})
+
+test('이름 칸에서 누르고 있는 Enter 의 반복 입력은 막는다', async () => {
+  const { name } = await openBasicForm()
+  expect(fireEvent.keyDown(name, { key: 'Enter' })).toBe(true)
+  expect(fireEvent.keyDown(name, { key: 'Enter', repeat: true })).toBe(false)
 })
 
 test('간격 저장이 실패한 뒤 다른 값을 고르면 다시 보낸다', async () => {

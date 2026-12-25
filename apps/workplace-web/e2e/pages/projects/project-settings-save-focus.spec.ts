@@ -1,6 +1,7 @@
 // 프로젝트 설정에서 저장해도 키보드 초점이 그 단추·선택 상자에 남는다(WP-3552).
+// 「연결된 저장소」 저장과 라벨·이슈 유형·프로젝트 필드 추가도 같다(WP-3590).
 // 꺼진(disabled) 요소의 초점이 body 로 떨어지는 것은 브라우저만 재현해 E2E 로 본다. 요청 수·잠금 속성은
-// src/pages/projects/components/StatusSummarySettings.test.tsx 가 지킨다.
+// src/pages/projects 의 components/StatusSummarySettings·repositorySettings·settingsAddForms 테스트가 지킨다.
 import type { Page } from '@playwright/test'
 
 import { createProject } from '../../factories/project.factory'
@@ -85,3 +86,54 @@ test('상태 요약 간격을 키보드로 골라도 초점이 선택 상자에 
   await expect(interval).toHaveText('4시간')
   await expect(interval).toBeFocused()
 })
+
+test('연결된 저장소를 저장해도 초점이 「저장」 단추에 남는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  const { release } = await openSettings(page)
+  const section = page.getByTestId('project-repository')
+  await section.getByLabel('저장소 주소').fill('https://github.com/acme/app.git')
+  await section.getByLabel('기본 브랜치').focus()
+  await page.keyboard.press('Tab')
+  const save = section.locator('button[type="submit"]')
+  await expect(save).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(save).toHaveText('저장 중…')
+  await expect(save).toHaveAttribute('aria-disabled', 'true')
+  await expect(save).toHaveAttribute('aria-busy', 'true')
+  await expect(save).toBeFocused()
+
+  release()
+  // 저장이 끝나면 바뀐 것이 없는 상태가 된다 — 그때도 단추는 꺼지지 않는다.
+  await expect(save).toHaveText('저장')
+  await expect(save).toHaveAttribute('aria-disabled', 'true')
+  await expect(save).not.toHaveAttribute('aria-busy')
+  await expect(save).toBeFocused()
+})
+
+for (const { title, path, form } of [
+  { title: '라벨', path: 'labels', form: 'label-create-form' },
+  { title: '이슈 유형', path: 'types', form: 'issue-type-create-form' },
+  { title: '프로젝트 필드', path: 'fields', form: 'custom-field-create-form' },
+]) {
+  test(`${title} 추가 — 저장 중에도, 추가한 뒤에도 초점이 단추에 남는다`, { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    const held = gate()
+    await openSettings(page)
+    await page.route((u) => u.pathname === `/api/v1/projects/WP/${path}`, async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      await held.p
+      return route.fulfill({ json: {} })
+    })
+    const view = page.getByTestId(form)
+    const name = view.getByLabel('이름')
+    await name.fill('새 항목')
+    const add = view.getByRole('button', { name: `${title} 추가` })
+    await add.focus()
+    await page.keyboard.press('Enter')
+    await expect(add).toHaveAttribute('aria-busy', 'true')
+    await expect(add).toBeFocused()
+
+    held.release()
+    await expect(name).toHaveValue('')
+    await expect(add).not.toHaveAttribute('aria-busy')
+    await expect(add).toBeFocused()
+  })
+}
