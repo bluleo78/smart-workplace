@@ -1,34 +1,52 @@
 // 공유 폴더 목록 자리 — `/s/:token`(FolderShareView)과 드라이브 안 읽기 전용 화면(WP-1540)이 함께 쓴다.
-// 훅(useShareFolderBrowser)의 listing 을 그대로 받아 불러오는 중·없는 폴더·실패·빈 폴더·표를 그린다.
+// 훅(useShareFolderBrowser)의 listing 을 그대로 받아 끊김·불러오는 중·없는 폴더·실패·빈 폴더·표를 그린다.
 
+import type { UseQueryResult } from '@tanstack/react-query'
 import { ChevronRight, Download, Eye, Folder } from 'lucide-react'
 
 import type { ShareFolderListing } from '@/api/drivePublicShare'
 import { FileTypeIcon } from '@/components/drive/FileTypeIcon'
+import { ListPausedStatus } from '@/components/ListPausedStatus'
+import { LoadErrorState } from '@/components/LoadErrorState'
 import { Button } from '@/components/ui/button'
+import { type ListQuery, useListUnavailable } from '@/hooks/useListUnavailable'
 import { formatDateOnly, formatFileSize } from '@/lib/formatters'
 
 import { infoErrorMessage, statusOf } from './shareSupport'
 
 /**
- * 목록 자리 — 불러오는 중 / 없는 폴더(P10) / 그 밖 실패 / 빈 폴더 / 표.
+ * 목록 자리 — 연결 끊김 / 불러오는 중 / 없는 폴더(P10) / 그 밖 실패 / 빈 폴더 / 표.
  * notFoundAction 을 주면 없는 폴더(404)의 단추를 그것으로 바꾼다(기본은 「공유 폴더로」 — 공유 폴더로 돌아간다).
  */
 export function ShareFolderListArea({
   listing,
+  folder,
   downloadingId,
   onOpenFolder,
   notFoundAction,
   onPreview,
   onDownload,
 }: {
-  listing: { data?: ShareFolderListing; error: unknown; isPending: boolean; refetch: () => unknown }
+  listing: ListQuery & Pick<UseQueryResult<ShareFolderListing>, 'data' | 'error' | 'isPending'>
+  /** 보고 있는 폴더(null 은 공유 폴더) — 바뀌면 앞 폴더의 끊김을 잇지 않는다(WP-3565). */
+  folder: number | null
   downloadingId: number | null
   onOpenFolder: (id: number | null) => void
   notFoundAction?: { label: string; onSelect: () => void }
   onPreview: (index: number) => void
   onDownload: (file: ShareFolderListing['files'][number]) => void
 }) {
+  const { paused, errorProps } = useListUnavailable(listing, folder, '목록을 불러오지 못했습니다')
+
+  // 받기 전에 끊기면 「불러오는 중…」이 아니라 끊김 안내 — 다시 연결돼 받는 동안에도 남는다(WP-3565).
+  if (errorProps?.muted) {
+    return (
+      <>
+        <ListPausedStatus paused={paused} />
+        <LoadErrorState {...errorProps} testId="share-folder-list-error" />
+      </>
+    )
+  }
   if (listing.isPending) {
     return (
       <p className="py-6 text-center text-sm text-muted-foreground" role="status">

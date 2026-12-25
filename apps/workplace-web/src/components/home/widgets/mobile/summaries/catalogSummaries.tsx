@@ -14,9 +14,11 @@ import { useMyChannels } from '@/hooks/queries/useMyChannels'
 import { useProjects } from '@/hooks/queries/useProjects'
 import { useWidgetSavedView } from '@/hooks/queries/useWidgetSavedView'
 import { useWikiSpaces } from '@/hooks/queries/useWikiSpaces'
+import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { channelHashName } from '@/lib/channelHashName'
 import { parseContactTypeFilter } from '@/lib/contactTypeFilter'
 import { mailDisplaySubject } from '@/lib/mailConfidentialSubject'
+import { pausedWithoutData } from '@/lib/queryFailure'
 import type { MailFolder } from '@/types/mailMessage'
 
 import { mailSender } from '../../dashboard/bodyRules'
@@ -175,6 +177,8 @@ export function ProjectsSummary({ render }: MobileSummaryProps) {
 /** 드라이브 — 공간 이름 나열. */
 export function DriveSummary({ render }: MobileSummaryProps) {
   const q = useDriveSpaces()
+  // 끊겨 멈춘 조회는 로딩도 실패도 아니다 — 「공간 없음」이 아니라 끊김을 알린다(WP-3565).
+  if (pausedWithoutData(q)) return render({ status: 'ready', text: <Muted>{LIST_PAUSED_LABEL}</Muted> })
   return summarize(render, [q], () => ({
     status: 'ready',
     text: joinNames((q.data ?? []).map((s) => s.name)) || <Muted>드라이브 공간 없음</Muted>,

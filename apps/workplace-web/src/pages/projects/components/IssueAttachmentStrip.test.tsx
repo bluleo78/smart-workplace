@@ -19,6 +19,7 @@ vi.mock('@/hooks/queries/useUploadIssueAttachments', () => ({
 }))
 vi.mock('sonner', () => ({ toast: { info: toastInfo, error: vi.fn(), success: vi.fn(), warning: vi.fn() } }))
 vi.mock('./IssueAttachmentList', () => ({ IssueAttachmentList: () => null }))
+vi.mock('./IssueAttachmentLoadError', () => ({ IssueAttachmentLoadError: () => null }))
 vi.mock('./useIssueAttachmentViewer', () => ({
   useIssueAttachmentViewer: () => ({ onPreview: vi.fn(), viewerNode: null }),
 }))

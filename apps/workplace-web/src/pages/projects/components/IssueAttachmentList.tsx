@@ -24,6 +24,7 @@ import { useDeleteIssueAttachment } from '../../../hooks/queries/useDeleteIssueA
 import { useIssueAttachments } from '../../../hooks/queries/useIssueAttachments';
 import { useIssueDriveLinks, useRemoveIssueDriveLink } from '../../../hooks/queries/useIssueDriveLinks';
 import { LOCKED_DRIVE_LINK_LABEL } from '../../../lib/driveLink';
+import { useUnavailableWithoutData } from '../../../lib/queryFailure';
 import type { IssueAttachment } from '../../../types/attachment';
 import type { DriveLink } from '../../../types/drive';
 import { IssueAttachmentItem } from './IssueAttachmentItem';
@@ -84,11 +85,16 @@ export function IssueAttachmentList({
     if (!stripCollapsible) setExpanded(false);
   }
 
+  // 실패·끊김 안내가 떠 있는지 — 다시 받는 동안에도 참이다(WP-3565).
+  const unavailable = useUnavailableWithoutData(q, `${projectKey}-${number}`);
+
   // driveLinksOnly 모드: driveQ 만, 업로드 모드: q 만 기다림 (서로 독립, 파트A #80 Fix).
   if (driveLinksOnly ? driveQ.isLoading : q.isLoading) {
     // 드라이브 링크 줄은 개수를 몰라 자리를 잡지 않는다 — 「로딩 중…」 줄을 두면 두 줄이 다른 시점에 사라지며 아래가 밀렸다.
     // 업로드 strip 은 개수를 알면 칩 한 줄(최종 칩 행 ≈ 30px) 높이를 먼저 잡아, 첨부가 도착해도 아래가 밀리지 않게 한다.
     if (driveLinksOnly || layout !== 'strip' || !expectedCount) return null;
+    // 실패·끊김 뒤 다시 받는 동안에는 안내(IssueAttachmentLoadError)만 둔다 — 뼈대를 함께 보이지 않는다(WP-3565).
+    if (unavailable) return null;
     return (
       <div
         role="status"

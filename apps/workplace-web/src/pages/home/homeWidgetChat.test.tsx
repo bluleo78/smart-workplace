@@ -3,9 +3,9 @@
 // 브라우저 없이 되므로 e2e/pages/home-widget-channels·home-widget-contacts·home-widget-drive.spec.ts 에서 옮겼다.
 // 챗 도크 → 스트림 → 위젯 배선은 e2e/pages/home-widget-progressive.spec.ts 의 @wiring 이 지킨다.
 // 위젯은 params 만 받아 스스로 조회하므로 도크·스트림 없이 위젯 컴포넌트만 renderScreen 으로 띄운다.
-import { screen, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { expect, test } from 'vitest'
+import { describe, expect, test } from 'vitest'
 
 import ChannelsWidget from '@/components/home/widgets/ChannelsWidget'
 import ContactsWidget from '@/components/home/widgets/ContactsWidget'
@@ -13,6 +13,9 @@ import ContactWidget from '@/components/home/widgets/ContactWidget'
 import DriveWidget from '@/components/home/widgets/DriveWidget'
 import EventWidget from '@/components/home/widgets/EventWidget'
 import { emptyStateIconClass } from '@/components/layout/empty-state'
+import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
+import { gate } from '@/test/loadErrorRetry'
+import { controlOnline } from '@/test/offline'
 import { renderScreen } from '@/test/renderScreen'
 import type { DriveItemList, DriveSpace } from '@/types/drive'
 
@@ -231,4 +234,58 @@ test('드라이브 위젯 — 폴더 조회가 500 이면 일반 오류 안내�
 test('드라이브 위젯 — 공간이 0건이면 빈 상태를 보인다', async () => {
   renderScreen(<DriveWidget params={{}} />, { handlers: [http.get(`${API}/drive/spaces`, () => HttpResponse.json([]))] })
   expect(await screen.findByTestId('drive-empty')).toHaveTextContent('드라이브가 없습니다')
+})
+
+describe('드라이브 위젯 — 연결이 끊긴 채 열기(WP-3565)', () => {
+  const { goOffline, goOnline } = controlOnline()
+
+  /** 끊긴 채 위젯을 열어 안내를 보고, 다시 연결해 받는 동안에도 안내가 남는지 본 뒤 응답을 푼다. 받은 목록을 돌려준다. */
+  async function openOfflineThenReconnect(params: Record<string, unknown>, path: string, body: DriveSpace[] | DriveItemList) {
+    goOffline()
+    const hold = gate()
+    let calls = 0
+    renderScreen(<DriveWidget params={params} />, {
+      handlers: [
+        // 폴더 모드도 공간 목록 조회를 함께 부른다 — 먼저 적은 핸들러가 이겨, 보고 있는 목록만 붙잡는다.
+        http.get(`${API}${path}`, async () => {
+          calls += 1
+          await hold.promise
+          return HttpResponse.json(body)
+        }),
+        http.get(`${API}/drive/spaces`, () => HttpResponse.json([])),
+      ],
+    })
+
+    const notice = await screen.findByTestId('drive-error')
+    expect(notice).toHaveTextContent(LIST_PAUSED_LABEL)
+    expect(within(notice).getByRole('button', { name: /다시 시도/ })).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.queryByTestId('drive-empty')).toBeNull()
+
+    goOnline()
+    await waitFor(() => expect(calls).toBe(1))
+    expect(screen.getByTestId('drive-error')).toHaveTextContent(LIST_PAUSED_LABEL)
+
+    await act(async () => { hold.release() })
+    const items = await screen.findByTestId('drive-items')
+    expect(screen.queryByTestId('drive-error')).toBeNull()
+    return items
+  }
+
+  test('공간 목록 위젯 — 「드라이브가 없습니다」가 아니라 끊김을 알리고, 다시 연결되면 공간을 보인다', async () => {
+    const items = await openOfflineThenReconnect({}, '/drive/spaces', [space(1, '개인 드라이브', 'PERSONAL')])
+    expect(items).toHaveTextContent('개인 드라이브')
+  })
+
+  test('폴더 위젯 — 「파일이 없습니다」가 아니라 끊김을 알리고, 다시 연결되면 파일을 보인다', async () => {
+    const items = await openOfflineThenReconnect({ spaceId: 3 }, '/drive/spaces/3/items', {
+      folders: [],
+      files: [
+        {
+          id: 20, folderId: null, fileId: 100, name: '회의록.pdf', mimeType: 'application/pdf', sizeBytes: 1024, category: 'DOCUMENT',
+          createdAt: '2024-01-01T00:00:00Z', updatedAt: '2024-01-01T00:00:00Z', versionCount: 1, available: true,
+        },
+      ],
+    })
+    expect(items).toHaveTextContent('회의록.pdf')
+  })
 })

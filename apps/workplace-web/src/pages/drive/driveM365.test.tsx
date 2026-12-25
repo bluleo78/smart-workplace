@@ -11,6 +11,7 @@ import { m365ViewerItem } from '@/api/m365Drive'
 import { DriveSidebar } from '@/components/drive/DriveSidebar'
 import { DriveUploadProvider } from '@/components/drive/upload/DriveUploadProvider'
 import { m365DriveKeys } from '@/hooks/queries/m365DriveKeys'
+import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { appUrl } from '@/lib/appUrl'
 import { formatDateOnly } from '@/lib/formatters'
 import { closeSendToChat, sendToChatTarget } from '@/lib/sendToChat'
@@ -19,6 +20,7 @@ import { DriveM365LibraryView } from '@/pages/drive/DriveM365LibraryView'
 import { settleHistory } from '@/test/history'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { server } from '@/test/msw/server'
+import { controlOnline, pausedStatuses } from '@/test/offline'
 import { renderScreen } from '@/test/renderScreen'
 import type { M365AccountLibraries, M365LibrariesResponse, SharePointFolderResponse, SharePointItem } from '@/types/m365Drive'
 
@@ -1453,5 +1455,135 @@ describe('Office 웹 편집', () => {
     } finally {
       server.events.removeListener('request:start', record)
     }
+  })
+})
+
+describe('끊김·목록 조회 실패(WP-3565)', () => {
+  const { goOffline, goOnline } = controlOnline()
+
+  /** children·item 응답 — state.status 로 실패를 바꾸고 state.wait 로 응답을 붙잡는다. */
+  function switchable(res: SharePointFolderResponse = listing({ items: [FILE] })) {
+    const state = { status: 200, calls: 0, wait: Promise.resolve() as Promise<void> }
+    const reply = async (body: unknown) => {
+      state.calls++
+      await state.wait
+      return state.status === 200
+        ? HttpResponse.json(body as SharePointFolderResponse)
+        : HttpResponse.json({ message: 'x' }, { status: state.status })
+    }
+    const children = http.get('/api/v1/drive/m365/drives/:driveId/children', () => reply(res))
+    const item = (itemId: string, name: string) =>
+      http.get('/api/v1/drive/m365/drives/:driveId/items/:itemId', () =>
+        reply({ driveId: 'b!t1', accountId: 7, item: { ...FILE, id: itemId, name }, path: [{ id: itemId, name }] }),
+      )
+    return { state, children, item }
+  }
+
+  /** 끊김 안내 — 잠긴 「다시 시도」와 읽기 status 하나, 「불러오는 중…」은 없다. */
+  async function expectPausedNotice() {
+    const error = await screen.findByTestId('drive-m365-error')
+    expect(error).toHaveTextContent(LIST_PAUSED_LABEL)
+    expect(screen.queryByText('불러오는 중…')).toBeNull()
+    expect(within(error).getByRole('button', { name: /다시 시도/ })).toHaveAttribute('aria-disabled', 'true')
+    await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
+  }
+
+  test('끊긴 채 라이브러리를 열면 안내하고, 다시 연결되면 안내를 남긴 채 받아 와 목록을 보인다', async () => {
+    goOffline()
+    const hold = gate()
+    const api = switchable()
+    api.state.wait = hold.promise
+    renderAll('/drive/m365/drives/b!t1?account=7', [api.children])
+    await expectPausedNotice()
+    expect(api.state.calls).toBe(0)
+
+    goOnline()
+    await waitFor(() => expect(api.state.calls).toBe(1))
+    expect(screen.getByTestId('drive-m365-error')).toHaveTextContent(LIST_PAUSED_LABEL)
+    expect(screen.queryByText('불러오는 중…')).toBeNull()
+
+    act(() => hold.release())
+    expect(await screen.findByTestId('drive-m365-list')).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-m365-error')).toBeNull()
+    expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(0)
+  })
+
+  test('끊긴 채 파일 링크를 열면 안내하고, 다시 연결되면 보기 창이 열린다', async () => {
+    goOffline()
+    const api = switchable()
+    renderAll('/drive/m365/drives/b!t1/files/X1', [api.item('X1', '보고서.docx'), api.children, contentRecorder().handler])
+    await expectPausedNotice()
+
+    goOnline()
+    expect(await screen.findByRole('dialog')).toHaveTextContent('보고서.docx')
+  })
+
+  test('다시 연결됐는데 서버가 500 이면 실패 안내로 바뀌고 다시 시도할 수 있다', async () => {
+    goOffline()
+    const api = switchable()
+    api.state.status = 500
+    renderAll('/drive/m365/drives/b!t1?account=7', [api.children])
+    await expectPausedNotice()
+
+    goOnline()
+    const error = screen.getByTestId('drive-m365-error')
+    await waitFor(() => expect(error).toHaveTextContent('목록을 불러오지 못했습니다'))
+    expect(within(error).getByRole('button', { name: /다시 시도/ })).not.toHaveAttribute('aria-disabled')
+    expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(0)
+  })
+
+  test('?preview 로 열었는데 목록이 500 이면 없는 파일이 아니라 실패 안내, 다시 시도하면 보기 창', async () => {
+    const api = switchable()
+    api.state.status = 500
+    const { user, location } = renderAll('/drive/m365/drives/b!t1?account=7&preview=X1', [api.children, contentRecorder().handler])
+    const error = await screen.findByTestId('drive-m365-error')
+    expect(screen.queryByTestId('preview-not-found')).toBeNull()
+    expect(location()).toContain('preview=X1')
+
+    api.state.status = 200
+    await user.click(within(error).getByRole('button', { name: /다시 시도/ }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('보고서.docx')
+  })
+
+  test('잘린 목록 뒤 파일의 항목 조회를 다시 시도하는 동안 안내가 남고, 성공하면 열린다', async () => {
+    const list = switchable(listing({ items: [PNG], truncated: true }))
+    const late = switchable()
+    late.state.status = 500
+    const { user } = renderAll('/drive/m365/drives/b!t1?account=7&preview=LATE', [
+      list.children,
+      late.item('LATE', '뒤쪽.docx'),
+      contentRecorder().handler,
+    ])
+    // 목록은 보이므로 못 불러온 것이 파일이라고 알린다.
+    expect(await screen.findByTestId('drive-m365-error')).toHaveTextContent('파일을 불러오지 못했습니다')
+
+    const hold = gate()
+    late.state.wait = hold.promise
+    late.state.status = 200
+    await clickRetryAndExpectErrorKept(user, 'drive-m365-error', () => late.state.calls)
+    expect(screen.queryByTestId('preview-not-found')).toBeNull()
+
+    act(() => hold.release())
+    expect(await screen.findByRole('dialog')).toHaveTextContent('뒤쪽.docx')
+    expect(screen.queryByTestId('drive-m365-error')).toBeNull()
+  })
+
+  test('잘린 목록 뒤 파일의 항목 조회가 끊기면 끊김 안내, 다시 연결되면 열린다', async () => {
+    const hold = gate()
+    const list = switchable(listing({ items: [PNG], truncated: true }))
+    list.state.wait = hold.promise
+    const late = switchable()
+    renderAll('/drive/m365/drives/b!t1?account=7&preview=LATE', [list.children, late.item('LATE', '뒤쪽.docx'), contentRecorder().handler])
+    // 목록을 받는 중에 끊는다 — 받던 목록은 도착하고 그 뒤의 항목 조회가 멈춘다.
+    await waitFor(() => expect(list.state.calls).toBe(1))
+    goOffline()
+    act(() => hold.release())
+    await expectPausedNotice()
+    expect(screen.queryByTestId('preview-not-found')).toBeNull()
+    expect(late.state.calls).toBe(0)
+
+    goOnline()
+    expect(await screen.findByRole('dialog')).toHaveTextContent('뒤쪽.docx')
+    expect(screen.queryByTestId('drive-m365-error')).toBeNull()
   })
 })

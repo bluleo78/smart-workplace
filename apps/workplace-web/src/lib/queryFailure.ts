@@ -39,6 +39,15 @@ export function useInterruptedWithoutData(
   return useHeldWhilePending(pausedWithoutData(q), lacksData(q) && !q.isError, key)
 }
 
+/** 목록 대신 「불러오지 못함」 안내를 그릴지 — 첫 조회 실패이거나 끊김(다시 받는 동안 포함). 안내의 문구까지 필요하면 useListUnavailable 을 쓴다(WP-3565). */
+export function useUnavailableWithoutData(
+  q: QueryFailureState & { fetchStatus: FetchStatus; isError: boolean },
+  key: unknown,
+): boolean {
+  const interrupted = useInterruptedWithoutData(q, key)
+  return interrupted || failedWithoutData(q)
+}
+
 /** 멈춘(paused) 적이 있으면 끝나지 않은(pending) 동안 참을 잇는다 — key(보고 있는 대상)가 바뀌거나 끝나면 기억을 지운다. */
 function useHeldWhilePending(paused: boolean, pending: boolean, key: unknown): boolean {
   const [held, setHeld] = useState<{ key: unknown } | null>(null)

@@ -5,6 +5,7 @@ import { EmptyState } from '@/components/layout/EmptyState'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useDriveItems } from '@/hooks/queries/useDriveItems'
 import { useDriveSpaces } from '@/hooks/queries/useDriveSpaces'
+import { useListUnavailable } from '@/hooks/useListUnavailable'
 import { isNotFoundOrForbiddenError } from '@/lib/api-error'
 import { driveSpaceTypeLabel } from '@/lib/driveSpaces'
 import { showsLoadError, useFailureKindWithoutData } from '@/lib/queryFailure'
@@ -38,17 +39,34 @@ export default function DriveWidget({
 
   // spaceId 존재 여부에 따라 사용할 쿼리 결과 선택.
   const isSpaceMode = spaceId === undefined
+  const active = isSpaceMode ? spaces : items
+
+  // 지금 모드의 목록을 받은 적 없이 실패했거나 끊겼으면 빈 상태 대신 안내한다(WP-3565) — 훅이라 early return 앞에 둔다.
+  const { errorProps } = useListUnavailable(
+    active,
+    isSpaceMode ? 'spaces' : `${spaceId}:${folderId ?? ''}`,
+    '불러오지 못했습니다',
+  )
+
+  // 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881).
+  // 미리보기 데이터로 그리는 공간 목록과, 다시 시도로 풀리지 않는 없는 폴더(folderGone)는 아래에서 따로 그린다.
+  if (!(isSpaceMode && previewData) && !folderGone && (errorProps != null || showsLoadError(active))) {
+    return (
+      <WidgetFrame title="드라이브">
+        <WidgetError
+          message={errorProps?.title}
+          paused={errorProps?.paused}
+          muted={errorProps?.muted}
+          onRetry={() => active.refetch()}
+          retrying={active.isFetching}
+          testId="drive-error"
+        />
+      </WidgetFrame>
+    )
+  }
 
   if (isSpaceMode) {
     // 스페이스 목록 모드.
-    // 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881).
-    if (!previewData && showsLoadError(spaces)) {
-      return (
-        <WidgetFrame title="드라이브">
-          <WidgetError onRetry={() => spaces.refetch()} retrying={spaces.isFetching} testId="drive-error" />
-        </WidgetFrame>
-      )
-    }
     if (!previewData && spaces.isLoading) {
       return (
         <WidgetFrame title="드라이브">
@@ -99,13 +117,6 @@ export default function DriveWidget({
         <p className="py-4 text-center text-sm text-muted-foreground" data-testid="drive-folder-gone">
           폴더를 찾을 수 없습니다
         </p>
-      </WidgetFrame>
-    )
-  }
-  if (showsLoadError(items)) {
-    return (
-      <WidgetFrame title="드라이브">
-        <WidgetError onRetry={() => items.refetch()} retrying={items.isFetching} testId="drive-error" />
       </WidgetFrame>
     )
   }

@@ -521,7 +521,7 @@ describe('첨부 뷰어 — 조건부 표시', () => {
     expect(location()).not.toContain('preview=')
   })
 
-  test('드라이브 링크 조회가 403 이어도 없는 첨부 딥링크(?preview=drive:999)는 찾을 수 없음 안내로 끝난다', async () => {
+  test('드라이브 링크 조회가 403 이면 ?preview=drive:999 를 없는 파일이 아니라 조회 실패로 알린다(WP-3565)', async () => {
     await openIssueDetail({
       path: `/projects/${KEY}/issues/1?preview=drive:999`,
       detail: detail(0),
@@ -530,7 +530,8 @@ describe('첨부 뷰어 — 조건부 표시', () => {
         return HttpResponse.json({ message: 'forbidden' }, { status: 403 })
       })],
     })
-    expect(await screen.findByTestId('preview-not-found')).toBeInTheDocument()
+    expect(await screen.findByTestId('issue-attachments-error')).toHaveTextContent('드라이브 링크를 불러오지 못했습니다')
+    expect(screen.queryByTestId('preview-not-found')).not.toBeInTheDocument()
   })
 })
 

@@ -11,6 +11,8 @@ export function WidgetError({
   retrying,
   testId,
   hint,
+  paused,
+  muted,
 }: {
   message?: string;
   onRetry: () => void;
@@ -19,6 +21,10 @@ export function WidgetError({
   testId: string;
   /** 사용자가 직접 풀 수 있는 원인일 때 붙이는 안내 한 줄(예: 설정에서 값을 바꾸라는 말). */
   hint?: string;
+  /** 다시 부르기가 연결 끊김으로 멈춤 — LoadErrorState 로 넘긴다(WP-3565). */
+  paused?: boolean;
+  /** 실패가 아닌 끊김 안내의 모양 — LoadErrorState 로 넘긴다(WP-3565). */
+  muted?: boolean;
 }) {
   return (
     <LoadErrorState
@@ -26,6 +32,8 @@ export function WidgetError({
       title={message}
       onRetry={onRetry}
       retrying={retrying}
+      paused={paused}
+      muted={muted}
       className="px-4 py-6"
       testId={testId}
       action={hint ? <p className="text-xs text-muted-foreground">{hint}</p> : undefined}
