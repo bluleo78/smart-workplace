@@ -13,7 +13,6 @@ import { AiContent } from '@/components/ai/AiContent'
 import { AiIcon } from '@/components/ai/AiIcon'
 import { HOME_FOCUS_RING } from '@/components/home/focusRing'
 import { useInboxActions } from '@/components/layout/InboxContext'
-import { ListPausedStatus } from '@/components/ListPausedStatus'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -33,6 +32,7 @@ import type { CalendarEvent, IssueDueMarker } from '@/types/calendar'
 import type { MailSummary, MessagingSummary } from '@/types/dashboard'
 import type { NotificationResponse } from '@/types/notification'
 
+import { WidgetPausedStatus } from '../widgets/WidgetPausedAnnouncer'
 import { attentionDescribedBy, buildAttentionRows } from './buildAttentionRows'
 import { computeSynthesisCounts } from './computeSynthesisCounts'
 import { basisDateLabel, dateFromKey, dueQueryFrom, dueQueryTo } from './synthesisDates'
@@ -128,7 +128,7 @@ const SOURCE_ICON = {
 // 한 곳에서 나와야 자리 수가 어긋나지 않는다.
 const ATTENTION_MAX_ROWS = 5
 
-// 일부 소스만 끊긴 때의 문구(WP-3604) — 보이는 배너와 읽기 도구 낭독(ListPausedStatus)이 같은 말을 쓴다.
+// 일부 소스만 끊긴 때의 문구(WP-3604) — 보이는 배너와 홈 밖에서의 읽기 도구 낭독이 같은 말을 쓴다.
 const PARTIAL_PAUSED_LABEL = '연결이 끊겨 일부 항목을 불러오지 못했습니다'
 
 /** ① 합성 레이어 — 카운트 스트립 + 먼저 볼 일 리스트. 소스별 에러/로딩 격리. */
@@ -246,6 +246,7 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
   // 0건일 때는 AI 우선순위·기준일까지 본다(빈 목록을 확정할 수 없다). 행이 있으면 행을 만드는 소스만 본다(우선순위는 정렬 점수일 뿐).
   const emptyGroup = previewData ? [] : [...attentionSources, priority, ...waiting]
   const emptyInterrupted = useAnyInterruptedWithoutData(emptyGroup, undefined)
+  const emptyPaused = top.length === 0 && emptyGroup.some(pausedWithoutData)
   const partialInterrupted = useAnyInterruptedWithoutData(previewData ? [] : attentionSources, undefined)
   const partialPaused = partialInterrupted && top.length > 0 && attentionSources.some(pausedWithoutData)
 
@@ -347,8 +348,9 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
                 variant="inline"
                 title={LIST_PAUSED_LABEL}
                 queries={emptyGroup}
-                paused={emptyGroup.some(pausedWithoutData)}
+                paused={emptyPaused}
                 muted
+                silent
                 className="rounded-md border border-border"
                 testId="dashboard-attention-error"
               />
@@ -468,8 +470,8 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
               </div>
             )}
           </div>
-          {/* 끊김 배너는 alert 로 읽지 않아 이 status 가 읽는다 — 본문이 바뀌어도 남는 자리에 둔다(WP-3604). */}
-          <ListPausedStatus paused={partialPaused} label={PARTIAL_PAUSED_LABEL} />
+          {/* 끊김 안내·배너는 alert 로 읽지 않아 여기서 알린다 — 본문이 바뀌어도 남는 자리에 둔다. 홈에서는 다른 위젯과 함께 한 번만 읽는다(WP-3604). */}
+          <WidgetPausedStatus paused={emptyPaused || partialPaused} label={partialPaused ? PARTIAL_PAUSED_LABEL : undefined} />
         </div>
         {/* AI 메일 분류 CTA — 메일 요약을 받아 분류가 꺼진 것을 확인했고 dismiss 안 했을 때만 표시. localStorage 로 dismiss 영속.
             받기 전·첫 요청 실패에는 켰는지 모르므로 그리지 않는다 — 이미 켠 사람에게 떴다 사라지면 안에 있던 초점도 사라진다(WP-3549 리뷰 후속). */}

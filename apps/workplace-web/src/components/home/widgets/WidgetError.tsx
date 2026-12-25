@@ -1,10 +1,13 @@
 import { LoadErrorState } from '@/components/LoadErrorState';
 import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest';
 
+import { WidgetPausedStatus } from './WidgetPausedAnnouncer';
+
 /**
  * 홈 위젯 공통 인라인 에러 상태 — 데이터 fetch 실패(5xx 등) 시 표시(#205).
  * 거짓 '빈 상태'와 명확히 구분하기 위해 destructive 안내문 + '다시 시도'(refetch) 버튼을 제공한다.
  * 첫 조회 전에 연결이 끊긴 경우(interrupted)는 실패가 아니라 끊김을 말한다(WP-3604).
+ * 끊김은 안내가 아니라 WidgetPausedStatus 가 읽는다 — 홈에서는 위젯이 여럿이어도 한 번만 읽히게.
  * 모양은 앱 공통 불러오기 실패 상태(LoadErrorState inline, WP-865)를 그대로 쓴다 — 위젯만 여백이 조금 넓다.
  */
 export function WidgetError({
@@ -29,16 +32,20 @@ export function WidgetError({
   interrupted?: boolean;
 }) {
   return (
-    <LoadErrorState
-      variant="inline"
-      title={interrupted ? LIST_PAUSED_LABEL : message}
-      onRetry={onRetry}
-      retrying={retrying}
-      paused={paused}
-      muted={interrupted}
-      className="px-4 py-6"
-      testId={testId}
-      action={hint && !interrupted ? <p className="text-xs text-muted-foreground">{hint}</p> : undefined}
-    />
+    <>
+      <LoadErrorState
+        variant="inline"
+        title={interrupted ? LIST_PAUSED_LABEL : message}
+        onRetry={onRetry}
+        retrying={retrying}
+        paused={paused}
+        muted={interrupted}
+        silent={interrupted}
+        className="px-4 py-6"
+        testId={testId}
+        action={hint && !interrupted ? <p className="text-xs text-muted-foreground">{hint}</p> : undefined}
+      />
+      <WidgetPausedStatus paused={!!interrupted && !!paused} />
+    </>
   );
 }

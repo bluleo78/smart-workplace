@@ -236,4 +236,38 @@ describe('홈 배치 — 연결이 끊긴 채 열기(WP-3604)', () => {
     expect(screen.queryByTestId('dashboard-load-error')).toBeNull()
     expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(0)
   })
+
+  test('홈 — 여러 위젯이 함께 끊겨도 끊김은 status 하나로 한 번만 읽고, 다시 연결되면 비운다', async () => {
+    const widgets = ['synthesis', 'calendar_today', 'unread_mail'].map((type) => ({ id: type, type, count: 5, hidden: false }))
+    function Home() {
+      const [open, setOpen] = useState(true)
+      return (
+        <InboxProvider>
+          <button type="button" onClick={() => setOpen((v) => !v)}>홈 여닫기</button>
+          {open && <Dashboard />}
+        </InboxProvider>
+      )
+    }
+    const { user, queryClient } = renderScreen(<Home />, {
+      handlers: [http.get(`${API}/me/dashboard`, () => HttpResponse.json({ widgets, version: 0 })), ...summaryHandlers()],
+    })
+    await screen.findByRole('link', { name: '이슈 열기: 지연된 이슈' })
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+    // 홈 배치만 캐시에 남긴 채 끊고 다시 연다.
+    const toggle = screen.getByRole('button', { name: '홈 여닫기' })
+    await user.click(toggle)
+    goOffline()
+    act(() => queryClient.removeQueries({ predicate: (q) => !(q.state.data as { widgets?: unknown } | undefined)?.widgets }))
+    await user.click(toggle)
+
+    for (const id of ['dashboard-attention-error', 'dash-calendar-error', 'dash-mail-error']) {
+      await expectPausedNotice(id)
+      expect(screen.getByTestId(id)).not.toHaveAttribute('role')
+    }
+    await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
+
+    goOnline()
+    await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(0))
+    expect(await screen.findByRole('link', { name: '이슈 열기: 지연된 이슈' })).toBeInTheDocument()
+  })
 })
