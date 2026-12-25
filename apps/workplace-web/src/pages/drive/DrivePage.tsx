@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import axios from 'axios'
 import {
   ArrowLeft,
@@ -82,7 +82,7 @@ import { isDriveSpaceReadOnly, spaceDisplayName, transferTargetSpaces } from '@/
 import { fileStemLength } from '@/lib/fileName'
 import { formatDateShort } from '@/lib/formatters'
 import { parseId } from '@/lib/historyParam'
-import { failedWithoutData, showsLoadError, useFailureKindWithoutData } from '@/lib/queryFailure'
+import { failedWithoutData, showsLoadError, useFailureKindWithoutData, useInterruptedWithoutData } from '@/lib/queryFailure'
 import type { ShareTarget } from '@/lib/shareTarget'
 import { cn, objectParticle } from '@/lib/utils'
 
@@ -105,6 +105,7 @@ import { driveFileItem, driveViewerKey, parseViewerKey } from '../../components/
 import { ViewerNotFound } from '../../components/viewer/ViewerNotFound'
 import type { ViewerStar } from '../../components/viewer/ViewerStarButton'
 import { driveKeys } from '../../hooks/queries/driveKeys'
+import { folderPathQueryOptions } from '../../hooks/queries/folderPathQuery'
 import { driveItemsQueryOptions, useDriveItems } from '../../hooks/queries/useDriveItems'
 import { useDriveSpace } from '../../hooks/queries/useDriveSpace'
 import { useDriveSpaces } from '../../hooks/queries/useDriveSpaces'
@@ -154,6 +155,8 @@ const MIN_SEARCH_ALL_LEN = 2
 
 // WP-63: 폴더 목록 미로드(조회 전·실패) 시 쓰는 빈 목록 — 매 렌더 새 객체를 만들지 않도록 모듈 상수로 둔다.
 const EMPTY_ITEMS: DriveItemList = { folders: [], files: [] }
+/** 폴더 경로가 없을 때(공간 처음·조회 전·실패)의 값 — 참조가 같아야 화면 컨텍스트가 다시 등록되지 않는다. */
+const EMPTY_CRUMBS: DriveFolderPathSegment[] = []
 
 const MOVE_ITEMS_GONE_MESSAGE = '옮길 항목이 이미 삭제되었거나 다른 곳으로 옮겨졌습니다.'
 
@@ -489,7 +492,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     toItem: driveFileItem,
     currentKey: previewId != null ? driveViewerKey(previewId) : null,
     // 조회가 끝나면(실패 포함) 판정한다 — 실패 시 영영 판정하지 않으면 뷰어도 안내도 없이 낡은 ?preview 만 남는다.
-    ready: listSettled,
+    // 데이터 없이 실패한 목록은 다시 받는 동안에도 판정을 유지한다 — 안내가 사라졌다 다시 뜨며 초점을 잃지 않게(WP-3513).
+    ready: listSettled || listFailed,
     // 묶음 키는 언제나 driveFileItem 이 만든 `drive:{id}` — URL 에는 숫자 id 만 쓴다.
     openKey: (key) => {
       const parsed = parseViewerKey(key)
@@ -498,9 +502,10 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   })
   // 열려는 파일이 지금 목록에 없다 — 캐시에만 없는 것일 수 있어 첫 판정은 재조회가 끝난 뒤에 한다(WP-3317).
   // 한 번 판정한 뒤의 배경 재조회에는 안내가 닫혔다 다시 열리지 않는다.
+  // 재조회가 끊겨 멈춘(paused) 동안에도 판정하지 않는다 — 낡은 목록에 없는 새 파일을 「없는 파일」로 알리지 않게(WP-3513).
   const missingKey = viewer.missing ? `${selLocation}:${previewId}` : null
   const [judgedMissingKey, setJudgedMissingKey] = useState<string | null>(null)
-  const previewMissing = missingKey != null && (judgedMissingKey === missingKey || !itemsQuery.isFetching)
+  const previewMissing = missingKey != null && (judgedMissingKey === missingKey || itemsQuery.fetchStatus === 'idle')
   if (previewMissing && judgedMissingKey !== missingKey) setJudgedMissingKey(missingKey)
   // WP-3317: 다른 곳으로 옮긴 파일·폴더의 옛 주소 — 못 찾았을 때만 지금 위치를 물어 새 주소로 바꾼다.
   // 휴지통 화면과 채널 파일 탭(임베드, 주소가 채널의 것)에서는 하지 않는다. 옛 공간 비구성원은 여기서만 새 위치를 알 수 있어
@@ -522,6 +527,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     (moved.status === 'same' || moved.status === 'idle') && !listGone && showsLoadError(itemsQuery)
   // WP-3317: 미리보기 대상을 못 찾았는데 「없음」으로 단정할 수 없을 때의 다시 시도 안내.
   // 위치 확인 실패(폴더까지 안 보이면 목록 자리가 맡는다) 또는 캐시된 목록이 남은 채 재조회 실패(데이터가 없으면 목록 자리가 맡는다).
+  // 휴지통 화면에는 목록 자리가 없어 데이터가 없어도 이 안내가 맡는다(WP-3513).
   const previewNotice = !previewMissing
     ? null
     : !listGone && moved.status === 'error'
@@ -532,7 +538,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           query: moved.query,
           testId: 'drive-location-error',
         }
-      : previewListError && !listFailed
+      : previewListError && !(browsing && listFailed)
         ? {
             heading: '폴더 목록',
             description: '폴더 목록 조회에 실패했습니다.',
@@ -612,7 +618,18 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   if (listGone && (selFiles.size > 0 || selFolders.size > 0)) clearSel()
 
   // breadcrumb 경로(루트→현재 폴더). folderId 가 있을 때 서버에서 폴더명 경로를 로드.
-  const [crumbs, setCrumbs] = useState<DriveFolderPathSegment[]>([])
+  // 쿼리라서 끊긴 채 들어온 폴더의 경로도 다시 연결되면 받는다(WP-3513).
+  // 폴더에서 폴더로 바로 옮길 때만 새 경로가 올 때까지 앞 경로를 둔다 — 다른 공간의 경로는 두지 않는다(query 의 meta 로 가른다).
+  const pathQuery = useQuery({
+    ...folderPathQueryOptions(folderId),
+    // 공간 처음은 부르지 않고 빈 경로다 — 값으로 두어야 처음을 거쳐 간 폴더에 그 전 폴더의 경로가 남지 않는다.
+    initialData: folderId == null ? EMPTY_CRUMBS : undefined,
+    placeholderData: (prev, prevQuery) => (prevQuery?.meta?.spaceId === sid ? prev : undefined),
+    meta: { spaceId: sid },
+  })
+  // 끊겨 멈췄거나 실패한 뒤(다시 받는 중에도)에는 앞 폴더의 경로를 이 폴더 것처럼 두지 않는다.
+  const pathInterrupted = useInterruptedWithoutData(pathQuery, folderId)
+  const crumbs = pathInterrupted || failedWithoutData(pathQuery) ? EMPTY_CRUMBS : (pathQuery.data ?? EMPTY_CRUMBS)
 
   // WP-63: 사용자 액션 후 목록 갱신 — 이 공간의 폴더 목록 캐시를 무효화한다.
   // 활성 쿼리의 재조회가 끝나야 resolve 하므로 호출측의 await 이후엔 기존처럼 최신 목록이 반영돼 있다.
@@ -627,26 +644,6 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     await reload()
     clearSel()
   }
-
-  // 폴더 진입 시 조상 경로(폴더명) 로드. 루트(null)면 비움. 실패 시 빈 경로로 폴백.
-  useEffect(() => {
-    if (folderId == null) {
-      setCrumbs([])
-      return
-    }
-    let alive = true
-    void driveApi
-      .getFolderPath(folderId)
-      .then(({ data }) => {
-        if (alive) setCrumbs(data)
-      })
-      .catch(() => {
-        if (alive) setCrumbs([])
-      })
-    return () => {
-      alive = false
-    }
-  }, [folderId])
 
   // 창을 연 시점의 위치(WP-3315) — 창이 열린 채 폴더가 바뀌어도(뒤로 가기) 처음 경로와 「지금 위치」 판정이 어긋나지 않게 상태에 함께 담는다.
   // 위치는 대상 항목이 놓인 폴더(parentId)다 — 폴더 전환 중에는 이전 폴더의 행이 남아 주소의 folderId 와 다를 수 있다.
@@ -1344,7 +1341,12 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     setDragMoving(false)
   }
 
+  // 휴지통을 여는 중인 요청(WP-3513) — 응답을 기다리는 사이 폴더·공간을 옮기거나 화면을 떠나면 버린다(뒤늦게 그 화면이 휴지통으로 바뀌지 않게).
+  const trashRequestRef = useRef<symbol | null>(null)
+  useEffect(() => () => { trashRequestRef.current = null }, [selLocation])
   async function openTrash() {
+    const request = Symbol('trash')
+    trashRequestRef.current = request
     // WP-63: 열 때마다 새로 조회(기존 동작) — staleTime 안의 캐시가 있으면 enabled 전환만으론
     // 재조회되지 않아 목록 화면에서 삭제한 항목이 빠진 옛 휴지통이 보이므로 먼저 리셋한다.
     // 조회에 성공했을 때만 휴지통 뷰로 전환한다 — 실패 후 trashOpen 이 남으면 이후 재조회(포커스·원격 무효화) 성공 시
@@ -1354,10 +1356,13 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
         queryKey: driveKeys.trash(sid),
         queryFn: () => driveApi.listTrash(sid).then((r) => r.data),
         staleTime: 0,
+        // 끊긴 채로도 바로 보내고 다시 시도 없이 실패로 끝낸다 — 멈춰 두거나 미루면 다시 연결될 때 갑자기 휴지통이 열린다(WP-3513).
+        networkMode: 'always',
+        retry: false,
       })
-      trashParam.open('trash')
+      if (trashRequestRef.current === request) trashParam.open('trash')
     } catch (e) {
-      handleApiError(e, '휴지통을 불러오지 못했습니다.')
+      if (trashRequestRef.current === request) handleApiError(e, '휴지통을 불러오지 못했습니다.')
     }
   }
   // WP-63: 휴지통 액션 후 갱신 — 휴지통 쿼리를 무효화(재조회 완료까지 대기).

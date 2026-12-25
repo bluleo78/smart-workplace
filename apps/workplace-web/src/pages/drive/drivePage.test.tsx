@@ -1216,6 +1216,37 @@ describe('휴지통', () => {
     expect(restored).toBe(true)
   })
 
+  // WP-3513: 휴지통을 기다리는 사이 자리를 옮겼으면 뒤늦은 응답이 그 화면을 휴지통으로 바꾸지 않는다.
+  test.each([['성공', 200], ['실패', 500]])('휴지통 응답(%s) 전에 다른 폴더로 옮기면 휴지통을 열지도 알리지도 않는다', async (_, status) => {
+    const error = vi.spyOn(toast, 'error').mockClear()
+    const trash = gate()
+    let answered = false
+    const { user, location } = await openDrive(
+      (url) => (url.searchParams.get('parentId') ? { folders: [], files: [createFile({ id: 21, name: '안쪽.txt' })] } : { folders: [createFolder({ id: 10, name: '문서' })], files: [] }),
+      {
+        handlers: [
+          http.get(`${API}/spaces/${SPACE_ID}/trash`, async () => {
+            await trash.promise
+            answered = true
+            return HttpResponse.json(status === 200 ? makeTrashList() : { status, message: 'x' }, { status })
+          }),
+          http.get(`${API}/folders/10/path`, () => HttpResponse.json([{ id: 10, name: '문서' }])),
+        ],
+      },
+    )
+    await user.click(await screen.findByRole('button', { name: '문서' }))
+    await screen.findByText('안쪽.txt')
+    await user.click(screen.getByTestId('trash-toggle'))
+    act(() => window.history.back())
+    await screen.findByTestId('drive-row-folder-10')
+    trash.release()
+    await waitFor(() => expect(answered).toBe(true))
+    await flush(100)
+    expect(location()).not.toMatch(/view=trash/)
+    expect(screen.queryByTestId('trash-view')).toBeNull()
+    expect(error).not.toHaveBeenCalled()
+  })
+
   // WP-3258: 휴지통 구역 머리는 level 2 헤딩이어야 화면 낭독기의 제목 이동으로 찾을 수 있다 — 개수도 비운 뒤 값을 따라간다.
   test('휴지통 구역 머리는 level 2 헤딩이고 비우면 개수가 0 이 된다', async () => {
     let emptied = false
@@ -2781,14 +2812,6 @@ describe('드라이브에서 열기 도착 강조', () => {
     expect(highlightedRows()).toHaveLength(0)
   })
 
-  test('목록 조회가 실패해도 주소에서 highlight 를 지운다', async () => {
-    const { location } = await openDrive(many, {
-      search: '?highlight=101',
-      handlers: [http.get(`${API}/spaces/${SPACE_ID}/items`, () => new HttpResponse(null, { status: 500 }))],
-    })
-    await waitFor(() => expect(location()).toBe(`/drive/spaces/${SPACE_ID}`))
-  })
-
   // 「파일 자체를 여는」 링크(검색 결과·복사 링크·앱 링크 카드)는 그대로 ?preview 로 뷰어를 연다.
   test('?preview 는 여전히 뷰어를 연다', async () => {
     const f = createFile({ id: 70, name: 'memo.txt', mimeType: 'text/plain', category: 'TEXT' })
@@ -2940,6 +2963,31 @@ describe('연결이 끊긴 채 폴더 보기 (WP-3513)', () => {
 
     act(() => window.history.back())
     expect(await screen.findByTestId('drive-row-folder-10')).toBeInTheDocument()
+  })
+
+  test('끊긴 채 들어간 폴더의 경로는 앞 폴더 것을 두지 않고, 다시 연결되면 보인다', async () => {
+    await enterFolderOffline()
+    expect(screen.queryByTestId('drive-crumb-10')).toBeNull()
+    goOnline()
+    expect(await screen.findByTestId('drive-crumb-10')).toHaveTextContent('문서')
+  })
+
+  test('끊긴 채 휴지통을 누르면 바로 알리고, 다시 연결돼도 저절로 열리지 않는다', async () => {
+    const error = vi.spyOn(toast, 'error').mockClear()
+    let online = false
+    const { user } = await openDrive({ folders: [createFolder({ id: 10, name: '문서' })], files: [] }, {
+      handlers: [http.get(`${API}/spaces/${SPACE_ID}/trash`, () => (online ? HttpResponse.json(makeTrashList()) : HttpResponse.error()))],
+    })
+    await screen.findByText('문서', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    goOffline()
+    await user.click(screen.getByTestId('trash-toggle'))
+    await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringContaining('휴지통을 불러오지 못했습니다')))
+    online = true
+    goOnline()
+    await flush(200)
+    expect(screen.queryByTestId('trash-view')).toBeNull()
+    await user.click(screen.getByTestId('trash-toggle'))
+    expect(await screen.findByTestId('trash-view')).toBeInTheDocument()
   })
 
   test('거르기 글자가 있어도 끊긴 동안에는 앞 폴더 기준의 건수·거르기 빈 안내를 보이지 않는다', async () => {

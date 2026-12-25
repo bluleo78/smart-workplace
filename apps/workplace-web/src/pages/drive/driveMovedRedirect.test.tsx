@@ -1,6 +1,6 @@
 // 다른 곳으로 옮긴 파일·폴더의 옛 주소(WP-3317) — 못 찾았을 때만 지금 위치를 조회해 새 주소로 바꾼다.
 // 옛 주소는 폴더 링크 카드·앱 링크 칩·북마크가 그대로 쓰므로 DrivePage 가 받아 낸다.
-import { screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { describe, expect, test } from 'vitest'
 
@@ -11,6 +11,8 @@ import { isProtectedKey } from '@/lib/resourceInvalidation'
 import { DrivePage } from '@/pages/drive/DrivePage'
 import { API, driveBaseHandlers, fileSideHandlers, renderDrivePage } from '@/test/kits/drive/testkit-b6'
 import { gate } from '@/test/loadErrorRetry'
+import { settleAbsence } from '@/test/nextFrames'
+import { controlOnline } from '@/test/offline'
 import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
 import { renderScreen } from '@/test/renderScreen'
 import type { DriveFile, DriveFolder, DriveLocation } from '@/types/drive'
@@ -350,5 +352,99 @@ describe('조회하지 않는 경우 (WP-3317)', () => {
     await user.click(retry)
     expect(await screen.findByRole('dialog', { name: /moved\.txt/ })).toBeInTheDocument()
     expect(s.calls).toEqual([])
+  })
+})
+
+describe('목록을 새로 받지 못한 동안의 판정 (WP-3513)', () => {
+  const { goOffline, goOnline } = controlOnline()
+  const fail = () => HttpResponse.json({ message: 'x' }, { status: 500 })
+  /** 폴더 목록의 답을 그때그때 정하는 핸들러를 앞에 둔 서버 */
+  function listServer(answer: () => Response | Promise<Response>) {
+    const s = server({})
+    s.handlers.unshift(http.get(`${API}/spaces/:id/items`, answer))
+    return s
+  }
+
+  test('채널 파일 탭에서 낡은 목록의 다시 받기가 끊겨 멈추면 「없음」으로 알리지 않고, 다시 연결되면 파일이 열린다', async () => {
+    let items = NONE
+    const s = listServer(() => HttpResponse.json(items))
+    const { queryClient } = renderScreen(
+      <AIAssistantProvider hotkeysEnabled={false}>
+        <DriveUploadProvider>
+          <DrivePage spaceId={OLD} />
+        </DriveUploadProvider>
+      </AIAssistantProvider>,
+      { path: '/chat?filesFolder=30', handlers: s.handlers },
+    )
+    await screen.findByTestId('drive-empty-folder', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    items = movedListing
+    goOffline()
+    // 멈춘 재조회의 약속은 끝나지 않으므로 기다리지 않는다.
+    void queryClient.invalidateQueries({ queryKey: driveKeys.itemsAll(OLD) })
+    await waitFor(() => expect(queryClient.getQueryState(driveKeys.items(OLD, 30))?.fetchStatus).toBe('paused'))
+    act(() => {
+      window.history.pushState(null, '', '/chat?filesFolder=30&preview=80')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await settleAbsence()
+    expect(screen.queryByTestId('preview-not-found')).toBeNull()
+    goOnline()
+    expect(await screen.findByRole('dialog', { name: /moved\.txt/ })).toBeInTheDocument()
+  })
+
+  test('첫 조회가 실패해도 highlight 가 남아, 다시 시도가 성공하면 그 행을 강조한다', async () => {
+    let broken = true
+    const s = listServer(() => (broken ? fail() : HttpResponse.json(movedListing)))
+    const { user, location } = renderDrivePage(OLD, { search: '?folderId=30&highlight=80', handlers: s.handlers })
+    const retry = await screen.findByTestId('drive-items-error-retry', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    expect(location()).toMatch(/highlight=80/)
+    broken = false
+    await user.click(retry)
+    await waitFor(() => expect(screen.getByTestId('drive-row-file-80')).toHaveAttribute('data-highlighted', 'true'))
+    await waitFor(() => expect(location()).not.toMatch(/highlight/))
+  })
+
+  test.each(['끊겨 멈추면', '실패하면'])('받아 둔 목록의 다시 받기가 %s highlight 를 남기고, 새 목록을 받으면 그 행을 강조한다', async (kind) => {
+    let mode: 'old' | 'broken' | 'new' = 'old'
+    const s = listServer(() => (mode === 'broken' ? fail() : HttpResponse.json(mode === 'old' ? NONE : movedListing)))
+    const { queryClient, location } = renderDrivePage(OLD, { search: '?folderId=30', handlers: s.handlers })
+    await screen.findByTestId('drive-empty-folder', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    const state = () => queryClient.getQueryState(driveKeys.items(OLD, 30))
+    if (kind === '실패하면') mode = 'broken'
+    else goOffline()
+    void queryClient.invalidateQueries({ queryKey: driveKeys.itemsAll(OLD) })
+    await waitFor(() => expect(kind === '실패하면' ? state()?.status : state()?.fetchStatus).toBe(kind === '실패하면' ? 'error' : 'paused'))
+    act(() => {
+      window.history.pushState(null, '', `/drive/spaces/${OLD}?folderId=30&highlight=80`)
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await settleAbsence()
+    expect(location()).toMatch(/highlight=80/)
+    mode = 'new'
+    if (kind === '실패하면') void queryClient.invalidateQueries({ queryKey: driveKeys.itemsAll(OLD) })
+    else goOnline()
+    await waitFor(() => expect(screen.getByTestId('drive-row-file-80')).toHaveAttribute('data-highlighted', 'true'))
+    await waitFor(() => expect(location()).not.toMatch(/highlight/))
+  })
+
+  test('휴지통에서 파일 주소로 열고 폴더 목록 조회만 실패하면 목록 오류를 알리고, 다시 시도하면 파일이 열린다', async () => {
+    let broken = true
+    let wait: ReturnType<typeof gate> | null = null
+    const s = listServer(async () => {
+      await wait?.promise
+      return broken ? fail() : HttpResponse.json(movedListing)
+    })
+    s.handlers.unshift(http.get(`${API}/spaces/:id/trash`, () => HttpResponse.json({ items: [] })))
+    const { user } = renderDrivePage(OLD, { search: '?view=trash&folderId=30&preview=80', handlers: s.handlers })
+    const retry = await screen.findByTestId('drive-preview-list-error-retry', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    expect(screen.queryByTestId('preview-not-found')).toBeNull()
+    broken = false
+    wait = gate()
+    await user.click(retry)
+    // 다시 받는 동안에도 안내가 사라지지 않는다.
+    await settleAbsence()
+    expect(screen.getByTestId('drive-preview-list-error')).toBeInTheDocument()
+    wait.release()
+    expect(await screen.findByRole('dialog', { name: /moved\.txt/ })).toBeInTheDocument()
   })
 })
