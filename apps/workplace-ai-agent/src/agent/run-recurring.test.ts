@@ -1164,18 +1164,26 @@ describe('runRecurring — 표지 없는 질문·결과 글 정리 (WP-1408)', (
       });
     });
 
-    // WP-3596: 답하면 넘겨받은 일정 지우기도 허락되므로 다시 묻는 글에도 그 범위를 적는다. 인자 없이 온 기록(null)은 적지 않는다.
-    it('WP-3596: 넘겨받은 허락에 일정 지우기가 있으면 다시 묻는 글에도 삭제 범위를 적는다', async () => {
+    // WP-3602: 쓰지 않은 지우기 허락은 한 번만 이어 간다 — 거절한 삭제가 다른 질문의 「진행」에 함께 허락되지 않게 이름만 남긴다. 이름만 남은
+    // 허락으로는 지울 수 없으므로 삭제 범위도 적지 않는다.
+    it('WP-3602: 쓰지 않은 지우기 허락은 도구 이름만 넘기고 삭제 범위를 적지 않는다', async () => {
       vi.mocked(runSdkCollect).mockResolvedValue([resultLine('success', '[확인 필요]\n어느 쪽을 진행할까요?')]);
       const c = client();
       const permittedActions = [
         { tool: 'delete_event', args: { eventId: 7, scope: 'ALL' } },
-        { tool: 'delete_event', args: null },
+        { tool: 'delete_external_contact', args: { externalId: 5 } },
+        { tool: 'delete_user_group', args: { groupId: 4 } },
+        { tool: 'send_mail', args: { subject: '주간 보고' } },
       ];
       await runRecurring({ ...followUpRun, followUp: { ...followUpRun.followUp, permittedActions } }, { client: c }, { test: true });
-      expect(c.scoped.reportRecurringRun.mock.calls[0][2].message).toBe(
-        '삭제할 일정의 범위\n- 일정 #7 (반복 일정이면 시리즈 전체가 삭제됩니다)\n\n어느 쪽을 진행할까요?',
-      );
+      const report = c.scoped.reportRecurringRun.mock.calls[0][2];
+      expect(report.message).toBe('어느 쪽을 진행할까요?');
+      expect(report.pausedActions).toEqual([
+        { tool: 'delete_event' },
+        { tool: 'delete_external_contact' },
+        { tool: 'delete_user_group' },
+        { tool: 'send_mail', args: { subject: '주간 보고' } },
+      ]);
     });
 
     // WP-3602: 인자 없는 일정 지우기 허락은 어떤 호출도 들어가지 않지만 계속 넘긴다 — 빼면 목록이 비어 막힘 없이 돌 수 있다.
@@ -1295,6 +1303,18 @@ describe('runRecurring — 표지 없는 질문·결과 글 정리 (WP-1408)', (
       const [first, second] = ['가', '나'].map((subject) => ({ tool: 'send_mail', args: { subject } }));
       vi.mocked(runSdkCollect).mockResolvedValue([
         JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'mcp__workplace__send_mail', input: second.args }] } }),
+        resultLine('success', '[확인 필요]\n나머지도 보낼까요?'),
+      ]);
+      const c = client();
+      await runRecurring({ ...followUpRun, followUp: { ...followUpRun.followUp, permittedActions: [first, second] } }, { client: c }, { test: true });
+      expect(c.scoped.reportRecurringRun.mock.calls[0][2].pausedActions).toEqual([first]);
+    });
+
+    it('WP-3602: 제목을 바꿔 보낸 메일도 보낸 것으로 세어 다시 허락하지 않는다', async () => {
+      const [first, second] = ['a@b.c', 'd@e.f'].map((to) => ({ tool: 'send_mail', args: { to: [to], subject: '주간 보고' } }));
+      const sent = { to: ['d@e.f'], subject: '바꾼 제목' };
+      vi.mocked(runSdkCollect).mockResolvedValue([
+        JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'mcp__workplace__send_mail', input: sent }] } }),
         resultLine('success', '[확인 필요]\n나머지도 보낼까요?'),
       ]);
       const c = client();

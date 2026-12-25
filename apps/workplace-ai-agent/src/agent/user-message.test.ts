@@ -336,6 +336,25 @@ describe('buildUserMessage', () => {
       { test: true },
     );
     expect(m.includes('지우기는 위에 적힌 대상(일정은 범위까지) 안에서만 실행됩니다')).toBe(shown);
+    // 인자 없는 지우기 허락은 어떤 삭제도 허락하지 않는다 — 대상을 적어 부르면 다시 묻게 된다고 알린다.
+    expect(m.includes(`- ${tool} (허락된 대상 없음`)).toBe(shown);
+  });
+
+  it('WP-3602: 허락 없음 표지만 있으면 막힌 채 돌고 확인받은 쓰기가 없다고 적는다', () => {
+    const p = {
+      ...common,
+      ownerUserId: 7,
+      runByOwner: true,
+      runId: '42-f993',
+      runAt: '2026-09-22T10:00:00+09:00',
+      recurrence: { rrule: 'FREQ=MANUAL', time: '09:00' },
+      issueBody: '정리해 줘',
+      followUp: { question: '진행할까요?', answer: '네', permittedActions: [{ tool: 'no_permit' }] },
+    };
+    expect(isGatedRecurringRun(p, true)).toBe(true);
+    const m = buildRecurringRunMessage(p, { test: true });
+    expect(m).toContain('확인받은 되돌릴 수 없는 쓰기는 없습니다.');
+    expect(m).not.toContain('no_permit');
   });
 
   it('이어 처리 — 「정해 주세요」 질문이면 고른 항목만 처리하고 애매하면 같은 절로 다시 묻는다', () => {
