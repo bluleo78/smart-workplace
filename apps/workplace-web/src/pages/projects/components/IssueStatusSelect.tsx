@@ -3,7 +3,7 @@
 // 미완료 선행(blockedBy) 이슈가 있는 상태에서 완료 범주로 전환하면 AlertDialog 로 한 번 확인한다(#827).
 // 의존성은 일정(scheduling) 관계라 서버는 전환을 막지 않는다 — soft 경고 정책(#669 와 동일 원칙).
 
-import { type RefObject, useRef, useState } from 'react';
+import { type KeyboardEvent, type RefObject, useRef, useState } from 'react';
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/overlay/select';
 import {
@@ -24,6 +24,14 @@ import { findStatus, needsDoneConfirm } from '../../../lib/projectStatuses';
 import type { IssueLinkSummary } from '../../../types/issue';
 import type { ProjectStatus } from '../../../types/projectStatus';
 import { incompleteBlockers } from './incompleteBlockers';
+
+/**
+ * 누르고 있는 단추 키(Enter·Space)의 자동 반복 입력은 버린다(WP-3610) — 초점이 새 단추로 옮겨 간 뒤의 반복이 그 단추를 누른다
+ * (Enter 는 바로, Space 는 뗄 때).
+ */
+function ignoreRepeatedPress(e: KeyboardEvent) {
+  if ((e.key === 'Enter' || e.key === ' ') && e.repeat) e.preventDefault();
+}
 
 // 완료 전환 확인 다이얼로그(#827) — 데스크톱 Select 와 모바일 상태 칩(WP-196)이 같은 확인을 쓴다.
 // 취소하면 상태 유지, 확인하면 호출부가 그대로 PATCH 한다.
@@ -56,10 +64,8 @@ export function StatusDoneBlockedDialog({
     <AlertDialog open={open} onOpenChange={(o) => { if (!o) onCancel(); }}>
       <AlertDialogContent
         data-testid="status-done-blocked-dialog"
-        // 창을 연 Enter 를 누르고 있으면 자동 반복 keydown 이 초점을 받은 「취소」를 눌러 창이 닫힌다 — 반복 입력만 막는다(WP-3610).
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && e.repeat) e.preventDefault();
-        }}
+        // 창을 연 키를 누르고 있어도 초점을 받은 「취소」가 눌리지 않게 한다.
+        onKeyDown={ignoreRepeatedPress}
         // preventDefault 하면 공용 복원은 건너뛴다. 확인한 경우 저장 중이라 대상이 잠겨 있으면 잠금이 풀릴 때
         // useRestoreFocusAfterPick 이 돌린다(취소는 저장이 없어 여기서 바로 돌아간다).
         onCloseAutoFocus={
@@ -157,7 +163,15 @@ export function IssueStatusSelect({
   return (
     <>
       <Select value={String(value)} onValueChange={handleChange} disabled={disabled}>
-        <SelectTrigger ref={triggerRef} className="w-full" aria-label="상태" title={triggerName} data-testid="issue-status-select">
+        <SelectTrigger
+          ref={triggerRef}
+          className="w-full"
+          aria-label="상태"
+          title={triggerName}
+          data-testid="issue-status-select"
+          // 「취소」를 누르거나 상태를 고른 키를 떼지 않아도, 초점을 돌려받은 이 칸이 목록을 다시 열지 않게 한다.
+          onKeyDown={ignoreRepeatedPress}
+        >
           {/* 목록에서 현재 상태를 찾으면 Radix 가 그 항목을 그리고, 못 찾으면(로딩 중 등) 응답의 이름을 그대로 보인다.
               이름은 min-w-0 truncate span 으로 감싼다 — 공용 Select 값 칸은 직접 자식에 .truncate 가 있으면 flex(정렬·간격은 gap-2)로 두어
               이 span 이 아이콘을 뺀 남은 폭에서 자기 …로 잘린다(WP-2579). 이름만 있을 때는 flex 라도 span 하나라 뒤에 여백이 생기지 않는다. */}

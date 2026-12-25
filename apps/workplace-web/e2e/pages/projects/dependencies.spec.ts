@@ -97,11 +97,11 @@ async function pickBlockingTarget(page: Page, label: string, query: string, numb
 /**
  * 미완료 선행이 있는 「할 일」 이슈 상세를 띄우고, 상태 칸에서 키보드(Enter → 화살표 → Enter)로 「완료」를 골라
  * 완료 확인창까지 연다(WP-3610). PATCH 는 성공하고 다음 조회부터 바뀐 상태를 돌려준다. PATCH 기록을 돌려준다.
- * holdEnter 면 고른 Enter 를 떼지 않은 채 둔다. patchGate 를 주면 그것이 풀릴 때까지 PATCH 응답을 미룬다(느린 저장).
+ * hold 를 주면 그 키로 「완료」를 고르고 떼지 않은 채 둔다. patchGate 를 주면 그것이 풀릴 때까지 PATCH 응답을 미룬다(느린 저장).
  */
 async function openDoneConfirmByKeyboard(
   page: Page,
-  { holdEnter = false, patchGate }: { holdEnter?: boolean; patchGate?: Promise<void> } = {},
+  { hold, patchGate }: { hold?: 'Enter' | ' '; patchGate?: Promise<void> } = {},
 ) {
   const taskType = makeTaskType();
   let statusPatch: ReturnType<typeof statusFieldsOf> | null = null;
@@ -144,7 +144,7 @@ async function openDoneConfirmByKeyboard(
   await expect(page.getByTestId('issue-status-option-2')).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(page.getByTestId('issue-status-option-3')).toBeFocused();
-  if (holdEnter) await page.keyboard.down('Enter');
+  if (hold) await page.keyboard.down(hold);
   else await page.keyboard.press('Enter');
   await expect(page.getByTestId('status-done-blocked-cancel')).toBeFocused();
   return patches;
@@ -416,7 +416,7 @@ test.describe('의존성', () => {
 
   // WP-3610 — 「완료」를 고른 Enter 의 기본 동작(누르고 있으면 자동 반복 keydown 도)이 새로 초점을 받은 「취소」를 눌러 확인창이 닫혔다.
   test('「완료」를 고른 Enter 를 누르고 있어도 확인창이 열린 채 남는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
-    const patches = await openDoneConfirmByKeyboard(page, { holdEnter: true });
+    const patches = await openDoneConfirmByKeyboard(page, { hold: 'Enter' });
     const dialog = page.getByTestId('status-done-blocked-dialog');
     // 떼지 않고 다시 down 하면 repeat=true 인 keydown 이 간다.
     await page.keyboard.down('Enter');
@@ -429,6 +429,50 @@ test.describe('의존성', () => {
     await page.keyboard.press('Enter');
     await expect(dialog).toHaveCount(0);
     await expect(page.getByTestId('issue-status-select')).toBeFocused();
+  });
+
+  // WP-3610 리뷰 후속 — Space 는 뗄 때 누른다. 누르고 있으면 반복 keydown 이 「취소」를 눌린 상태로 만들어 떼는 순간 창이 닫혔다.
+  test('「완료」를 고른 Space 를 누르고 있다 떼도 확인창이 열린 채 남는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    const patches = await openDoneConfirmByKeyboard(page, { hold: ' ' });
+    const dialog = page.getByTestId('status-done-blocked-dialog');
+    await page.keyboard.down(' ');
+    await page.keyboard.up(' ');
+    await expectStays(page, () => dialog.getAttribute('data-state'), 'open');
+    expect(patches.count()).toBe(0);
+    // 새로 누른 Space 는 「취소」를 그대로 누른다.
+    await page.keyboard.press(' ');
+    await expect(dialog).toHaveCount(0);
+  });
+
+  // WP-3610 리뷰 후속 — 「취소」를 누른 Enter 를 떼지 않으면, 초점을 돌려받은 상태 칸을 반복 입력이 눌러 목록이 열렸다 닫혔다 했다.
+  test('「취소」에서 Enter 를 길게 눌러도 상태 목록이 열리지 않는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    await openDoneConfirmByKeyboard(page);
+    await page.keyboard.down('Enter');
+    const trigger = page.getByTestId('issue-status-select');
+    await expect(trigger).toBeFocused();
+    await page.keyboard.down('Enter');
+    await expectStays(page, () => trigger.getAttribute('aria-expanded'), 'false');
+    await page.keyboard.up('Enter');
+    // 새로 누른 Enter 는 목록을 그대로 연다.
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('issue-status-option-1')).toBeFocused();
+  });
+
+  // WP-3610 리뷰 후속 — Space 로 고르고 떼지 않으면, 초점을 돌려받은 상태 칸이 반복 입력에 목록을 다시 열었다.
+  test('상태를 고른 Space 를 누르고 있어도 상태 목록이 다시 열리지 않는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    await openDoneConfirmByKeyboard(page);
+    await page.keyboard.press('Escape');
+    const trigger = page.getByTestId('issue-status-select');
+    await expect(trigger).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('issue-status-option-1')).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByTestId('issue-status-option-2')).toBeFocused();
+    await page.keyboard.down(' ');
+    await expect(trigger).toBeFocused();
+    await page.keyboard.down(' ');
+    await expectStays(page, () => trigger.getAttribute('aria-expanded'), 'false');
+    await page.keyboard.up(' ');
   });
 
   // WP-3610 — 확인창을 연 요소(Select 옵션)는 이미 사라져, 닫으면 초점이 body 로 빠졌다.
