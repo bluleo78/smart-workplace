@@ -1445,3 +1445,120 @@ describe('runRecurring — 확인하지 못한 허락 알림 (WP-3613)', () => {
     expect(onPermitUsed).toHaveBeenCalledWith({ tool: 'send_mail', params: {} });
   });
 });
+
+// WP-3621: 챗 글 한도를 넘는 질문은 API 가 뒤를 잘라, 보지 못한 쓰기까지 답 한 번에 허락됐다.
+describe('runRecurring — 멈춘 쓰기가 많은 질문 (WP-3621)', () => {
+  beforeEach(() => {
+    vi.mocked(runSdkCollect).mockReset();
+    vi.mocked(runSdkStream).mockReset();
+    vi.mocked(buildInProcessWorkplaceMcpServer).mockClear();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const END = '진행해도 될까요? 답하시면 이 쓰기만 이어서 처리합니다.';
+  type Write = { tool: string; args: Record<string, unknown> };
+  const mails = (n: number, bodyChars: number): Write[] =>
+    Array.from({ length: n }, (_, i) => ({ tool: 'send_mail', args: { subject: `메일${i + 1}번`, body: '가'.repeat(bodyChars) } }));
+  const testRun: IssueRecurringRunPayload = { ...payload, runId: '3-t1790000000123', round: undefined };
+
+  // 쓰기마다 멈춤을 알린 뒤 중간에 끝난(기본은 최대 턴) 실행의 보고 글.
+  async function endEarly(
+    run: IssueRecurringRunPayload,
+    paused: Write[],
+    getEvent?: ReturnType<typeof vi.fn>,
+    fail?: Error,
+  ) {
+    vi.mocked(runSdkCollect).mockImplementation(async () => {
+      const bridge = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls.at(-1)?.[0].hostBridge;
+      for (const a of paused) bridge?.onProposal({ actionType: a.tool, summary: '', params: a.args });
+      if (fail) throw fail;
+      return [resultLine('error_max_turns', '')];
+    });
+    const c = client(undefined, null, getEvent);
+    await runRecurring(run, { client: c }, { test: true });
+    return c.scoped.reportRecurringRun.mock.calls[0][2];
+  }
+
+  // 모든 경우 공통 — 한도 안이고 끝 문장까지 남는다.
+  function expectWhole(body: { message: string }) {
+    expect(body.message.length).toBeLessThanOrEqual(3900);
+    expect(body.message.endsWith(END)).toBe(true);
+  }
+
+  // 허락한 메일은 모두 글에 있고 뺀 메일은 글에 없다.
+  function expectOnlyShown(body: { message: string; pausedActions: Write[] }, paused: Write[]) {
+    const k = body.pausedActions.length;
+    expect(body.pausedActions).toEqual(paused.slice(0, k));
+    paused.forEach((a, i) => expect(body.message.includes(`"${a.args.subject}"`)).toBe(i < k));
+  }
+
+  it('긴 쓰기 20건이면 담은 것만 허락하고 뺀 수를 알린다', async () => {
+    const paused = mails(20, 300);
+    const body = await endEarly(testRun, paused);
+    expectWhole(body);
+    expectOnlyShown(body, paused);
+    const k = body.pausedActions.length;
+    expect(k).toBeGreaterThan(0);
+    expect(k).toBeLessThan(20);
+    expect(body.message).toContain(`외 ${20 - k}건은 한 번에 다 묻지 못해 이 질문에서 뺐습니다. 답하셔도 처리하지 않습니다.`);
+    // 담을 수 있는 만큼 담는다 — 한 줄을 더하면 한도를 넘는다.
+    const line = body.message.split('\n').find((l: string) => l.includes(`"메일${k}번"`)) as string;
+    expect(body.message.length + line.length + 1).toBeGreaterThan(3900);
+  });
+
+  it('짧은 쓰기 25건이면 20건을 묻고 5건을 뺐다고 알린다', async () => {
+    const paused = mails(25, 0);
+    const body = await endEarly(testRun, paused);
+    expectWhole(body);
+    expectOnlyShown(body, paused);
+    expect(body.pausedActions).toHaveLength(20);
+    expect(body.message).toContain('외 5건은 한 번에 다 묻지 못해');
+  });
+
+  it('일정 지우기가 많으면 삭제 범위도 담은 것만 적는다', async () => {
+    const paused = Array.from({ length: 20 }, (_, i) => ({ tool: 'delete_event', args: { eventId: 101 + i, scope: 'ALL' } }));
+    // 마크다운 기호 제목은 역슬래시가 붙어 범위 줄이 가장 길다 — 평범한 60자 제목 20건은 한도 안에 다 들어간다.
+    const getEvent = vi.fn().mockResolvedValue({ title: '*'.repeat(80) });
+    const body = await endEarly({ ...testRun, runByOwner: true }, paused, getEvent);
+    expectWhole(body);
+    const k = body.pausedActions.length;
+    expect(k).toBeGreaterThan(0);
+    expect(k).toBeLessThan(20);
+    expect(body.pausedActions).toEqual(paused.slice(0, k));
+    paused.forEach((a, i) => {
+      expect(body.message.includes(`일정 #${a.args.eventId}`)).toBe(i < k);
+      expect(body.message.includes(`"eventId":${a.args.eventId},`)).toBe(i < k);
+    });
+    // 줄여 다시 만들 때 제목을 다시 읽지 않는다.
+    expect(getEvent).toHaveBeenCalledTimes(20);
+  });
+
+  it('확인하지 못한 쓰기 안내가 붙어도 한도 안이다', async () => {
+    const permittedActions = mails(6, 300).map((a) => ({ ...a, args: { ...a.args, subject: `앞${a.args.subject}` } }));
+    const paused = mails(20, 300);
+    const body = await endEarly({ ...testRun, followUp: { question: 'q', answer: '진행', permittedActions } }, paused);
+    expectWhole(body);
+    expectOnlyShown(body, paused);
+    expect(body.message).toContain('확인하지 못한 것입니다');
+  });
+
+  it('실패 사유가 길어도 끝 문장이 남는다', async () => {
+    const paused = mails(20, 300);
+    const body = await endEarly(testRun, paused, undefined, new Error('x'.repeat(500)));
+    expectWhole(body);
+    expectOnlyShown(body, paused);
+  });
+
+  it('몇 건뿐이면 뺀 안내가 없다', async () => {
+    const paused = mails(2, 0);
+    const body = await endEarly(testRun, paused);
+    expectWhole(body);
+    expect(body.message).not.toContain('뺐습니다');
+    expect(body.pausedActions).toEqual(paused);
+  });
+});

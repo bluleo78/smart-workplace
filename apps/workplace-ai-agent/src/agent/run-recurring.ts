@@ -56,6 +56,9 @@ export function recurringLimits(): { timeoutMs: number; maxTurns: number } {
 
 // 보고 글 길이 상한 — API 가 챗 글 한도(4000자)로 다시 자르므로 여기서는 전송량만 묶는다.
 const REPORT_MAX_CHARS = 8000;
+// WP-3621: 중간에 끝난 실행이 코드로 만드는 질문 글의 상한 — API 챗 글 한도 4000자에서 앞에 붙는 「**[지금 실행]** 」 여유 100자를 뺐다.
+// 넘으면 API 가 뒤를 잘라, 누른 사람이 보지 못한 쓰기까지 답 한 번에 허락된다.
+const QUESTION_MAX_CHARS = 3900;
 
 // 결과 보고를 다시 보내기 전 기다림(WP-1118) — 처음 보낸 뒤 실패하면 이 간격으로 다시 보낸다(합 약 4분, 최대 7번). API 재시작·롤링
 // 배포(수십 초)를 넘기고, 결과 대기 시간 초과(API 기본 40분 — 반복 상한 30분 + 이 재시도)보다는 짧다. 같은 runId 를 다시 보내도 API 가 한 번만 반영한다(멱등).
@@ -119,19 +122,32 @@ export async function runRecurring(
   // 「결과를 받지 못했습니다」 실패로 세졌다. 끝내 실패해도 던지지 않는다 — 그때는 API 의 결과 대기 시간 초과가 실패로 센다.
   const sleep = deps.sleep ?? defaultSleep;
   const random = deps.random ?? Math.random;
-  const report = async (ok: boolean, message: string, question = false, pausedActions: PausedAction[] = []) => {
-    // WP-3613: 막힌 실행의 질문은 멈춘 쓰기가 없어도 허락 없음 표지를 보낸다 — 목록이 비면, 일정을 직접 실행으로 바꾼 뒤의 이어 처리가 막힘 없이
-    // 돌고(isGatedRecurringRun) 답이 거절한 쓰기까지 할 수 있다.
-    const kept = gated && question && pausedActions.length === 0 ? [{ tool: NO_PERMIT.tool }] : pausedActions.slice(0, PAUSED_ACTIONS_MAX);
+  // WP-3621: message 가 함수면 「보일 쓰기·뺀 수」로 글을 만든다 — 전체 글이 한도에 들 때까지 뒤 쓰기부터 빼고, 글에 보인 것만 허락 목록으로 보낸다.
+  const report = async (
+    ok: boolean,
+    message: string | ((shown: PausedAction[], left: number) => string),
+    question = false,
+    pausedActions: PausedAction[] = [],
+  ) => {
+    const capped = pausedActions.slice(0, PAUSED_ACTIONS_MAX);
     // WP-3602: 제목 조회는 다시 보내기 고리 밖에서 한 번. 도구와 같은 신원(ownerId)으로 읽는다 — 그 신원이 볼 수 없는 일정의 제목은 새지 않는다.
     // 사람을 대행하는 실행을 다른 구성원이 눌렀으면(모르는 경우 포함) 읽지 않는다 — 대행받는 사람의 개인 일정 제목이 이슈 챗에 저절로 실린다.
     const mayShowTitles = ownerId === agentId || p.runByOwner === true;
-    const scopeNote = await deleteScopeNote(kept, async (eventId) => (mayShowTitles ? scoped.toolClient(ownerId).getEvent(eventId) : undefined));
+    const scopeLines = await deleteScopeLines(capped, async (eventId) => (mayShowTitles ? scoped.toolClient(ownerId).getEvent(eventId) : undefined));
+    // WP-3596: 답하면 허락되는 쓰기에 일정 지우기가 있으면 그 범위를 앞에 적는다.
+    const compose = (n: number) =>
+      deleteScopeNote(scopeLines.slice(0, n)) +
+      (typeof message === 'function' ? message(capped.slice(0, n), pausedActions.length - n) : message);
+    let count = capped.length;
+    let textToSend = compose(count);
+    while (typeof message === 'function' && count > 0 && textToSend.length > QUESTION_MAX_CHARS) textToSend = compose(--count);
+    // WP-3613: 막힌 실행의 질문은 멈춘 쓰기가 없어도 허락 없음 표지를 보낸다 — 목록이 비면, 일정을 직접 실행으로 바꾼 뒤의 이어 처리가 막힘 없이
+    // 돌고(isGatedRecurringRun) 답이 거절한 쓰기까지 할 수 있다.
+    const kept = gated && question && count === 0 ? [{ tool: NO_PERMIT.tool }] : capped.slice(0, count);
     const body = {
       runId: p.runId,
       ok,
-      // WP-3596: 답하면 허락되는 쓰기에 일정 지우기가 있으면 그 범위를 앞에 적는다.
-      message: (scopeNote + message).slice(0, REPORT_MAX_CHARS),
+      message: textToSend.slice(0, REPORT_MAX_CHARS),
       ...(question ? { question } : {}),
       ...(kept.length ? { pausedActions: kept } : {}),
     };
@@ -252,8 +268,9 @@ export async function runRecurring(
     logTrace(outcome, snap);
     const why = failureText(cause, snap);
     // 안내는 질문 앞에 — 긴 글은 API 가 뒤를 자르고, 「진행해도 될까요?」 뒤에 두면 그 답에 포함된 것처럼 읽힌다.
-    if (paused.length > 0) await report(true, note() + endedEarlyQuestion(why, paused), true, paused);
-    else await report(false, note() + why);
+    const head = note();
+    if (paused.length > 0) await report(true, (shown, left) => head + endedEarlyQuestion(why, shown, left), true, paused);
+    else await report(false, head + why);
   };
 
   let text: string;
@@ -484,22 +501,29 @@ function pausedFallback(paused: PausedAction[]): string {
 
 // WP-3596: 멈춘 일정 지우기의 범위 — 모델이 쓴 질문에 범위가 빠져도 누른 사람이 얼마나 지워지는지 알고 답하게 멈춘 쓰기 기록에서 적는다.
 // 긴 질문은 API 가 뒤를 자르므로 앞에 붙인다. 멈춘 일정 지우기가 없으면 빈 글.
+function deleteScopeNote(lines: (string | undefined)[]): string {
+  const shown = lines.filter((l) => l != null);
+  return shown.length ? `삭제할 일정의 범위\n${shown.join('\n')}\n\n` : '';
+}
+
+// 쓰기마다의 범위 줄 — 입력과 같은 길이·순서이고, 범위를 적지 않는 쓰기는 undefined. 질문을 줄여 다시 만들 때 일정을 다시 읽지 않게 따로 만든다(WP-3621).
 // WP-3602: 번호만으로는 무엇을 지우는지 알 수 없어 일정 제목을 함께 적는다. 여러 건은 함께 읽는다.
-async function deleteScopeNote(paused: PausedAction[], getEvent: (eventId: number) => Promise<unknown>): Promise<string> {
-  const lines = await Promise.all(
-    paused
-      .filter((a) => a.tool === 'delete_event' && a.args?.scope != null) // 인자 없는 기록(옛 기록)은 범위를 지어내지 않는다
-      .map(async ({ args }) => {
-        const at = args?.occurrenceDate;
-        // 회차 시작시각은 UTC 로 올 수 있어 한국 시각으로 적는다. 시간대가 없으면 실제로 지울 때와 같게 한국 시각으로 읽는다.
-        const occurrence = typeof at === 'string' && hasOccurrence(at) ? ` · ${formatKst(normalizeTimezone(at))} 회차` : '';
-        const notice = DELETE_SCOPE_NOTICE[args?.scope as keyof typeof DELETE_SCOPE_NOTICE] || ' (이 일정 하나만 삭제됩니다)';
-        const title = await shownEventTitle(args?.eventId, getEvent);
-        const name = title ? `「${title}」(일정 #${args?.eventId})` : `일정 #${args?.eventId}`;
-        return `- ${name}${occurrence}${notice}`;
-      }),
+async function deleteScopeLines(
+  paused: PausedAction[],
+  getEvent: (eventId: number) => Promise<unknown>,
+): Promise<(string | undefined)[]> {
+  return Promise.all(
+    paused.map(async ({ tool, args }) => {
+      if (tool !== 'delete_event' || args?.scope == null) return undefined; // 인자 없는 기록(옛 기록)은 범위를 지어내지 않는다
+      const at = args.occurrenceDate;
+      // 회차 시작시각은 UTC 로 올 수 있어 한국 시각으로 적는다. 시간대가 없으면 실제로 지울 때와 같게 한국 시각으로 읽는다.
+      const occurrence = typeof at === 'string' && hasOccurrence(at) ? ` · ${formatKst(normalizeTimezone(at))} 회차` : '';
+      const notice = DELETE_SCOPE_NOTICE[args.scope as keyof typeof DELETE_SCOPE_NOTICE] || ' (이 일정 하나만 삭제됩니다)';
+      const title = await shownEventTitle(args.eventId, getEvent);
+      const name = title ? `「${title}」(일정 #${args.eventId})` : `일정 #${args.eventId}`;
+      return `- ${name}${occurrence}${notice}`;
+    }),
   );
-  return lines.length ? `삭제할 일정의 범위\n${lines.join('\n')}\n\n` : '';
 }
 
 // 질문에 적는 일정 제목 길이 상한.
@@ -548,11 +572,12 @@ async function shownEventTitle(eventId: unknown, getEvent: (eventId: number) => 
 const PAUSED_ARGS_SHOWN_CHARS = 200;
 
 // WP-1313: 멈춘 쓰기가 있는 테스트 실행이 중간에 끝났을 때 남기는 질문 — 끝난 사유와 멈춘 쓰기(사람 말 이름·도구 이름·인자 요약)를 적고
-// 진행해도 될지 묻는다. 답하면 이어 처리가 이 쓰기만 허락받아 실행한다.
-export function endedEarlyQuestion(why: string, paused: PausedAction[]): string {
+// 진행해도 될지 묻는다. 답하면 이어 처리가 이 쓰기만 허락받아 실행한다. left 는 글 길이나 20건 상한 때문에 뺀 쓰기 수(WP-3621).
+export function endedEarlyQuestion(why: string, shown: PausedAction[], left: number): string {
+  const dropped = left > 0 ? `\n- 외 ${left}건은 한 번에 다 묻지 못해 이 질문에서 뺐습니다. 답하셔도 처리하지 않습니다.` : '';
   return (
     `실행이 중간에 끝났습니다(${why}). 그 전에 지금 실행이라 아래 되돌릴 수 없는 쓰기는 하지 않고 멈춰 두었습니다.\n` +
-    `${actionLines(paused)}\n\n진행해도 될까요? 답하시면 이 쓰기만 이어서 처리합니다.`
+    `${actionLines(shown)}${dropped}\n\n진행해도 될까요? 답하시면 이 쓰기만 이어서 처리합니다.`
   );
 }
 
