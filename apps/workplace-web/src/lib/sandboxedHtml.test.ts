@@ -317,6 +317,26 @@ describe('htmlHasScripts', () => {
     expect(htmlHasScripts(big)).toBe(false)
     expect(performance.now() - start).toBeLessThan(1000)
   })
+
+  it.each(['', '<', '<svg/onload', '<a x="', '<img src=x onerror '])('잘린 입력 %j 은 거짓', (html) => {
+    expect(htmlHasScripts(html)).toBe(false)
+  })
+
+  // 신뢰할 수 없는 수 MB 입력(WP-3510) — 되풀이 꼴마다 선형이어야 한다.
+  it.each([
+    ['태그 시작', '<a '.repeat(1_000_000)],
+    ['닫히지 않은 따옴표', '<a x="'.repeat(500_000)],
+    ['엇갈린 따옴표', `<a x='<a x="`.repeat(300_000)],
+    ['= 뒤 긴 공백', '=' + ' '.repeat(3_000_000)],
+    ['http-equiv 뒤 긴 공백', 'http-equiv' + ' '.repeat(3_000_000)],
+    ['on 글자', '<a ' + 'on'.repeat(1_500_000)],
+    ['animate 문서의 긴 ; 목록', '<animate ' + '; '.repeat(1_500_000)],
+    ['평범한 한글 문서', '<p class="a">회의 😀 기록 &amp; 정리</p>\n'.repeat(100_000)],
+  ])('큰 입력도 1초 안에 판정한다 — %s', (_, html) => {
+    const start = performance.now()
+    expect(htmlHasScripts(html)).toBe(false)
+    expect(performance.now() - start).toBeLessThan(1000)
+  })
 })
 
 // WP-1262: 서버(API)의 스크립트 판정과 같은 공용 예시 — 두 쪽이 같은 JSON 으로 같은 답을 내야 한다.

@@ -7,6 +7,7 @@
  * 문서 앞에 링크 대상 `<base>` 와 얇은 스크롤바 스타일만 주입한다 — 스크립트가 아니므로 격리는 그대로다.
  */
 
+import { hasEventAttr, isSpace } from './htmlEventAttr'
 import { MAIL_ZOOM_DEFAULT, MAIL_ZOOM_MAX, MAIL_ZOOM_MIN, zoomFactor } from './mailZoom'
 
 /**
@@ -111,9 +112,6 @@ export function mailZoomStyle(pct: number): string {
   return `<style data-mail-zoom>html{zoom:${zoomFactor(clamped)} !important}</style>`
 }
 
-/** HTML 공백(파서가 건너뛰는 문자). */
-const isHtmlSpace = (c: string) => c === ' ' || c === '\n' || c === '\t' || c === '\r' || c === '\f'
-
 /** 문서 머리말 훑은 결과 — end: 머리말 끝, doctypeEnd: DOCTYPE 끝(없으면 -1), unclosed: 닫히지 않은 주석·선언에서 멈췄나. */
 export interface HtmlProlog {
   end: number
@@ -133,7 +131,7 @@ export function scanHtmlProlog(html: string): HtmlProlog {
   let i = html.charCodeAt(0) === 0xfeff ? 1 : 0
   let doctypeEnd = -1
   for (;;) {
-    while (i < html.length && isHtmlSpace(html[i])) i++
+    while (i < html.length && isSpace(html.charCodeAt(i))) i++
     let close: number
     if (html.startsWith('<!--', i)) {
       close = html.indexOf('-->', i + 4)
@@ -316,32 +314,48 @@ export function newScriptNonce(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
+// 주소 앞의 공백·제어 문자(\x00-\x20)는 브라우저가 버린다. 두 번째 묶음은 따옴표 뒤에만 둔다 — 두 묶음이 붙어 있으면 공백이 긴 입력에서 제곱 시간이 된다.
+// data: 는 스크립트가 도는 문서 형식만 본다. data:image/svg+xml 은 그림·파비콘에 흔해 일부러 잡지 않는다.
+// 주소 꼴 조각 — 「= 뒤」와 「animate 목록의 ; 뒤」 두 판정이 함께 쓴다.
+const ACTIVE_ADDRESS = String.raw`(?:(?:java|vb)script:|data:[\x00-\x20]*(?:text\/(?:html|xml|xsl)|application\/(?:[a-z0-9.-]+\+)?xml))`
+const ACTIVE_URL = new RegExp(String.raw`=[\x00-\x20]*(?:["'][\x00-\x20]*)?${ACTIVE_ADDRESS}`, 'i')
+// <animate values="#a;data:…"> 는 목록의 뒤 항목도 주소가 된다(WP-3510). ; 는 본문(&nbsp;JavaScript: 입문)에도 흔해 animate 가 있는 문서에서만 본다.
+const ANIMATE_TAG = /<animate/i
+const LISTED_ACTIVE_URL = new RegExp(String.raw`;[\x00-\x20]*${ACTIVE_ADDRESS}`, 'i')
+// meta refresh 는 클릭 없이 다른 문서(data: 등)로 넘어간다.
+// eslint-disable-next-line no-control-regex
+const META_REFRESH = /http-equiv[\x00-\x20]*=[\x00-\x20]*(?:["'][\x00-\x20]*)?refresh/i
+
 /**
  * 스크립트가 든 HTML 인지(WP-1260) — 미리보기가 「스크립트 실행」 단추를 보일지 고른다.
- * `<script>` 요소, 태그 안 인라인 이벤트(onclick= 등), `javascript:`·`vbscript:` 주소(링크로 넘기는 발표 자료), 하위 프레임(iframe·frame·object·embed —
- * srcdoc·data: 문서 안에서 스크립트가 돈다)이 있으면 참. 주소는 문자 참조(`&#106;`·`&colon;`)와 탭·줄바꿈을 브라우저처럼 풀고 본다(WP-1290 — 노트는
- * 스크립트가 없다고 본 블록을 점검 없이 실행하므로 가린 주소를 놓치면 안 된다). 엄밀한 파서가 아니다 — 본문 글자 「<script>」 처럼 드물게 거짓 양성이 나도
- * 단추가 하나 더 보일 뿐 격리는 그대로다. 정규식은 백트래킹이 선형인 꼴만 쓴다(수 MB 문서·신뢰 불가 입력). 서버 HtmlScriptRules 와 같은 규칙이다
- * (htmlHasScripts.cases.json 으로 함께 시험).
+ * `<script>` 요소, 하위 프레임(iframe·frame·object·embed — srcdoc·data: 문서 안에서 스크립트가 돈다), 태그 안 인라인 이벤트(onclick= 등),
+ * `javascript:`·`vbscript:` 주소(링크로 넘기는 발표 자료), 스크립트가 도는 `data:` 문서 주소(HTML·XML·XSL·XHTML·RSS 등 `+xml`), meta refresh 가 있으면 참.
+ * `<animate` 가 있는 문서는 `values` 목록의 `;` 뒤 주소도 본다(WP-3510).
+ * 거짓이면 점검 없이 allow-scripts 로 띄우므로 놓친 꼴은 곧 무단 실행이다(WP-3510).
+ * 이벤트 속성은 `<svg/onload=`·`src="x"onerror=` 처럼 공백 없이 붙여도 브라우저가 읽으므로 정규식이 아니라 토크나이저를 따라가는
+ * 스캐너(hasEventAttr)로 본다. 주소·meta 는 문자 참조(`&#106;`·`&colon;`·`&sol;`·`&plus;`·`&semi;`)와 탭·줄바꿈을 브라우저처럼 풀고 본다(WP-1290).
+ * 엄밀한 파서가 아니다 — 본문 글자 「<script>」 처럼 드물게 거짓 양성이 나도 단추가 하나 더 보일 뿐 격리는 그대로다.
+ * 모든 판정은 선형 시간이어야 한다(수 MB 문서·신뢰 불가 입력). 서버 HtmlScriptRules 와 같은 규칙이다(htmlHasScripts.cases.json 으로 함께 시험).
  */
 export function htmlHasScripts(html: string): boolean {
-  return (
-    /<script[\s>/]/i.test(html) ||
-    /<[a-z][^<>]*\son[a-z]+\s*=/i.test(html) ||
-    /<(?:iframe|frame|object|embed)[\s>/]/i.test(html) ||
-    /=\s*["']?\s*(?:java|vb)script:/i.test(decodeUrlChars(html))
-  )
+  if (/<script[\s>/]/i.test(html) || /<(?:iframe|frame|object|embed)[\s>/]/i.test(html) || hasEventAttr(html)) return true
+  const decoded = decodeUrlChars(html)
+  return ACTIVE_URL.test(decoded) || (ANIMATE_TAG.test(html) && LISTED_ACTIVE_URL.test(decoded)) || META_REFRESH.test(decoded)
 }
 
-/** 주소 판정 전에 브라우저가 푸는 것을 푼다 — 숫자 문자 참조, `&Tab;`·`&NewLine;`·`&colon;`, 그리고 주소 안 탭·줄바꿈(지운다). */
+/** 주소를 가릴 때 쓰는 이름 참조. 이름을 더할 때는 decodeUrlChars 의 정규식과 서버 HtmlScriptRules 도 함께 고친다. */
+const NAMED_REFS: Record<string, string> = { tab: '\t', newline: '\n', colon: ':', sol: '/', plus: '+', semi: ';' }
+
+/** 주소 판정 전에 브라우저가 푸는 것을 푼다 — 숫자 문자 참조, `&Tab;`·`&NewLine;`·`&colon;`·`&sol;`(/)·`&plus;`(+)·`&semi;`(;), 그리고 주소 안 탭·줄바꿈(지운다). */
 function decodeUrlChars(html: string): string {
-  // 가린 주소가 될 수 없는 문서(「script」 글자·문자 참조가 없음)는 그대로 — 수 MB 문서를 매번 세 번 다시 쓰지 않게.
-  if (!/script|&#|&(?:colon|tab|newline);/i.test(html)) return html
-  return html
-    .replace(/&#(x[0-9a-f]+|[0-9]+);?/gi, (m, code: string) => {
-      const n = code[0] === 'x' || code[0] === 'X' ? parseInt(code.slice(1), 16) : parseInt(code, 10)
-      return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m
-    })
-    .replace(/&(tab|newline|colon);/gi, (_, name: string) => ({ tab: '\t', newline: '\n', colon: ':' })[name.toLowerCase() as 'tab'])
-    .replace(/[\t\n\r]/g, '')
+  // 문자 참조는 `&` 가 있을 때만 푼다. 탭·줄바꿈 지우기는 늘 한다 — `javasc<탭>ript:` 처럼 글자 사이에 낄 수 있다.
+  const referred = !html.includes('&')
+    ? html
+    : html
+        .replace(/&#(x[0-9a-f]+|[0-9]+);?/gi, (m, code: string) => {
+          const n = code[0] === 'x' || code[0] === 'X' ? parseInt(code.slice(1), 16) : parseInt(code, 10)
+          return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m
+        })
+        .replace(/&(tab|newline|colon|sol|plus|semi);/gi, (_, name: string) => NAMED_REFS[name.toLowerCase()])
+  return referred.replace(/[\t\n\r]/g, '')
 }

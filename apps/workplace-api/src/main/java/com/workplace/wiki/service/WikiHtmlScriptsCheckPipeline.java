@@ -72,8 +72,9 @@ public class WikiHtmlScriptsCheckPipeline {
     this.tx = new TransactionTemplate(txManager);
   }
 
-  /** 선점한 행의 점검 입력. */
-  private record Claimed(AssistantSpec spec, String digest, boolean truncated, String title) {}
+  /** 선점한 행의 점검 입력. {@code criteriaVersion} 은 요지를 만든 판 — 결과에도 그대로 적는다(1판 행은 null). */
+  private record Claimed(
+      AssistantSpec spec, String digest, boolean truncated, Short criteriaVersion, String title) {}
 
   /** (페이지, 지문) 행 하나를 점검한다. TenantContext 가 세워져 있어야 한다. */
   public Outcome check(long pageId, String hash) {
@@ -96,6 +97,7 @@ public class WikiHtmlScriptsCheckPipeline {
                       spec.get(),
                       row.getDigest(),
                       Boolean.TRUE.equals(row.getTruncated()),
+                      row.getCriteriaVersion(),
                       repo.findPageTitle(pageId).orElse(""));
               return null;
             });
@@ -128,6 +130,7 @@ public class WikiHtmlScriptsCheckPipeline {
                       timeouts.timeoutMs(AiCall.DRIVE_SECURITY_CHECK),
                       FileSecurityCheckPipeline.MAX_AGENT_TIMEOUT_MS)));
       FileSecurityCheckPipeline.validate(res);
+      res = FileSecurityCheckPipeline.raiseLowIfCut(res, c.digest());
       evidenceJson =
           objectMapper.writeValueAsString(res.evidence() == null ? List.of() : res.evidence());
     } catch (RuntimeException ex) {
@@ -139,7 +142,15 @@ public class WikiHtmlScriptsCheckPipeline {
     // ③ 저장
     final SecurityCheckRes done = res;
     tx.executeWithoutResult(
-        s -> repo.markDone(pageId, hash, done.risk(), done.headline(), evidenceJson, spec.model()));
+        s ->
+            repo.markDone(
+                pageId,
+                hash,
+                done.risk(),
+                done.headline(),
+                evidenceJson,
+                spec.model(),
+                c.criteriaVersion()));
     log.debug("노트 HTML 보안 점검 완료: pageId={} risk={}", pageId, done.risk());
     return Outcome.DONE;
   }

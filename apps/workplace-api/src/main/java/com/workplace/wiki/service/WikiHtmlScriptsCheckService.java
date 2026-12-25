@@ -2,6 +2,8 @@ package com.workplace.wiki.service;
 
 import com.workplace.auth.service.AssistantResolver;
 import com.workplace.fileai.security.FileSecurityCheckExecutorConfig;
+import com.workplace.fileai.security.FileSecurityCheckPipeline;
+import com.workplace.fileai.security.FileSecurityCheckRepository;
 import com.workplace.fileai.security.FileSecurityCheckService;
 import com.workplace.fileai.security.ScriptDigest;
 import com.workplace.fileai.security.dto.SecurityCheckView;
@@ -26,7 +28,8 @@ import tools.jackson.databind.ObjectMapper;
  *   <li>{@link #view} — 읽기만(행을 만들지 않는다). 앱 화면이 지금 상태를 볼 때.
  *   <li>{@link #request} — 행이 없으면 만들고 FAILED·SKIPPED·지난 기준의 DONE 은 PENDING 으로 되돌려 커밋 뒤 점검(↻·공유 창의
  *       게시 전 점검).
- *   <li>{@link #ensureForPublic} — 공개 보기: 행이 없을 때만 만든다(익명 요청이 다시 점검을 강제하지 못하게 기존 행은 건드리지 않는다).
+ *   <li>{@link #ensureForPublic} — 공개 보기: 행이 없을 때만 만든다. 기존 행은 되돌리지 않고(익명 요청이 다시 점검을 강제하지 못하게) 기다리는
+ *       행의 지난 판 요지만 새로 쓴다.
  * </ul>
  *
  * <p>요청은 트랜잭션 안에서 상태만 바꾸고, 점검은 커밋 뒤 파일 점검 전용 실행기로 넘긴다(LLM 호출이 요청 스레드·DB 커넥션을 쥐지 않게).
@@ -85,7 +88,8 @@ public class WikiHtmlScriptsCheckService {
 
   /**
    * 공개 보기의 점검 상태(지연 요청) — 호출부가 공유 판정과 공개 본문(가린 마크다운)으로 뽑은 소스를 넘긴다. AI 가 있고 그 지문의 행이 없을 때만 PENDING
-   * 행을 만들어 커밋 뒤 점검한다. 기존 행(FAILED 포함)은 되돌리지 않는다 — 익명 호출이 다시 점검(AI 비용)을 강제하지 못하게. 호출부 트랜잭션에 합류한다.
+   * 행을 만들어 커밋 뒤 점검한다. 기존 행(FAILED 포함)은 되돌리지 않는다(기다리는 행의 지난 판 요지만 새로 쓴다) — 익명 호출이 다시 점검(AI 비용)을 강제하지
+   * 못하게. 호출부 트랜잭션에 합류한다.
    */
   @Transactional
   public WikiHtmlScriptsCheckResponse ensureForPublic(long pageId, List<String> sources) {
@@ -111,21 +115,45 @@ public class WikiHtmlScriptsCheckService {
         // 크기 초과 — AI 를 부르지 않고 바로 FAILED. 지문이 같으면 내용이 같아 다시 해도 같으므로 되돌림 대상도 아니다.
         repo.insertTooLargeIfAbsent(pageId, hash, blockCount);
       } else {
-        // 요지는 행이 없을 때만 만든다 — 지문이 같으면 요지도 같다.
-        ScriptDigest.Result digest = ScriptDigest.build(joined);
+        ScriptDigest.Result digest = digestOf(sources);
         wake =
             repo.insertPendingIfAbsent(pageId, hash, blockCount, digest.text(), digest.truncated())
                 || wake;
       }
-    } else if (reset) {
-      repo.resetToPending(pageId, hash);
+    } else if (needsNewDigest(row, reset)) {
+      ScriptDigest.Result digest = digestOf(sources);
+      if ("PENDING".equals(row.getStatus())) {
+        repo.refreshPendingDigest(pageId, hash, digest.text(), digest.truncated());
+      } else {
+        repo.resetToPending(pageId, hash, digest.text(), digest.truncated());
+      }
     }
-    // 새로 넣었거나 되돌렸을 때만 다시 읽는다.
+    // 새로 넣었거나 되돌렸을 때만 다시 읽는다(요지만 바꾼 행은 응답이 같다).
     if (row == null || reset) row = repo.find(pageId, hash).orElse(null);
     if (wake && row != null && "PENDING".equals(row.getStatus())) {
       runAfterCommit(pageId, hash);
     }
     return respond(pageId, hash, blockCount, row, true);
+  }
+
+  /** 블록마다 따로 읽어 합친 요지. */
+  private static ScriptDigest.Result digestOf(List<String> sources) {
+    return ScriptDigest.build(WikiHtmlScriptSources.sorted(sources));
+  }
+
+  /**
+   * 있는 행의 요지를 새로 만들어야 하는지 — 요청이 되돌릴 행(FAILED·SKIPPED·지난 판의 DONE)이거나, 지난 판 요지를 든 채 점검을 기다리는 행이다. 지문이
+   * 같아도 요지는 판마다 달라 옛 요지를 다시 쓰지 않는다. 되돌릴 행의 조건은 {@code resetToPending} 의 WHERE 와 같게 둔다(그쪽은 겹친 요청을 막는
+   * 조건이다). 그 밖에는 HTML 을 읽지 않는다(3초마다 오는 폴링).
+   */
+  private static boolean needsNewDigest(WikiHtmlScriptsCheckRecord row, boolean reset) {
+    return switch (row.getStatus()) {
+      case "PENDING" -> FileSecurityCheckRepository.isOutdated(row.getCriteriaVersion());
+      case "DONE" -> reset && FileSecurityCheckRepository.isOutdated(row.getCriteriaVersion());
+      case "FAILED" -> reset && !FileSecurityCheckPipeline.ERROR_TOO_LARGE.equals(row.getError());
+      case "SKIPPED" -> reset;
+      default -> false;
+    };
   }
 
   /** 워크스페이스에 AI(비서)가 있는지. */
