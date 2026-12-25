@@ -40,7 +40,7 @@ export type HtmlTextEditEvent =
   | { event: 'paste'; html: string; text: string }
 
 /** 부모 → iframe: 멈추기(고르기 중 — 편집을 끝내고 점선을 끈다)·다시 켜기, 고친 것 바로 보내기, 정리한 붙여넣기 넣기. */
-export type HtmlTextEditCommand = { cmd: 'pause' } | { cmd: 'resume' } | { cmd: 'flush'; id: number } | { cmd: 'insert'; html: string }
+export type HtmlTextEditCommand = { cmd: 'pause' } | { cmd: 'resume' } | { cmd: 'flush'; id: number } | { cmd: 'insert'; html: string } | { cmd: 'refocus' }
 
 /**
  * iframe 안에서 도는 순수 판정 — 문자열 하나가 원본이라 테스트(같은 글자를 jsdom 에서 돌린다)와 iframe 에 들어가는 코드가 어긋나지 않는다.
@@ -242,6 +242,8 @@ export function htmlTextEditScript(token: string): string {
     "if(d.cmd==='pause'){paused=true;hover=null;lastT=null;if(active)deactivate();draw()}" +
     "else if(d.cmd==='resume'){paused=false}" +
     "else if(d.cmd==='flush'){send(d.id)}" +
+    // 부모가 빼냈던 초점을 돌려줄 때 — 창에만 초점이 오면 고치던 요소의 커서가 없어 타자가 들어가지 않는다(WP-3593).
+    "else if(d.cmd==='refocus'){if(active)active.focus()}" +
     "else if(d.cmd==='insert'&&typeof d.html==='string'){insertHtml(d.html)}});" +
     // 다른 주소로 옮기거나 스스로 새로 고칠 때 — 처음 문서의 load 전에 떠나면 부모는 load 만으로 문서가 바뀐 것을 알 수 없다(WP-3505).
     "window.addEventListener('pagehide',function(){post({event:'leave'})});" +

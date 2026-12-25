@@ -21,6 +21,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { useDebounceValue } from '@/hooks/useDebounceValue'
 import type { HtmlFlushedSource } from '@/hooks/useHtmlTextEdit'
 import { useLastPresent } from '@/hooks/useLastPresent'
+import { focusLost } from '@/hooks/useRestoreFocusOnExit'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { extractApiErrorCode, isNotFoundOrForbiddenError, isVersionConflictError } from '@/lib/api-error'
 import { busyPrimaryProps, LOCKED_FIELD_CLASS } from '@/lib/busyControl'
@@ -314,12 +315,26 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
   const visualGuardRef = useRef<HTMLDivElement>(null)
   // inert 는 새 클릭·Tab 만 막고 이미 초점을 쥔 iframe 의 타자는 받는다 — 막히는 순간 편집 화면에 초점이 남았으면 빼낸다(단추를 눌러도 초점이 안 옮는 Safari,
   // 편집을 저절로 끝내기 전 마지막 신호를 기다릴 때). layout effect 라 「저장」의 flushSync 안에서 flush 를 묻기 전에 돈다.
+  // 빼낸 요소는 기억했다가 막힘이 풀려 편집을 이어 갈 때 돌려준다 — 그사이 사라졌거나 초점이 다른 곳으로 갔으면 그대로 둔다(WP-3593).
+  const blurredRef = useRef<HTMLElement | null>(null)
   useLayoutEffect(() => {
     const focused = document.activeElement
-    if (inputBlocked && focused instanceof HTMLElement && visualGuardRef.current?.contains(focused)) focused.blur()
+    if (inputBlocked) {
+      if (focused instanceof HTMLElement && visualGuardRef.current?.contains(focused)) {
+        blurredRef.current = focused
+        focused.blur()
+      }
+      return
+    }
+    const blurred = blurredRef.current
+    blurredRef.current = null
+    if (!blurred?.isConnected || !focusLost()) return
+    blurred.focus()
+    if (blurred instanceof HTMLIFrameElement) visualRef.current?.refocus()
   }, [inputBlocked])
   const saveSource = async () => {
-    if (savingRef.current) return
+    // 「다시 올리기」가 도는 중(isPending)에도 보내지 않는다 — 저장 요청 둘이 함께 나간다(단추는 aria-disabled 라 눌린다).
+    if (savingRef.current || saveHtml.isPending) return
     savingRef.current = true
     // flush 를 묻기 전에 화면에 먼저 반영한다 — 답을 기다리는 사이 친 글자도 저장에 담기지 않는다.
     flushSync(() => setSavingInput(true))
@@ -597,7 +612,8 @@ export function WikiHtmlDocumentView({ page, spaceId, share }: { page: WikiPageD
         {mode === 'edit' && draft && screen.kind === 'visual' ? (
           // 보이는 화면 편집(WP-1309) — 기준 원본이 바뀌면 key 로 새로 띄운다.
           // 편집을 끝내기 전 마지막 신호를 기다리는 동안(WP-3469)과 저장하는 동안(WP-3593)은 입력을 막는다 — 감싸는 칸은 contents 라 배치에 끼지 않는다.
-          <div ref={visualGuardRef} className="contents" inert={inputBlocked} data-testid="wiki-html-visual-guard">
+          // 저장하는 동안은 옅게 해 반응하지 않는 것이 보이게 한다(contents 칸에는 모양이 없어 자식에 준다).
+          <div ref={visualGuardRef} className={cn('contents', savingInput && '*:opacity-50')} inert={inputBlocked} data-testid="wiki-html-visual-guard">
             <WikiHtmlVisualEditor
               key={screen.key}
               handleRef={visualRef}

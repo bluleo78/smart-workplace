@@ -58,6 +58,8 @@ export interface HtmlTextEditor {
   flush: (waitMs?: number) => Promise<HtmlTextEditFlush>
   /** 모은 것을 비운다 — 기준 원본이 바뀌어 편집 화면을 다시 띄울 때. 기다리던 flush 는 비우기 전 목록으로 바로 풀고(WP-3478), 미룬 알림은 버린다(WP-3505). */
   reset: () => void
+  /** 창에 초점을 돌려준 뒤 고치던 요소에도 초점을 돌려 달라고 iframe 에 청한다(WP-3593). */
+  refocus: () => void
   /**
    * iframe 이 load 될 때마다 그 창으로 부른다. 처음 띄운 문서의 load 면 아무것도 바꾸지 않는다 — 그 직후 문서가 바빠도 남은 입력을 놓치지 않게.
    * 문서가 스스로 다른 화면으로 바뀐 load(이동·document.write)면 그 창을 「메시지를 받기 전」으로 되돌리고 새 문서에 묻는다. 새 문서에 글자 고치기 스크립트가 없으면
@@ -234,5 +236,8 @@ export function useHtmlTextEdit({ onChange }: { onChange?: (edits: HtmlTextEdit[
     editsRef.current = new Map()
   }, [dropPending])
 
-  return { token, attach, setPaused, flush, reset, emitPending, frameLoaded }
+  /** 화면 초점을 돌려준 뒤 고치던 요소에도 초점을 돌려 달라고 한다(WP-3593). */
+  const refocus = useCallback(() => send({ cmd: 'refocus' }), [send])
+
+  return { token, attach, setPaused, flush, reset, emitPending, frameLoaded, refocus }
 }
