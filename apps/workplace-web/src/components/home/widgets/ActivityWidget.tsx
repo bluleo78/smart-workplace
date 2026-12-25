@@ -34,23 +34,37 @@ export default function ActivityWidget({
       ) : data && data.items.length > 0 ? (
         <ul className="space-y-2" data-testid="activity-items">
           {data.items.map((a) => (
-            <li key={a.id} className="flex items-center gap-2 text-sm">
-              {a.actorKind === 'AGENT' && (
-                <Badge className="bg-ai-accent text-ai-accent-foreground">AI</Badge>
-              )}
-              <span className="text-muted-foreground">{a.actorName}</span>
+            // 이름·문구는 낱말 중간에서 꺾지 않고, 제목 자리가 128px 보다 좁으면 제목을 다음 줄로 내려 자른다(WP-3530).
+            <li key={a.id} className="flex flex-wrap items-center gap-x-2 text-sm">
+              {/* AI 배지와 이름은 한 묶음 — 긴 이름에서 배지만 윗줄에 홀로 남지 않게 한다. */}
+              <span className="flex min-w-0 max-w-full items-center gap-2">
+                {a.actorKind === 'AGENT' && (
+                  <Badge className="bg-ai-accent text-ai-accent-foreground">AI</Badge>
+                )}
+                <span
+                  className="min-w-0 truncate text-muted-foreground"
+                  data-testid="activity-actor"
+                  // 위젯보다 긴 이름은 잘리므로 호버로 읽게 한다.
+                  title={a.actorName}
+                >
+                  {a.actorName}
+                </span>
+              </span>
               {/* eventType → 한국어 문구. 프로젝트 개요 「최근 활동」과 같은 규칙(historyEventPhrase)이라 모르는 종류는 「수정」(WP-1593). */}
-              <span className="text-xs text-muted-foreground">
+              <span className="whitespace-nowrap text-xs text-muted-foreground" data-testid="activity-phrase">
                 {historyEventPhrase(a.eventType)}
               </span>
-              <Link
-                to={`/projects/${a.projectKey}/issues/${a.issueNumber}`}
-                className="truncate hover:text-ai-accent"
-                // 잘린 이슈 제목을 호버로 읽게 한다(WP-2754).
-                title={a.issueTitle}
-              >
-                {a.issueTitle}
-              </Link>
+              {/* 줄바꿈 판정에는 제목 폭을 최대 128px 로만 셈한다 — 짧은 제목은 남는 자리에 들어가면 내리지 않는다. */}
+              <span className="min-w-0 grow">
+                <Link
+                  to={`/projects/${a.projectKey}/issues/${a.issueNumber}`}
+                  className="block min-w-full max-w-32 truncate hover:text-ai-accent"
+                  // 잘린 이슈 제목을 호버로 읽게 한다(WP-2754).
+                  title={a.issueTitle}
+                >
+                  {a.issueTitle}
+                </Link>
+              </span>
             </li>
           ))}
         </ul>
