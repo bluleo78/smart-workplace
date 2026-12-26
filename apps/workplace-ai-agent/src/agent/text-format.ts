@@ -42,3 +42,11 @@ export function oneLine(s: string): string {
     .replace(/\(\s*맡긴\s*사람\s*\)/g, '')
     .trim();
 }
+
+// 방향 제어·보이지 않는 서식 문자(이모지 사이의 U+200D 는 빼지 않는다)와 공백이 아닌 제어 문자.
+const HIDDEN_CHARS = /(?!(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f])\u200d\p{Extended_Pictographic})\p{Cf}|(?!\s)\p{Cc}/gu;
+
+// 사람이 보고 판단하는 글에서 보이지 않는 문자를 지운다 — 이름·제목에 U+202E 같은 문자가 있으면 뒤 글자가 뒤집혀 다른 값처럼 보인다.
+export function stripHiddenChars(s: string): string {
+  return s.replace(HIDDEN_CHARS, '');
+}

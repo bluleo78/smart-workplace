@@ -18,7 +18,7 @@ import { RECURRING_QUESTION_MARKER, RECURRING_RUN_SYSTEM_PROMPT, RECURRING_TEST_
 import { hasDecisionSection } from './decision-section.js';
 import { buildRecurringRunMessage, formatKst, isGatedRecurringRun, LEFT_OUT_NOTICE, TEST_GATED_LABELS } from './user-message.js';
 import { defaultSleep } from './sleep.js';
-import { clip, oneLine } from './text-format.js';
+import { clip, oneLine, stripHiddenChars } from './text-format.js';
 import { withSharedMemory } from './shared-memory-block.js';
 import { fetchAgentInstructions, withAgentInstructions } from './agent-instructions.js';
 import { runnerFor, type ProviderCredential } from './agent-runner.js';
@@ -565,9 +565,6 @@ async function deleteScopeLines(
 
 // 질문에 적는 일정 제목 길이 상한.
 const EVENT_TITLE_SHOWN_CHARS = 60;
-// 제목에서 빼는 글자 — 낫표, 방향 제어·보이지 않는 문자(이모지 사이의 U+200D 는 빼지 않는다), 공백이 아닌 제어 문자.
-const HIDDEN_IN_TITLE =
-  /[「」]|(?!(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f])\u200d\p{Extended_Pictographic})\p{Cf}|(?!\s)\p{Cc}/gu;
 // WP-3602: 제목 조회를 기다리는 상한 — 조회에는 요청 시간 상한이 없어, 응답이 없으면 결과 보고가 나가지 못한다.
 const EVENT_TITLE_TIMEOUT_MS = 5_000;
 
@@ -595,7 +592,7 @@ async function shownEventTitle(eventId: unknown, getEvent: (eventId: number) => 
   try {
     const title = ((await withinTitleTimeout(getEvent(eventId))) as { title?: unknown } | undefined)?.title;
     if (typeof title !== 'string') return '';
-    return clip(oneLine(title.replace(HIDDEN_IN_TITLE, '')), EVENT_TITLE_SHOWN_CHARS)
+    return clip(oneLine(stripHiddenChars(title).replace(/[「」]/g, '')), EVENT_TITLE_SHOWN_CHARS)
       .replace(/[\\`*_~[\]<>&]/g, '\\$&')
       .replace(/@/g, '＠')
       .replace(/:\/\//g, '：//')

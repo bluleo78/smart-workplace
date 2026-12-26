@@ -43,6 +43,7 @@ import { hasOccurrence, isReadableOccurrence, takePermit, type RecurringPermit }
 import { findThreadAttachmentMeta } from '../agent/attachment-source.js';
 import { fileKind } from '../agent/attachment-presenter.js';
 import { oneLine } from '../agent/memory-block.js';
+import { stripHiddenChars } from '../agent/text-format.js';
 import { buildReadChatAttachmentTool } from './home-attachment-tool.js';
 import { buildConversationSearchTool } from './conversation-search-tool.js';
 import { buildMemorySearchTool, buildMemoryTools } from './memory-tools.js';
@@ -1023,7 +1024,8 @@ export function buildTools(
     params: Record<string, unknown>,
     lines: string[] = [],
   ): Promise<string> {
-    const summary = [cardSummary, ...lines].map(oneLine).join('\n');
+    // WP-3624: 이름 속 방향 제어 문자가 카드의 username 을 뒤집어 다른 사람처럼 보이게 하지 못하도록 보이지 않는 문자도 지운다.
+    const summary = [cardSummary, ...lines].map((line) => oneLine(stripHiddenChars(line))).join('\n');
     // #842: 카드 등록 전 사전검증 — 4xx 면 카드를 만들지 않는다.
     await precheckAction(actionType, params);
     // #462 슬라이스4: 브리지가 있으면 호스트 콜백으로 제안 전달(인-프로세스 — 파일 IPC 불필요).
@@ -1151,6 +1153,16 @@ export function buildTools(
     requireActiveMemberShared(sc, username);
   /** WP-3624: 확인 카드의 대상 줄 — AI 문구가 아니라 서버에서 확인한 구성원의 이름·username 을 보여, 승인자가 누구인지 대조하게 한다. */
   const targetLine = (member: MemberRow): string => `대상: ${member.name}(${member.username})`;
+  /** WP-3624: 확인 카드의 프로젝트 줄 — 실행기에 넘기는 projectKey 로 서버에서 읽은 이름. 읽지 못하면 오류를 전파해 카드를 만들지 않는다. */
+  const projectLine = async (projectKey: string): Promise<string> => {
+    const { name } = await sc.getProject(projectKey);
+    return typeof name === 'string' ? `프로젝트: ${name}(${projectKey})` : `프로젝트: ${projectKey}`;
+  };
+  /** WP-3624: 확인 카드의 채널 줄 — 실행기에 넘기는 channelId 로 서버에서 읽은 이름·공개 여부와 번호(비공개 채널은 이름이 겹칠 수 있다). 읽지 못하면 projectLine 과 같다. */
+  const channelLine = async (channelId: number): Promise<string> => {
+    const { name, visibility } = await sc.getChannel(channelId);
+    return `채널: ${name ?? '이름 없음'}(${visibility === 'PUBLIC' ? '공개' : '비공개'}, #${channelId})`;
+  };
 
   // #333 M3: 외부 연락처 삭제는 제안(생성·수정은 공유 도구 create_external_contact·update_external_contact 로 직접 실행) — assistant 프로파일 전용.
   const proposeDeleteContactTool: McpTool = {
@@ -1270,7 +1282,7 @@ export function buildTools(
         key: projectKey,
         userId: member!.userId,
         role,
-      }, [targetLine(member!), `적용할 역할: ${PROJECT_ROLE_LABEL[role]}`]);
+      }, [await projectLine(projectKey), targetLine(member!), `적용할 역할: ${PROJECT_ROLE_LABEL[role]}`]);
     },
   };
 
@@ -1331,7 +1343,7 @@ export function buildTools(
         key: projectKey,
         userId: member!.userId,
         role,
-      }, [targetLine(member!), `적용할 역할: ${PROJECT_ROLE_LABEL[role]}`]);
+      }, [await projectLine(projectKey), targetLine(member!), `적용할 역할: ${PROJECT_ROLE_LABEL[role]}`]);
     },
   };
 
@@ -1364,8 +1376,11 @@ export function buildTools(
       const { channelId, username, summary } = proposeAddChannelMemberInput.parse(args);
       const { member, error } = await requireActiveMember(username);
       if (error) return error;
-      // WP-3624: 초대 대상도 AI 문구와 다른 줄로 보인다(채널 초대는 역할을 정하지 않아 대상 줄만).
-      return await writeProposal('messaging.add_channel_member', summary, { id: channelId, userId: member!.userId }, [targetLine(member!)]);
+      // WP-3624: 채널과 초대 대상도 AI 문구와 다른 줄로 보인다(채널 초대는 역할을 정하지 않는다).
+      return await writeProposal('messaging.add_channel_member', summary, { id: channelId, userId: member!.userId }, [
+        await channelLine(channelId),
+        targetLine(member!),
+      ]);
     },
   };
 
