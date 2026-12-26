@@ -8,7 +8,7 @@ import { expect, test } from 'vitest'
 import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 
 import { gate } from './loadErrorRetry'
-import { controlOnline } from './offline'
+import { controlOnline, pausedStatuses } from './offline'
 import { renderScreen } from './renderScreen'
 
 export type OfflineWidgetRow = {
@@ -63,6 +63,9 @@ export function offlineWidgets() {
       const view = openOffline(row.element, row.path, row.full, row.others)
       await expectPausedNotice(row.errorId)
       if (row.emptyId) expect(screen.queryByTestId(row.emptyId)).toBeNull()
+      // 홈 밖(AI 채팅)처럼 혼자 놓여도 status 로 꼭 한 번 읽는다 — 보이는 안내는 읽지 않는다.
+      expect(screen.getByTestId(row.errorId)).not.toHaveAttribute('role')
+      await waitFor(() => expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(1))
 
       goOnline()
       await waitFor(() => expect(view.calls()).toBeGreaterThan(0))

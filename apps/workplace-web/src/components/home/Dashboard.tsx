@@ -11,7 +11,6 @@ import { useMemo, useRef } from 'react'
 
 import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAiScreenContext'
 import { Page } from '@/components/layout/Page'
-import { ListPausedStatus } from '@/components/ListPausedStatus'
 import { LoadErrorState } from '@/components/LoadErrorState'
 import { HeaderIconAction } from '@/components/mobile/HeaderIconAction'
 import { Button } from '@/components/ui/button'
@@ -30,6 +29,7 @@ import { useDashboardEditDraft } from './dashboard/useDashboardEditDraft'
 import { AddWidgetModal } from './widgets/AddWidgetModal'
 import { allCatalogWidgets } from './widgets/catalogRegistry'
 import { allDashboardWidgets, getDashboardWidget } from './widgets/registry'
+import { WidgetPausedAnnouncer } from './widgets/WidgetPausedAnnouncer'
 
 /** 레이아웃 로딩 중 스켈레톤 그리드(단일 lg 분기). */
 function DashboardSkeleton() {
@@ -218,14 +218,14 @@ export function Dashboard() {
           {edit.liveMsg}
         </div>
 
-        {/* 끊김 안내(block)는 alert 로 읽지 않아 이 status 가 읽는다. */}
-        <ListPausedStatus paused={paused} />
-
-        {errorProps ? (
-          <LoadErrorState {...errorProps} testId="dashboard-load-error" />
-        ) : (
-          <DashboardWidgetList isMobile={isMobile} savedEntries={savedEntries} edit={edit} />
-        )}
+        {/* 끊김 안내는 alert 로 읽지 않는다 — 배치 조회와 위젯들의 끊김을 여기 status 하나가 한 번만 읽는다(WP-3604). */}
+        <WidgetPausedAnnouncer paused={paused}>
+          {errorProps ? (
+            <LoadErrorState {...errorProps} testId="dashboard-load-error" />
+          ) : (
+            <DashboardWidgetList isMobile={isMobile} savedEntries={savedEntries} edit={edit} />
+          )}
+        </WidgetPausedAnnouncer>
 
         {editing && (
           <AddWidgetModal

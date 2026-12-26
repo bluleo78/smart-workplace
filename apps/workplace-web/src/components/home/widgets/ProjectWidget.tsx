@@ -45,16 +45,19 @@ function ProjectDetailContent({ projectKey }: { projectKey: string }) {
   const project = useProject(projectKey)
   const members = useProjectMembers(projectKey)
   const loadError = useWidgetLoadError([project, members], projectKey)
+  const projectError = useWidgetLoadError([project], projectKey)
+  const membersError = useWidgetLoadError([members], projectKey)
 
   // 실패 안내는 로딩보다 먼저 본다 — 다시 부르는 동안에도 안내를 그대로 둬야 다시 시도의 초점이 남는다(WP-881).
-  if (loadError) {
+  // 위젯 전체를 바꾸는 것은 프로젝트 조회가 실패하거나 끊겼을 때만 — 다시 시도는 멤버까지 함께 부른다. 멤버만 못 받았으면 아래 멤버 자리에서 알린다(WP-3604).
+  if (projectError && loadError) {
     return (
       <WidgetFrame title="프로젝트 상세">
         <WidgetError {...loadError} testId="project-error" />
       </WidgetFrame>
     )
   }
-  if (project.isLoading || members.isLoading) {
+  if (project.isLoading || (members.isLoading && !membersError)) {
     return (
       <WidgetFrame title="프로젝트 상세">
         <Skeleton className="h-24 w-full" />
@@ -81,7 +84,12 @@ function ProjectDetailContent({ projectKey }: { projectKey: string }) {
           <p className="line-clamp-3 text-xs text-muted-foreground">{detail.description}</p>
         )}
         {/* 멤버 목록 */}
-        {memberList.length > 0 && (
+        {membersError ? (
+          <div>
+            <p className="text-xs font-medium text-muted-foreground">멤버</p>
+            <WidgetError {...membersError} testId="project-members-error" />
+          </div>
+        ) : memberList.length > 0 && (
           <div className="flex flex-col gap-1">
             <p className="text-xs font-medium text-muted-foreground">멤버 {memberList.length}명</p>
             <ul className="divide-y">

@@ -27,6 +27,7 @@ export function useWidgetLoadError(queries: ListQueryWithLoading[], key?: unknow
     interrupted,
     paused: queries.some(pausedWithoutData),
     onRetry: () => targets.forEach((q) => void q.refetch()),
-    retrying: targets.some((q) => q.isFetching),
+    // 끊김 뒤에는 isLoading 도 받는 중으로 센다 — 일정을 받고 캘린더 목록만 기다리는 동안(useVisibleCalendarEvents) isFetching 은 거짓이라 단추가 풀렸다.
+    retrying: targets.some((q) => q.isFetching || (interrupted && !pausedWithoutData(q) && q.isLoading)),
   }
 }

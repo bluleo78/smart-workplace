@@ -6,6 +6,7 @@ import { useState } from 'react'
 import { describe, expect, test } from 'vitest'
 
 import { useMailMessages } from '@/hooks/queries/useMailMessages'
+import { useProject } from '@/hooks/queries/useProjects'
 import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { gate } from '@/test/loadErrorRetry'
 import { expectPausedNotice, type OfflineWidgetRow, offlineWidgets } from '@/test/offlineWidgets'
@@ -220,6 +221,60 @@ describe('홈 목록 위젯 — 연결이 끊긴 채 열기(WP-3604)', () => {
     expect(screen.queryByTestId('issuelist-error')).toBeNull()
   })
 
+  test('프로젝트 상세 — 상세가 캐시에 있고 멤버만 끊기면 이름·설명은 두고 멤버 자리에서만 알린다', async () => {
+    // 상세만 먼저 받아 캐시에 둔 뒤, 끊고 위젯을 연다.
+    function Harness() {
+      const [open, setOpen] = useState(false)
+      const cached = useProject('WP')
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>{cached.data ? '위젯 열기' : '받는 중'}</button>
+          {open && <ProjectWidget params={{ projectKey: 'WP' }} />}
+        </>
+      )
+    }
+    const { user } = renderScreen(<Harness />, {
+      handlers: [
+        http.get(`${API}/projects/WP`, () => HttpResponse.json(createProject({ key: 'WP', name: '워크플레이스', description: '프로젝트 설명' }))),
+        http.get(`${API}/projects/WP/members`, () => HttpResponse.json([createMember({ name: '김멤버' })])),
+      ],
+    })
+    const openButton = await screen.findByRole('button', { name: '위젯 열기' })
+    goOffline()
+    await user.click(openButton)
+    await expectPausedNotice('project-members-error')
+    expect(screen.getByText('워크플레이스')).toBeInTheDocument()
+    expect(screen.getByText('프로젝트 설명')).toBeInTheDocument()
+    expect(screen.queryByTestId('project-error')).toBeNull()
+
+    goOnline()
+    expect(await screen.findByText('김멤버')).toBeInTheDocument()
+    expect(screen.queryByTestId('project-members-error')).toBeNull()
+  })
+
+  test('프로젝트 상세 — 멤버 조회만 실패하면 이름은 두고 멤버 자리에서 알리며, 다시 시도는 멤버만 부른다', async () => {
+    let projects = 0
+    let members = 0
+    const { user } = renderScreen(<ProjectWidget params={{ projectKey: 'WP' }} />, {
+      handlers: [
+        http.get(`${API}/projects/WP`, () => {
+          projects += 1
+          return HttpResponse.json(createProject({ key: 'WP', name: '워크플레이스' }))
+        }),
+        http.get(`${API}/projects/WP/members`, () => {
+          members += 1
+          return members === 1 ? new HttpResponse(null, { status: 500 }) : HttpResponse.json([createMember({ name: '김멤버' })])
+        }),
+      ],
+    })
+    expect(await screen.findByTestId('project-members-error')).toHaveAttribute('role', 'alert')
+    expect(screen.getByText('워크플레이스')).toBeInTheDocument()
+
+    await user.click(screen.getByTestId('project-members-error-retry'))
+    expect(await screen.findByText('김멤버')).toBeInTheDocument()
+    expect(projects).toBe(1)
+  })
+
   test('일정 — 캘린더 목록이 늦어도 뼈대로 바뀌지 않는다', async () => {
     let events = 0
     // 홈 대시보드 카드 모드 — 일정은 곧바로 답하고 내 캘린더 목록만 붙잡는다.
@@ -237,6 +292,11 @@ describe('홈 목록 위젯 — 연결이 끊긴 채 열기(WP-3604)', () => {
     // 일정 응답이 화면에 반영될 틈을 준 뒤에도 안내가 그대로다.
     await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)))
     expect(screen.getByTestId('calendar-error')).toHaveTextContent(LIST_PAUSED_LABEL)
+    // 목록을 기다리는 동안 「다시 시도」는 진행 중으로 잠겨, 눌러도 받은 일정을 다시 부르지 않는다.
+    const retry = screen.getByTestId('calendar-error-retry')
+    expect(retry).toHaveAttribute('aria-busy', 'true')
+    act(() => retry.click())
+    expect(events).toBe(1)
 
     await view.release()
     expect(await screen.findByText('팀 회의')).toBeInTheDocument()

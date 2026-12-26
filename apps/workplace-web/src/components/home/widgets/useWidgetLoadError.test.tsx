@@ -56,6 +56,16 @@ describe('useWidgetLoadError', () => {
     expect(view.result.current).toMatchObject({ interrupted: true, paused: false, retrying: true })
   })
 
+  test('멈춘 뒤 데이터를 받았어도 isLoading 이 남으면 retrying 은 참 — 단추를 잠근다', () => {
+    const view = run([paused()])
+    view.rerender({ queries: [query({ isLoading: true })] })
+    expect(view.result.current).toMatchObject({ interrupted: true, paused: false, retrying: true })
+  })
+
+  test('실제로 멈춰 있으면 isLoading 이어도 받는 중으로 세지 않는다', () => {
+    expect(run([query({ data: undefined, fetchStatus: 'paused', isLoading: true })]).result.current).toMatchObject({ paused: true, retrying: false })
+  })
+
   test('받는 중인 것이 남지 않으면(모두 데이터) null', () => {
     const view = run([paused(), paused()])
     view.rerender({ queries: [done(), done()] })
