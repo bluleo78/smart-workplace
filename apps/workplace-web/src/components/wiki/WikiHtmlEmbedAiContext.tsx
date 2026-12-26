@@ -8,10 +8,10 @@ export interface WikiHtmlEmbedAi {
   pageId: number
   /**
    * AI 결과를 문서에 넣는다 — 편집기의 AI 넣기와 같은 길(동기화 서버 ai-apply 핸드셰이크 뒤 insert)이라 판 기록에 ✦ 로 남는다.
-   * 넣었으면 true, 그사이 편집할 수 없게 됐으면(권한 강등·편집기 사라짐) 넣지 않고 false.
+   * 넣었으면 true, 그사이 편집할 수 없게 됐거나(권한 강등·편집기 사라짐) insert 가 넣지 않고 false 를 돌려줬으면 false.
    * signal 이 끊기면(칸을 닫음·블록이 내려감) ack 를 기다리던 중이어도 넣지 않는다 — 닫은 뒤에 블록이 바뀌지 않게.
    */
-  commit: (insert: () => void, signal?: AbortSignal) => Promise<boolean>
+  commit: (insert: () => boolean, signal?: AbortSignal) => Promise<boolean>
   /** 결과를 받았을 때 — 헤더 「AI 생성 포함」 배지를 맞추려 페이지를 다시 읽는다(서버가 스트림 완료에 기록한다). */
   onResult?: () => void
 }

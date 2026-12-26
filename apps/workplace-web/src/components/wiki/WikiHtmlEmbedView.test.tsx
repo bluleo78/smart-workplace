@@ -470,6 +470,17 @@ describe('HTML 블록 NodeView', () => {
       expect(ed.state.doc.textBetween(0, ed.state.doc.content.size, '|')).toBe('앞 문단|<p>첫</p>|가운데|<h1>새</h1>\n<p>본문</p>|뒤 문단')
     })
 
+    it('「다시 올리기」로 바꾸면 늦춘 미리보기를 기다리지 않고 새 소스가 바로 보인다(WP-3623)', async () => {
+      const ed = await mountEditor(BODY)
+      selectBlock(ed)
+      fireEvent.click(await screen.findByTestId('wiki-html-embed-reupload'))
+      const dialog = await screen.findByTestId('wiki-html-embed-reupload-dialog')
+      fireEvent.change(within(dialog).getByTestId('wiki-html-embed-reupload-text'), { target: { value: '<h1>새 파일</h1>' } })
+      fireEvent.click(within(dialog).getByTestId('wiki-html-embed-reupload-apply'))
+      // 제한이 REMOTE_PREVIEW_DEBOUNCE_MS 보다 짧아야 「바로」를 본 것이다.
+      await waitFor(() => expect(frame().getAttribute('srcdoc')).toContain('<h1>새 파일</h1>'), { timeout: 500 })
+    })
+
     it('「다시 올리기」는 5MB 넘는 파일을 거르고(안내), HTML 파일은 칸에 불러온 뒤 바꾼다 — 비운 칸으로 바꾸면 빈 블록', async () => {
       vi.mocked(toast.error).mockClear()
       const ed = await mountEditor(TWO)
@@ -1568,7 +1579,7 @@ describe('노트 HTML 블록 스크립트 스위치(WP-1290)', () => {
     })
     return screen.getByTestId('wiki-html-embed-ai-after-frame')
   }
-  const aiContext = (): WikiHtmlEmbedAi => ({ pageId: 7, commit: async (insert) => (insert(), true), onResult: () => {} })
+  const aiContext = (): WikiHtmlEmbedAi => ({ pageId: 7, commit: async (insert) => insert(), onResult: () => {} })
 
   it('동료가 방금 바꾼 소스를 AI 로 고치면 「바뀐 뒤」는 한 번도 실행 허용으로 그려지지 않는다(WP-3504)', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
@@ -1800,7 +1811,7 @@ describe('HTML 블록 AI로 고치기', () => {
 
   /** 노트 편집 화면처럼 AI 컨텍스트로 감싼 편집기 — commit 은 바로 넣는다(핸드셰이크는 aiApplyHandshake.test). */
   async function mountAi(markdown = BODY, editable = true) {
-    const ai: WikiHtmlEmbedAi = { pageId: 77, commit: vi.fn(async (insert: () => void) => (insert(), true)), onResult: vi.fn() }
+    const ai: WikiHtmlEmbedAi = { pageId: 77, commit: vi.fn(async (insert: () => boolean) => insert()), onResult: vi.fn() }
     let ed: Editor | null = null
     render(
       <WikiHtmlEmbedAiProvider value={ai}>
@@ -2106,29 +2117,66 @@ describe('HTML 블록 AI로 고치기', () => {
     expect(embedSources(ed)).toEqual([HEADING])
   })
 
-  it('「적용」이 기다리는 중에 「글자 고치기」를 켜면 늦게 적용하지 않는다(WP-3623)', async () => {
-    const { ed, ai } = await showHeadingResult()
-    // 실제 requestAiApply 와 같은 약속 — 답(ack)이 온 때 신호가 끊겨 있으면 넣지 않고 false.
+  /** 「적용」을 눌러 서버 답(ack)을 기다리는 채로 둔다 — 실제 requestAiApply 와 같은 약속(답이 온 때 신호가 끊겨 있으면 넣지 않고 false). */
+  async function applyAndHold(ai: WikiHtmlEmbedAi) {
     let waiting: AbortSignal | undefined
     let ack = () => {}
-    vi.mocked(ai.commit).mockImplementation(
+    vi.mocked(ai.commit).mockImplementationOnce(
       (insert, signal) =>
         new Promise<boolean>((resolve) => {
           waiting = signal
-          ack = () => {
-            if (!signal?.aborted) insert()
-            resolve(!signal?.aborted)
-          }
+          ack = () => resolve(!signal?.aborted && insert())
         }),
     )
     fireEvent.click(screen.getByTestId('wiki-html-embed-ai-apply'))
     await waitFor(() => expect(waiting).toBeDefined())
-    expect(waiting!.aborted).toBe(false)
+    return { signal: waiting!, ack: () => act(async () => ack()) }
+  }
+
+  it('「적용」이 기다리는 중에 「글자 고치기」를 켜면 늦게 적용하지 않는다(WP-3623)', async () => {
+    const { ed, ai } = await showHeadingResult()
+    const { signal, ack } = await applyAndHold(ai)
+    expect(signal.aborted).toBe(false)
     fireEvent.click(textEditButton())
-    expect(waiting!.aborted).toBe(true)
+    expect(signal.aborted).toBe(true)
     // 늦게 온 답은 블록을 바꾸지 않는다.
-    await act(async () => ack())
+    await ack()
     expect(embedSources(ed)).toEqual([HEADING])
+  })
+
+  it('「적용」이 기다리는 중에 동료가 블록을 고치면 덮지 않고 결과를 남긴 채 알린다 — 알고 다시 누르면 넣는다(WP-3623)', async () => {
+    const { ed, ai } = await showHeadingResult()
+    vi.mocked(toast.warning).mockClear()
+    vi.mocked(toast.error).mockClear()
+    const { ack } = await applyAndHold(ai)
+    act(() => {
+      ed.commands.insertContentAt(embedTextPos(ed), '<!-- 동료 -->')
+    })
+    await ack()
+    expect(embedSources(ed)).toEqual([`<!-- 동료 -->${HEADING}`])
+    expect(toast.warning).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('적용하는 사이 이 블록 소스가 바뀌어 넣지 않았습니다'))
+    expect(toast.error).not.toHaveBeenCalled()
+    // 결과·지시가 남고, 덮어쓰게 된다는 안내가 보인다.
+    expect(screen.getByTestId('wiki-html-embed-ai-stale')).toBeInTheDocument()
+    expect(input().value).toBe('4분기로')
+    fireEvent.click(screen.getByTestId('wiki-html-embed-ai-apply'))
+    await waitFor(() => expect(embedSources(ed)).toEqual([HEADING_AI]))
+  })
+
+  it('편집기에 포커스가 있는 채(블록 통째 선택) 「글자 고치기」를 켜면 포커스를 뗀다(WP-3623)', async () => {
+    const { ed } = await showHeadingResult()
+    fireEvent.click(screen.getByTestId('wiki-html-embed-ai-apply'))
+    await waitFor(() => expect(embedSources(ed)).toEqual([HEADING_AI]))
+    // 적용한 뒤 블록이 통째 선택되고 편집기가 포커스를 가진다 — 여기서 친 Backspace 는 블록을 지운다.
+    expect(ed.state.selection).toBeInstanceOf(NodeSelection)
+    expect(ed.view.hasFocus()).toBe(true)
+    const iframe = await startTextEdit()
+    expect(ed.view.hasFocus()).toBe(false)
+    // 글자를 누르지 않고 끝내면 포커스가 돌아온다 — 선택된 블록의 단축키(⌘Z·Enter·Esc)가 다시 듣는다.
+    const postSpy = vi.spyOn(iframe.contentWindow!, 'postMessage')
+    fireEvent.click(textEditButton())
+    sendEdit(iframe, { event: 'edits', items: [], flushed: lastFlushId(postSpy) })
+    await waitFor(() => expect(ed.view.hasFocus()).toBe(true))
   })
 
   it('적용하면 늦춘 미리보기를 기다리지 않고 바로 보이고, 되돌리면 고치기 전 화면이 돌아온다(WP-3623)', async () => {
