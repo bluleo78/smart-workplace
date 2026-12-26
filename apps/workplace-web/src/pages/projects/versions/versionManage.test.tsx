@@ -43,6 +43,7 @@ describe('출시 대화상자 → release 요청', () => {
       ],
     })
     expect(within(dialog).getByTestId('version-release-date')).toHaveValue('2026-12-01')
+    const releaseButton = screen.getByTestId('version-release')
     // 기본 대상은 목록 순서상 다음 미출시 버전.
     expect(within(dialog).getByTestId('version-release-target')).toHaveTextContent('1.1.0')
     await user.click(within(dialog).getByTestId('version-release-target'))
@@ -58,9 +59,11 @@ describe('출시 대화상자 → release 요청', () => {
     await waitFor(() => expect(screen.queryByTestId('version-release-dialog')).not.toBeInTheDocument())
     // 재조회가 출시됨을 받아 「출시 취소」 로 바뀐다.
     expect(await screen.findByTestId('version-unrelease')).toBeInTheDocument()
-    // 데스크톱은 헤더에 상태 배지가 있어 본문에 모바일용 배지를 또 그리지 않는다(WP-1089).
+    // 「출시」 단추가 그대로 「출시 취소」로 바뀌지 않는다 — 돌아온 초점이 거기 놓이면 Enter 한 번에 출시가 취소된다(WP-3652).
+    expect(releaseButton).not.toBeInTheDocument()
+    // 데스크톱은 헤더에 상태 배지가 있어 본문 배지는 숨겨 두고, 본문이 좁을 때만 컨테이너 쿼리로 보인다(WP-1089, WP-3652).
     expect(within(screen.getByTestId('page-header')).getByText('출시됨')).toBeInTheDocument()
-    expect(screen.queryByTestId('version-status-mobile')).not.toBeInTheDocument()
+    expect(screen.getByTestId('version-status-body')).toHaveClass('hidden')
   })
 
   test('그대로 두기를 고르면 대상 선택이 사라지고 release 본문에 moveUnresolvedTo 가 없다', async () => {
@@ -123,6 +126,9 @@ describe('버전 상세 — 관리 권한 (WP-2264)', () => {
     await openDetail(false)
     expect(screen.queryByTestId('version-release')).not.toBeInTheDocument()
     expect(screen.queryByTestId('version-edit')).not.toBeInTheDocument()
+    // 빈 ⋯ 도, 빈 액션 묶음(접히면 빈 ⋯ 가 되는 자리)도 생기지 않는다(WP-3652).
+    expect(screen.queryByTestId('mobile-header-more')).not.toBeInTheDocument()
+    expect(screen.getByTestId('page-header').querySelector('[data-ai-actions]')).toBeNull()
   })
 })
 
