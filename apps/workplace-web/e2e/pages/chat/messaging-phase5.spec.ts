@@ -351,4 +351,78 @@ test.describe('messaging Phase 5 — 스레드·리액션', () => {
     await expect(page.getByTestId('thread-panel')).toHaveCount(0)
     await expect(threadLink).toBeFocused()
   })
+
+  // WP-3678: 답글이 50개를 넘는 스레드 — 끝까지 스크롤하면 이어 받고, 뒤가 남은 채 보낸 답글은 화면 안에 보인다.
+  // 목록 끝 감시와 맨 아래로 내리기는 실제 스크롤 위치라 브라우저에서 본다.
+  test('답글 120개 스레드는 스크롤로 끝까지 이어 받고, 보낸 답글이 화면 안에 보인다', { tag: '@layout' }, async ({
+    authenticatedPage: page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const CHANNEL_ID = 515
+    const PARENT_ID = 9903
+    const channel = createChannel({ id: CHANNEL_ID, name: '긴스레드' })
+    const parent = createMessage({ id: PARENT_ID, channelId: CHANNEL_ID, body: '부모글', replyCount: 120 })
+    const replyAt = (n: number, body = `답글 ${n}`) =>
+      createMessage({
+        id: 10000 + n,
+        channelId: CHANNEL_ID,
+        parentMessageId: PARENT_ID,
+        authorId: 2,
+        body,
+        createdAt: new Date(Date.UTC(2026, 5, 2, 0, 0, n)).toISOString(),
+      })
+    const replies = Array.from({ length: 120 }, (_, i) => replyAt(i + 1))
+
+    await stubChannelsList(page, [channel])
+    await stubDmsList(page)
+    await stubChannelDetail(page, channel)
+    await stubMembers(page, CHANNEL_ID, [createChannelMember({ userId: ME_ID, name: '나' })])
+    await stubMessages(page, CHANNEL_ID, [parent])
+    // 50개씩 쪽으로 준다.
+    await page.route(
+      (url) => url.pathname === `/api/v1/messaging/messages/${PARENT_ID}/replies`,
+      (route) => {
+        const pageNo = Number(new URL(route.request().url()).searchParams.get('cursor')?.slice(1) ?? 0)
+        const hasMore = replies.length > (pageNo + 1) * 50
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            items: replies.slice(pageNo * 50, (pageNo + 1) * 50),
+            nextCursor: hasMore ? `c${pageNo + 1}` : null,
+            hasMore,
+          }),
+        })
+      },
+    )
+    await page.route(
+      (url) => url.pathname === `/api/v1/messaging/channels/${CHANNEL_ID}/messages`,
+      (route) => {
+        if (route.request().method() !== 'POST') return route.fallback()
+        const { body } = route.request().postDataJSON() as { body: string }
+        const saved = { ...replyAt(replies.length + 1, body), authorId: ME_ID }
+        replies.push(saved)
+        return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify(saved) })
+      },
+    )
+
+    await page.goto(`/chat/channels/${CHANNEL_ID}?thread=${PARENT_ID}`)
+    const panel = page.getByTestId('thread-panel')
+    await expect(panel.getByTestId('message-10001')).toBeVisible({ timeout: 30_000 })
+    // 목록 끝으로 휠을 굴릴 때마다 다음 쪽이 붙는다.
+    await panel.getByTestId('message-10001').hover()
+    await expect(async () => {
+      await page.mouse.wheel(0, 20_000)
+      await expect(panel.getByTestId('message-10120')).toBeInViewport({ timeout: 500 })
+    }).toPass()
+
+    // 새로 열어 50개만 받은 상태에서 보낸다.
+    await page.reload()
+    await expect(panel.getByTestId('message-10001')).toBeVisible()
+    await expect(panel.getByTestId('message-10051')).toHaveCount(0)
+    await panel.getByTestId('message-composer-input').fill('끝에 보이는 답글')
+    await panel.getByTestId('message-composer-submit').click()
+    await expect(panel.getByTestId('message-10121')).toBeInViewport()
+    await expect(panel.getByTestId('message-10121')).toContainText('끝에 보이는 답글')
+  })
 })

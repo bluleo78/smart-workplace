@@ -98,7 +98,7 @@ routes: [/chat, /chat/new, /chat/channels/:id, /chat/threads/inbox, /chat/dms/:i
 ![스레드 — 원래 메시지와 답글](shots/user/chat-4.png){crop=root+replies+close marks=root,replies,close}
 
 1. 맨 위에 스레드를 시작한 원래 메시지가 있습니다.
-2. 그 아래에 답글이 이어집니다. 패널 맨 아래 입력칸에 답글을 씁니다.
+2. 그 아래에 답글이 이어집니다. 답글이 많으면 아래로 내릴 때 이어서 불러옵니다. 패널 맨 아래 입력칸에 답글을 씁니다.
 3. 다 보았으면 **스레드 닫기** 를 누릅니다.
 
 ### 새 답글을 모아 본다
