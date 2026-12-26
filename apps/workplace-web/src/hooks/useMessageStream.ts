@@ -3,16 +3,15 @@
 // 이벤트 버스(onMessagingProgress 등)와 타입 export 는 소비처 import 경로 보존을 위해 그대로 유지.
 // Phase 5: 스레드 답글 라우팅(parentMessageId) + 리액션 이벤트 패치.
 
-import { type InfiniteData, type Query, type QueryClient, replaceEqualDeep } from '@tanstack/react-query';
+import { type InfiniteData, type QueryClient, replaceEqualDeep } from '@tanstack/react-query';
 
 import { sleep } from '../lib/abortableWait';
 import { keyedSubscribe } from '../lib/aiWorkingProgress';
-import { isCachedQuery } from '../lib/queryCacheWrite';
-import { applyReaction } from '../lib/reactions';
 import { applyReadEvent } from '../lib/readReceipts';
 import { withTimeout } from '../lib/withTimeout';
 import type { ChannelReadState, ChannelResponse, DmResponse, LinkPreview, MessageAttachment, MessagePage, MessageResponse } from '../types/messaging';
 import { messagingKeys } from './queries/messagingKeys';
+import { writeAllThreads, writeThread } from './queries/threadCacheWrite';
 import { bumpReplyCount, bumpUnreadReplyCount, isParentFollowed } from './queries/useCreateReply';
 import { patchReactionEverywhere } from './queries/useToggleReaction';
 
@@ -80,31 +79,10 @@ export function patchMessage(
           })),
         };
   qc.setQueryData<InfiniteData<MessagePage>>(messagingKeys.messages(channelId), apply);
-  for (const query of qc.getQueryCache().findAll({ queryKey: messagingKeys.threads() })) {
-    writeThread(qc, query, (old) => {
-      const next = replaceEqualDeep(old, apply(old));
-      return next === old ? undefined : next;
-    });
-  }
-}
-
-/**
- * 스레드 캐시 하나를 고친다(WP-3678). 가져오는 중(첫 조회·다음 쪽)이면 그 결과가 시작할 때의 캐시로 덮으므로,
- * 끝난 뒤(성공·실패 모두) 같은 고침을 온 순서대로 한 번 더 쓴다(again=true).
- * 바꿀 것이 없으면 update 가 undefined 를 돌려 캐시를 건드리지 않는다 — 그대로 다시 써도 다음 쪽 실패 상태가 지워진다.
- */
-function writeThread(
-  qc: QueryClient,
-  query: Query,
-  update: (old: InfiniteData<MessagePage>, again: boolean) => InfiniteData<MessagePage> | undefined,
-  again = false,
-) {
-  if (!isCachedQuery(qc, query)) return;
-  if (query.state.fetchStatus !== 'idle') {
-    const retry = () => writeThread(qc, query, update, true);
-    void query.promise?.then(retry, retry);
-  }
-  qc.setQueryData<InfiniteData<MessagePage>>(query.queryKey, (old) => old && update(old, again));
+  writeAllThreads(qc, () => (old) => {
+    const next = replaceEqualDeep(old, apply(old));
+    return next === old ? undefined : next;
+  });
 }
 
 /** 홈 「대화」 요약을 다시 받는 최소 간격(ms) — 대화가 활발해도 요약 계산을 이보다 자주 시키지 않는다. */
@@ -292,9 +270,7 @@ export function handleMessagingEvent(
     if (!messageId) return;
     const delta: 1 | -1 = eventName === 'messaging.reaction.added' ? 1 : -1;
     const isMe = false; // self-echo 가드로 이미 걸러졌으므로 항상 false
-    patchReactionEverywhere(qc, channelId, messageId, (rs) =>
-      applyReaction(rs, String(d.emoji), delta, isMe),
-    );
+    patchReactionEverywhere(qc, channelId, messageId, { emoji: String(d.emoji), delta, isMe });
     // 반응자 목록(WP-106) 캐시는 무효화만 — 열려 있으면 다시 받고, 닫혀 있으면 다음에 열 때 받는다.
     qc.invalidateQueries({ queryKey: messagingKeys.reactorsOf(messageId) });
   }

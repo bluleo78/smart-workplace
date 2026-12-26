@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { MessagePage, MessageResponse } from '../types/messaging'
 import { messagingKeys } from './queries/messagingKeys'
+import { patchReactionEverywhere } from './queries/useToggleReaction'
 import { handleMessagingEvent, SUMMARY_REFRESH_INTERVAL_MS, SUMMARY_REFRESH_MAX_WAIT_MS } from './useMessageStream'
 
 // WP-135: 목록 행이 마지막 메시지 미리보기를 보여 주므로, 수정·삭제도 목록을 다시 불러와야 한다.
@@ -362,9 +363,9 @@ describe('답글 실시간 추가 (WP-3678)', () => {
   })
 
   /** 첫 쪽을 받아 둔 스레드에서 마지막 쪽을 받는 중인 상태 — respond 로 응답(또는 실패)을 정한다. */
-  function fetchingLastPage() {
+  function fetchingLastPage(first = reply(10)) {
     const qc = new QueryClient()
-    qc.setQueryData(key, cache(page([reply(10)], 'c1')))
+    qc.setQueryData(key, cache(page([first], 'c1')))
     let resolve!: (p: MessagePage) => void
     let reject!: (e: Error) => void
     const observer = new InfiniteQueryObserver(qc, {
@@ -466,5 +467,118 @@ describe('답글 실시간 추가 (WP-3678)', () => {
     handleMessagingEvent(qc, 'messaging.message.deleted', { channelId: 3, id: 10 }, 1)
     handleMessagingEvent(qc, 'messaging.message.deleted', { channelId: 3, id: 999 }, 1)
     expect(qc.getQueryState(key)!.status).toBe('error')
+  })
+
+  // 리액션은 더하고 빼는 값이라, 받는 중에 온 것은 덮여 사라져도 안 되고 응답에 든 것을 두 번 세도 안 된다.
+  describe('다음 쪽·목록을 받는 중의 리액션', () => {
+    const withLike = (count: number, reacted = false): MessageResponse => ({ ...reply(10), reactions: count ? [{ emoji: '👍', count, reacted }] : [] })
+    const like = (qc: QueryClient, event: 'added' | 'removed' = 'added') =>
+      handleMessagingEvent(qc, `messaging.reaction.${event}`, { channelId: 3, messageId: 10, emoji: '👍', userId: 2 }, 1)
+    const likes = (qc: QueryClient) => items(qc).find((m) => m.id === 10)!.reactions.find((r) => r.emoji === '👍')
+
+    /** 답글 10(👍 1)을 받아 둔 스레드를 다시 받는 중 — respond 로 응답을 준다. */
+    function refetching() {
+      const qc = new QueryClient()
+      qc.setQueryData(key, cache(page([withLike(1)], null)))
+      let respond!: (p: MessagePage) => void
+      const fetched = qc.fetchInfiniteQuery({
+        queryKey: key,
+        queryFn: () => new Promise<MessagePage>((ok) => (respond = ok)),
+        initialPageParam: undefined as string | undefined,
+      })
+      const finish = async (p: MessagePage) => {
+        respond(p)
+        await fetched
+        await new Promise((r) => setTimeout(r, 0))
+      }
+      return { qc, finish }
+    }
+
+    /** 화면이 스레드를 보고 있는 상태 — 요청마다 counts 의 수를 차례로 준다. */
+    function observing(qc: QueryClient, counts: number[]) {
+      let calls = 0
+      const observer = new InfiniteQueryObserver(qc, {
+        queryKey: key,
+        queryFn: async () => page([withLike(counts[calls++])], null),
+        initialPageParam: undefined as string | undefined,
+        getNextPageParam: () => undefined,
+      })
+      return { calls: () => calls, unsubscribe: observer.subscribe(() => {}) }
+    }
+
+    it('다음 쪽을 받는 중에 온 리액션은 응답 뒤에도 한 번씩 남는다', async () => {
+      const { qc, resolve, settle } = fetchingLastPage(withLike(0))
+      like(qc)
+      like(qc)
+      resolve(page([reply(20)], null))
+      await settle()
+      expect(likes(qc)?.count).toBe(2)
+    })
+
+    it.each([
+      ['하나도 안 들었으면 모두', 1],
+      ['첫 번째까지 들었으면 두 번째만', 2],
+      ['모두 들었으면 아무것도', 3],
+    ])('다시 받은 응답에 리액션 둘이 %s 더한다', async (_name, inResponse) => {
+      const { qc, finish } = refetching()
+      like(qc)
+      like(qc)
+      await finish(page([withLike(inResponse)], null))
+      expect(likes(qc)?.count).toBe(3)
+    })
+
+    it('받는 중에 달았다 뺀 리액션은 응답 뒤에 원래 수로 남는다', async () => {
+      const { qc, finish } = refetching()
+      like(qc)
+      like(qc, 'removed')
+      await finish(page([withLike(1)], null))
+      expect(likes(qc)?.count).toBe(1)
+    })
+
+    it('내가 누른 리액션도 받던 응답에 덮이지 않는다', async () => {
+      const { qc, finish } = refetching()
+      patchReactionEverywhere(qc, 3, 10, { emoji: '👍', delta: 1, isMe: true })
+      await finish(page([withLike(1)], null))
+      expect(likes(qc)).toMatchObject({ count: 2, reacted: true })
+    })
+
+    it('내가 누른 리액션은 응답에 다른 사람 것만 더 들었어도 사라지지 않고, 이미 들었으면 두 번 세지 않는다', async () => {
+      const mine = { emoji: '👍', delta: 1, isMe: true } as const
+      const missing = refetching()
+      patchReactionEverywhere(missing.qc, 3, 10, mine)
+      await missing.finish(page([withLike(2)], null))
+      expect(likes(missing.qc)).toMatchObject({ count: 3, reacted: true })
+      const included = refetching()
+      patchReactionEverywhere(included.qc, 3, 10, mine)
+      await included.finish(page([withLike(3, true)], null))
+      expect(likes(included.qc)).toMatchObject({ count: 3, reacted: true })
+    })
+
+    it('이미 되돌린 내 리액션을 또 되돌려도 남의 것을 빼지 않는다', () => {
+      const qc = new QueryClient()
+      qc.setQueryData(key, cache(page([withLike(1)], null)))
+      patchReactionEverywhere(qc, 3, 10, { emoji: '👍', delta: -1, isMe: true })
+      expect(likes(qc)?.count).toBe(1)
+    })
+
+    it('첫 조회 중에 온 리액션은 응답에 들었는지 알 수 없어 다시 받은 값을 보인다', async () => {
+      const qc = new QueryClient()
+      const { calls, unsubscribe } = observing(qc, [1, 2])
+      like(qc)
+      like(qc)
+      await vi.waitFor(() => expect(likes(qc)?.count).toBe(2))
+      expect(calls()).toBe(2)
+      unsubscribe()
+    })
+
+    it('응답이 앞뒤 값과 다르면(그사이 다른 변화가 섞임) 서버 값을 다시 받는다', async () => {
+      const qc = new QueryClient()
+      qc.setQueryData(key, cache(page([withLike(1)], null)))
+      const { unsubscribe } = observing(qc, [5, 6])
+      expect(qc.getQueryState(key)!.fetchStatus).toBe('fetching')
+      like(qc)
+      await vi.waitFor(() => expect(likes(qc)?.count).toBe(6))
+      unsubscribe()
+    })
   })
 })

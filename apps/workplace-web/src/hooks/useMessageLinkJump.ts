@@ -1,18 +1,21 @@
 // 메시지 링크 열기(WP-1236) — 채널·DM 주소의 ?message 를 읽어 그 메시지까지 거슬러 올라가 가운데로 보이고 잠깐 강조한다.
 // 처음 들어올 때의 스크롤은 진입 앵커(useStickToBottom 의 initialAnchor = messageDomId)가 맡고, 같은 대화 안에서 다른 메시지 링크를
 // 누른 경우(화면이 다시 마운트되지 않는다)는 여기서 직접 스크롤한다. 한 번 처리하면 ?message 를 지워 새로고침에 다시 뛰지 않게 한다.
+import { type InfiniteData, type QueryClient, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
+import { messagingKeys } from '@/hooks/queries/messagingKeys'
 import type { EntryAnchor } from '@/lib/chatEntryAnchor'
 import { parseId } from '@/lib/historyParam'
 import { messageDomId, messageJumpStep } from '@/lib/messageLinkJump'
 import { revealMessageRow } from '@/lib/revealMessageRow'
+import type { MessagePage } from '@/types/messaging'
 
 /** 강조를 남겨 두는 시간(ms) — 눈이 찾아갈 만큼만. */
 const HIGHLIGHT_MS = 2500
-/** 스레드 답글을 기다리는 최대 시간(ms) — 스레드 칸이 답글을 받는 동안. 넘으면 찾을 수 없다고 알린다. */
+/** 스레드 칸이 답글을 끝까지 받은(또는 칸이 아직 열리지 않은) 뒤 행이 나타나기를 기다리는 시간(ms) — 넘으면 찾을 수 없다고 알린다. */
 const THREAD_WAIT_MS = 8000
 /** 스레드 칸 안을 다시 보는 간격(ms). */
 const THREAD_POLL_MS = 250
@@ -73,6 +76,16 @@ function findInThreadPanel(messageId: number): { panel: Element | null; row: HTM
   return { panel, row: panel?.querySelector<HTMLElement>(`[data-message-id="${messageId}"]`) ?? null }
 }
 
+/**
+ * 스레드 칸이 답글을 아직 다 받지 않았는가 — 받는 중·연결이 끊겨 멈춤·실패해 다시 시도를 기다림·뒤가 남음.
+ * 이때는 찾는 답글이 없는 것이 아니라 아직 오지 않은 것이다. 조회가 없으면(칸이 열리지 않음) false.
+ */
+function threadStillLoading(qc: QueryClient, rootId: number): boolean {
+  const state = qc.getQueryState<InfiniteData<MessagePage>>(messagingKeys.thread(rootId))
+  if (!state) return false
+  return state.fetchStatus !== 'idle' || state.status === 'error' || state.data?.pages.at(-1)?.nextCursor != null
+}
+
 /** 본 대화 목록(스레드 칸 밖)의 행 — 스레드 칸에도 루트가 같은 id 로 있을 수 있어 칸 안은 뺀다. */
 function findInMainList(messageId: number): HTMLElement | null {
   const rows = document.querySelectorAll<HTMLElement>(`[data-message-id="${messageId}"]`)
@@ -90,15 +103,19 @@ function highlight(el: HTMLElement): void {
 const NOT_FOUND = '메시지를 찾을 수 없어요 — 지워졌거나 너무 오래된 메시지예요'
 
 function useMessageLinkJump(older: OlderPages, renderKey: unknown): void {
+  const qc = useQueryClient()
   const [, setParams] = useSearchParams()
   const { messageId, threadRootId } = useMessageLinkTarget()
   const { hasNextPage, isFetchingNextPage, fetchNextPage, pages, loaded } = older
   // 같은 링크를 두 번 처리하지 않는다(?message 를 지우기 전 다시 그려질 때). ?message 가 지워지면 비워, 같은 링크를 다시 열면 또 간다.
   const handled = useRef<number | null>(null)
+  // 스레드 칸에서 찾던 답글 — 찾기 전에 칸을 닫으면 찾기도 그만둔다. 두면 답글을 본 목록에서 찾느라 앞 페이지를 거슬러 받는다(WP-3678).
+  const seekingInThread = useRef<number | null>(null)
 
   useEffect(() => {
     if (messageId == null) {
       handled.current = null
+      seekingInThread.current = null
       return
     }
     if (handled.current === messageId) return
@@ -116,6 +133,11 @@ function useMessageLinkJump(older: OlderPages, renderKey: unknown): void {
     // 스레드 답글 — 스레드 칸이 열려 있으면 칸 안에서 찾고(답글은 칸이 따로 받는다), 칸이 아직 없으면 본 목록에서 루트를 찾는다.
     // 루트가 첫 페이지보다 오래돼 칸이 열리지 않은 경우도 앞 페이지를 받아 루트를 찾으면 칸이 열린다(useOpenThread).
     const inThread = threadRootId != null
+    if (inThread) seekingInThread.current = messageId
+    else if (seekingInThread.current === messageId) {
+      finish()
+      return
+    }
     const thread = inThread ? findInThreadPanel(messageId) : null
     const waitForThread = !!thread?.panel || (inThread && findInMainList(threadRootId) != null)
     const el = inThread ? (thread?.row ?? null) : findInMainList(messageId)
@@ -143,13 +165,16 @@ function useMessageLinkJump(older: OlderPages, renderKey: unknown): void {
     }
     if (waitForThread) {
       // 답글은 스레드 칸이 따로 받아 이 화면이 다시 그려지지 않을 수 있다 — 칸 안을 잠깐씩 다시 본다. 끝내 없으면(지운 답글) 알린다.
-      const started = Date.now()
+      // 칸이 답글을 받는 동안은 시간을 세지 않는다 — 느린 연결에서 있는 답글을 없다고 하지 않게, 끝까지 받은 뒤에만 센다(WP-3678).
+      let started = Date.now()
       const timer = window.setInterval(() => {
         const row = findInThreadPanel(messageId).row
         if (row) {
           window.clearInterval(timer)
           highlight(row)
           finish()
+        } else if (threadRootId != null && threadStillLoading(qc, threadRootId)) {
+          started = Date.now()
         } else if (Date.now() - started >= THREAD_WAIT_MS) {
           window.clearInterval(timer)
           toast.error(NOT_FOUND)
@@ -158,5 +183,5 @@ function useMessageLinkJump(older: OlderPages, renderKey: unknown): void {
       }, THREAD_POLL_MS)
       return () => window.clearInterval(timer)
     }
-  }, [messageId, threadRootId, loaded, hasNextPage, isFetchingNextPage, fetchNextPage, pages, renderKey, setParams])
+  }, [messageId, threadRootId, loaded, hasNextPage, isFetchingNextPage, fetchNextPage, pages, renderKey, setParams, qc])
 }

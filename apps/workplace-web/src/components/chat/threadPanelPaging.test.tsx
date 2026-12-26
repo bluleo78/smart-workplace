@@ -6,6 +6,7 @@ import { useState } from 'react'
 import { describe, expect, it } from 'vitest'
 
 import { controlIntersection, spyScrollTo } from '@/test/kits/layout'
+import { controlOnline } from '@/test/offline'
 import { renderScreen, type ScreenUser } from '@/test/renderScreen'
 
 import { createMessage } from '../../../e2e/factories/messaging.factory'
@@ -50,6 +51,7 @@ function replyServer({ count = 120 } = {}) {
   )
   const gets: string[] = []
   const posts: string[] = []
+  const reads: number[] = []
   const state = {
     failCursor: null as string | null,
     failPost: false,
@@ -70,6 +72,10 @@ function replyServer({ count = 120 } = {}) {
       const hasMore = all.length > (page + 1) * 50
       return HttpResponse.json({ items: all.slice(page * 50, (page + 1) * 50), nextCursor: hasMore ? `c${page + 1}` : null, hasMore })
     }),
+    http.post(`${API}/messaging/messages/:root/thread/read`, ({ params }) => {
+      reads.push(Number(params.root))
+      return new HttpResponse(null, { status: 204 })
+    }),
     http.post(`${API}/messaging/channels/${CHANNEL_ID}/messages`, async ({ request }) => {
       const { body, parentMessageId } = (await request.json()) as { body: string; parentMessageId: number }
       posts.push(body)
@@ -82,14 +88,19 @@ function replyServer({ count = 120 } = {}) {
       return HttpResponse.json(saved, { status: 201 })
     }),
   ]
-  return { handlers, gets, posts, state, grow }
+  return { handlers, gets, posts, reads, state, grow }
 }
 
 /** 열린 스레드를 바꿀 수 있는 틀 — 화면에서처럼 패널은 key 없이 재사용된다. */
 function Host() {
   const [root, setRoot] = useState(ROOT)
+  // 채널 목록의 미읽음 수를 대신한다 — 남의 새 답글이 오면 오른다.
+  const [unread, setUnread] = useState(0)
   return (
     <>
+      <button type="button" onClick={() => setUnread((n) => n + 1)}>
+        남의 새 답글
+      </button>
       <button type="button" onClick={() => setRoot(OTHER_ROOT)}>
         다른 스레드 열기
       </button>
@@ -100,7 +111,7 @@ function Host() {
       <ThreadPanel
         channelId={CHANNEL_ID}
         channelName="일반"
-        parent={createMessage({ id: root, channelId: CHANNEL_ID, body: '부모글', deleted: root === DELETED_ROOT })}
+        parent={createMessage({ id: root, channelId: CHANNEL_ID, body: '부모글', unreadReplyCount: unread, deleted: root === DELETED_ROOT })}
         members={[]}
         me={ME}
         archived={false}
@@ -376,5 +387,76 @@ describe('ThreadPanel 답글 이어 받기 (WP-3678)', () => {
     await settle()
     page.release()
     await waitFor(() => expect(shownIds()).toEqual(Array.from({ length: 121 }, (_, i) => OTHER_ROOT + i + 1)))
+  })
+
+  it('앞 답글을 보낸 뒤 나머지를 받는 중에 다음 답글이 실패해도 앞 답글까지 이어 받는다', async () => {
+    const server = replyServer()
+    const page = gate()
+    const scrolled = spyScrollTo()
+    const { user } = open(server)
+    await firstPageShown()
+    server.state.holdCursor = { cursor: 'c1', wait: page.wait }
+    await send(user, '앞 답글')
+    await waitFor(() => expect(server.gets).toContain(`${ROOT}:c1`))
+
+    server.state.failPost = true
+    await send(user, '실패할 답글')
+    await waitFor(() => expect(server.posts).toHaveLength(2))
+    page.release()
+    await waitFor(() => expect(shownIds()).toEqual(range(1, 121)))
+    await waitFor(() => expect(scrolled).toHaveLength(1))
+  })
+
+  it('다른 스레드로 바꾸면 스크롤을 맨 위로 되돌린다', async () => {
+    const server = replyServer()
+    const scrolled = spyScrollTo()
+    open(server)
+    await firstPageShown()
+    expect(scrolled).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: '다른 스레드 열기' }))
+    await screen.findByTestId(`message-${OTHER_ROOT + 50}`)
+    expect(scrolled).toHaveLength(1)
+    expect(scrolled[0]).toContainElement(screen.getByRole('list', { name: '답글 목록' }))
+  })
+
+  it('뒤가 남은 동안 온 남의 답글은 읽음으로 보내지 않고, 끝까지 받으면 보낸다', async () => {
+    const server = replyServer()
+    const { io } = open(server)
+    await firstPageShown()
+    fireEvent.click(screen.getByRole('button', { name: '남의 새 답글' }))
+    await settle()
+    expect(server.reads).toEqual([])
+
+    await scrollToEnd(io, () => screen.getByTestId(`message-${ROOT + 100}`))
+    expect(server.reads).toEqual([])
+    await scrollToEnd(io, () => screen.getByTestId(`message-${ROOT + 120}`))
+    await waitFor(() => expect(server.reads).toEqual([ROOT]))
+  })
+
+  describe('연결이 끊긴 때', () => {
+    const { goOffline, goOnline } = controlOnline()
+
+    it('첫 조회 전에 보내고 바로 끊겨도, 다시 연결되면 보낸 답글까지 받는다', async () => {
+      const server = replyServer()
+      const first = gate()
+      const post = gate()
+      server.state.holdCursor = { cursor: '', wait: first.wait }
+      server.state.holdPost = post.wait
+      const scrolled = spyScrollTo()
+      const { user } = open(server)
+      await waitFor(() => expect(server.gets).toEqual([`${ROOT}:`]))
+      await send(user, '끊기기 전 답글')
+      await waitFor(() => expect(server.posts).toHaveLength(1))
+
+      goOffline()
+      post.release()
+      await settle()
+      expect(scrolled).toHaveLength(0)
+
+      first.release()
+      goOnline()
+      await waitFor(() => expect(shownIds()).toEqual(range(1, 121)))
+      await waitFor(() => expect(scrolled).toHaveLength(1))
+    })
   })
 })

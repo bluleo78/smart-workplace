@@ -74,16 +74,21 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
   // 지금 열린 스레드 — 앞 스레드의 전송이 늦게 끝나 지금 스레드의 이어 받기를 덮지 않게, 끝난 시점의 값을 본다.
   const openRootRef = useRef(parent.id)
   useLayoutEffect(() => {
+    if (openRootRef.current === parent.id) return
     openRootRef.current = parent.id
-  }, [parent.id])
+    // 패널은 key 없이 재사용돼 앞 스레드의 스크롤 자리가 남는다 — 맨 위로 되돌린다. 두면 그 자리가 목록 끝에 닿아 다음 쪽까지 저절로 받는다(WP-3678).
+    scrollEl?.scrollTo({ top: 0 })
+  }, [parent.id, scrollEl])
   // 답글 링크(?thread&message)로 열었는데 그 답글이 아직 없으면 보일 때까지 이어 받는다(WP-3678).
   const link = useMessageLinkTarget()
   const seeking = link.threadRootId === parent.id && link.messageId != null && !replies.some((m) => m.id === link.messageId)
-  useFetchAllPages(repliesQ, (catchingUp || seeking) && !sending)
+  // 연결이 끊겨 멈춘 조회(paused)가 있으면 기다린다 — 새로 받으면 멈춰 있던 목록 복구가 취소된다.
+  useFetchAllPages(repliesQ, (catchingUp || seeking) && !sending && repliesQ.fetchStatus !== 'paused')
 
   // 끝까지 받았으면 맨 아래(보낸 답글)로 한 번 내리고 이어 받기를 끝낸다 — 뒤가 새로 생겨도 저절로 받지 않는다(WP-3678).
-  // isFetching 도 본다: 첫 조회 전에 보내면 합성 쪽(뒤 없음) 다음에 복구 재조회가 오므로, 그 전에 내려 버리면 안 된다. 그 재조회가 실패한 때(isError)도 같다.
-  const caughtUp = catchingUp && !sending && data !== undefined && !repliesQ.isFetching && !repliesQ.isError && !hasNextPage
+  // 조회가 쉬는 때(idle)만 끝난 것으로 본다: 첫 조회 전에 보내면 합성 쪽(뒤 없음) 다음에 복구 재조회가 오므로, 그 전에 내려 버리면 안 된다.
+  // 연결이 끊겨 멈춘 재조회(paused)와 실패한 재조회(isError)도 아직 끝난 것이 아니다.
+  const caughtUp = catchingUp && !sending && data !== undefined && repliesQ.fetchStatus === 'idle' && !repliesQ.isError && !hasNextPage
   useLayoutEffect(() => {
     if (!caughtUp || !scrollEl) return
     scrollEl.scrollTo({ top: scrollEl.scrollHeight })
@@ -109,11 +114,16 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
 
   // 패널을 열 때 1회 + 열린 채 신호가 바뀔 때마다 읽음 처리한다 — 표시 답글 도달 수(replies.length)와
   // 내 미읽음 수(unreadReplyCount)가 따로 렌더로 도착해도(어느 순서든) 커버된다.
-   
+  // 연 뒤에 온 답글은 끝까지 받은 때만 읽음으로 본다 — 뒤가 남았으면 새 답글은 아직 화면에 없다. 끝까지 받으면 그때 처리한다(WP-3678).
   // 미읽음 수는 클로저 시점 값 그대로 전달한다(생략 ≤0·낙관적 bump·서버 호출·무효화는 훅 담당).
+  const allReceived = data !== undefined && !hasNextPage
+  const readOnOpenRef = useRef<number | null>(null)
   useEffect(() => {
-    if (canMarkRead) markThreadRead(parent.id, parent.unreadReplyCount)
-  }, [parent.id, replies.length, parent.unreadReplyCount, canMarkRead])
+    if (!canMarkRead) return
+    if (readOnOpenRef.current === parent.id && !allReceived) return
+    readOnOpenRef.current = parent.id
+    markThreadRead(parent.id, parent.unreadReplyCount)
+  }, [parent.id, replies.length, parent.unreadReplyCount, canMarkRead, allReceived])
 
   return (
     // 모바일: 채널 컬럼을 숨기고 전체폭(메일·연락처 상세와 같은 "목록 숨김 + 전체폭 상세" 규칙, WP-207).
@@ -242,10 +252,9 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
         blockedNotice={composerNotice}
         // 거절된 루트엔 다시 보내도 같은 400 이라 보내기를 막는다. 입력한 글은 남아 복사할 수 있다.
         sendDisabled={serverRejectedRoot}
-        onSend={(body, fileIds, driveFileIds) => {
-          // 앞 전송의 이어 받기는 버린다 — 이번 전송이 끝난 뒤 다시 켠다(WP-3678).
-          setCatchUpRoot(null)
-          return reply
+        // 앞 전송의 이어 받기(catchUpRoot)는 그대로 둔다 — 보내는 동안은 sending 이 멈추고, 이번 전송이 실패해도 앞 답글까지 이어 받는다(WP-3678).
+        onSend={(body, fileIds, driveFileIds) =>
+          reply
             .mutateAsync({
               body,
               fileIds,
@@ -254,7 +263,7 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
             .then((r) => {
               // 목록이 실패한 채로 보냈으면 목록에 남지 않는다(합성 행 막기) — 보낸 사실만 알린다(WP-3064 리뷰).
               if (repliesFailed) setSentUnconfirmed(true)
-              // 보내기 실패(catch)에는 켜지 않는다 — 나머지를 받지도 스크롤을 옮기지도 않는다(WP-3678).
+              // 보내기 실패(catch)에는 새로 켜지 않는다 — 나머지를 받지도 스크롤을 옮기지도 않는다(WP-3678).
               if (openRootRef.current === parent.id) setCatchUpRoot(parent.id)
               return r
             })
@@ -263,7 +272,7 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
               if (isThreadParentRejected(err)) setRejectedRootId(parent.id)
               throw err
             })
-        }}
+        }
       />
     </aside>
   )
