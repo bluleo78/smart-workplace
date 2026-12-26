@@ -5,10 +5,11 @@
 // 절 본문은 서로 구분되는 글로, 「API 토큰 발급」 본문의 **토큰 발급** 은 단추 이름 강조(data-help-active) 판정용이다.
 // 에이전트 상세의 「연결 방법」(WP-1507) E2E 용 「AI 에이전트 관리」 장(17장과 같은 주소 다섯)·자리표시 목록은 화면 테스트 키트(helpBundleKit)의
 // 것을 그대로 쓴다 — 외부 도구 연결 본문의 `{agent.username}` 명령 블록은 패널이 화면 값으로 채워 복사하는지(실제 클립보드) 본다.
-import { expect, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 
 import type { HelpChapter, HelpIndexChapter } from '../../src/components/help/helpBundle'
 import { helpChapterFixtures, helpIndexFixture, helpVarsFixture } from '../../src/test/kits/help/helpBundleKit'
+import { stableBox } from './wait'
 
 /** 키트의 AI 에이전트 관리 장 목차·장 파일 — 화면 테스트와 같은 절·본문. */
 const AGENTS_INDEX = helpIndexFixture.find((c) => c.chapter === 'agents')!
@@ -94,4 +95,25 @@ export async function mockHelpBundle(page: Page) {
 export async function openHelpPanel(page: Page) {
   await page.getByTestId('help-toggle').click()
   await expect(page.getByTestId('help-panel')).toBeVisible()
+}
+
+/** 도움말을 패널의 ✕ 로 닫는다 — 덮는 창 위에서는 「?」가 헤더로 들어가 가려질 수 있다. */
+export async function closeHelpPanel(page: Page) {
+  await page.getByTestId('help-close').click()
+  await expect(page.getByTestId('help-panel')).toBeHidden()
+}
+
+/** target 의 오른쪽 끝이 x 에 닿는다(±1px). */
+export async function expectRightEdge(target: Locator, x: () => Promise<number>) {
+  await expect
+    .poll(async () => {
+      const box = await stableBox(target)
+      return Math.abs(box.x + box.width - (await x()))
+    })
+    .toBeLessThanOrEqual(1)
+}
+
+/** target(도움말 옆으로 비켜선 창)의 오른쪽 끝이 도움말 왼쪽 끝과 맞닿는다(±1px). */
+export async function expectBesideHelp(target: Locator) {
+  await expectRightEdge(target, async () => (await stableBox(target.page().getByTestId('help-panel'))).x)
 }

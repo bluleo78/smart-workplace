@@ -1,6 +1,8 @@
 import { ExternalLink } from 'lucide-react'
+import { useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 
+import { useAiPanelAwareDialog } from '@/components/ai/useAiPanelAwareDialog'
 import { DriveUploadPanelHost } from '@/components/drive/upload/DriveUploadPanelHost'
 import { SidebarOpenerScope } from '@/components/layout/sidebar/SidebarOpenButton'
 import { MobileDetailCtx } from '@/components/mobile/MobileDetailContext'
@@ -12,6 +14,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { DialogOpenerProbe, noOtherDialogCovers, useDialogFocusRestore } from '@/hooks/useDialogFocusRestore'
+import { cn } from '@/lib/utils'
 
 import { DrivePage } from '../../pages/drive/DrivePage'
 
@@ -20,6 +23,8 @@ import { DrivePage } from '../../pages/drive/DrivePage'
  * 드라이브 엔진(DrivePage)을 임베드 모드로 재사용한다 — 폴더 탐색은 `?filesFolder`(드라이브 풀페이지 folderId 와 별도 키, push).
  * 열림은 호출부가 URL(`?files=1`)로 소유한다(WP-207). spaceId 는 연동 공간 보장(POST) 결과라 열린 직후 잠시 null 일 수 있다.
  * 폭이 부족한 작업은 "전체에서 열기"로 풀페이지에 넘긴다.
+ * 도움말·AI 옆 패널과는 공존한다(WP-3538) — 파일을 보며 사용법을 읽거나 AI 에 물을 수 있게, 패널 왼쪽으로 비켜서고
+ * 패널·「?」를 눌러도 닫히지 않는다. 서랍이 다시 붙지 않아 폴더·체크·필터·업로드가 그대로 남는다.
  */
 export function DriveSpaceDrawer({
   open,
@@ -35,16 +40,31 @@ export function DriveSpaceDrawer({
   onClose: () => void
 }) {
   const navigate = useNavigate()
-  // WP-3563: SheetTrigger 없이 open 상태로 열어 Radix 기본 닫힘 복원(triggerRef)이 비어 있다 — 연 단추를 직접 잡아 두고 돌려준다.
+  // WP-3563: SheetTrigger 없이 open 상태로 열어 Radix 기본 닫힘 복원(triggerRef)이 비어 있다. 연 단추로는 useAiPanelAwareDialog 가 먼저 돌려주고
+  // (포커스가 이미 다른 대화상자에 있으면 돌려주지 않는다), 여기 것은 그 훅이 연 요소를 못 잡았거나 그 요소가 사라진 경우의 예비다(WP-3538).
   const focusRestore = useDialogFocusRestore(undefined, undefined, noOtherDialogCovers)
+  const aiAware = useAiPanelAwareDialog({
+    open,
+    size: 'drawer',
+    avoidHelp: true,
+    handlers: { onOpenAutoFocus: focusRestore.onOpenAutoFocus, onCloseAutoFocus: focusRestore.onCloseAutoFocus },
+  })
+  // 서랍은 옆 패널 폭을 끄는 동안 계속 다시 그려진다 — 본문 요소를 고정해 파일 목록까지 다시 그리지 않게 한다.
+  const drive = useMemo(() => (spaceId != null ? <DrivePage spaceId={spaceId} /> : null), [spaceId])
   return (
-    <Sheet open={open} onOpenChange={(o) => { if (!o) onClose() }}>
+    <Sheet open={open} onOpenChange={(o) => { if (!o) onClose() }} modal={aiAware.modal}>
+      {/* non-modal 에선 Radix 가 오버레이를 그리지 않아, 페이지 영역만 덮는 dim 을 직접 둔다(패널 쪽은 비움). */}
+      {aiAware.overlay}
       <SheetContent
         side="right"
-        className="flex w-full flex-col gap-0 p-0 sm:max-w-[32rem]"
+        className={cn(
+          'flex w-full flex-col gap-0 p-0 sm:max-w-[32rem]',
+          aiAware.contentClassName,
+          // 비켜선 동안에는 패널이 차지하고 남은 폭을 넘지 않는다 — 넘으면 서랍 왼쪽이 화면 밖으로 잘린다.
+          !aiAware.modal && 'lg:max-w-[min(32rem,calc(100%-var(--right-dock-width)))]',
+        )}
         data-testid="drive-space-drawer"
-        onOpenAutoFocus={focusRestore.onOpenAutoFocus}
-        onCloseAutoFocus={focusRestore.onCloseAutoFocus}
+        {...aiAware.contentProps}
       >
         {/* 서랍 안으로 초점이 옮겨 가기 전에 연 요소를 잡는다(ui/DialogContent 와 같다). */}
         <DialogOpenerProbe onMount={focusRestore.captureOpener} />
@@ -82,13 +102,11 @@ export function DriveSpaceDrawer({
           {/* 숨긴 대화 메뉴를 여는 버튼도 채널 헤더에만 둔다(WP-3398). */}
           <SidebarOpenerScope>
             <MobileDetailCtx.Provider value={null}>
-              {spaceId != null ? (
-                <DrivePage spaceId={spaceId} />
-              ) : failed ? (
+              {drive ?? (failed ? (
                 <p data-testid="drive-drawer-error" className="p-4 text-sm text-destructive">파일 공간을 불러오지 못했습니다.</p>
               ) : (
                 <p data-testid="drive-drawer-loading" className="p-4 text-sm text-muted-foreground">불러오는 중…</p>
-              )}
+              ))}
             </MobileDetailCtx.Provider>
           </SidebarOpenerScope>
         </div>

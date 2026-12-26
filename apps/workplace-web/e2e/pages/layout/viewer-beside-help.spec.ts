@@ -5,7 +5,7 @@ import type { Locator, Page } from '@playwright/test'
 
 import { type DriveStubFile, stubDriveFiles } from '../../fixtures/drive-mock'
 import { expect, test } from '../../fixtures/auth.fixture'
-import { mockHelpBundle, openHelpPanel } from '../../fixtures/help-bundle-mock'
+import { closeHelpPanel, expectBesideHelp, mockHelpBundle, openHelpPanel } from '../../fixtures/help-bundle-mock'
 import { stubMailWithAttachments } from '../../fixtures/mail-viewer-mock'
 import { expectOnTop } from '../../fixtures/mobile.fixture'
 import { expectPdfPageVisible } from '../../fixtures/pdf'
@@ -36,21 +36,10 @@ async function openPreview(page: Page, name = TEXT_FILES[0].name) {
 
 const viewer = (page: Page) => page.getByTestId('attachment-viewer')
 
-/** 도움말을 패널의 ✕ 로 닫는다 — 미리 보기 위에서는 「?」가 헤더로 들어가 가려질 수 있다. */
+/** 도움말을 닫고 상단 가운데 틀이 자리를 잡을 때까지 기다린다. */
 async function closeHelp(page: Page) {
-  await page.getByTestId('help-close').click()
-  await expect(page.getByTestId('help-panel')).toBeHidden()
+  await closeHelpPanel(page)
   await settleTopCenter(page)
-}
-
-/** 미리 보기 오른쪽 끝이 도움말 왼쪽 끝과 맞닿는다(±1px). */
-async function expectBeside(page: Page) {
-  await expect
-    .poll(async () => {
-      const box = await stableBox(viewer(page))
-      return Math.abs(box.x + box.width - (await stableBox(page.getByTestId('help-panel'))).x)
-    })
-    .toBeLessThanOrEqual(1)
 }
 
 /** 도움말 폭 손잡이를 가로로 dx 만큼 끈다. */
@@ -84,7 +73,7 @@ test.describe('도움말 옆의 첨부 미리 보기 배치(WP-3507)', { tag: '@
       await viewer(page).evaluate((el) => el.setAttribute('data-e2e-kept', ''))
       await openHelpPanel(page)
       await expect(viewer(page)).toBeVisible()
-      await expectBeside(page)
+      await expectBesideHelp(viewer(page))
       await expect(page.locator('[data-ai-cover-title]')).toHaveAttribute('data-ai-cover-title', '')
       await closeHelp(page)
       await expectFullWidth(page)
@@ -122,7 +111,7 @@ test.describe('도움말 옆의 첨부 미리 보기 조작(WP-3507)', { tag: '@
     await gotoDrive(page)
     await openPreview(page)
     await openHelpPanel(page)
-    await expectBeside(page)
+    await expectBesideHelp(viewer(page))
     const right = async (target: Locator) => {
       const box = await stableBox(target)
       return box.x + box.width
@@ -131,7 +120,7 @@ test.describe('도움말 옆의 첨부 미리 보기 조작(WP-3507)', { tag: '@
     await dragHelpHandle(page, -80)
     // 실제로 움직인 것까지 본다 — 「맞닿음」만 보면 손잡이가 듣지 않아도 통과한다.
     await expect.poll(async () => Math.abs(before - (await right(viewer(page))) - 80)).toBeLessThanOrEqual(2)
-    await expectBeside(page)
+    await expectBesideHelp(viewer(page))
     await expect(viewer(page)).toBeVisible()
   })
 
@@ -140,7 +129,7 @@ test.describe('도움말 옆의 첨부 미리 보기 조작(WP-3507)', { tag: '@
     await openPreview(page)
     await expect(page.getByTestId('preview-body')).toContainText('첫째 파일')
     await openHelpPanel(page)
-    await expectBeside(page)
+    await expectBesideHelp(viewer(page))
     await closeHelp(page)
     // 포커스는 다음 프레임에 돌아온다 — 직접 누르거나 focus() 하지 않는다(그것이 판정 대상이다).
     await expect.poll(() => viewer(page).evaluate((el) => el.contains(document.activeElement))).toBe(true)
@@ -152,7 +141,7 @@ test.describe('도움말 옆의 첨부 미리 보기 조작(WP-3507)', { tag: '@
     await gotoDrive(page, { width: 1024 })
     await openPreview(page)
     await openHelpPanel(page)
-    await expectBeside(page)
+    await expectBesideHelp(viewer(page))
     // 제목 글자는 포커스를 받지 않는 곳 — 누른 자리의 포커스 가능 조상이 없으면 브라우저는 포커스를 body 로 떨어뜨린다.
     await page.getByTestId('help-panel-header').getByRole('heading').click()
     await page.keyboard.press('Escape')
@@ -185,7 +174,7 @@ test.describe('메일 쓰기 창을 연 채 보는 첨부 미리 보기(WP-3630)
   test('도움말을 열어도 쓰기 창이 도움말을 가리지 않고, 닫으면 쓰던 내용 그대로 돌아온다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
     await openWhileComposing(page)
     await openHelpPanel(page)
-    await expectBeside(page)
+    await expectBesideHelp(viewer(page))
     // 쓰기 창이 있던 자리(도움말 아래쪽)의 맨 위가 도움말이다.
     const help = await stableBox(page.getByTestId('help-panel'))
     const hit = await page.evaluate(
@@ -223,7 +212,7 @@ test.describe('터치로 쓰는 도움말 옆의 첨부 미리 보기(WP-3507)',
     await gotoDrive(page, { width: 1024 })
     await openPreview(page)
     await openHelpPanel(page)
-    await expectBeside(page)
+    await expectBesideHelp(viewer(page))
     // 드라이브 주소에는 장이 없어 목차가 보인다 — 항목을 누르면 목차가 본문으로 바뀌며 누른 단추가 사라진다.
     await page.getByTestId('help-toc').getByRole('button', { name: '홈', exact: true }).tap()
     await expect(page.getByTestId('help-toc')).toHaveCount(0)
@@ -304,7 +293,7 @@ test('PDF 를 보던 중 도움말을 열고 닫아도 화면 위쪽 선이 같�
   }
 
   await openHelpPanel(page)
-  await expectBeside(page)
+  await expectBesideHelp(viewer(page))
   await expectSameLine((width) => width < before.width - 100)
   await closeHelp(page)
   await expectSameLine((width) => width === before.width)
@@ -324,7 +313,7 @@ async function clampAtDocumentEnd(page: Page) {
   const before = await scrollToThirdPageMiddle(page)
 
   await openHelpPanel(page)
-  await expectBeside(page)
+  await expectBesideHelp(viewer(page))
   await expect.poll(async () => (await pdfTopLine(page)).width).toBeLessThan(before.width - 100)
   await settleTopCenter(page)
   // 실제로 끝에 걸렸다 — 같은 자리를 지킬 수 없어야 아래 판정이 뜻이 있다.

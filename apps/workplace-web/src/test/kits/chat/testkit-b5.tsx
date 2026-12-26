@@ -4,7 +4,7 @@
 // renderScreen 으로 띄운다. 실시간 SSE 는 앱 셸(AppLayout)이 구독하므로, 같은 구독(useEventStream)과 연결 상태 컨텍스트만
 // 작은 호스트(ChatStreamHost)로 세워 프레임 → 캐시 → 화면을 브라우저 없이 본다.
 import { http, HttpResponse, type RequestHandler } from "msw";
-import { type ComponentType, type ReactNode, useMemo } from "react";
+import { type ComponentType, Fragment, type ReactNode, useMemo } from "react";
 import { Route, Routes, useParams } from "react-router-dom";
 
 import { setAccessToken } from "@/api/client";
@@ -65,7 +65,12 @@ function KeyedByParam({
 }
 
 /** App.tsx 의 /chat 라우트 묶음과 같은 모양 — 레이아웃(사이드바) 아래 채널·DM·새 메시지·스레드 인박스. */
-export function ChatRoutes() {
+export function ChatRoutes({
+  frame: Frame = Fragment,
+}: {
+  /** 라우트를 감싸는 셸 조각 — 도움말 「?」·도킹 칸처럼 HelpPanelProvider 안에 있어야 하는 것이 필요한 테스트만 준다(WP-3538). */
+  frame?: ComponentType<{ children: ReactNode }>;
+} = {}) {
   return (
     // 첨부 뷰어가 AI 패널 상태(useAiPanelAwareDialog)를 읽으므로 앱 셸처럼 AI 어시스턴트 상태만 세운다(단축키 끔).
     <AIAssistantProvider hotkeysEnabled={false}>
@@ -75,6 +80,7 @@ export function ChatRoutes() {
       <HelpPanelProvider>
       <ChatStreamHost>
         <RouteTitle />
+        <Frame>
         <Routes>
           <Route path="/chat" element={<ChatModuleLayout />}>
             <Route index element={<ChannelListPage />} />
@@ -93,6 +99,7 @@ export function ChatRoutes() {
           {/* 채팅 밖으로 나가는 이동(드라이브·캘린더 등)은 도착 주소만 본다. */}
           <Route path="*" element={<div data-testid="outside-chat" />} />
         </Routes>
+        </Frame>
       </ChatStreamHost>
       </HelpPanelProvider>
       {/* 앱 셸(AppLayout)처럼 떠 있는 업로드 패널 호스트도 둔다 — 드로워 안쪽 호스트와 하나만 보이는지 함께 본다. */}
@@ -233,6 +240,8 @@ type RenderChatOptions = ChatData & {
   handlers?: RequestHandler[];
   /** 통합 SSE — 기본은 열린 채 아무 프레임도 없는 스트림. 프레임을 밀거나 끊김을 보려면 넘긴다. */
   events?: RequestHandler;
+  /** ChatRoutes 의 frame 그대로. */
+  frame?: ComponentType<{ children: ReactNode }>;
   auth?: Parameters<typeof renderScreen>[1] extends infer O
     ? O extends { auth?: infer A }
       ? A
@@ -243,11 +252,11 @@ type RenderChatOptions = ChatData & {
 /** 채팅 라우트를 path 로 띄운다 — 화면 데이터는 ChatData, 덮어쓸 응답은 handlers. */
 export function renderChat(
   path: string,
-  { handlers = [], events, auth, ...data }: RenderChatOptions = {},
+  { handlers = [], events, auth, frame, ...data }: RenderChatOptions = {},
 ) {
   // SSE 구독은 메모리 access 토큰이 있어야 연결한다(renderPage 에선 AuthProvider 가 refresh 로 넣는다).
   setAccessToken("test-access-token");
-  return renderScreen(<ChatRoutes />, {
+  return renderScreen(<ChatRoutes frame={frame} />, {
     path,
     auth,
     handlers: [

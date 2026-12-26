@@ -150,7 +150,7 @@ export function focusOpenedFrom(el: HTMLElement): boolean {
 }
 
 /** 지금 열려 있는 대화상자(대화상자·확인창). 닫히는 중(퇴장 애니메이션, data-state=closed)인 것은 뺀다. */
-const OPEN_DIALOGS = '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]';
+export const OPEN_DIALOGS = '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]';
 
 /**
  * 돌려줄지 — 연 요소 밖에 다른 대화상자가 열려 있으면 돌려주지 않는다. 시트가 닫혀서가 아니라 폭 전환(휴대폰 ↔ 데스크톱)으로

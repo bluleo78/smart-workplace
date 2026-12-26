@@ -505,6 +505,20 @@ describe('단축키 Ctrl+\\', () => {
     pressBackslash({ ctrlKey: true })
     expect(mode()).toBe('hidden')
   })
+
+  // WP-3538: 옆 패널과 공존하는 창(파일 서랍)은 도움말이 열리면 aria-modal 이 없다 — 표식으로 가린 것을 안다.
+  it('옆 패널과 공존하는 창이 떠 있는 동안에는 듣지 않는다', () => {
+    renderApp()
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    dialog.setAttribute('data-beside-panels', '')
+    document.body.append(dialog)
+    pressBackslash({ ctrlKey: true })
+    expect(mode()).toBe('pinned')
+    dialog.remove()
+    pressBackslash({ ctrlKey: true })
+    expect(mode()).toBe('hidden')
+  })
 })
 
 // 전체 화면 AI 는 메뉴까지 덮는다 — 보이지 않는 메뉴가 접힌 채 저장되지 않게 한다. 옆 패널은 메뉴를 가리지 않는다.
