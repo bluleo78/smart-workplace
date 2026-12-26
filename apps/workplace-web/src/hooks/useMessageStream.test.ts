@@ -135,22 +135,21 @@ describe('handleMessagingEvent — messaging.message.read (DM 읽음 표시)', (
   })
 })
 
+/** 채널 3·DM 9 가 든 목록을 받아 둔 캐시와, 무효화 호출을 보는 spy — 아래 두 묶음이 함께 쓴다. */
+const setup = () => {
+  const qc = new QueryClient()
+  qc.setQueryData(messagingKeys.channels(), [{ id: 3, kind: 'CHANNEL', name: 'general' }])
+  qc.setQueryData(messagingKeys.dms(), [{ id: 9, participants: [], lastMessageAt: null, unreadCount: 0 }])
+  const spy = vi.spyOn(qc, 'invalidateQueries')
+  const invalidated = () => spy.mock.calls.map((c) => JSON.stringify(c[0]?.queryKey))
+  return { qc, spy, invalidated }
+}
+const created = (channelId: number, parentMessageId: number | null = null) =>
+  ({ id: 100, channelId, parentMessageId, authorId: 2, body: 'hi' }) as unknown as MessageResponse
+
 // WP-1663: 메시지 이벤트마다 채널·DM 목록을 모두 다시 받지 않는다 — 메시지가 속한 대화가 받아 둔 목록 중 어디에 있는지로
 // 그 목록만 다시 받는다. 어느 목록에도 없으면(새 DM·막 들어간 채널·목록을 아직 안 받음) 둘 다 다시 받는다.
 describe('handleMessagingEvent — 대화 종류에 맞는 목록만 다시 받기', () => {
-  const channel = { id: 3, kind: 'CHANNEL', name: 'general' }
-  const dm = { id: 9, participants: [], lastMessageAt: null, unreadCount: 0 }
-  const setup = () => {
-    const qc = new QueryClient()
-    qc.setQueryData(messagingKeys.channels(), [channel])
-    qc.setQueryData(messagingKeys.dms(), [dm])
-    const spy = vi.spyOn(qc, 'invalidateQueries')
-    const invalidated = () => spy.mock.calls.map((c) => JSON.stringify(c[0]?.queryKey))
-    return { qc, invalidated }
-  }
-  const created = (channelId: number) =>
-    ({ id: 100, channelId, parentMessageId: null, authorId: 2, body: 'hi' }) as unknown as MessageResponse
-
   it('채널 메시지 생성은 채널 목록만 다시 받는다', () => {
     const { qc, invalidated } = setup()
     handleMessagingEvent(qc, 'messaging.message.created', created(3), 1)
@@ -184,4 +183,42 @@ describe('handleMessagingEvent — 대화 종류에 맞는 목록만 다시 받�
       expect(invalidated(), ev).not.toContain(JSON.stringify(messagingKeys.dms()))
     }
   })
+})
+
+// WP-3632: 홈 「대화」 위젯의 요약(['messaging-summary'])은 마지막 메시지·안 읽음을 담으므로 목록을 다시 받는 이벤트마다 함께 무효화한다.
+// 요약은 채널·DM 을 함께 담아 대화 종류를 가리지 않는다.
+describe('handleMessagingEvent — 홈 대화 요약(WP-3632)', () => {
+  const summary = { queryKey: ['messaging-summary'], exact: true }
+  const run = (eventName: string, data: unknown) => {
+    const { qc, spy } = setup()
+    handleMessagingEvent(qc, eventName, data, 1)
+    return spy
+  }
+
+  const invalidates: [string, string, unknown][] = [
+    ['최상위 메시지 생성', 'messaging.message.created', created(3)],
+    ['답글 생성', 'messaging.message.created', created(3, 50)],
+    ['수정', 'messaging.message.updated', { channelId: 3, id: 5, body: 'x', mentions: [], editedAt: null }],
+    ['삭제', 'messaging.message.deleted', { channelId: 3, id: 5 }],
+    ['본인 읽음', 'messaging.message.read', { channelId: 3, userId: 1, lastReadMessageId: 5 }],
+    ['DM 목록에 있는 대화의 생성', 'messaging.message.created', created(9)],
+    ['어느 목록에도 없는 대화의 생성', 'messaging.message.created', created(42)],
+  ]
+  for (const [name, eventName, data] of invalidates) {
+    it(`${name} — 요약을 무효화한다`, () => {
+      expect(run(eventName, data)).toHaveBeenCalledWith(summary)
+    })
+  }
+
+  const ignores: [string, string, unknown][] = [
+    ['다른 사람 읽음', 'messaging.message.read', { channelId: 3, userId: 2, lastReadMessageId: 5 }],
+    ['반응 추가', 'messaging.reaction.added', { channelId: 3, messageId: 5, emoji: '👍', userId: 2 }],
+    ['링크 미리보기', 'messaging.message.link-previews', { channelId: 3, id: 5, linkPreviews: [] }],
+    ['AI 진행', 'messaging.message.progress', { channelId: 3, streamId: 's', agentName: 'AI', phase: 'tool', steps: [] }],
+  ]
+  for (const [name, eventName, data] of ignores) {
+    it(`${name} — 요약을 무효화하지 않는다`, () => {
+      expect(run(eventName, data)).not.toHaveBeenCalledWith(summary)
+    })
+  }
 })

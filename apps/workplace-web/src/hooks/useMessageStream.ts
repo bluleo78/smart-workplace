@@ -85,6 +85,8 @@ export function patchMessage(
 // 다만 그 대화가 속한 목록만 다시 받는다(WP-1663) — 메시지마다 채널·DM 목록을 모두 다시 받으면 활발한 대화에서
 // 요청이 이벤트 수만큼 두 배로 는다. 이벤트에는 대화 종류가 없어 받아 둔 목록에서 그 id 를 찾는다. 어느 목록에도 없으면
 // (새 DM·막 들어간 채널·목록을 아직 안 받음) 어느 쪽인지 모르므로 둘 다 다시 받는다.
+// 홈 「대화」 요약(WP-3632)은 채널·DM 을 함께 담으므로 종류를 가리지 않고 늘 무효화한다. 요약을 쓰는 곳은 홈 위젯뿐이라
+// 홈이 열려 있을 때만 다시 받고, 그 밖의 화면에서는 낡음 표시만 남아 요청이 늘지 않는다.
 function invalidateLists(qc: QueryClient, channelId: number) {
   const inChannels = qc.getQueryData<ChannelResponse[]>(messagingKeys.channels())?.some((c) => c.id === channelId) ?? false;
   // 채널 목록에서 찾았으면 DM 목록은 볼 필요가 없다(흔한 경우).
@@ -92,6 +94,7 @@ function invalidateLists(qc: QueryClient, channelId: number) {
   // DM 이라고 확인된 때만 채널 목록을, 채널이라고 확인된 때만 DM 목록을 건너뛴다.
   if (!inDms) qc.invalidateQueries({ queryKey: messagingKeys.channels() });
   if (!inChannels) qc.invalidateQueries({ queryKey: messagingKeys.dms() });
+  qc.invalidateQueries({ queryKey: ['messaging-summary'], exact: true });
 }
 
 // 스레드 답글을 thread 캐시 끝(ASC)에 append. 미오픈 스레드면 no-op(열 때 refetch).

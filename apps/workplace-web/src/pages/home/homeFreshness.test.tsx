@@ -2,14 +2,16 @@
 // E2E 에서 옮김 — e2e/pages/home.spec.ts (동기화 후 안 읽은 메일 위젯 #444, 메일 읽음 후 회신 필요 KPI #474).
 // 홈 → 메일 → 홈 은 여러 화면을 넘나드는 흐름이라 renderPage 로 띄운다. 쿼리 캐시가 이어져야(풀 리로드 금지) 무효화만이 재조회를 만든다 —
 // 홈 요약 쿼리는 staleTime 30초라, 무효화가 없으면 복귀해도 옛 값이 남는다.
+// 마지막 묶음은 홈을 열어 둔 채 메시징 SSE 프레임이 와도 「대화」 위젯이 새로고침 없이 바뀌는지(WP-3632) 본다 — 앱 셸이 SSE 를 구독한다.
 import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { expect, test } from 'vitest'
+import { describe, expect, test } from 'vitest'
 
 import { dashboardServer, layout, mail as baseMail, widgetHandlers } from '@/test/kits/home/dashboardKit-b1'
 import { mailBaseHandlers } from '@/test/kits/mail/testkit-b4'
+import { controllableEvents } from '@/test/kits/projects/issueDetailEvents'
 import { PAGE_LOAD_TIMEOUT, renderPage } from '@/test/renderPage'
-import type { MailSummary } from '@/types/dashboard'
+import type { MailSummary, MessagingSummary } from '@/types/dashboard'
 
 import { detail as mailDetail, summary as mailRow } from '../../../e2e/factories/mail.factory'
 
@@ -119,4 +121,82 @@ test('안 읽은 메일 위젯 행 클릭 → 해당 메일 상세가 열린다 
   await waitFor(() => expect(location()).toBe('/mail/1?messageId=100'))
   const detail = await screen.findByTestId('mail-detail')
   expect(detail).toHaveTextContent('월간 보고서')
+})
+
+describe('홈을 열어 둔 채 오는 메시징 이벤트 — 「대화」 위젯 (WP-3632)', () => {
+  /** 최근 채널 대화 1건짜리 요약 — 마지막 메시지 미리보기와 안 읽은 대화 수만 바꿔 쓴다. */
+  const conversations = (preview: string, unread: number): MessagingSummary => ({
+    unreadConversationCount: unread,
+    needsReplyCount: 0,
+    aiAttentionCount: 0,
+    attentionCount: unread,
+    recent: [
+      {
+        kind: 'CHANNEL', conversationId: 1, label: '#dev', lastAuthorName: '박서연', lastMessagePreview: preview,
+        lastMessageAt: new Date().toISOString(), unreadCount: unread, mentioned: false, needsReply: false, newThreadReplyCount: 0, aiReason: null,
+      },
+    ],
+  })
+
+  /** 대화 위젯만 둔 홈을 띄운다. 요약 응답은 server 를 고쳐 바꾸고, 프레임은 events.push 로 밀어 넣는다. */
+  async function openHome(initial: MessagingSummary) {
+    const server = { summary: initial, failing: false }
+    const events = controllableEvents()
+    renderPage('/', {
+      handlers: [
+        // widgetHandlers 의 빈 요약보다 앞에 둬야 이 핸들러가 답한다.
+        http.get('/api/v1/me/messaging-summary', () => {
+          return server.failing ? HttpResponse.json({ message: '서버 오류' }, { status: 500 }) : HttpResponse.json(server.summary)
+        }),
+        events.handler,
+        ...dashboardServer(layout(['recent_chats'])).handlers,
+        ...widgetHandlers(),
+      ],
+    })
+    const widget = () => screen.getByTestId('dash-chat')
+    await screen.findByTestId('dash-chat', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    return { server, events, widget }
+  }
+
+  const frame = (event: string, data: object) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
+  const createdFrame = frame('messaging.message.created', { id: 100, channelId: 1, parentMessageId: null, authorId: 2, authorName: '박서연', body: '새 메시지' })
+
+  test('홈을 열어 둔 채 새 메시지가 오면 대화 위젯의 미리보기와 안 읽음 수가 바뀐다', async () => {
+    const { server, events, widget } = await openHome(conversations('옛 메시지', 0))
+    expect(widget()).toHaveTextContent('안 읽음 0')
+    expect(widget()).toHaveTextContent('옛 메시지')
+
+    server.summary = conversations('새 메시지', 1)
+    await events.push(createdFrame)
+
+    await waitFor(() => expect(widget()).toHaveTextContent('안 읽음 1'))
+    expect(widget()).toHaveTextContent('새 메시지')
+    expect(widget()).not.toHaveTextContent('옛 메시지')
+  })
+
+  test('홈을 열어 둔 채 메시지가 지워지면 그 내용이 대화 위젯에서 사라진다', async () => {
+    const { server, events, widget } = await openHome(conversations('지울 메시지', 0))
+    expect(widget()).toHaveTextContent('지울 메시지')
+
+    server.summary = conversations('앞 메시지', 0)
+    await events.push(frame('messaging.message.deleted', { channelId: 1, id: 100 }))
+
+    await waitFor(() => expect(widget()).not.toHaveTextContent('지울 메시지'))
+    expect(widget()).toHaveTextContent('앞 메시지')
+  })
+
+  test('다시 받기가 실패하면 안내를 보이고 다음 이벤트가 성공하면 돌아온다', async () => {
+    const { server, events, widget } = await openHome(conversations('앞 내용', 0))
+
+    // 재조회 실패는 홈 위젯 공통 규칙대로 안내를 보인다 — 낡은(지워졌을 수 있는) 내용을 표시 없이 남기지 않는다.
+    server.failing = true
+    await events.push(createdFrame)
+    expect(await screen.findByTestId('dash-chat-error')).toBeInTheDocument()
+
+    server.failing = false
+    server.summary = conversations('새 메시지', 1)
+    await events.push(createdFrame)
+    await waitFor(() => expect(widget()).toHaveTextContent('새 메시지'))
+    expect(screen.queryByTestId('dash-chat-error')).not.toBeInTheDocument()
+  })
 })
