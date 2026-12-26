@@ -72,6 +72,8 @@ UI primitive 는 shadcn/ui (new-york) 로 추가하며, 그 기반은 **Radix UI
 
 > 이슈 트래커가 핵심이라 데이터 테이블 a11y 가 비교적 성숙하다. shadcn 기본 `Table` 에는 없던 정렬 기능을 `SortableHeader` 헬퍼로 추가하며 `aria-sort` 표준값(`ascending`/`descending`/`none`)을 부착했다(이슈 #80). 헤더 영역 전체가 `<button>` 이라 Enter/Space 로도 정렬을 토글할 수 있다.
 
+> **전환 단추의 이름은 고정한다(WP-3707)**: `aria-pressed` 를 붙인 단추는 켜짐·꺼짐에 같은 이름을 쓴다(예: 「즐겨찾기」). 이름까지 「즐겨찾기 해제」로 바꾸면 「해제, 눌림」으로 읽혀 상태가 반대로 들린다. 이름으로 할 일을 말해야 하면(예: `PasswordInput` 의 보기/숨기기) `aria-pressed` 를 붙이지 않는다. 툴팁(`title`)은 할 일(「즐겨찾기 빼기」)을 말해도 된다 — 이름과 눌림 뒤에 보조 설명으로 읽힌다.
+
 ---
 
 ## E. ARIA 부족 항목 (현재 문제점)

@@ -85,8 +85,8 @@ export const ContactRow = memo(function ContactRow({
       <button
         type="button"
         data-testid={`contact-fav-${c.type}-${c.id}`}
-        // 행마다 반복되는 버튼이라 연락처 이름을 넣는다(WP-923). 상태는 aria-pressed 와 문구가 함께 전한다.
-        aria-label={`${c.name} ${c.isFavorite ? '즐겨찾기 해제' : '즐겨찾기 추가'}`}
+        // 행마다 반복되는 버튼이라 연락처 이름을 넣는다(WP-923). 이름은 늘 같고 상태는 aria-pressed 가 말한다(WP-3707).
+        aria-label={`${c.name} 즐겨찾기`}
         aria-pressed={c.isFavorite}
         aria-disabled={favoritePending}
         onClick={() => {

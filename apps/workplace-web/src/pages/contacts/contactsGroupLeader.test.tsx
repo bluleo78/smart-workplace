@@ -73,9 +73,11 @@ test('관리자는 구성원 행에서 리더로 지정(PUT)·해제(DELETE)하�
   ]
   renderPage('/contacts?group=10', { handlers: handlers(extra), roles: ADMIN })
   const make = await screen.findByTestId('group-member-leader-toggle-2', {}, { timeout: PAGE_LOAD_TIMEOUT })
-  expect(make).toHaveAccessibleName('이개발 리더로 지정')
+  expect(make).toHaveAccessibleName('이개발 리더')
+  expect(make).toHaveAttribute('aria-pressed', 'false')
   const unset = screen.getByTestId('group-member-leader-toggle-3')
-  expect(unset).toHaveAccessibleName('박리더 리더 해제')
+  expect(unset).toHaveAccessibleName('박리더 리더')
+  expect(unset).toHaveAttribute('aria-pressed', 'true')
   expect(screen.queryByTestId('group-member-leader-toggle-9')).not.toBeInTheDocument()
 
   fireEvent.click(make)
@@ -137,16 +139,16 @@ test('지정하면 응답대로 바로 바뀌고, 그룹을 다시 읽을 때까
   ]
   const crown = await openCrown(extra)
   fireEvent.click(crown)
-  // 응답으로 이름은 바로 바뀌지만 다시 읽는 중이다 — 이때 누른 것은 무시한다.
+  // 응답으로 눌림은 바로 바뀌지만 다시 읽는 중이다 — 이때 누른 것은 무시한다.
   await screen.findByText('리더로 지정했습니다')
-  await waitFor(() => expect(crown).toHaveAccessibleName('이개발 리더 해제'))
+  await waitFor(() => expect(crown).toHaveAttribute('aria-pressed', 'true'))
   await waitFor(() => expect(reads).toBe(2))
   expect(crown).toHaveAttribute('aria-disabled', 'true')
   fireEvent.click(crown)
 
   held.release()
   await waitFor(() => expect(crown).not.toHaveAttribute('aria-disabled'))
-  expect(crown).toHaveAccessibleName('이개발 리더 해제')
+  expect(crown).toHaveAttribute('aria-pressed', 'true')
   fireEvent.click(crown)
   await waitFor(() => expect(calls).toEqual(['PUT', 'DELETE']))
 })
@@ -170,7 +172,7 @@ test('조직 트리를 다시 받는 것이 늦어도 왕관은 풀린다', asyn
   fireEvent.click(crown)
   await waitFor(() => expect(treeReads).toBe(2))
   await waitFor(() => expect(crown).not.toHaveAttribute('aria-disabled'))
-  expect(crown).toHaveAccessibleName('이개발 리더 해제')
+  expect(crown).toHaveAttribute('aria-pressed', 'true')
   held.release()
 })
 
@@ -193,7 +195,7 @@ test('지정한 뒤 그룹을 다시 받지 못해도 바뀐 상태로 풀려, �
   fireEvent.click(crown)
   await waitFor(() => expect(calls).toEqual(['PUT']))
   await waitFor(() => expect(crown).not.toHaveAttribute('aria-disabled'))
-  expect(crown).toHaveAccessibleName('이개발 리더 해제')
+  expect(crown).toHaveAttribute('aria-pressed', 'true')
   fireEvent.click(crown)
   await waitFor(() => expect(calls).toEqual(['PUT', 'DELETE']))
 })
@@ -219,7 +221,7 @@ test('검색 중에 지정하고 검색을 다시 받지 못해도 바뀐 상태
   fireEvent.click(crown)
   await waitFor(() => expect(failed).toBe(1))
   await waitFor(() => expect(crown).not.toHaveAttribute('aria-disabled'))
-  expect(crown).toHaveAccessibleName('이개발 리더 해제')
+  expect(crown).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('처리 중에 다른 그룹으로 옮기면 그 그룹의 왕관은 잠기지 않는다', async () => {

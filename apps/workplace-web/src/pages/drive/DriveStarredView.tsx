@@ -307,7 +307,7 @@ function StarredRow({
       <div role="cell" className="flex justify-end">
         <button
           type="button"
-          aria-label={`${item.name} 별표 빼기`}
+          aria-label={`${item.name} 별표`}
           aria-pressed
           data-testid={`drive-starred-star-${key}`}
           onClick={onUnstar}

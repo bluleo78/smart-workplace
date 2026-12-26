@@ -75,14 +75,14 @@ async function filledHeaderStar() {
 }
 
 describe('노트 즐겨찾기 별', () => {
-  test('headerStarToggles — 누르면 PUT 후 눌림·「즐겨찾기 빼기」, 다시 누르면 DELETE', async () => {
+  test('headerStarToggles — 누르면 PUT 후 눌림(이름은 「즐겨찾기」 그대로), 다시 누르면 DELETE', async () => {
     const { user, calls } = openPage()
     const star = await headerStar()
     expect(star).toHaveAttribute('aria-pressed', 'false')
     expect(star).toHaveAccessibleName('즐겨찾기')
     await user.click(star)
     await waitFor(() => expect(star).toHaveAttribute('aria-pressed', 'true'))
-    expect(star).toHaveAccessibleName('즐겨찾기 빼기')
+    expect(star).toHaveAccessibleName('즐겨찾기')
     await waitFor(() => expect(calls).toEqual([`PUT ${PAGE}`]))
     await user.click(star)
     await waitFor(() => expect(star).toHaveAttribute('aria-pressed', 'false'))

@@ -292,7 +292,7 @@ function RecentRow({
         {/* 별표(WP-1698) — 켜지면 채운 별(「별표」 화면 행 단추와 같은 모양), 꺼지면 빈 별. */}
         <button
           type="button"
-          aria-label={starred ? `${item.name} 별표 빼기` : `${item.name} 별표`}
+          aria-label={`${item.name} 별표`}
           aria-pressed={starred}
           data-testid={`drive-recent-star-${item.driveFileId}`}
           onClick={onToggleStar}

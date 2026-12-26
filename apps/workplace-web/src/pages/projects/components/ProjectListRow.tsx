@@ -142,7 +142,7 @@ export const ProjectListRow = memo(function ProjectListRow(props: RowProps) {
         <button
           type="button"
           data-testid={`fav-toggle-${p.key}`}
-          aria-label={fav ? '즐겨찾기 해제' : '즐겨찾기'}
+          aria-label="즐겨찾기"
           aria-pressed={fav}
           onClick={() => onToggleFav(p.key)}
           className="justify-self-end p-1"
@@ -219,7 +219,7 @@ function ProjectListRowMobile({ project: p, fav, onToggleFav, setSize, posInSet 
         <button
           type="button"
           data-testid={`fav-toggle-${p.key}`}
-          aria-label={fav ? '즐겨찾기 해제' : '즐겨찾기'}
+          aria-label="즐겨찾기"
           aria-pressed={fav}
           onClick={() => onToggleFav(p.key)}
           className="flex size-11 shrink-0 items-center justify-center rounded-md focus-visible:outline-offset-[-2px] active:bg-accent"

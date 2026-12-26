@@ -284,14 +284,16 @@ test('조직 구성원 — 키보드로 리더를 지정·해제해도 초점이
 
   // 지정 — 행이 리더 자리(이개발 위)로 옮겨져도 초점은 같은 사람의 단추에 있다.
   await org.release()
-  await expect(crown).toHaveAccessibleName('김하늘 리더 해제')
+  await expect(crown).toHaveAttribute('aria-pressed', 'true')
+  await expect(crown).toHaveAccessibleName('김하늘 리더')
   await expect(rows.nth(1)).toHaveAttribute('data-testid', 'group-member-MEMBER-4')
   await expect(crown).toBeFocused()
 
   // 해제 — 행이 다시 내려간다.
   await page.keyboard.press('Enter')
   await org.release()
-  await expect(crown).toHaveAccessibleName('김하늘 리더로 지정')
+  await expect(crown).toHaveAttribute('aria-pressed', 'false')
+  await expect(crown).toHaveAccessibleName('김하늘 리더')
   await expect(rows.nth(2)).toHaveAttribute('data-testid', 'group-member-MEMBER-4')
   await expect(crown).toBeFocused()
   expect(puts.count()).toBe(1)
@@ -313,7 +315,7 @@ test('조직 구성원 — 리더 지정이 실패해도 초점이 왕관 단추
 
   await page.keyboard.press('Enter')
   await org.release()
-  await expect(crown).toHaveAccessibleName('김하늘 리더 해제')
+  await expect(crown).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('조직 구성원 — 왕관 단추에서 Enter 를 누르고 있어도 한 번만 처리한다', { tag: '@input' }, async ({ adminPage: page }) => {
@@ -326,7 +328,7 @@ test('조직 구성원 — 왕관 단추에서 Enter 를 누르고 있어도 한
   // 누른 채 down 을 되풀이하면 반복 입력(repeat)이 된다.
   for (let i = 0; i < 4; i++) await page.keyboard.down('Enter')
   await org.release()
-  await expect(crown).toHaveAccessibleName('김하늘 리더 해제')
+  await expect(crown).toHaveAttribute('aria-pressed', 'true')
   // 처리가 끝나 잠금이 풀린 뒤의 반복 입력도 해제로 이어지지 않는다.
   await expect(crown).not.toHaveAttribute('aria-disabled')
   for (let i = 0; i < 4; i++) await page.keyboard.down('Enter')
