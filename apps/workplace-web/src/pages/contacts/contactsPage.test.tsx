@@ -471,9 +471,9 @@ const groupHandlers = () => [
 ]
 
 /** 그룹 보기를 띄운다. 전체 목록에는 행을 둔다 — 0건이면 0건 복구가 초점을 옮겨 수정 없이도 통과할 수 있다. */
-const renderGroup = (path: string) =>
+const renderGroup = (path: string, lists: Recorded[] = []) =>
   renderContacts(path, {
-    handlers: [...groupHandlers(), listHandler([], () => [external({ name: '개발담당' })])],
+    handlers: [...groupHandlers(), listHandler(lists, () => [external({ name: '개발담당' })])],
   })
 
 /** 단추에 초점을 두고 Enter. */
@@ -521,12 +521,19 @@ test('터치 기기에서 전체 결과도 0건이면 빈 안내의 단추로 �
 })
 
 test('검색어를 친 직후(300ms 안) 범위 칩을 눌러도 입력한 검색어가 남는다(WP-3669)', async () => {
-  const { user, location } = renderGroup('/contacts?group=10')
+  const lists: Recorded[] = []
+  const { user, location } = renderGroup('/contacts?group=10', lists)
   await screen.findByTestId('group-contact-view')
+  lists.length = 0
   fireEvent.change(screen.getByTestId('contact-search'), { target: { value: '개발' } })
   await pressByKeyboard(user, 'contact-search-scope')
-  await waitFor(() => expect(location()).toContain('q='))
+  // 누른 직후 바로 본다 — 기다리면 debounce 가 뒤늦게 q 를 써도 통과한다.
+  expect(new URLSearchParams(location().split('?')[1]).get('q')).toBe('개발')
   expect(location()).not.toContain('group=')
+  await screen.findByTestId('contact-row-EXTERNAL-100')
+  expect(lastParam(lists, 'search')).toBe('개발')
+  // 검색어 없는 요청이 한 번도 나가지 않는다.
+  expect(lists.map((r) => r.url.searchParams.get('search'))).not.toContain(null)
   expect(screen.getByTestId('contact-search')).toHaveValue('개발')
 })
 
@@ -540,6 +547,32 @@ test('터치 기기에서 검색어를 친 직후(300ms 안) 범위를 풀어도
   // 주소에 검색어가 바로 실려야 한다 — debounce(300ms)를 기다리지 않는다.
   expect(location()).toContain('q=')
   await nextFrames()
+  await waitFor(() => expect(rowName(100)).toHaveFocus())
+})
+
+/** 없는 그룹(404) 주소를 띄운다. */
+const renderGoneGroup = () =>
+  renderContacts('/contacts?group=77', {
+    handlers: [
+      http.get('/api/v1/user-groups', () => HttpResponse.json(tree())),
+      http.get('/api/v1/user-groups/:id', () => HttpResponse.json({ status: 404, message: '그룹이 없습니다' }, { status: 404 })),
+      listHandler([], () => [external({ name: '개발담당' })]),
+    ],
+  })
+
+test('없는 그룹 안내의 「전체 연락처 보기」를 키보드로 누르면 초점이 검색 칸으로 간다(WP-3669)', async () => {
+  const { user, location } = renderGoneGroup()
+  await pressByKeyboard(user, 'group-not-found-leave')
+  await screen.findByTestId('contact-row-EXTERNAL-100')
+  expect(screen.getByTestId('contact-search')).toHaveFocus()
+  expect(location()).not.toContain('group=')
+})
+
+test('터치 기기에서 없는 그룹 안내의 「전체 연락처 보기」는 전체 목록 첫 행으로 간다(WP-3669)', async () => {
+  touch.coarse = true
+  const { user } = renderGoneGroup()
+  await pressByKeyboard(user, 'group-not-found-leave')
+  await screen.findByTestId('contact-row-EXTERNAL-100')
   await waitFor(() => expect(rowName(100)).toHaveFocus())
 })
 
