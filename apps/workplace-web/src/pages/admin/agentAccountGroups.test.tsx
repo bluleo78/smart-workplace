@@ -13,6 +13,7 @@ vi.mock('@/lib/agentAccountUsage', async (importOriginal) => {
 
 import { agentAccountKeys } from '@/hooks/queries/useAgentAccounts'
 import * as usageLib from '@/lib/agentAccountUsage'
+import { gate } from '@/test/loadErrorRetry'
 import { server } from '@/test/msw/server'
 import { renderScreen } from '@/test/renderScreen'
 import type { AgentAccountGroup, AgentAccountResponse } from '@/types/agentAccount'
@@ -34,6 +35,8 @@ interface Setup {
   renameStatus?: number
   /** 그룹 목록 조회 — 'fail' 이면 500, 'pending' 이면 끝나지 않는다(로딩 중). */
   groupsGet?: 'fail' | 'pending'
+  /** 지운 뒤 계정 목록 재조회를 붙잡는 약속 — 그룹 목록만 먼저 온다. */
+  accountsRefetchHold?: Promise<void>
 }
 
 interface Call {
@@ -42,7 +45,7 @@ interface Call {
   body: unknown
 }
 
-function render({ accounts, groups = [], orderStatus = 200, createStatus = 201, renameStatus = 200, groupsGet }: Setup = {}) {
+function render({ accounts, groups = [], orderStatus = 200, createStatus = 201, renameStatus = 200, groupsGet, accountsRefetchHold }: Setup = {}) {
   const list = accounts ?? [acc(1, '계정A', null), acc(2, '계정B', null), acc(3, '계정C', null)]
   const calls: Call[] = []
   // 지운 그룹 — 서버처럼 다음 조회부터 그룹에서 빼고 소속 계정은 그룹 없음으로 돌려준다.
@@ -57,7 +60,12 @@ function render({ accounts, groups = [], orderStatus = 200, createStatus = 201, 
   const view = renderScreen(<AgentManagementPage />, {
     path: '/settings/agents/accounts',
     handlers: [
-      http.get(API, () => HttpResponse.json(current())),
+      http.get(API, async () => {
+        if (deleted.size === 0 || !accountsRefetchHold) return HttpResponse.json(current())
+        // 붙잡았던 응답은 이름을 바꿔 준다 — 늦게 온 목록이 그려졌는지 알 수 있게.
+        await accountsRefetchHold
+        return HttpResponse.json(current().map((a) => ({ ...a, label: `${a.label} 다시` })))
+      }),
       http.get(GROUP_API, async () => {
         groupGets += 1
         if (groupsGet === 'pending') await delay('infinite')
@@ -380,6 +388,17 @@ test('headerMenu_deleteOnlyGroup_movesFocusToGroupAdd', async () => {
   const { user } = render({ accounts: grouped, groups: [G(1, '개발')] })
   await deleteGroupByKeyboard(user, 1)
   await waitFor(() => expect(screen.getByTestId('agent-account-group-add')).toHaveFocus())
+})
+
+// 머리줄은 그룹 목록만 와도 사라진다 — 계정 목록이 늦어도 그때 바로 옮기고, 늦게 온 목록이 그 초점을 흔들지 않는다.
+test('headerMenu_delete_slowAccountList_movesFocusWhenHeaderGoes', async () => {
+  const { promise: accountsRefetchHold, release } = gate()
+  const { user } = render({ accounts: grouped, groups: twoGroups, accountsRefetchHold })
+  await deleteGroupByKeyboard(user, 1)
+  await waitFor(() => expect(screen.getByTestId('agent-account-group-menu-2')).toHaveFocus())
+  release()
+  await waitFor(() => expect(screen.getByTestId('agent-account-row-1')).toHaveTextContent('계정A 다시'))
+  expect(screen.getByTestId('agent-account-group-menu-2')).toHaveFocus()
 })
 
 test('headerGroupButton_opensNameInput_enterCreates_escCancels', async () => {

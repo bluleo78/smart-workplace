@@ -116,8 +116,10 @@ export function useDeleteAgentAccountGroup() {
     mutationFn: (id: number) => deleteAgentAccountGroup(id),
     onSuccess: () => {
       toast.success('그룹을 지웠습니다');
-      // 목록을 다시 받을 때까지 끝난 것으로 보지 않는다 — 그동안 남아 있는 머리줄에서 또 지우지 않게(WP-3674).
-      return invalidateAccountsAndGroups(qc);
+      // 그룹 목록을 다시 받을 때까지 끝난 것으로 보지 않는다 — 그동안 남아 있는 머리줄에서 또 지우지 않게(WP-3674).
+      // 머리줄은 그룹 목록만 와도 사라지므로, 늦은 계정 목록까지 기다리면 그사이 초점이 body 에 있다.
+      void qc.invalidateQueries({ queryKey: agentAccountKeys.all });
+      return qc.invalidateQueries({ queryKey: agentAccountGroupKeys.all });
     },
     onError: (e) => handleApiError(e, '그룹을 지우지 못했습니다'),
   });
