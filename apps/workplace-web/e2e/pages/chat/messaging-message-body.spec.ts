@@ -793,3 +793,101 @@ test('팀 채팅 AI 메시지의 번호 목록은 항목 사이가 벌어지지 
   // innerText 는 CSS white-space 를 반영한다 — 접히면 개행 대신 공백이 된다.
   await expect(items.nth(1)).toHaveJSProperty('innerText', 'b\n이어지는 문장')
 })
+
+// ── 긴 작성자 이름 (WP-3698) ────────────────────────────────────────────────
+// 좁은 화면에서 긴 이름이 시각을 밀어 두 줄로 꺾던 결함. 이름만 말줄임되고 시각·Bot 아이콘은 제 폭을 지켜야 한다.
+
+const AUTHOR_CHANNEL_ID = 705
+const LONG_NAME = 'Alexandria Montgomery-Vanderbilt Featherstonehaugh'
+// 공백 없는 긴 이름 — 줄바꿈 지점이 없어도 가로 스크롤이 생기면 안 된다.
+const UNBROKEN_NAME = 'Alexandria'.repeat(8)
+
+/** 글자(텍스트 노드)만의 영역 — 요소 상자가 아니라 실제 그려진 줄 수·아래 끝을 잰다. */
+function textRects(el: Element) {
+  const range = document.createRange()
+  range.selectNodeContents(el)
+  return [...range.getClientRects()].map((r) => ({ top: r.top, bottom: r.bottom }))
+}
+
+test('긴 작성자 이름은 말줄임되고 메시지 시각은 한 줄을 지킨다 (WP-3698)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const channel = createChannel({ id: AUTHOR_CHANNEL_ID, name: '긴이름', memberCount: 5 })
+  // 작성자를 모두 다르게 해 행마다 헤더(이름+시각)가 그려지게 한다.
+  const authors = [
+    { id: 51, authorId: 21, authorName: LONG_NAME, authorKind: 'HUMAN' as const },
+    { id: 52, authorId: 99, authorName: LONG_NAME, authorKind: 'AGENT' as const },
+    { id: 53, authorId: 22, authorName: UNBROKEN_NAME, authorKind: 'HUMAN' as const },
+    { id: 54, authorId: 20, authorName: '동료', authorKind: 'HUMAN' as const },
+  ]
+  await stubChannelsList(page, [channel])
+  await stubDmsList(page)
+  await stubChannelDetail(page, channel)
+  await stubMembers(
+    page,
+    AUTHOR_CHANNEL_ID,
+    authors.map((a) => createChannelMember({ userId: a.authorId, name: a.authorName, kind: a.authorKind })),
+  )
+  await stubMessages(
+    page,
+    AUTHOR_CHANNEL_ID,
+    authors
+      .map((a) => createMessage({ ...a, channelId: AUTHOR_CHANNEL_ID, body: '본문', createdAt: `2026-06-06T03:${a.id - 40}:00` }))
+      .reverse(), // DESC
+  )
+  await stubMarkRead(page, AUTHOR_CHANNEL_ID)
+  await stubUsers(page)
+  await page.goto(`/chat/channels/${AUTHOR_CHANNEL_ID}`)
+
+  const list = page.getByTestId('message-list')
+  await expect(list).toBeVisible()
+  const listBox = await stableBox(list)
+
+  for (const { id } of authors) {
+    const time = page.getByTestId(`message-time-${id}`)
+    // 시각 글자는 한 줄 — 줄바꿈되면 Range 의 영역이 둘 이상이 된다. 말줄임 단언보다 먼저 봐 결함 자체로 실패하게 한다.
+    expect(await time.evaluate(textRects), `message-time-${id} 줄 수`).toHaveLength(1)
+    const box = (await time.boundingBox())!
+    expect(box.x + box.width).toBeLessThanOrEqual(listBox.x + listBox.width)
+  }
+  expect(await list.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+
+  for (const { id, authorName, authorKind } of authors) {
+    const row = page.getByTestId(`message-${id}`)
+    const name = row.getByTitle(authorName, { exact: true })
+    const truncated = await name.evaluate((el) => el.scrollWidth > el.clientWidth)
+    expect(truncated, `message-${id} 말줄임`).toBe(authorName !== '동료')
+    // 이름과 시각은 baseline 정렬 — 같은 글자 크기라 글자 아래 끝이 같다.
+    const nameBottom = (await name.evaluate(textRects))[0].bottom
+    const timeBottom = (await page.getByTestId(`message-time-${id}`).evaluate(textRects))[0].bottom
+    expect(Math.abs(nameBottom - timeBottom), `message-${id} 정렬`).toBeLessThanOrEqual(1)
+    if (authorKind === 'AGENT') {
+      const bot = row.getByLabel('에이전트', { exact: true })
+      await expect(bot).toBeVisible()
+      const botBox = (await bot.boundingBox())!
+      const timeBox = (await page.getByTestId(`message-time-${id}`).boundingBox())!
+      expect(botBox.width).toBeGreaterThan(0)
+      expect(botBox.x + botBox.width).toBeLessThanOrEqual(timeBox.x)
+    }
+  }
+
+  // 짧은 이름은 시각이 이름 바로 뒤(gap-2 = 8px)에 붙는다. 아바타도 트리거라 이름 글자를 가진 쪽으로 좁힌다.
+  const short = page.getByTestId('message-54')
+  const trigger = (await short.locator('button:has([title="동료"])').boundingBox())!
+  const shortTime = (await page.getByTestId('message-time-54').boundingBox())!
+  expect(Math.abs(shortTime.x - (trigger.x + trigger.width) - 8)).toBeLessThanOrEqual(1)
+
+  // 터치에는 title 이 안 보이므로, 이름을 눌러 연 사람 카드에서는 긴 이름이 끝까지 보여야 한다(공백 없는 이름 포함).
+  for (const { id, authorName } of [authors[0], authors[2]]) {
+    await page.getByTestId(`message-${id}`).locator(`button:has([title="${authorName}"])`).click()
+    const sheet = page.getByTestId('person-card-sheet')
+    const cardName = sheet.getByTestId('person-card').getByText(authorName, { exact: true })
+    await expect(cardName).toBeVisible()
+    // 카드 밖으로 넘치거나 잘리지 않는다.
+    expect(await cardName.evaluate((el) => el.scrollWidth - el.clientWidth), `message-${id} 카드 이름`).toBeLessThanOrEqual(0)
+    const nameBox = (await stableBox(cardName))
+    const sheetBox = (await stableBox(sheet))
+    expect(nameBox.x + nameBox.width).toBeLessThanOrEqual(sheetBox.x + sheetBox.width)
+    await page.keyboard.press('Escape')
+    await expect(sheet).toHaveCount(0)
+  }
+})
