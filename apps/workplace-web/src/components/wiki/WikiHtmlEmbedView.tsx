@@ -16,6 +16,7 @@ import { useHtmlEditFrame } from '@/hooks/useHtmlEditFrame'
 import { useHtmlFrameReload } from '@/hooks/useHtmlFrameReload'
 import type { HtmlPicker } from '@/hooks/useHtmlPicker'
 import { useLatest } from '@/hooks/useLatest'
+import { focusLost } from '@/hooks/useRestoreFocusOnExit'
 import { useUnsavedChangesWarning } from '@/hooks/useUnsavedChangesWarning'
 import { pickedLabel } from '@/lib/htmlPicker'
 import type { HtmlTextEdit } from '@/lib/htmlTextEditSource'
@@ -40,6 +41,7 @@ import {
 } from './wikiHtmlEmbedSource'
 import { useWikiInputRejected } from './WikiInputRejectedContext'
 import { keepFocus, pinBlock, pinFlex, pinInlineFlex } from './wikiPinVisible'
+import { stopReturnKeyWait, waitForReturnKey } from './wikiReturnKey'
 
 /** 소스 칸을 연 채(이 화면에서 고치는 중) 미리보기를 다시 그리기까지 기다리는 시간(ms) — 글자마다 스크립트를 다시 돌리지 않게. */
 export const PREVIEW_DEBOUNCE_MS = 500
@@ -171,8 +173,10 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
   const [textEdit, setTextEdit] = useState<{ base: string; pageScripts: boolean; generation: number } | null>(null)
   const textEditOn = editable && textEdit != null
   const writtenRef = useRef<string | null>(null)
-  // 글자 고치기를 켜며 편집기에서 포커스를 뗐는지(WP-3623) — 그대로 끝내면 돌려줘 ⌘Z·Enter·Esc 가 다시 듣게 한다.
-  const blurredRef = useRef(false)
+  // 이 블록 화면이 사라졌는지 — 떠난 뒤 늦게 풀린 기다림·남은 알림 단추가 아무것도 하지 않게.
+  const goneRef = useRef(false)
+  // 이 글자 고치기가 포커스를 가졌던 적이 있는지(켤 때 편집기에 있었거나 블록 화면이 받음) — 끝날 때 편집기로 돌려줄지 정한다(WP-3641).
+  const ownsFocusRef = useRef(false)
   // 내가 방금 바꾼 소스 — 글자 고치기를 끈 직후·AI 결과를 적용하거나 「다시 올리기」로 바꾼 직후(WP-3623)에
   // 늦춘 미리보기(동료 편집 박자 2초)가 따라올 때까지 바뀐 소스를 바로 보인다(고치기 전 모습이 남거나 잠깐 돌아오지 않게).
   const [settledSource, setSettledSource] = useState<string | null>(null)
@@ -228,8 +232,40 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
   }
   // 「응답 없음」 알림 번호 — 블록마다 따로라 끝난 블록의 알림만 내린다.
   const unansweredToastId = useId()
-  /** 글자 고치기 끄기 — 이미 넣은 것은 남는다. 블록 문서는 늦춘 미리보기로 돌아간다. */
-  const endTextEdit = () => {
+  /** 포커스가 아무 데도 없거나 이 블록 안에 있는지. */
+  const focusHere = (): boolean => focusLost() || (wrapperRef.current?.contains(document.activeElement) ?? false)
+  /** 편집기에 포커스를 준다 — 편집할 수 없거나 내려간 편집기에는 주지 않는다. */
+  const focusEditor = (): boolean => {
+    if (view.isDestroyed || !view.editable) return false
+    view.focus()
+    return true
+  }
+  /**
+   * 포커스가 이 글자 고치기의 것이면 편집기로 돌려준다(WP-3641) — 끝나면 iframe 이 새로 만들어져 안의 포커스가 사라지고 ⌘Z·Esc 가 듣지 않는다.
+   * iframe 이 아직 그대로일 때 판단한다. 그사이 옮긴 다른 칸의 포커스는 둔다.
+   * 동료 편집으로 끝나면 사용자는 끝난 줄 모른다 — 돌아올 키를 누를 때까지 미룬다. 그 키는 이미 다른 곳으로 갔으므로 편집기 단축키에 직접 넘긴다.
+   */
+  const returnFocus = (byColleague: boolean) => {
+    const active = document.activeElement
+    const inFrame = active instanceof HTMLIFrameElement && (wrapperRef.current?.contains(active) ?? false)
+    const ours = inFrame || (ownsFocusRef.current && focusHere())
+    ownsFocusRef.current = false
+    if (!ours) return
+    if (!byColleague) {
+      focusEditor()
+      return
+    }
+    waitForReturnKey(view, (undoKey) => {
+      if (goneRef.current || !focusHere() || !focusEditor()) return
+      if (undoKey && view.someProp('handleKeyDown', (handle) => handle(view, undoKey))) undoKey.preventDefault()
+    })
+  }
+  /**
+   * 글자 고치기 끄기 — 이미 넣은 것은 남는다. 블록 문서는 늦춘 미리보기로 돌아간다. 끝내는 모든 길이 이곳을 지난다.
+   * byColleague 는 사용자가 끝낸 것이 아니라 동료 편집으로 끝나는지 — 그때만 포커스를 미뤄 돌려준다.
+   */
+  const endTextEdit = (byColleague = false) => {
+    returnFocus(byColleague)
     setSettledSource(liveSource())
     setTextEdit(null)
     textEditor.reset()
@@ -268,8 +304,6 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
   })
   // 화면을 떠날 때 모으던 입력을 소스에 넣는다(WP-3588, HTML 문서 편집 WP-3505 와 같다). 이때 편집기 view 는 아직 살아 있다.
   const { emitPending } = textEditor
-  // 이 블록 화면이 사라졌는지 — 떠난 뒤 늦게 풀린 기다림·남은 알림 단추가 아무것도 하지 않게.
-  const goneRef = useRef(false)
   useLayoutEffect(() => {
     goneRef.current = false
     return () => {
@@ -302,7 +336,7 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
   const ownSource = (): string | null => {
     const current = liveSource()
     if (current == null || current === writtenRef.current) return current
-    endTextEdit()
+    endTextEdit(true)
     toast.info(TEXT_EDIT_CONFLICT_MESSAGE)
     return null
   }
@@ -369,8 +403,11 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
     const onBlur = () => {
       // blur 시점엔 activeElement 가 아직 바뀌기 전일 수 있어 한 틱 뒤에 본다.
       setTimeout(() => {
+        if (document.activeElement !== frameEl.current) return
+        // 글자 고치기 중 블록 화면이 포커스를 받았다 — 끝날 때 편집기로 돌려준다(WP-3641).
+        if (writtenRef.current != null) ownsFocusRef.current = true
         const pos = getPos()
-        if (document.activeElement === frameEl.current && typeof pos === 'number') selectHtmlEmbed(view, pos, false)
+        if (typeof pos === 'number') selectHtmlEmbed(view, pos, false)
       }, 0)
     }
     window.addEventListener('blur', onBlur)
@@ -427,12 +464,14 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
   const startTextEdit = () => {
     const current = liveSource()
     if (current == null) return
+    // 다른 블록의 기다림도 그만둔다 — 남으면 이 블록을 고치는 중에 편집기로 포커스가 간다(WP-3641).
+    stopReturnKeyWait(view)
     // closeAi 를 쓰지 않는다 — 블록을 통째 선택하며 편집기에 포커스를 줘, 글자를 누르기 전에 친 Backspace 가 블록을 지운다.
     setAiOpen(false)
     // 블록이 이미 통째로 선택돼 있으면(「적용」 직후 포함) 편집기에 포커스가 남아 있다 — 같은 까닭으로 뗀다.
-    // 글자를 누르지 않고 끝내면 되돌린다(finishTextEdit).
-    blurredRef.current = view.hasFocus()
-    if (blurredRef.current) view.dom.blur()
+    // 끝낼 때 되돌린다(returnFocus).
+    ownsFocusRef.current = view.hasFocus()
+    if (ownsFocusRef.current) view.dom.blur()
     writtenRef.current = current
     textEditor.reset()
     // 띄울 것은 늦춘 미리보기가 아니라 지금 소스라, 허용 여부도 지금 소스로 본다(WP-3504). 미리보기의 판정(script.running)을 쓰면
@@ -456,8 +495,6 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
     if (goneRef.current || writtenRef.current == null) return proceed()
     if (complete) {
       endTextEdit()
-      // 이어 열 것이 없고 포커스가 아직 아무 데도 없을 때만 — 그사이 다른 칸으로 옮긴 포커스는 뺏지 않는다.
-      if (!next && blurredRef.current && document.activeElement === document.body) view.focus()
       return proceed()
     }
     // 문서가 다시 열렸으면 옛 창의 답은 오지 않는다 — 다시 눌러도 받을 것이 없어 끝내고 알린다.
@@ -474,6 +511,8 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
         label: '그대로 마치기',
         onClick: () => {
           if (goneRef.current) return
+          // 누른 알림 단추가 포커스를 쥐고 있다 — 떼면 sonner 가 알림 앞에 있던 칸(제목 등)으로 돌려주고, 없으면 body 가 된다(WP-3641).
+          if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
           lostRef.current()
           proceed()
         },
