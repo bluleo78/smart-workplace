@@ -9,9 +9,22 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { CountBadge } from '@/components/CountBadge';
 import { Button } from '@/components/ui/button';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useChatThread } from '@/hooks/queries/useChatThread';
 import { useAuth } from '@/hooks/useAuth';
 import { onChatMessageCreated } from '@/hooks/useChatStream';
+import { cn } from '@/lib/utils';
+
+/** 아이콘 단추의 안 읽음 점 — 좁은 헤더에선 숫자 대신 점을 보이고, 개수는 단추 이름이 알린다. */
+function UnreadDot({ className }: { className: string }) {
+  return (
+    <span
+      data-testid="issue-chat-unread-dot"
+      aria-hidden
+      className={cn('absolute rounded-full bg-destructive ring-2 ring-background', className)}
+    />
+  );
+}
 
 export function IssueChatButton({
   projectKey,
@@ -27,12 +40,14 @@ export function IssueChatButton({
   onOpen: () => void;
   /**
    * 'icon' — 모바일 병합 헤더용 44px 아이콘 버튼(⋯ 메뉴 밖, M5). 미읽음은 숫자 배지 대신 빨간 점.
+   * 'compact' — 데스크톱에서 본문이 좁을 때의 32px 아이콘 버튼 + 빨간 점 + 이름 툴팁(WP-3649).
    * 기본은 데스크톱 헤더의 "채팅" 글자 버튼 + 숫자 배지.
    */
-  variant?: 'default' | 'icon';
+  variant?: 'default' | 'icon' | 'compact';
 }) {
   const threadQ = useChatThread(projectKey, issueNumber);
   const { user } = useAuth();
+  const [tooltipOpen, setTooltipOpen] = useState(false);
   const threadId = threadQ.data?.threadId ?? 0;
   const currentUserId = user?.id ?? 0;
   // 내 읽음 워터마크 — 스레드 캐시의 내 lastReadMessageId. 읽음을 보낼 때 useMarkChatRead 가 올린다(실패하면 되돌린다).
@@ -63,40 +78,54 @@ export function IssueChatButton({
   // 열려 있으면(읽는 중) 0, 아니면 내 읽음 워터마크보다 큰 메시지 id 수(로드 시점 + 라이브, 겹치면 한 번).
   const unreadCount = open ? 0 : new Set([...loadedIds, ...liveIds].filter((id) => id > myLastRead)).size;
 
+  // 아이콘 단추의 이름 — 숫자 대신 점을 보이므로 개수는 이름이 알린다.
+  const iconLabel = unreadCount > 0 ? `채팅 열기, 읽지 않은 메시지 ${unreadCount}개` : '채팅 열기';
+
   if (variant === 'icon') {
     return (
       <button
         type="button"
         onClick={onOpen}
-        aria-label={unreadCount > 0 ? `채팅 열기, 읽지 않은 메시지 ${unreadCount}개` : '채팅 열기'}
+        aria-label={iconLabel}
         data-testid="issue-chat-open"
         className="relative flex h-11 w-11 shrink-0 items-center justify-center text-muted-foreground"
       >
         <MessageSquare className="h-5 w-5" />
         {unreadCount > 0 && (
-          // 좁은 헤더에선 숫자 대신 점 — 개수는 aria-label 이 알린다.
-          <span
-            data-testid="issue-chat-unread-dot"
-            aria-hidden
-            className="absolute top-2.5 right-2.5 size-2.5 rounded-full bg-destructive ring-2 ring-background"
-          />
+          <UnreadDot className="top-2.5 right-2.5 size-2.5" />
         )}
       </button>
     );
   }
 
+  // 글자 단추와 아이콘 단추를 한 요소로 그린다 — 채팅 서랍을 연 채 본문 폭이 바뀌어도 단추가 새로 만들어지지 않아야 서랍을 닫을 때 초점이 돌아온다.
+  // 툴팁은 이름이 안 보이는 아이콘일 때만 연다 — 글자 단추에서 열리면 없는 설명을 가리키는 aria-describedby 가 붙는다.
+  const compact = variant === 'compact';
   return (
-    <Button
-      variant="outline"
-      size="sm"
-      onClick={onOpen}
-      aria-label="채팅 열기"
-      data-testid="issue-chat-open"
-      className="relative"
-    >
-      <MessageSquare className="mr-1 h-4 w-4" />
-      채팅
-      <CountBadge count={unreadCount} data-testid="issue-chat-unread-badge" className="ml-1" />
-    </Button>
+    <TooltipProvider delayDuration={300}>
+      <Tooltip open={compact && tooltipOpen} onOpenChange={setTooltipOpen}>
+        <TooltipTrigger asChild>
+          <Button
+            variant={compact ? 'ghost' : 'outline'}
+            size={compact ? 'icon-sm' : 'sm'}
+            onClick={onOpen}
+            aria-label={compact ? iconLabel : '채팅 열기'}
+            data-testid="issue-chat-open"
+            className="relative shrink-0"
+          >
+            <MessageSquare className={compact ? undefined : 'mr-1 h-4 w-4'} aria-hidden="true" />
+            {compact ? (
+              unreadCount > 0 && <UnreadDot className="top-1 right-1 size-2" />
+            ) : (
+              <>
+                채팅
+                <CountBadge count={unreadCount} data-testid="issue-chat-unread-badge" className="ml-1" />
+              </>
+            )}
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">{iconLabel}</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   );
 }

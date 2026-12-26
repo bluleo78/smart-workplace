@@ -73,6 +73,7 @@ export function IssueBreadcrumbHeader({
   mobilePrimaryAction,
   mobileShare,
   mobileActions,
+  narrow = false,
 }: {
   projectKey: string;
   projectName: string;
@@ -88,6 +89,8 @@ export function IssueBreadcrumbHeader({
   mobileShare?: ReactNode;
   /** 모바일 전용: ⋯ 메뉴 내용. 생략하면 actions 전체 — 주 액션과 같은 버튼이 두 번 렌더되지 않게 나눠 넘긴다. */
   mobileActions?: ReactNode;
+  /** 데스크톱 전용: 본문이 좁을 때 — 현재 단계의 유형 아이콘을 빼 이슈 키 자리를 낸다(유형은 본문 제목 아래에 있다, WP-3649). */
+  narrow?: boolean;
 }) {
   const isMobile = useIsMobile();
   if (isMobile) {
@@ -122,7 +125,7 @@ export function IssueBreadcrumbHeader({
     ...(parent ? [refCrumb('parent', parent, projectKey)] : []),
     {
       key: 'current',
-      label: <IssueCrumbLabel type={type} projectKey={projectKey} number={number} />,
+      label: <IssueCrumbLabel type={narrow ? null : type} projectKey={projectKey} number={number} />,
       testId: 'breadcrumb-current',
     },
   ];
@@ -145,7 +148,8 @@ export function IssueBreadcrumbHeader({
             <ArrowLeft className="h-4 w-4" />
           </Button>
           {/* 경로는 공용 Breadcrumb(§B-1) — 구분자·무게·접기를 다른 앱과 같게 한다(WP-979). 프로젝트가 시작점이다. */}
-          <Breadcrumb items={items} aria-label="이슈 경로" data-testid="issue-breadcrumb" />
+          {/* 현재 단계는 이슈 키라 잘리면 뜻이 없다 — 말줄임 대신 앞 단계를 접는다(currentWhole, WP-3649). */}
+          <Breadcrumb items={items} currentWhole aria-label="이슈 경로" data-testid="issue-breadcrumb" />
         </>
       }
       actions={actions}

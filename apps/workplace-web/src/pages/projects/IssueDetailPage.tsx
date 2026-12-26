@@ -1,7 +1,7 @@
 // 이슈 상세 — 본문 + 코멘트 + 우측 사이드바(상태/우선순위/마감일 인라인 편집 + 라벨 + watch 토글 + 활동).
 
 import { useQueryClient } from '@tanstack/react-query';
-import { BookmarkPlus, Eye, EyeOff, FileQuestion, MoreHorizontal, Trash2 } from 'lucide-react';
+import { BookmarkPlus, Eye, EyeOff, FileQuestion, Trash2 } from 'lucide-react';
 import { type ReactNode, type Ref, useCallback, useMemo, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -13,9 +13,6 @@ import { ResourceErrorState } from '@/components/layout/ResourceErrorState';
 import { LoadErrorState } from '@/components/LoadErrorState';
 import { type EditBarControls, MobileEditBar } from '@/components/mobile/MobileEditBar';
 import { useRegisterMobilePageHeading } from '@/components/mobile/MobilePageHeadingContext';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/overlay/dropdown-menu';
-import { CopyLinkButton } from '@/components/share/CopyLinkButton';
-import { LinkMenuItems } from '@/components/share/LinkMenuItems';
 import { ShareSheetButton } from '@/components/share/ShareSheetButton';
 import { useRegisterShareTarget } from '@/components/share/useRegisterShareTarget';
 import {
@@ -32,6 +29,7 @@ import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { focusRow } from '@/hooks/useListFocusRescue';
+import { ISSUE_HEADER_NARROW_WIDTH, useNarrowWidth } from '@/hooks/useNarrowWidth';
 import { appUrl, issuePath } from '@/lib/appUrl';
 import { BUSY_OUTLINE_CLASS } from '@/lib/busyControl';
 import { hasIssueChatParam, ISSUE_CHAT_OPEN, ISSUE_CHAT_PARAM } from '@/lib/issueChatParam';
@@ -82,6 +80,7 @@ import { IssueBreadcrumbHeader } from './components/IssueBreadcrumbHeader';
 import { IssueChildrenSection } from './components/IssueChildrenSection';
 import { IssueCommentComposer } from './components/IssueCommentComposer';
 import { CommentLockedNotice } from './components/IssueCommentList';
+import { IssueHeaderActions } from './components/IssueHeaderActions';
 import { IssuePropertyRail } from './components/IssuePropertyRail';
 import { IssueReporterField } from './components/IssueReporterField';
 import { IssueWorkflowBanner } from './components/IssueWorkflowBanner';
@@ -167,6 +166,9 @@ function IssueDetailView() {
   const isWatching = !!watchers.data?.some((w) => w.userId === user?.id);
   // 모바일 ⋯ 메뉴 항목 문구 — 메뉴 안에선 동작("구독하기")·상태("구독 중 · n명")를 글자로 풀어 쓴다(U3-R6). 데스크톱은 기존 버튼 그대로.
   const isMobile = useIsMobile();
+  // 데스크톱에서 본문(패널을 뺀 폭)이 좁으면 머리 줄 작업을 ⋯ 로 모은다(WP-3649). 로딩 뒤에 붙는 요소라 콜백 ref 로 잡는다.
+  const [bodyEl, setBodyEl] = useState<HTMLDivElement | null>(null);
+  const narrowBody = useNarrowWidth(bodyEl, ISSUE_HEADER_NARROW_WIDTH) === true && !isMobile;
   // 모바일 하단 작성창으로 방금 쓴 코멘트 id — 활동 목록이 그 코멘트까지 스크롤한 뒤 비운다(WP-1016).
   const [postedCommentId, setPostedCommentId] = useState<number | null>(null);
   // 방금 올린 코멘트·채팅 글 본문 — 사람 차례 배너가 「답으로 보내기」로 쓴다(WP-1989).
@@ -452,7 +454,7 @@ function IssueDetailView() {
       issueNumber={issueNumber}
       open={chatOpen}
       onOpen={openChat}
-      variant={isMobile ? 'icon' : 'default'}
+      variant={isMobile ? 'icon' : narrowBody ? 'compact' : 'default'}
     />
   );
   // 템플릿으로 저장(WP-2356) — 프로젝트 구성원만(서버 플래그 viewerIsMember, 클라 재파생 금지). 유형이 있어야 템플릿 유형을 정한다.
@@ -593,6 +595,7 @@ function IssueDetailView() {
         parent={summary.parent}
         number={summary.number}
         type={summary.type}
+        narrow={narrowBody}
         onBack={returnToOrigin}
         // 모바일: 채팅은 ⋯ 밖 아이콘(M5), ⋯ 에는 구독·삭제만. 데스크톱은 actions 한 줄 그대로.
         mobilePrimaryAction={chatButton}
@@ -600,36 +603,22 @@ function IssueDetailView() {
         mobileShare={shareTarget && <ShareSheetButton target={shareTarget} />}
         mobileActions={secondaryActions}
         actions={
-          <>
-            {/* WP-1234 데스크톱 🔗(바로 복사) + ⋯(키 복사·브라우저에서 열기) — 다른 액션 앞. */}
-            {shareTarget && (
-              <>
-                <CopyLinkButton target={shareTarget} />
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon" aria-label="이슈 메뉴" data-testid="issue-link-menu">
-                      <MoreHorizontal />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <LinkMenuItems target={shareTarget} />
-                    {canSaveAsTemplate && (
-                      <DropdownMenuItem
-                        data-testid="menu-save-as-template"
-                        // 메뉴가 닫히며 초점을 돌려주는 동안 창이 열리면 초점이 충돌한다 — 다음 틱에 연다(LinkMenuItems 와 같은 이유).
-                        onSelect={() => setTimeout(() => setSaveTemplateOpen(true), 0)}
-                      >
-                        <BookmarkPlus />
-                        템플릿으로 저장
-                      </DropdownMenuItem>
-                    )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </>
-            )}
-            {chatButton}
-            {secondaryActions}
-          </>
+          // WP-1234 데스크톱 🔗(바로 복사) + ⋯(키 복사·브라우저에서 열기) — 다른 액션 앞. 좁으면 채팅·⋯ 만(WP-3649).
+          <IssueHeaderActions
+            narrow={narrowBody}
+            shareTarget={shareTarget}
+            chatButton={chatButton}
+            inlineActions={secondaryActions}
+            watch={{
+              label: mobileWatchLabel,
+              watching: isWatching,
+              pending: toggleWatch.isPending,
+              onToggle: () => toggleWatch.mutate(!isWatching),
+            }}
+            onSaveTemplate={canSaveAsTemplate ? () => setSaveTemplateOpen(true) : undefined}
+            onDelete={canDelete ? onDelete : undefined}
+            deletePending={remove.isPending}
+          />
         }
       />
       {/* #354: @container 로 "행이 들어갈 실제 너비"를 기준 삼아 3분할↔세로스택을 전환한다(아래 @min-[1032px]).
@@ -638,7 +627,7 @@ function IssueDetailView() {
       {/* padded=false — @container 쿼리 기준이 이 스크롤 div 여야 하므로 스크롤·여백은 화면이 소유한다.
           데스크톱 여백은 헤더와 같은 pageGutterClass 축(← 버튼과 제목 시작선 일치), 모바일 p-4 는 그대로. */}
       <Page.Body padded={false}>
-        <div className="@container min-w-0 flex-1 overflow-y-auto">
+        <div ref={setBodyEl} className="@container min-w-0 flex-1 overflow-y-auto">
           {/* 3구역 flex: [메인 본문][채팅 패널][속성 레일] — 컨테이너 폭 1032px(본문360+채팅320+레일280+gap/padding) 이상에서 가로 배치 (#343 Task 4, #354). */}
           <div className={cn('w-full flex flex-col', isMobile ? 'gap-4 p-4' : cn('gap-6 py-4', pageGutterClass), '@min-[1032px]:flex-row')}>
             {/* 메인 본문 — #355: 가로 배치(@1032px↑)에서만 채팅/레일 고정폭에 밀려 360px 이하로 압축되지 않도록 min-w 적용.
