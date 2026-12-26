@@ -665,7 +665,7 @@ class WorkflowDefinitionApiTest extends IntegrationTestBase {
 
     assertThat(codes(rejected.get("problems"))).containsExactly("ASSIGNMENT_MISSING");
     assertThat(problem(rejected.get("problems"), "ASSIGNMENT_MISSING").get("message").asString())
-        .contains("nobody");
+        .contains("「아무도」");
     assertThat(versionCount(id)).isZero();
   }
 

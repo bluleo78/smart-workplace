@@ -38,6 +38,21 @@ public final class WorkflowDisplayNames {
     };
   }
 
+  /** 노드 종류의 화면 이름(「+ 노드」 메뉴의 말) — 다섯 종류가 아니거나 null 이면 null(WP-3682). */
+  public static String nodeType(String type) {
+    if (type == null) {
+      return null;
+    }
+    return switch (type) {
+      case NodeTypes.START -> "시작";
+      case NodeTypes.END -> "종료";
+      case NodeTypes.DECISION -> "분기";
+      case NodeTypes.AGENT_TASK -> "AI 작업";
+      case NodeTypes.HUMAN_TASK -> "사람 차례";
+      default -> null;
+    };
+  }
+
   /** 출력의 표시 이름 — name 이 비었으면 key. */
   public static String output(String key, String name) {
     return usable(name) ? name : key;

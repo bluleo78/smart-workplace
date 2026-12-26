@@ -13,6 +13,9 @@ public final class NodeTypes {
   /** 시작 노드 — 자동으로 지나간다. */
   public static final String START = "start";
 
+  /** 종료 노드 — 흐름이 끝난다. */
+  public static final String END = "end";
+
   /** AI 가 맡아 머무는 노드. */
   public static final String AGENT_TASK = "agent_task";
 

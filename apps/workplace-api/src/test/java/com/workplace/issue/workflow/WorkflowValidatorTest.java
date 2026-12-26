@@ -3103,7 +3103,7 @@ class WorkflowValidatorTest {
                 .findFirst()
                 .get()
                 .message())
-        .contains("에이전트");
+        .isEqualTo("review 는 AI 작업(agent_task) 노드의 결과에만 쓸 수 있습니다.");
 
     String agent = agent("머지됨");
     assertThat(with(validate(agent), "OUTCOME_REVIEW_NOT_ALLOWED")).isEmpty();
@@ -3139,5 +3139,312 @@ class WorkflowValidatorTest {
             + " } } }\n"
             + END_NODE,
         START_TO_WORK);
+  }
+
+  // ───────────────────────── 문구는 화면 이름으로 말한다(WP-3682) ─────────────────────────
+
+  private static final String TYPE_CHOICES =
+      "시작(start)·종료(end)·분기(decision)·AI 작업(agent_task)·사람 차례(human_task)";
+
+  /** code 문제가 하나뿐임을 확인하고 그 문구를 돌려준다. */
+  private static String messageOf(List<WorkflowProblem> ps, String code) {
+    assertThat(with(ps, code)).as("%s in %s", code, ps).hasSize(1);
+    return with(ps, code).get(0).message();
+  }
+
+  @Test
+  @DisplayName("시작·종료 구조 문구는 화면 노드 이름으로 말한다")
+  void messages_structureUsesScreenNames() {
+    assertThat(messageOf(validate(wf(ROLES_OWNER, WORK + END_NODE, START_TO_WORK)), "START_COUNT"))
+        .isEqualTo("시작 노드는 정확히 하나여야 합니다(지금 0개).");
+    assertThat(
+            messageOf(
+                validate(
+                    wf(
+                        ROLES_OWNER,
+                        START_NODE + "  start2: { type: start }\n" + WORK + END_NODE,
+                        START_TO_WORK)),
+                "START_COUNT"))
+        .isEqualTo("시작 노드는 정확히 하나여야 합니다(지금 2개).");
+    assertThat(
+            messageOf(
+                validate(wf(ROLES_OWNER, START_NODE + WORK + END_NODE, "start: []\n")),
+                "START_CONDITIONS_EMPTY"))
+        .isEqualTo("시작 조건 목록이 비어 있습니다. 시작할 길을 하나 이상 적어 주세요.");
+
+    List<WorkflowProblem> noEnd =
+        validate(
+            wf(
+                ROLES_OWNER,
+                START_NODE
+                    + "  work: { type: human_task, role: owner, outcomes: { done: { to: start } } }\n",
+                START_TO_WORK));
+    assertThat(messageOf(noEnd, "END_MISSING")).isEqualTo("종료 노드가 없습니다. 흐름이 끝나는 곳이 필요합니다.");
+    assertThat(messageOf(noEnd, "START_INCOMING"))
+        .isEqualTo("시작 노드로 들어오는 연결은 쓸 수 없습니다. 시작은 흐름의 처음에만 있습니다.");
+
+    assertThat(
+            messageOf(
+                validate(
+                    wf(
+                        ROLES_OWNER,
+                        START_NODE
+                            + WORK
+                            + "  lone: { type: human_task, role: owner, outcomes: { done: { to: end } } }\n"
+                            + END_NODE,
+                        START_TO_WORK)),
+                "NODE_UNREACHABLE"))
+        .isEqualTo("시작에서 이 노드로 닿는 길이 없습니다.");
+
+    List<WorkflowProblem> deadEnd =
+        validate(
+            wf(
+                ROLES_OWNER,
+                START_NODE
+                    + "  work: { type: human_task, role: owner, outcomes: { done: { to: end }, stuck: { to: trap } } }\n"
+                    + "  trap: { type: human_task, role: owner, outcomes: { again: { to: trap } } }\n"
+                    + END_NODE,
+                START_TO_WORK));
+    assertThat(messageOf(deadEnd, "NODE_DEAD_END"))
+        .isEqualTo("이 노드에서 종료로 가는 길이 없습니다. 「조치 필요 시」(onError) 이동은 사람 조치라 세지 않습니다.");
+    assertThat(messageOf(deadEnd, "LOOP_WITHOUT_MAX_VISITS"))
+        .isEqualTo(
+            "되돌아가는 고리에 「반복 알림」(maxVisits)을 정한 노드가 없어 끝없이 돌 수 있습니다. 고리 안 한 노드에 「반복 알림」을 정해 주세요.");
+
+    assertThat(
+            messageOf(
+                validate(
+                    wf(
+                        ROLES_OWNER,
+                        START_NODE
+                            + "  a: { type: decision, default: b }\n"
+                            + "  b: { type: decision, default: a }\n"
+                            + END_NODE,
+                        "start:\n  - { when: { assigneeRole: owner }, to: a }\n")),
+                "AUTO_LOOP"))
+        .isEqualTo("시작·분기 노드끼리만 도는 고리입니다. 사람이나 AI가 끼지 않으면 끝나지 않습니다.");
+  }
+
+  /** 노드 하나만 바꿔 끼운 정의(그 노드 키는 work). */
+  private static List<WorkflowProblem> validateWork(String node) {
+    return validate(
+        wf(ROLES_OWNER, START_NODE + "  work: " + node + "\n" + END_NODE, START_TO_WORK));
+  }
+
+  @Test
+  @DisplayName("노드 종류·필드 문구는 종류를 화면 이름으로 말한다")
+  void messages_nodeTypeUsesScreenNames() {
+    // type 이 아예 없는 노드는 파서가 막으므로 손으로 만든 모델로 확인한다.
+    LinkedHashMap<String, WorkflowModel.Node> nodes = new LinkedHashMap<>();
+    nodes.put("blank", hand("blank", null, null, Map.of()));
+    WorkflowModel untyped =
+        new WorkflowModel("genia/workflow@1", "t", Map.of(), Map.of(), nodes, List.of(), Map.of());
+    assertThat(messageOf(lenient(untyped, ProjectMembers.of(List.of())), "NODE_TYPE_UNKNOWN"))
+        .isEqualTo("노드 종류(type)가 없습니다. " + TYPE_CHOICES + " 중에서 골라 주세요.");
+    assertThat(messageOf(validateWork("{ type: foo }"), "NODE_TYPE_UNKNOWN"))
+        .isEqualTo("노드 종류 'foo' 을(를) 알 수 없습니다. " + TYPE_CHOICES + " 중에서 골라 주세요.");
+    assertThat(messageOf(validateWork("{ type: wait }"), "NODE_TYPE_RESERVED"))
+        .isEqualTo("노드 종류 'wait' 은(는) 아직 지원하지 않음 — 지금은 쓸 수 없습니다. " + TYPE_CHOICES + " 중에서 골라 주세요.");
+
+    assertThat(
+            messageOf(
+                validate(
+                    wf(
+                        ROLES_OWNER,
+                        START_NODE + WORK + "  end: { type: end, role: owner }\n",
+                        START_TO_WORK)),
+                "NODE_FIELD_NOT_ALLOWED"))
+        .isEqualTo("종료 노드에는 'role' 를 쓸 수 없습니다. 이 필드를 지워 주세요.");
+
+    // 모르는 종류는 종류 문제만 낸다 — unresponsive 검사까지 가지 않는다.
+    assertThat(
+            with(
+                validateWork("{ type: foo, unresponsive: { pickup: PT10M } }"),
+                "UNRESPONSIVE_NOT_AGENT_TASK"))
+        .isEmpty();
+
+    String human = "{ type: human_task, role: owner, outcomes: { done: { to: end } }, ";
+    assertThat(
+            messageOf(
+                validateWork(human + "unresponsive: { pickup: PT10M } }"),
+                "UNRESPONSIVE_NOT_AGENT_TASK"))
+        .isEqualTo("사람 차례 노드에는 'unresponsive' 를 쓸 수 없습니다. AI 작업(agent_task) 노드에만 적을 수 있습니다.");
+    assertThat(
+            messageOf(
+                validateWork(human + "rebalance: { after: PT10M } }"), "REBALANCE_NOT_AGENT_TASK"))
+        .isEqualTo("사람 차례 노드에는 'rebalance' 를 쓸 수 없습니다. AI 작업(agent_task) 노드에만 적을 수 있습니다.");
+    assertThat(
+            messageOf(
+                validateWork("{ type: decision, irreversible: true, default: end }"),
+                "IRREVERSIBLE_NOT_TASK"))
+        .isEqualTo("분기 노드에는 'irreversible' 을 쓸 수 없습니다. AI 작업·사람 차례 노드에만 적을 수 있습니다.");
+  }
+
+  @Test
+  @DisplayName("역할 문구는 역할 이름으로 말하고, 이름이 없으면 키를 따옴표로 보인다")
+  void messages_unusedRoleUsesRoleName() {
+    Map<String, String> expected =
+        Map.of(
+            "{ name: 검토자 }", "역할 「검토자」는 어디에도 쓰이지 않습니다.",
+            "{ name: 팀장 }", "역할 「팀장」은 어디에도 쓰이지 않습니다.",
+            "{ name: QA }", "역할 「QA」은(는) 어디에도 쓰이지 않습니다.",
+            "{}", "역할 'role_1'은(는) 어디에도 쓰이지 않습니다.");
+    expected.forEach(
+        (role, message) ->
+            assertThat(
+                    messageOf(
+                        validate(
+                            wf(
+                                ROLES_OWNER + "  role_1: " + role + "\n",
+                                START_NODE + WORK + END_NODE,
+                                START_TO_WORK)),
+                        "ROLE_UNUSED"))
+                .isEqualTo(message));
+
+    String longName =
+        messageOf(
+            validate(
+                wf(
+                    ROLES_OWNER + "  role_1: { name: " + "가".repeat(100) + " }\n",
+                    START_NODE + WORK + END_NODE,
+                    START_TO_WORK)),
+            "ROLE_UNUSED");
+    assertThat(longName).contains("…」").hasSizeLessThanOrEqualTo(500);
+  }
+
+  @Test
+  @DisplayName("이름이 같은 역할은 키를 괄호로 덧붙여 구별한다")
+  void messages_sameRoleNameAddsKey() {
+    // 한쪽 이름의 앞뒤 공백은 화면에 안 보이므로 같은 이름으로 센다.
+    assertThat(
+            with(
+                validate(
+                    wf(
+                        ROLES_OWNER
+                            + "  role_1: { name: 새 역할 }\n"
+                            + "  role_2: { name: ' 새 역할 ' }\n",
+                        START_NODE + WORK + END_NODE,
+                        START_TO_WORK)),
+                "ROLE_UNUSED"))
+        .extracting(WorkflowProblem::message)
+        .containsExactly("역할 「새 역할」(role_1)은 어디에도 쓰이지 않습니다.", "역할 「새 역할」(role_2)은 어디에도 쓰이지 않습니다.");
+  }
+
+  @Test
+  @DisplayName("80자에서 잘려 같아 보이는 역할 이름도 키로 구별하고, 조사는 보이는 글자로 고른다")
+  void messages_clippedRoleNamesAddKey() {
+    String head = "가".repeat(80);
+    assertThat(
+            with(
+                validate(
+                    wf(
+                        ROLES_OWNER
+                            + "  role_1: { name: "
+                            + head
+                            + "팀장 }\n  role_2: { name: "
+                            + head
+                            + "검토자 }\n",
+                        START_NODE + WORK + END_NODE,
+                        START_TO_WORK)),
+                "ROLE_UNUSED"))
+        .extracting(WorkflowProblem::message)
+        .containsExactly(
+            "역할 「" + head + "…」(role_1)은(는) 어디에도 쓰이지 않습니다.",
+            "역할 「" + head + "…」(role_2)은(는) 어디에도 쓰이지 않습니다.");
+  }
+
+  @Test
+  @DisplayName("이름이 같은 도착 노드는 키를 괄호로 덧붙여 구별한다")
+  void messages_sameNodeNameAddsKey() {
+    // 화면에서 더한 노드는 기본 이름이 같다 — 이 문제의 위치는 보내는 노드라 문구가 도착 노드를 가려 줘야 한다.
+    String yaml =
+        wf(
+            ROLES_OWNER + "  dev: { members: [dev@example.com] }\n",
+            START_NODE
+                + "  work:\n    type: human_task\n    name: 새 사람 차례\n    role: owner\n    outcomes:\n"
+                + "      done: { to: end }\n      hand: { to: next, assignTo: owner }\n"
+                + "  next: { type: human_task, name: 새 사람 차례, role: dev, outcomes: { done: { to: end } } }\n"
+                + END_NODE,
+            START_TO_WORK);
+    assertThat(messageOf(validate(yaml), "ASSIGNEE_OUTSIDE_TARGET_ROLE"))
+        .isEqualTo(
+            "역할 'owner'의 구성원 중 도착 노드 「새 사람 차례」(next)의 담당 역할 'dev'에 속한 사람이 없어 이 이동은 항상 거절됩니다.");
+  }
+
+  @Test
+  @DisplayName("지정 없음·활성 없음 문구는 역할 이름으로 말한다")
+  void messages_assignmentUsesRoleName() {
+    String roles = ROLES_OWNER + "  role_1: { name: 검토자 }\n";
+    String tail = " 담당 지정이 한 명도 없습니다. 담당 지정에서 이 역할을 맡을 사람을 정해 주세요.";
+    assertThat(
+            messageOf(
+                validate(
+                    wf(
+                        roles,
+                        START_NODE
+                            + "  work: { type: human_task, role: role_1, outcomes: { done: { to: end } } }\n"
+                            + END_NODE,
+                        START_TO_WORK)),
+                "ASSIGNMENT_MISSING"))
+        .isEqualTo("역할 「검토자」는 노드가 쓰는데" + tail);
+    assertThat(
+            messageOf(
+                validate(
+                    wf(
+                        roles,
+                        START_NODE + WORK + END_NODE,
+                        "start:\n  - { when: { assigneeRole: role_1 }, to: work }\n")),
+                "ASSIGNMENT_MISSING"))
+        .isEqualTo("역할 「검토자」는 시작 조건이나 담당 바꾸기(assignTo)에 쓰는데" + tail);
+    assertThat(
+            messageOf(
+                validate(
+                    wf(
+                        "roles:\n  owner: { name: 검토자, members: [ghost@example.com] }\n",
+                        START_NODE + WORK + END_NODE,
+                        START_TO_WORK),
+                    List.of()),
+                "ASSIGNMENT_NO_ACTIVE"))
+        .isEqualTo("역할 「검토자」에 지정된 사람이 모두 지금 활성 구성원이 아닙니다. 이 역할의 단계는 맡을 사람이 없어 막힙니다.");
+  }
+
+  @Test
+  @DisplayName("겹침 문구는 역할 이름과 도착 노드 이름으로 말한다")
+  void messages_assigneeOutsideUsesNames() {
+    String roles =
+        "roles:\n"
+            + "  owner: { name: 개발자, members: [dev@example.com] }\n"
+            + "  rev: { name: 검토자, members: [rev@example.com] }\n";
+    String work =
+        "  work: { type: human_task, role: owner, outcomes: { done: { to: check, assignTo: owner } } }\n";
+    String byRole =
+        wf(
+            roles,
+            START_NODE
+                + work
+                + "  check: { type: human_task, name: 검토, role: rev, outcomes: { done: { to: end } } }\n"
+                + END_NODE,
+            START_TO_WORK);
+    assertThat(messageOf(validate(byRole), "ASSIGNEE_OUTSIDE_TARGET_ROLE"))
+        .isEqualTo("역할 「개발자」의 구성원 중 도착 노드 「검토」의 담당 역할 「검토자」에 속한 사람이 없어 이 이동은 항상 거절됩니다.");
+
+    String direct =
+        wf(
+            roles,
+            START_NODE
+                + work
+                + "  check: { type: human_task, name: 검토, assign: direct, outcomes: { done: { to: end } } }\n"
+                + END_NODE,
+            START_TO_WORK);
+    List<ProjectMembers.Member> people =
+        List.of(
+            new ProjectMembers.Member("dev@example.com", "USER", null),
+            new ProjectMembers.Member("rev@example.com", "USER", null));
+    WorkflowAssignments assigned =
+        new WorkflowAssignments(
+            assignmentsFrom(direct).roles(), Map.of("check", Set.of(idOf("rev@example.com"))));
+    assertThat(messageOf(validateRaw(direct, people, assigned), "ASSIGNEE_OUTSIDE_TARGET_ROLE"))
+        .isEqualTo(
+            "역할 「개발자」의 구성원 중 도착 노드 「검토」의 직접 지정 담당(assign: direct)에 속한 사람이 없어 이 이동은 항상 거절됩니다.");
   }
 }
