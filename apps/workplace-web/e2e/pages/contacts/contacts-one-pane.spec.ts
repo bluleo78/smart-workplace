@@ -104,3 +104,16 @@ test('키보드로 고르고 돌아와도 초점이 이어진다', { tag: ['@inp
   await expect(page.getByTestId('contact-detail')).toBeHidden()
   await expect(rowButton).toBeFocused()
 })
+
+// 창 폭으로 배치가 휴대폰 꼴로 바뀌는 것은 jsdom 이 흉내 내지 못한다(폭 판정이 파일마다 하나로 고정된다).
+test('「목록으로」에 초점을 둔 채 창이 휴대폰 배치로 좁아지면 상세 헤더의 뒤로 단추로 초점이 간다', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
+  await openContacts(page, 1024)
+  await openHelpPanel(page)
+  await expect(page.getByTestId('contact-detail')).toBeHidden()
+  await page.getByTestId('contact-row-EXTERNAL-100').getByRole('button').first().press('Enter')
+  await expect(page.getByRole('button', { name: '목록으로' })).toBeFocused()
+
+  await page.setViewportSize({ width: 900, height: 800 })
+  await expect(page.getByTestId('contact-back-to-list')).toHaveCount(0)
+  await expect(page.getByTestId('contact-back').getByRole('button').first()).toBeFocused()
+})

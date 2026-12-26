@@ -31,7 +31,7 @@ import { useNarrowWidth } from '@/hooks/useNarrowWidth'
 import { focusLostOrDetached } from '@/hooks/useRestoreFocusOnExit'
 import { useSearchDraft } from '@/hooks/useSearchDraft'
 import { buildContactsContext } from '@/lib/aiScreenContext/builders/contacts'
-import { pickContactAfterDelete } from '@/lib/contactDeleteFocus'
+import { contactNeighbors } from '@/lib/contactDeleteFocus'
 import { decodeContactParam, encodeContactParam } from '@/lib/contactParam'
 import { contactResultAnnouncement, contactResultKey } from '@/lib/contactResultAnnouncement'
 import { contactRowKey, groupByOrganization, organizationOf } from '@/lib/contactRows'
@@ -427,28 +427,43 @@ function useFirstRowFocus(listScope: string, data: unknown): () => void {
   }
 }
 
-// 방금 본 연락처의 행 단추, 목록에 없으면 첫 행 단추, 행이 없으면 빈 안내의 단추·첫 소속 제목(WP-3661) — 통합 목록 행과 그룹 보기의 구성원 행은 표식이 다르다.
-function returnRowTarget(panes: HTMLElement, last: ContactSelection | null): HTMLElement | null {
-  const find = (selector: string) => panes.querySelector<HTMLElement>(selector)
-  if (last) {
-    const row = find(`[data-testid="contact-row-${last.type}-${last.id}"]`)
-    const target = row ? contactRowName(row) : find(`[data-testid="group-member-${last.type}-${last.id}"]`)
-    if (target) return target
-  }
-  return find('[data-testid^="group-member-MEMBER-"], [data-testid^="group-member-EXTERNAL-"]') ?? firstListTarget()
+// 지금 그려진 연락처 행의 키(contactRowKey 꼴)를 순서대로(WP-3661) — 통합 목록 행과 그룹 보기의 구성원 행은 표식이 다르다.
+const drawnRowKeys = (root: ParentNode) =>
+  Array.from(
+    root.querySelectorAll<HTMLElement>('[data-contact-row], [data-testid^="group-member-MEMBER-"], [data-testid^="group-member-EXTERNAL-"]'),
+    (row) => row.dataset.testid!.replace(/^(contact-row|group-member)-/, ''),
+  )
+// 그 행에서 초점을 받을 단추 — 구성원 행은 그 자체가 단추다.
+function drawnRowTarget(root: ParentNode, key: string): HTMLElement | null {
+  const row = root.querySelector<HTMLElement>(`[data-testid="contact-row-${key}"], [data-testid="group-member-${key}"]`)
+  return row && (contactRowName(row) ?? row)
+}
+
+/**
+ * 방금 본 연락처의 행 단추, 목록에서 빠졌으면 있던 자리의 이웃 행(뒤 → 앞 순서로 남은 것), 이웃도 모르면 첫 행,
+ * 행이 없으면 빈 안내의 단추·첫 소속 제목(WP-3661).
+ * order 는 그 연락처가 아직 목록에 있을 때의 행 순서다 — 빠진 뒤에는 있던 자리를 알 수 없다.
+ */
+function returnRowTarget(panes: HTMLElement, last: ContactSelection | null, order: string[]): HTMLElement | null {
+  const keys = drawnRowKeys(panes)
+  const lastKey = last ? contactRowKey(last) : ''
+  const key = [lastKey, ...contactNeighbors(order, lastKey)].find((k) => keys.includes(k)) ?? keys[0]
+  return key != null ? drawnRowTarget(panes, key) : firstListTarget()
 }
 
 /**
  * 한 칸 배치에서 칸이 바뀔 때 키보드 초점을 잇는다(WP-3661) — 숨거나 사라지는 칸에 있던 초점은 body 로 떨어져 다음 Tab 이 화면 처음부터 시작한다.
  * 목록이 숨으면 「목록으로」로, 상세가 닫히면 방금 본 행으로 옮기고, 초점이 그 칸에 없었으면(주소로 바로 들어온 때 포함) 손대지 않는다.
- * 상세를 연 채 두 칸으로 넓어져 「목록으로」가 사라지며 초점을 잃으면 선택한 연락처의 행으로 옮긴다.
+ * 상세를 연 채 「목록으로」가 사라지며 초점을 잃으면, 두 칸으로 넓어진 때는 선택한 연락처의 행으로, 휴대폰 배치로 좁아진 때는 상세 헤더의 ‹ 로 옮긴다.
  * 돌려주는 두 함수에는 닫기 결과(close 의 반환값)를 넘긴다 — markReturn 은 「목록으로」로 닫은 것, skipNextReturn 은 삭제로 닫은 것
  * (그 초점은 handleContactDeleted 가 맡아 건너뛴다).
  */
-function useOnePaneFocus(panes: HTMLElement | null, onePane: boolean, selected: ContactSelection | null) {
+function useOnePaneFocus(panes: HTMLElement | null, onePane: boolean, isMobile: boolean, selected: ContactSelection | null) {
   // 닫히는 커밋에서는 「목록으로」·상세 내용이 이미 DOM 에서 빠져 activeElement 로는 알 수 없어, 초점이 상세에 있었는지를 미리 적어 둔다.
   const detailHadFocus = useRef(false)
   const skipReturn = useRef(false)
+  // 고른 연락처가 목록에 있을 때의 행 순서 — 그사이 목록에서 빠져도(즐겨찾기 해제 등) 있던 자리의 이웃으로 돌아간다.
+  const rowOrder = useRef<string[]>([])
   const coarse = useIsCoarsePointer()
   const prev = useRef<{ listHidden: boolean; detailHidden: boolean; selected: ContactSelection | null }>({
     listHidden: false,
@@ -488,6 +503,18 @@ function useOnePaneFocus(panes: HTMLElement | null, onePane: boolean, selected: 
     const listHidden = onePane && selected != null
     const detailHidden = onePane && selected == null
     prev.current = { listHidden, detailHidden, selected }
+    const reselected = selected?.type !== before.selected?.type || selected?.id !== before.selected?.id
+    if (panes && selected != null) {
+      const keys = drawnRowKeys(panes)
+      if (keys.includes(contactRowKey(selected))) rowOrder.current = keys
+      else if (reselected) rowOrder.current = []
+    }
+    // 행도 단추도 없는 목록(빈 그룹·불러오는 중·오류)이면 늘 있는 검색 칸으로. 터치 기기는 화면 키보드가 목록을 가려 두지 않는다.
+    const focusReturnRow = (list: HTMLElement, last: ContactSelection | null) => {
+      const searchBox = coarse ? null : document.querySelector<HTMLElement>('[data-testid="contact-search"]')
+      const target = returnRowTarget(list, last, rowOrder.current) ?? searchBox
+      target?.focus()
+    }
     if (panes && listHidden && !before.listHidden) {
       // 없는 연락처 안내의 「목록으로」도 좁아지면 빠진다 — 거기 있던 초점도 같은 이름의 위 단추로 잇는다.
       const listHadFocus = panes.querySelector('[data-testid="contact-list"]')?.contains(document.activeElement)
@@ -497,18 +524,16 @@ function useOnePaneFocus(panes: HTMLElement | null, onePane: boolean, selected: 
     if (panes && detailHidden && !before.detailHidden && detailHadFocus.current && !skipReturn.current) {
       // 닫히기를 기다리는 사이(popstate) 사용자가 다른 곳으로 옮겼으면 빼앗지 않는다.
       const detail = panes.querySelector('[data-testid="contact-detail"]')
-      if (focusLostOrDetached() || detail?.contains(document.activeElement)) {
-        // 행도 단추도 없는 목록(빈 그룹·불러오는 중·오류)이면 늘 있는 검색 칸으로. 터치 기기는 화면 키보드가 목록을 가려 두지 않는다.
-        const searchBox = coarse ? null : document.querySelector<HTMLElement>('[data-testid="contact-search"]')
-        const target = returnRowTarget(panes, before.selected) ?? searchBox
-        target?.focus()
-      }
+      if (focusLostOrDetached() || detail?.contains(document.activeElement)) focusReturnRow(panes, before.selected)
     }
     // 넓어지면 「목록으로」가 빠진다 — 도움말 닫기(?·Esc·⌘K)는 초점을 옮기지 않고도 폭을 넓힌다. 상세에 초점이 살아 있으면 그대로 둔다.
-    if (panes && !onePane && before.listHidden && selected != null && detailHadFocus.current && focusLostOrDetached())
-      returnRowTarget(panes, selected)?.focus()
+    // 창이 휴대폰 배치로 좁아져도 「목록으로」가 빠진다 — 이때 목록은 여전히 숨어 있어, 같은 일을 하는 상세 헤더의 ‹ 로 잇는다.
+    if (panes && !onePane && before.listHidden && selected != null && detailHadFocus.current && focusLostOrDetached()) {
+      if (isMobile) panes.querySelector<HTMLElement>('[data-testid="contact-back"] button')?.focus()
+      else focusReturnRow(panes, selected)
+    }
     // 선택이 닫히거나 바뀌면 건너뛰기 표시를 버린다 — 남으면 나중의 상관없는 닫힘을 삼킨다.
-    if (selected == null || selected.type !== before.selected?.type || selected.id !== before.selected?.id) skipReturn.current = false
+    if (selected == null || reselected) skipReturn.current = false
     if (selected == null) detailHadFocus.current = false
   })
 
@@ -579,7 +604,7 @@ export function ContactsPage() {
   // 모바일: 상세가 열려 있으면 하단 탭바를 숨긴다(WP-125).
   useHideTabBar(selected != null)
   const [createOpen, setCreateOpen] = useState(false)
-  const paneFocus = useOnePaneFocus(panesEl, onePane, selected)
+  const paneFocus = useOnePaneFocus(panesEl, onePane, isMobile, selected)
   // 모바일에서 상세가 열리면 목록 헤더("연락처"·＋·☰·🔔) 대신 상세 헤더 한 줄만 둔다(U1-1).
   const showListChrome = !(isMobile && selected != null)
 
@@ -708,7 +733,9 @@ export function ContactsPage() {
     const reachable = items.filter(
       (c) => !grouped || !collapsed.has(organizationOf(c)) || (c.type === deleted?.type && c.id === deleted.id),
     )
-    const next = deleted ? pickContactAfterDelete(reachable, deleted) : null
+    // 그룹 보기는 통합 목록(items)이 아니라 구성원 행을 그린다 — 그려진 행에서 이웃을 고른다(WP-3661 리뷰 후속).
+    const keys = groupId != null && panesEl ? drawnRowKeys(panesEl) : reachable.map(contactRowKey)
+    const next = deleted ? contactNeighbors(keys, contactRowKey(deleted))[0] : undefined
     // 삭제로 닫힐 때 초점은 아래에서 인접 행으로 보낸다 — 한 칸 배치의 「방금 본 행」 복귀는 건너뛴다(WP-3661).
     paneFocus.skipNextReturn(contactParam.close())
     if (deleteFocusTimer.current != null) clearTimeout(deleteFocusTimer.current)
@@ -742,7 +769,7 @@ export function ContactsPage() {
       if (!lost) return
       // 인접 행이 그려졌으면 그 행. 인접 행이 없거나 마지막 회차면 검색 칸 → 「새 외부 연락처」 도 차례로 시도한다.
       // 같은 test id 가 화면 폭에 따라 여럿(숨은 것 포함)일 수 있어 모두 차례로 시도해 실제로 초점을 받은 것에서 멈춘다.
-      const row = next ? document.querySelector<HTMLElement>(`[data-testid="contact-row-${next.type}-${next.id}"] button`) : null
+      const row = next != null ? drawnRowTarget(document, next) : null
       const fallbacks =
         next == null || tries >= DELETE_FOCUS_MAX_TRIES - 1
           ? [
