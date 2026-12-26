@@ -1,4 +1,6 @@
 // 게시판 TanStack Query 키 팩토리(WP-3158).
+import type { QueryKey } from '@tanstack/react-query'
+
 export const boardKeys = {
   all: ['boards'] as const,
   list: () => ['boards', 'list'] as const,
@@ -18,6 +20,11 @@ export const boardKeys = {
     boardKeys.recentAll(),
     boardKeys.bookmarksAll(),
     boardKeys.mustReadAll(),
+  ],
+  /** 필독을 확인하면 목록 말고 다시 받을 것 — 글 상세(「확인」 단추)와 읽음 현황. 확인한 탭과 신호를 받은 다른 탭이 같은 묶음을 쓴다(WP-3633). */
+  confirmTargets: (postId: number): { queryKey: QueryKey; exact?: boolean }[] => [
+    { queryKey: boardKeys.post(postId), exact: true },
+    { queryKey: boardKeys.readStatus(postId) },
   ],
   // 확인할 AI 초안(WP-3169) — 목록·배지·상세를 한 앞부분으로 무효화한다.
   draftsAll: () => ['boards', 'drafts'] as const,

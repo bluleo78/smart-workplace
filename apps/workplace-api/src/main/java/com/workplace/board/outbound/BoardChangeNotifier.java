@@ -22,11 +22,15 @@ public class BoardChangeNotifier {
 
   public static final String RESOURCE_BOARD_POST = "board-post";
 
+  /** 필독 확인 신호의 change 값 — 글을 고친 신호와 구분해, 받은 화면이 이때만 글 상세·읽음 현황까지 다시 받는다. */
+  private static final String CHANGE_CONFIRMED = "confirmed";
+
   private final ApplicationEventPublisher publisher;
 
   /** 글을 쓰거나 고치거나 지움 — 그 게시판의 사람들에게. */
   public void postChanged(String op, long boardId, long postId, Long actorId) {
-    publishPost(op, BoardAudienceResolver.SCOPE, boardId, boardId, postId, actorId);
+    publishPost(
+        op, BoardAudienceResolver.SCOPE, boardId, postId, Map.of("boardId", boardId), actorId);
   }
 
   /** 필독 글을 확인함 — 확인한 사람의 다른 탭·기기에만 알린다(남의 필독 목록은 그대로다). */
@@ -35,8 +39,8 @@ public class BoardChangeNotifier {
         ResourceChangedEvent.OP_UPDATED,
         UserAudienceResolver.SCOPE,
         userId,
-        boardId,
         postId,
+        Map.of("boardId", boardId, "change", CHANGE_CONFIRMED),
         userId);
   }
 
@@ -58,15 +62,14 @@ public class BoardChangeNotifier {
   }
 
   private void publishPost(
-      String op, String scopeType, long scopeId, long boardId, long postId, Long actorId) {
+      String op,
+      String scopeType,
+      long scopeId,
+      long postId,
+      Map<String, Object> attrs,
+      Long actorId) {
     publisher.publishEvent(
         ResourceChangedEvent.of(
-            RESOURCE_BOARD_POST,
-            op,
-            scopeType,
-            scopeId,
-            List.of(postId),
-            Map.of("boardId", boardId),
-            actorId));
+            RESOURCE_BOARD_POST, op, scopeType, scopeId, List.of(postId), attrs, actorId));
   }
 }

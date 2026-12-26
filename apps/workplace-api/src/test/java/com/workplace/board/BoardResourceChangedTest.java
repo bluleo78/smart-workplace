@@ -148,7 +148,13 @@ class BoardResourceChangedTest extends IntegrationTestBase {
         .singleElement()
         .satisfies(
             e -> {
-              assertPostSignal(e, ResourceChangedEvent.OP_UPDATED, postId, reader);
+              // 글을 고친 신호와 구분돼야 확인한 사람의 다른 탭이 글 상세까지 다시 받는다.
+              assertPostSignal(
+                  e,
+                  ResourceChangedEvent.OP_UPDATED,
+                  postId,
+                  reader,
+                  Map.of("boardId", boardId, "change", "confirmed"));
               assertThat(e.scopeType()).isEqualTo(UserAudienceResolver.SCOPE);
               assertThat(e.scopeId()).isEqualTo(reader);
             });
@@ -229,10 +235,15 @@ class BoardResourceChangedTest extends IntegrationTestBase {
   }
 
   private void assertPostSignal(ResourceChangedEvent e, String op, long postId, long actor) {
+    assertPostSignal(e, op, postId, actor, Map.of("boardId", boardId));
+  }
+
+  private void assertPostSignal(
+      ResourceChangedEvent e, String op, long postId, long actor, Map<String, Object> attrs) {
     assertThat(e.resource()).isEqualTo("board-post");
     assertThat(e.op()).isEqualTo(op);
     assertThat(e.ids()).containsExactly(postId);
-    assertThat(e.attrs()).isEqualTo(Map.of("boardId", boardId));
+    assertThat(e.attrs()).isEqualTo(attrs);
     assertThat(e.actorId()).isEqualTo(actor);
   }
 

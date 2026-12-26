@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // 필독·상단 고정(WP-3167) — 게시판 「글 기능」 칸, 글쓰기의 필독·고정 칸과 저장 본문, 목록 표시, 확인, 필독 목록·배지.
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, test, vi } from 'vitest'
@@ -9,6 +9,7 @@ import { BoardSidebar } from '@/components/board-app/BoardSidebar'
 import { useDropBoardData } from '@/hooks/queries/useBoards'
 import { addDays } from '@/lib/closedRange'
 import { kstDateKey } from '@/lib/formatters'
+import { invalidationTargets } from '@/lib/resourceInvalidation'
 import { BoardCreatePage } from '@/pages/board/BoardCreatePage'
 import { BoardMustReadPage } from '@/pages/board/BoardMustReadPage'
 import { BoardPostEditorPage } from '@/pages/board/BoardPostEditorPage'
@@ -258,6 +259,33 @@ describe('글쓰기의 필독·상단 고정', () => {
     expect(sent[0].notice).toEqual({ mustReadUntil: null, pinnedUntil: '2020-01-01' })
   })
 
+  test.each([
+    ['필독', { mustReadEnabled: false }, { mustReadUntil: WEEK, pinnedUntil: null }, '이 게시판은 필독 지정을 쓰지 않습니다'],
+    ['상단 고정', { pinEnabled: false }, { mustReadUntil: null, pinnedUntil: WEEK }, '이 게시판은 상단 고정을 쓰지 않습니다'],
+  ])('쓰는 동안 게시판이 %s 기능을 꺼도 넣은 날짜를 버리지 않고 서버 거절을 보인다', async (name, off, notice, message) => {
+    const sent: SaveBoardPostRequest[] = []
+    const respond = () =>
+      sent.at(-1)?.notice ? HttpResponse.json({ message }, { status: 400 }) : HttpResponse.json(createBoardPostDetail({ id: 101 }))
+    const { user, location, queryClient } = await openEditor('/board/1/write', editorHandlers(ALL_ON, sent, undefined, respond))
+    fireEvent.change(titleInput(), { target: { value: '제목' } })
+    await user.click(box(name))
+    server.use(http.get('/api/v1/boards/1', () => HttpResponse.json(createBoardDetail({ ...ALL_ON, ...off }))))
+    await act(() => queryClient.invalidateQueries({ queryKey: ['boards', 'detail', 1] }))
+    expect(dateInput(`${name} 끝 날짜`)).toHaveValue(WEEK)
+
+    await user.click(submit())
+    expect(await screen.findByText(message)).toBeInTheDocument()
+    expect(sent[0].notice).toEqual(notice)
+    expect(location()).toBe('/board/1/write')
+
+    // 끄면 일반 글로 등록된다. 끄는 순간 칸이 사라져 초점을 잃지 않는다.
+    await user.click(box(name))
+    expect(box(name)).toHaveFocus()
+    await user.click(submit())
+    await waitFor(() => expect(sent).toHaveLength(2))
+    expect(sent[1]).not.toHaveProperty('notice')
+  })
+
   test('필독만 바꿔도 dirty 다', async () => {
     const { user, location } = await openEditor('/board/1/write', editorHandlers(ALL_ON, []))
     await user.click(box('필독'))
@@ -435,6 +463,19 @@ describe('확인', () => {
     expect(screen.queryByRole('button', { name: '확인' })).not.toBeInTheDocument()
     await waitFor(() => expect(badge()).toHaveAccessibleName('필독'))
     expect(badge()).not.toHaveTextContent('1')
+  })
+
+  test('다른 탭에서 확인하면 신호를 받은 글 화면의 「확인」 단추도 사라진다', async () => {
+    const { queryClient } = renderScreen(ui, { path: '/board/posts/101', handlers: postHandlers({}, []) })
+    await screen.findByRole('button', { name: '확인' })
+    server.use(...postHandlers({ canConfirm: false, confirmedAt: '2026-12-22T02:00:00Z' }, []))
+    await act(async () => {
+      for (const target of invalidationTargets({ resource: 'board-post', op: 'updated', ids: [101], boardId: 1, change: 'confirmed' })) {
+        await queryClient.invalidateQueries(target)
+      }
+    })
+    expect(await screen.findByText('확인했습니다')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '확인' })).not.toBeInTheDocument()
   })
 
   test('「필독」「상단 고정」 배지를 보인다', async () => {

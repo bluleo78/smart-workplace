@@ -10,13 +10,14 @@ import { BoardAccessError } from '@/components/board-app/BoardAccessError'
 import { BoardForm } from '@/components/board-app/BoardForm'
 import { DeleteBoardDialog } from '@/components/board-app/DeleteBoardDialog'
 import { ConfirmDiscard, SaveFailureBanner } from '@/components/board-app/SaveConflict'
+import { useOpenOnFreshData } from '@/components/board-app/useOpenOnFreshData'
 import { Page, pageSettingsWidthClass } from '@/components/layout/Page'
 import { ResourceErrorState } from '@/components/layout/ResourceErrorState'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { boardKeys } from '@/hooks/queries/boardKeys'
 import { useBoard, useDropBoardData, useUpdateBoard } from '@/hooks/queries/useBoards'
-import { apiErrorStatus, extractApiError, extractApiErrorCode, handleApiError, isNotFoundOrForbiddenError } from '@/lib/api-error'
+import { apiErrorStatus, extractApiError, extractApiErrorCode, handleApiError } from '@/lib/api-error'
 import { boardPath, parseBoardRouteId } from '@/lib/boardPaths'
 import type { BoardDetail } from '@/types/board'
 
@@ -30,15 +31,17 @@ export function BoardSettingsPage() {
 function BoardSettingsView({ boardId }: { boardId: number | null }) {
   const navigate = useNavigate()
   const board = useBoard(boardId, { fresh: true })
-  // 화면을 열 때 이미 있던 캐시의 시각 — 이보다 새 응답을 받아야 폼을 연다. 캐시의 옛 값을 저장하면 남의 변경을 덮는다.
-  const [cachedAt] = useState(board.dataUpdatedAt)
-  const fresh = board.dataUpdatedAt > cachedAt
+  // 한 번 연 폼은 붙잡는다 — 나를 관리자나 범위에서 빼고 저장하면 변경 신호로 상세가 먼저 바뀌는데(WP-3633), 그때 폼이 사라지면
+  // 저장 안내와 화면 이동이 빠진다. 권한을 잃은 채 다시 저장하면 서버가 거절한 까닭이 폼에 보인다.
+  const { opened, fresh } = useOpenOnFreshData(board, (b) => b.canManage)
+  // 「새로 불러오기」로 받은 최신 설정에서 관리 권한이 없으면 폼을 놓고 권한 안내를 보인다.
+  const [released, setReleased] = useState(false)
   if (boardId == null) return <BoardAccessError error={null} />
-  // 다시 받지 못했으면 다시 시도. 폼이 열린 뒤의 백그라운드 실패는 404·403 이 아니면 여기 오지 않아 입력이 남는다.
-  if (board.isError && (!board.data || !fresh || isNotFoundOrForbiddenError(board.error))) {
-    return <BoardAccessError error={board.error} query={board} />
+  if (opened && !released) {
+    return <BoardSettings board={opened} name={board.data?.name ?? opened.name} onManageLost={() => setReleased(true)} />
   }
-  if (!board.data || !fresh) {
+  if (board.isError) return <BoardAccessError error={board.error} query={board} />
+  if (!fresh) {
     return (
       <Page width="settings">
         <Page.Header title="게시판 설정" />
@@ -48,22 +51,20 @@ function BoardSettingsView({ boardId }: { boardId: number | null }) {
       </Page>
     )
   }
-  if (!board.data.canManage) {
-    return (
-      <ResourceErrorState
-        icon={ShieldAlert}
-        title="게시판을 관리할 권한이 없습니다"
-        description="게시판 관리자에게 요청하세요."
-        actionLabel="게시판으로"
-        onAction={() => navigate(boardPath(boardId))}
-        titleAs="h1"
-      />
-    )
-  }
-  return <BoardSettings board={board.data} />
+  return (
+    <ResourceErrorState
+      icon={ShieldAlert}
+      title="게시판을 관리할 권한이 없습니다"
+      description="게시판 관리자에게 요청하세요."
+      actionLabel="게시판으로"
+      onAction={() => navigate(boardPath(boardId))}
+      titleAs="h1"
+    />
+  )
 }
 
-function BoardSettings({ board }: { board: BoardDetail }) {
+/** board 는 폼을 연 때의 게시판, name 은 머리말과 삭제 확인에 쓰는 지금 이름. */
+function BoardSettings({ board, name, onManageLost }: { board: BoardDetail; name: string; onManageLost: () => void }) {
   const navigate = useNavigate()
   const update = useUpdateBoard(board.id)
   const dropBoardData = useDropBoardData()
@@ -81,6 +82,7 @@ function BoardSettings({ board }: { board: BoardDetail }) {
     try {
       const latest = (await boardsApi.get(board.id)).data
       queryClient.setQueryData(boardKeys.detail(board.id), latest)
+      if (!latest.canManage) return onManageLost()
       setOpened((o) => ({ board: latest, seed: o.seed + 1 }))
       update.reset()
     } catch (error) {
@@ -109,7 +111,7 @@ function BoardSettings({ board }: { board: BoardDetail }) {
     <Page width="settings">
       <Page.Header
         title="게시판 설정"
-        meta={<span className="truncate text-xs text-muted-foreground">{board.name}</span>}
+        meta={<span className="truncate text-xs text-muted-foreground">{name}</span>}
         actions={
           <>
             {cancel}
@@ -144,7 +146,7 @@ function BoardSettings({ board }: { board: BoardDetail }) {
             })
           }
         />
-        <DeleteBoardDialog boardId={board.id} boardName={board.name} onDeleted={() => leave('/board')} />
+        <DeleteBoardDialog boardId={board.id} boardName={name} onDeleted={() => leave('/board')} />
       </Page.Body>
       <ConfirmDiscard
         open={confirmingReload}

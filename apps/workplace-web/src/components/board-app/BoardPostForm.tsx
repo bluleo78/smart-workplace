@@ -94,6 +94,8 @@ export function BoardPostForm({
   const [title, setTitle] = useState(source?.title ?? '')
   const [body, setBody] = useState(source?.body ?? '')
   const [notice, setNotice] = useState(() => noticeOf(post))
+  // 이 폼에서 손댄 필독·상단 고정 칸.
+  const [touchedNotice, setTouchedNotice] = useState<Partial<Record<NoticeKey, boolean>>>({})
   const [noticeErrors, setNoticeErrors] = useState<Partial<Record<NoticeKey, string>>>({})
   const mustReadRef = useRef<HTMLInputElement>(null)
   const pinnedRef = useRef<HTMLInputElement>(null)
@@ -151,14 +153,16 @@ export function BoardPostForm({
       { id: 'board-image-blocked' },
     )
 
+  const baseNotice = noticeOf(base.post)
   // 필독·상단 고정(WP-3167) — 게시판이 켠 칸만 보인다. 게시판을 받기 전에는 저장한 값을 그대로 둔다.
+  // 쓰는 동안 기능이 꺼져도 손댄 칸은 남긴다 — 넣은 날짜를 말없이 버리지 않고 그대로 보내 서버의 거절을 보이고, 끄는 순간 칸이
+  // 사라져 초점을 잃지도 않게 한다(WP-3633).
   const noticeEnabled = {
-    mustReadUntil: board.data?.mustReadEnabled ?? false,
-    pinnedUntil: board.data?.pinEnabled ?? false,
+    mustReadUntil: (board.data?.mustReadEnabled ?? false) || touchedNotice.mustReadUntil === true,
+    pinnedUntil: (board.data?.pinEnabled ?? false) || touchedNotice.pinnedUntil === true,
   }
   const noticeRefs = { mustReadUntil: mustReadRef, pinnedUntil: pinnedRef }
   const today = kstDateKey(new Date())
-  const baseNotice = noticeOf(base.post)
   const nextNotice = effectiveNotice(notice, baseNotice, noticeEnabled)
   const noticeChanged = !sameNotice(nextNotice, baseNotice)
 
@@ -257,6 +261,7 @@ export function BoardPostForm({
       setTitle(latest.title)
       setBody(latest.body)
       setNotice(noticeOf(latest))
+      setTouchedNotice({})
       setNoticeErrors({})
       setAuthor(latest.author)
       setCreatedAt(toKstInput(latest.createdAt))
@@ -398,6 +403,7 @@ export function BoardPostForm({
             inputRefs={noticeRefs}
             onChange={(key, next) => {
               setNotice((n) => ({ ...n, [key]: next }))
+              setTouchedNotice((t) => ({ ...t, [key]: true }))
               setNoticeErrors((e) => ({ ...e, [key]: undefined }))
             }}
           />

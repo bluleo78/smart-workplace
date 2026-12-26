@@ -5,9 +5,11 @@ import { http, HttpResponse } from 'msw'
 import { Route, Routes } from 'react-router-dom'
 import { describe, expect, test } from 'vitest'
 
+import { invalidationTargets } from '@/lib/resourceInvalidation'
 import { BoardCreatePage } from '@/pages/board/BoardCreatePage'
 import { BoardPostListPage } from '@/pages/board/BoardPostListPage'
 import { BoardSettingsPage } from '@/pages/board/BoardSettingsPage'
+import { gate } from '@/test/loadErrorRetry'
 import { server } from '@/test/msw/server'
 import { renderScreen, type ScreenUser } from '@/test/renderScreen'
 import type { BoardDetail, BoardSummary, SaveBoardRequest } from '@/types/board'
@@ -358,6 +360,19 @@ describe('게시판 설정', () => {
     expect(saved).toEqual([{ ...basePayload, ...FEATURES_OFF, name: '남의 이름', adminUserIds: [2], version: 4 }])
   })
 
+  test('새로 불러온 설정에서 관리 권한이 없으면 폼 대신 권한 안내를 보인다', async () => {
+    const { user } = await openSettings(managed)
+    server.use(
+      http.put('/api/v1/boards/3', conflict),
+      http.get('/api/v1/boards/3', () => HttpResponse.json({ ...managed, canManage: false, version: 4 })),
+    )
+    await submit(user, '저장')
+    await user.click(await screen.findByRole('button', { name: '새로 불러오기' }))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '버리고 불러오기' }))
+    expect(await screen.findByText('게시판을 관리할 권한이 없습니다')).toBeInTheDocument()
+    expect(screen.queryByLabelText('이름')).not.toBeInTheDocument()
+  })
+
   test('새로 불러오기가 실패하면 쓰던 설정을 둔다', async () => {
     const { user } = await openSettings(managed)
     server.use(http.put('/api/v1/boards/3', conflict))
@@ -401,6 +416,51 @@ describe('게시판 설정', () => {
     await submit(user, '저장')
     await screen.findByText('다른 화면')
     expect(unload()).toBe(false)
+  })
+
+  /** 저장 요청이 오면 그 뒤의 상세는 after 로 답하고, 목록은 release 를 부를 때까지 멈춘다 — 저장이 끝나기 전에 변경 신호가 먼저 온 순서. */
+  async function saveWithSignalFirst(after: () => Response, listAfter: BoardSummary[]) {
+    const view = await openSettings(managed)
+    const { promise, release } = gate()
+    let reread = 0
+    server.use(
+      http.get('/api/v1/boards/3', () => {
+        reread++
+        return after()
+      }),
+      http.get('/api/v1/boards', async () => {
+        await promise
+        return HttpResponse.json(listAfter)
+      }),
+    )
+    await submit(view.user, '저장')
+    await waitFor(() => expect(view.saved).toHaveLength(1))
+    await act(async () => {
+      const targets = invalidationTargets({ resource: 'board', op: 'updated', ids: [3], boardId: 3 })
+      await view.queryClient.invalidateQueries({ queryKey: targets.find((t) => t.queryKey[1] === 'detail')!.queryKey })
+      // 받은 결과는 다음 타이머에 화면으로 전해진다 — 그것까지 그린 뒤에 저장을 마친다.
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(reread).toBe(1)
+    // 상세가 먼저 바뀌어도 폼은 그대로다.
+    expect(screen.getByLabelText('이름')).toBeInTheDocument()
+    await act(async () => release())
+    await screen.findByText('다른 화면')
+    expect(await screen.findByText('게시판 설정을 저장했습니다')).toBeInTheDocument()
+    return view
+  }
+
+  test('나를 관리자에서 빼고 저장하면 상세가 먼저 바뀌어도 저장 안내 뒤 게시판으로 간다', async () => {
+    const { location } = await saveWithSignalFirst(
+      () => HttpResponse.json({ ...managed, canManage: false, version: 4 }),
+      [createBoardSummary({ id: 3 })],
+    )
+    expect(location()).toBe('/board/3')
+  })
+
+  test('나를 범위에서 빼고 저장하면 상세가 먼저 403 이 돼도 저장 안내 뒤 /board 로 간다', async () => {
+    const { location } = await saveWithSignalFirst(() => HttpResponse.json({ message: '권한 없음' }, { status: 403 }), [])
+    expect(location()).toBe('/board')
   })
 
   test('저장한 뒤 읽을 수 없게 되면 /board 로 간다', async () => {

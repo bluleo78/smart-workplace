@@ -33,8 +33,7 @@ export function useConfirmBoardPost(boardId: number, postId: number) {
     onError: (error) => handleApiError(error, '확인하지 못했습니다'),
     onSettled: () =>
       Promise.all([
-        queryClient.invalidateQueries({ queryKey: boardKeys.post(postId), exact: true }),
-        queryClient.invalidateQueries({ queryKey: boardKeys.readStatus(postId) }),
+        ...boardKeys.confirmTargets(postId).map((target) => queryClient.invalidateQueries(target)),
         invalidatePostLists(queryClient, boardId),
       ]),
   })
