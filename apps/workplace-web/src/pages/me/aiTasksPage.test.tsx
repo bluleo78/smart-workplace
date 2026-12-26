@@ -549,6 +549,93 @@ describe('AI 위임 작업 빈·실패 상태', () => {
     expect(screen.getByTestId('ai-tasks-list')).not.toHaveAttribute('tabindex')
   })
 
+  // AI 가 작업을 보고할 때마다 이 목록이 다시 조회된다 — 그동안 빈 상태를 거두면 단추에 둔 초점이 body 로 떨어진다(WP-3671).
+  test.each([
+    ['필터 지우기', '/me/ai-tasks?state=BLOCKED', 'ai-empty-reset'],
+    ['내 작업에서 AI 배정하기', '/me/ai-tasks', 'ai-empty-assign'],
+  ])('같은 조건을 다시 받는 동안에도 「%s」 단추와 초점이 남는다', async (_label, path, testId) => {
+    const held = gate()
+    let refetching = false
+    const { seen, queryClient } = renderAiTasks(
+      path,
+      async () => {
+        if (refetching) await held.promise
+        return HttpResponse.json(createIssueSearchResponse([]))
+      },
+      createAiTaskCounts(),
+    )
+    const button = await screen.findByTestId(testId)
+    button.focus()
+    refetching = true
+    const before = seen.list.length
+    let refetch!: Promise<void>
+    act(() => {
+      refetch = queryClient.invalidateQueries({ queryKey: ['ai-tasks'] })
+    })
+    await waitFor(() => expect(seen.list.length).toBe(before + 1))
+    expect(screen.getByTestId(testId)).toBe(button)
+    expect(button).toHaveFocus()
+
+    held.release()
+    await act(() => refetch)
+    expect(screen.getByTestId(testId)).toBe(button)
+    expect(button).toHaveFocus()
+  })
+
+  // 위와 달리 아직 결과를 모르는 동안에는 빈 상태를 보이지 않는다 — 조건을 바꾼 직후(이전 조건의 0건)와 남은 쪽을 받는 중.
+  test('조건을 바꿔 받는 동안에는 이전 조건의 빈 상태를 보이지 않는다', async () => {
+    const held = gate()
+    const { user } = renderAiTasks('/me/ai-tasks?state=BLOCKED', async (sp) => {
+      if (sp.has('agentState')) return HttpResponse.json(createIssueSearchResponse([]))
+      await held.promise
+      return HttpResponse.json(createIssueSearchResponse(ROWS))
+    })
+    await screen.findByTestId('ai-row-empty')
+    await user.click(screen.getByTestId('ai-quick-all'))
+    await waitFor(() => expect(screen.queryByTestId('ai-row-empty')).not.toBeInTheDocument())
+    held.release()
+    await screen.findByTestId('ai-row-412')
+    expect(screen.queryByTestId('ai-row-empty')).not.toBeInTheDocument()
+  })
+
+  test('캐시에 0건이 남은 조건으로 돌아와도 다시 받는 동안에는 옛 빈 상태를 보이지 않는다', async () => {
+    const held = gate()
+    let blocked: IssueResponse[] = []
+    const { user, seen, queryClient } = renderAiTasks('/me/ai-tasks?state=BLOCKED', async (sp) => {
+      if (!sp.has('agentState')) return HttpResponse.json(createIssueSearchResponse(ROWS))
+      if (blocked.length > 0) await held.promise
+      return HttpResponse.json(createIssueSearchResponse(blocked))
+    })
+    await screen.findByTestId('ai-row-empty')
+    await user.click(screen.getByTestId('ai-quick-all'))
+    await screen.findByTestId('ai-row-412')
+    // 다른 조건을 보는 사이 막힌 작업이 생겼다 — 보고 있지 않은 조건의 캐시도 낡은 것이 된다.
+    blocked = [ROWS[6]]
+    await act(() => queryClient.invalidateQueries({ queryKey: ['ai-tasks'] }))
+    const before = seen.list.length
+    await user.click(screen.getByTestId('ai-quick-blocked'))
+    await waitFor(() => expect(seen.list.length).toBe(before + 1))
+    await waitFor(() => expect(screen.queryByTestId('ai-row-412')).not.toBeInTheDocument())
+    expect(screen.queryByTestId('ai-row-empty')).not.toBeInTheDocument()
+    held.release()
+    expect(await screen.findByTestId('ai-row-418')).toBeInTheDocument()
+  })
+
+  test('첫 쪽이 비었어도 남은 쪽을 받는 동안에는 빈 상태를 보이지 않는다', async () => {
+    const stopScrolling = stubFirstVisitSentinel()
+    const held = gate()
+    const { seen } = renderAiTasks('/me/ai-tasks', async (sp) => {
+      if (!sp.has('cursor')) return HttpResponse.json(createIssueSearchResponse([], 'c2'))
+      await held.promise
+      return HttpResponse.json(createIssueSearchResponse([]))
+    })
+    await waitFor(() => expect(seen.list.some((sp) => sp.has('cursor'))).toBe(true))
+    expect(screen.queryByTestId('ai-row-empty')).not.toBeInTheDocument()
+    stopScrolling()
+    held.release()
+    expect(await screen.findByTestId('ai-row-empty')).toBeInTheDocument()
+  })
+
   test('facet(status) 하나만 걸린 주소도 조건 빈 상태와 필터 지우기를 보인다', async () => {
     renderAiTasks('/me/ai-tasks?status=DONE', [], createAiTaskCounts())
     expect(await screen.findByTestId('ai-row-empty')).toHaveTextContent('조건에 맞는 AI 작업이 없습니다')
