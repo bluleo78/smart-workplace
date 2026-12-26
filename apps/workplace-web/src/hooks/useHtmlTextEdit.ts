@@ -76,10 +76,14 @@ export interface HtmlTextEditor {
  *   새 묶음의 첫 입력은 바로(화면이 「고침」을 곧바로 알게), 그 뒤는 입력이 {@link HTML_TEXT_EDIT_IDLE_MS} 쉴 때, 쉬지 않아도 {@link HTML_TEXT_EDIT_MAX_WAIT_MS} 마다.
  *   flush 가 끝날 때는 미룬 것을 먼저 알린다. 부모가 늘 최신 입력을 쥐므로 화면을 떠날 때 iframe 없이 동기로 넘길 수 있다(emitPending).
  *   새로 받은 것이 없으면 같은 항목 객체가 그대로 가므로 받는 쪽(prepareHtmlTextEdit 의 apply)이 다시 직렬화하지 않는다.
+ * - onInput: 입력을 받은 그때 알린다(모으기 전). flush 의 답을 기다리는 동안 온 것은 앞서 친 글자가 늦게 온 것이라 알리지 않는다(WP-3641).
  * - 붙여넣기: 클립보드 HTML(없으면 글자)을 정리기로 걸러 iframe 에 넣으라고 돌려준다 — 정리는 부모만 한다(iframe 안 스크립트를 믿지 않는다).
  * - 문서가 새로 뜨면(ready) 멈춤 상태를 다시 보낸다. 받은 것은 그대로 둔다 — 같은 기준 원본에서 고친 것이고 새 문단 id 는 문서마다 달라 겹치지 않는다.
  */
-export function useHtmlTextEdit({ onChange }: { onChange?: (edits: HtmlTextEdit[]) => void } = {}): HtmlTextEditor {
+export function useHtmlTextEdit({
+  onChange,
+  onInput,
+}: { onChange?: (edits: HtmlTextEdit[]) => void; onInput?: () => void } = {}): HtmlTextEditor {
   const editsRef = useRef(new Map<string, HtmlTextEdit>())
   const pausedRef = useRef(false)
   // 답을 기다리는 flush(번호별)·마지막으로 쓴 번호·지금 붙은 iframe 창.
@@ -99,6 +103,7 @@ export function useHtmlTextEdit({ onChange }: { onChange?: (edits: HtmlTextEdit[
   const notifiedAtRef = useRef<number | null>(null)
   // 타이머·emitPending 이 늘 최신 콜백을 부르게.
   const onChangeRef = useLatest(onChange)
+  const onInputRef = useLatest(onInput)
   const dropPending = useCallback(() => {
     clearTimeout(timerRef.current)
     timerRef.current = undefined
@@ -150,7 +155,10 @@ export function useHtmlTextEdit({ onChange }: { onChange?: (edits: HtmlTextEdit[
         if (html) reply({ cmd: 'insert', html })
       } else {
         for (const item of msg.items) editsRef.current.set(item.ref, item)
-        if (msg.items.length > 0) schedule()
+        if (msg.items.length > 0) {
+          if (pendingRef.current.size === 0) onInputRef.current?.()
+          schedule()
+        }
         // flush 의 답만 그 번호의 flush 를 푼다 — 보통 입력 뒤에는 글자가 더 있을 수 있다(WP-3505). 없는 번호(시간 초과한 것)면 풀 것이 없다.
         const pending = msg.flushed === undefined ? undefined : pendingRef.current.get(msg.flushed)
         if (pending) {

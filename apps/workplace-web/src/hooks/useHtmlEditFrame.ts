@@ -29,7 +29,7 @@ export interface HtmlEditFrame {
 /**
  * base: 글자 고치기 화면을 띄울 기준 원본(없으면 고르기만). 바뀌지 않는 동안 준비(수 MB 파싱·번호 달기)는 한 번이다 —
  * 부르는 화면은 고친 것이 원본에 들어가도 base 를 바꾸지 않는다(iframe 문서가 그대로여야 커서·편집이 이어진다).
- * onExit 은 고르기 안 Esc(useHtmlPicker), onChange 는 받은 고친 것 전부(useHtmlTextEdit) — 되돌리기는 prepared.apply 로 한다.
+ * onExit 은 고르기 안 Esc(useHtmlPicker), onChange 는 받은 고친 것 전부, onInput 은 입력을 받은 그때(useHtmlTextEdit) — 되돌리기는 prepared.apply 로 한다.
  * pageScripts=false 면 노트 스크립트가 멈춘 채 띄우는 편집 화면(WP-1290) — 띄울 문서에서 문서가 스스로 움직일 길을 걷는다(prepareHtmlTextEdit inertPage).
  * 그 문서는 SandboxedHtmlFrame 에 pageScripts=false(우리 스크립트만)로 띄워야 한다.
  */
@@ -38,11 +38,12 @@ export function useHtmlEditFrame(
   {
     onExit,
     onChange,
+    onInput,
     pageScripts = true,
-  }: { onExit?: () => void; onChange?: (edits: HtmlTextEdit[]) => void; pageScripts?: boolean } = {},
+  }: { onExit?: () => void; onChange?: (edits: HtmlTextEdit[]) => void; onInput?: () => void; pageScripts?: boolean } = {},
 ): HtmlEditFrame {
   const picker = useHtmlPicker({ onExit })
-  const textEdit = useHtmlTextEdit({ onChange })
+  const textEdit = useHtmlTextEdit({ onChange, onInput })
   const { setPaused } = textEdit
   // 고르기를 켜면 글자 고치기를 멈추고(클릭이 고르기로 간다), 끄면 다시 켠다.
   useEffect(() => setPaused(picker.enabled), [picker.enabled, setPaused])
