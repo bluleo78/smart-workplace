@@ -1,7 +1,8 @@
 // IssueBulkActions — 일괄 작업 바 가독성(WP-1019). 바탕은 불투명 표면이고(다크 muted 는 흰 5% 알파라 아래 목록 글자가 비쳤다)
 // 글자는 회색(muted-foreground)이 아닌 본문색이다. 실제 겹침·대비 픽셀은 라이브 스택 스크린샷으로 확인한다.
-import { screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { parseFilters } from '@/lib/issueFilters'
@@ -9,6 +10,7 @@ import { HIDE_SCROLLBAR } from '@/lib/scrollStyles'
 import { renderWithProviders } from '@/test/renderWithProviders'
 
 import { exportIssues } from '../../../api/issues'
+import { useBulkBarFocusReturn } from '../hooks/useBulkBarFocusReturn'
 import { IssueBulkActions } from './IssueBulkActions'
 
 const mobile = vi.hoisted(() => ({ value: false }))
@@ -26,7 +28,7 @@ vi.mock('../../../hooks/queries/useBulkIssueActions', () => ({
 }))
 
 function bar(selected: Set<number>) {
-  return <IssueBulkActions projectKey="WP" filters={parseFilters(new URLSearchParams())} selected={selected} onClear={vi.fn()} onSettled={vi.fn()} />
+  return <IssueBulkActions projectKey="WP" filters={parseFilters(new URLSearchParams())} selected={selected} onClear={vi.fn()} onSettled={vi.fn()} barRef={null} />
 }
 
 function renderBar(selected = new Set([1, 2])) {
@@ -120,7 +122,7 @@ describe('IssueBulkActions — 내보내기 (WP-2313)', () => {
     mobile.value = false
     vi.mocked(exportIssues).mockResolvedValue({ blob: new Blob(['x']), filename: 'a.csv', truncated: false })
     renderWithProviders(
-      <IssueBulkActions projectKey="WP" filters={parseFilters(new URLSearchParams())} selected={new Set([3, 1])} orderedNumbers={[1, 2, 3]} onClear={vi.fn()} onSettled={vi.fn()} />,
+      <IssueBulkActions projectKey="WP" filters={parseFilters(new URLSearchParams())} selected={new Set([3, 1])} orderedNumbers={[1, 2, 3]} onClear={vi.fn()} onSettled={vi.fn()} barRef={null} />,
     )
     const user = userEvent.setup()
     await user.click(screen.getByTestId('bulk-export'))
@@ -134,5 +136,128 @@ describe('IssueBulkActions — 내보내기 (WP-2313)', () => {
     mobile.value = true
     renderBar()
     expect(screen.queryByTestId('bulk-export')).not.toBeInTheDocument()
+  })
+})
+
+// WP-3663 — 선택이 비어 바가 사라지면 바 안에 있던 초점이 body 로 떨어졌다. 목록 안(전체선택 → 골랐던 행 → 목록 영역)으로 돌린다.
+/** 「선택 해제」를 키보드로 누른다 — 초점 복귀는 키보드로 다룬 때만 한다(WP-3663). */
+async function pressClear() {
+  screen.getByTestId('bulk-clear').focus()
+  await userEvent.setup().keyboard('{Enter}')
+}
+
+describe('IssueBulkActions — 바가 사라질 때 초점 복귀 (WP-3663)', () => {
+  /** 목록 흉내 — root 안에 전체선택·행·일괄 바를 둔다. 「비우기」·「행 빼기」는 초점을 옮기지 않고(fireEvent) 상태만 바꾼다. */
+  function List({ selectAll = false, rows = [], picked = [1] }: { selectAll?: boolean; rows?: number[]; picked?: number[] }) {
+    const [selected, setSelected] = useState(() => new Set(picked))
+    const [shown, setShown] = useState(rows)
+    const [root, setRoot] = useState<HTMLDivElement | null>(null)
+    const barRef = useBulkBarFocusReturn(root, selected)
+    // 닫히는 중인 확인 창 흉내 — 실제 Radix 창은 닫힘 애니메이션 동안 data-state="closed" 로 남아 초점을 쥔다.
+    const [dialog, setDialog] = useState<'closed' | null>(null)
+    return (
+      <>
+        <input data-testid="outside" />
+        <button type="button" data-testid="empty-selection" onClick={() => setSelected(new Set())}>비우기</button>
+        <button type="button" data-testid="drop-first-row" onClick={() => setShown((prev) => prev.slice(1))}>행 빼기</button>
+        <button type="button" data-testid="empty-and-drop" onClick={() => { setSelected(new Set()); setShown((prev) => prev.slice(1)) }}>비우고 행 빼기</button>
+        <button type="button" data-testid="show-dialog" onClick={() => setDialog('closed')}>창 띄우기</button>
+        <button type="button" data-testid="remove-dialog" onClick={() => setDialog(null)}>창 치우기</button>
+        {dialog && (
+          <div role="alertdialog" data-state={dialog} data-bulk-overlay="">
+            <button type="button" data-testid="dialog-confirm">삭제</button>
+          </div>
+        )}
+        <div ref={setRoot} data-testid="root">
+          <IssueBulkActions projectKey="WP" filters={parseFilters(new URLSearchParams())} selected={selected} onClear={() => setSelected(new Set())} onSettled={vi.fn()} barRef={barRef} />
+          {selectAll && <input type="checkbox" data-testid="issue-select-all" />}
+          {shown.map((n) => (
+            <div key={n} data-menu-origin={`WP-${n}`} data-testid={`row-${n}`}>
+              <input type="checkbox" data-testid={`select-issue-${n}`} />
+              <button type="button">WP-{n} 열기</button>
+            </div>
+          ))}
+        </div>
+      </>
+    )
+  }
+
+  function renderList(props: Parameters<typeof List>[0]) {
+    mobile.value = false
+    return renderWithProviders(<List {...props} />)
+  }
+
+  /** 바의 초점 복귀 타이머(setTimeout 0)가 지나가게 한다. */
+  const afterTimer = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 10)))
+
+  it('선택 해제에 초점을 두고 누르면 전체선택으로 간다', async () => {
+    renderList({ selectAll: true, rows: [1] })
+    await pressClear()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('issue-select-all')))
+  })
+
+  it('전체선택이 없으면 골랐던 행 체크박스로 간다', async () => {
+    renderList({ rows: [1, 2, 3], picked: [2, 3] })
+    await pressClear()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('select-issue-2')))
+  })
+
+  it('옮겨 간 행이 뒤이어 빠지면 이웃 행으로 간다', async () => {
+    renderList({ rows: [1, 2] })
+    await pressClear()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('select-issue-1')))
+    fireEvent.click(screen.getByTestId('drop-first-row'))
+    await waitFor(() => expect(screen.getByTestId('row-2').contains(document.activeElement)).toBe(true))
+  })
+
+  it('둘 다 없으면 목록 영역에 남는다', async () => {
+    renderList({})
+    await pressClear()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('root')))
+  })
+
+  it('마우스로 누르면 옮기지 않는다', async () => {
+    renderList({ selectAll: true, rows: [1] })
+    await userEvent.setup().click(screen.getByTestId('bulk-clear'))
+    await afterTimer()
+    expect(screen.queryByTestId('issue-bulk-toolbar')).toBeNull()
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('초점이 다른 곳에 있으면 옮기지 않는다', async () => {
+    renderList({ selectAll: true })
+    screen.getByTestId('outside').focus()
+    fireEvent.click(screen.getByTestId('empty-selection'))
+    await afterTimer()
+    expect(screen.queryByTestId('issue-bulk-toolbar')).toBeNull()
+    expect(document.activeElement).toBe(screen.getByTestId('outside'))
+  })
+
+  it('초점이 닫히는 중인 창에 있으면 기다렸다가, 창이 사라진 뒤 목록으로 간다', async () => {
+    renderList({ selectAll: true })
+    fireEvent.click(screen.getByTestId('show-dialog'))
+    screen.getByTestId('dialog-confirm').focus()
+    fireEvent.click(screen.getByTestId('empty-selection'))
+    await afterTimer()
+    // 닫히는 동안에는 빼앗지 않는다(Radix 초점 트랩).
+    expect(document.activeElement).toBe(screen.getByTestId('dialog-confirm'))
+    fireEvent.click(screen.getByTestId('remove-dialog'))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('issue-select-all')))
+  })
+
+  it('바 밖에 있던 초점이 선택 해제와 함께 사라지면 끼어들지 않는다(행 메뉴가 복귀를 맡는다)', async () => {
+    renderList({ selectAll: true, rows: [1, 2] })
+    screen.getByRole('button', { name: 'WP-1 열기' }).focus()
+    fireEvent.click(screen.getByTestId('empty-and-drop'))
+    await afterTimer()
+    expect(screen.queryByTestId('issue-bulk-toolbar')).toBeNull()
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('일괄 처리 뒤 선택이 비어도(버튼 초점 상태) 목록으로 간다', async () => {
+    renderList({ selectAll: true })
+    screen.getByTestId('bulk-status-trigger').focus()
+    fireEvent.click(screen.getByTestId('empty-selection'))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('issue-select-all')))
   })
 })

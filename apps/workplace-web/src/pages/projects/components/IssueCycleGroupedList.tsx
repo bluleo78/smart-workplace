@@ -18,6 +18,7 @@ import { sortOf } from '../../../lib/issueSort';
 import { failedWithoutData } from '../../../lib/queryFailure';
 import type { CycleProgress, CycleStatus } from '../../../types/cycle';
 import type { IssueFilters } from '../../../types/issue';
+import { useBulkBarFocusReturn } from '../hooks/useBulkBarFocusReturn';
 import { useClosedHidingNotice } from '../hooks/useClosedHidingNotice';
 import { RETURN_FOCUS_RING_CLASS, useIssueReturnFocus, useOpenedGroupKey } from '../hooks/useIssueReturnFocus';
 import { useIssueRowActions } from '../hooks/useIssueRowActions';
@@ -114,6 +115,8 @@ export function IssueCycleGroupedList({
   const statuses = useProjectStatusList(projectKey);
   // 목록 요소 — 구간이 하나도 없으면 빈 상태를 감싼 칸.
   const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null);
+  // 일괄 바가 사라질 때의 초점 복귀(WP-3663).
+  const bulkBarRef = useBulkBarFocusReturn(rootEl, selected);
   const rowActions = useIssueRowActions({
     projectKey, canEdit, statuses, onSelect: (i) => toggleSelected(i.number), isSelected: (i) => selected.has(i.number),
     selected, onBulkSettled: settleBulk, closedHiding, listRoot: rootEl,
@@ -220,7 +223,7 @@ export function IssueCycleGroupedList({
         className={cn(!isMobile && 'sticky top-0 left-0 z-20 w-[100cqw]')}
         data-sticky-bulk-bar={!isMobile && selected.size > 0 ? '' : undefined}
       >
-        <IssueBulkActions projectKey={projectKey} filters={withListOrder(withDefaultIssueScope(filters), 'cycle')} columns={columns} selected={selected} orderedNumbers={screenOrder} onClear={clearSelected} onSettled={settleBulk} closedHiding={closedHiding} />
+        <IssueBulkActions projectKey={projectKey} filters={withListOrder(withDefaultIssueScope(filters), 'cycle')} columns={columns} selected={selected} orderedNumbers={screenOrder} onClear={clearSelected} onSettled={settleBulk} closedHiding={closedHiding} barRef={bulkBarRef} />
       </div>
       {/* 컬럼명 — 구간마다 반복하지 않고 첫 구간 위에 한 번만. 구간과 같은 테두리·여백(border+pl-3)으로 컬럼을 맞춘다.
           정렬 단추(WP-1238)가 있어 보조기기에서 숨기지 않는다 — 숨기면 초점은 가는데 읽히지 않는다(aria-hidden-focus).

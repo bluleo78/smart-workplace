@@ -38,6 +38,7 @@ import { sortOf } from '../../../lib/issueSort';
 import { labelFg } from '../../../lib/labelColors';
 import { failedWithoutData } from '../../../lib/queryFailure';
 import type { IssueFilterOptions, IssueFilters, IssueListGroupBy, IssueResponse } from '../../../types/issue';
+import { useBulkBarFocusReturn } from '../hooks/useBulkBarFocusReturn';
 import { useClosedHidingNotice } from '../hooks/useClosedHidingNotice';
 import { RETURN_FOCUS_RING_CLASS, toReturnPager, useIssueReturnFocus } from '../hooks/useIssueReturnFocus';
 import { type OpenRowMenu, useIssueRowActions } from '../hooks/useIssueRowActions';
@@ -326,6 +327,8 @@ export function IssueListView({
     clear: clearSelected,
     settleBulk,
   } = useIssueSelection(listKey);
+  // 일괄 바가 사라질 때의 초점 복귀(WP-3663) — 빈 상태로 바뀌면 바도 언마운트되므로 조기 반환 전, 바 밖에서 부른다.
+  const bulkBarRef = useBulkBarFocusReturn(scrollEl ?? emptyEl, selected);
 
   // 모바일 길게 누르기 액션 — 훅은 조기 반환 전에 둔다. canEdit 가 곧 멤버 여부.
   // 종료 이슈 숨김 안내(WP-606) — 행 메뉴·일괄 바로 종료한 이슈가 숨겨지면 토스트로 알린다.
@@ -501,7 +504,7 @@ export function IssueListView({
     <div className="flex h-full flex-col">
       {/* #606: 선택된 항목이 있을 때만 노출되는 벌크 액션 툴바(+삭제 확인) — 사이클 구간 목록과 공유. */}
       {/* 모든 이슈 범위는 일괄 작업이 없다(프로젝트 단위 작업이라). */}
-      {!isAll && <IssueBulkActions projectKey={listProjectKey} filters={scopedFilters} columns={columns} selected={selected} orderedNumbers={screenOrder} onClear={clearSelected} onSettled={settleBulk} closedHiding={closedHiding} />}
+      {!isAll && <IssueBulkActions projectKey={listProjectKey} filters={scopedFilters} columns={columns} selected={selected} orderedNumbers={screenOrder} onClear={clearSelected} onSettled={settleBulk} closedHiding={closedHiding} barRef={bulkBarRef} />}
       {/* 테이블 스크롤 영역 — thead 가 이 컨테이너 기준 sticky 로 붙는다(래퍼가 overflow-x 만 가지면 sticky 가 무력화됨).
           border-collapse 표에서 sticky 행은 테두리가 사라지므로 하단 구분선은 tr border 대신 inset shadow 로 그린다. */}
       <RefreshingResults refreshing={refreshing} className="min-h-0 flex-1">
