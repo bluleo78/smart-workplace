@@ -134,8 +134,7 @@ export function ExternalContactFormDialog({ open, onOpenChange, contact }: Props
       setPendingDuplicate(null)
       return
     }
-    // 칸마다의 새 표시 — null 은 상대 값이 내 값과 같아져 덮어쓸 것이 없는 칸이다.
-    const updates: [keyof ExternalContactFormData, 'changed' | 'kept' | null][] = []
+    const updates: RemoteChange = {}
     for (const name of FIELD_NAMES) {
       const next = values[name]
       if (next === base.values[name]) continue
@@ -144,26 +143,20 @@ export function ExternalContactFormDialog({ open, onOpenChange, contact }: Props
       const untouched = !editedRef.current.has(name)
       if (untouched) form.setValue(name, next)
       // 폼은 저장 전 글자를 들고 있다 — 내 저장이 만든 재조회(다듬어 저장된 값)를 남의 수정으로 알리지 않는다.
-      if (isSameFieldValue(mine, next)) updates.push([name, null])
-      else updates.push([name, untouched ? 'changed' : 'kept'])
+      if (!isSameFieldValue(mine, next)) updates[name] = untouched ? 'changed' : 'kept'
     }
-    if (updates.length === 0) return
+    if (Object.keys(updates).length === 0) return
     // 창이 열린 동안 쌓는다.
-    setRemoteChange((prev) => {
-      const merged = { ...prev }
-      for (const [name, mark] of updates) {
-        if (mark) merged[name] = mark
-        else if (merged[name] === 'kept') delete merged[name]
-      }
-      return merged
-    })
+    setRemoteChange((prev) => ({ ...prev, ...updates }))
   }, [open, contact, form])
 
   const onSubmit: SubmitHandler<ExternalContactFormData> = async (data) => {
     // 저장 중엔 「저장」을 끄지 않으므로(아래) 두 번째 제출은 여기서 무시한다.
     if (create.isPending || update.isPending) return
     // 바뀐 칸만 보낸다 — 서버는 생략한 필드를 현재 값으로 둔다(WP-3637)
-    const body = contact ? toUpdateContactBody(data, baseRef.current?.values ?? toFormValues(contact)) : null
+    const body = contact
+      ? toUpdateContactBody(data, baseRef.current?.values ?? toFormValues(contact), form.getValues())
+      : null
     try {
       if (contact && body) {
         await update.mutateAsync({ id: contact.id, body })
@@ -200,7 +193,11 @@ export function ExternalContactFormDialog({ open, onOpenChange, contact }: Props
 
   const saving = create.isPending || update.isPending
   const changedFields = FIELD_NAMES.filter((name) => remoteChange[name] === 'changed')
-  const keptFields = FIELD_NAMES.filter((name) => remoteChange[name] === 'kept')
+  // 상대 값에 맞춰 고친 칸은 덮어쓸 것이 없어 뺀다 — contact 가 마지막으로 받은 값이다.
+  const latest = contact ? toFormValues(contact) : EMPTY
+  const keptFields = FIELD_NAMES.filter(
+    (name) => remoteChange[name] === 'kept' && !isSameFieldValue(form.watch(name), latest[name]),
+  )
 
   return (
     <>

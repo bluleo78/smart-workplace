@@ -75,6 +75,15 @@ describe('그룹 화면 갱신 (WP-2681)', () => {
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   )
 
+  test('수정하면 PATCH 응답을 상세 캐시에 바로 넣는다 — 재조회 전에 다시 연 창이 옛 값을 받지 않게', async () => {
+    client.setQueryData(contactKeys.external(ID), OLD)
+    const { result } = renderHook(() => useUpdateExternalContact(), { wrapper })
+    await act(async () => {
+      await result.current.mutateAsync({ id: ID, body: {} })
+    })
+    expect(client.getQueryData(contactKeys.external(ID))).toEqual({ id: ID })
+  })
+
   test('삭제하면 그룹 상세·구성원 검색 쿼리도 무효화된다', async () => {
     client.setQueryData(userGroupKeys.detail(10), { id: 10 })
     client.setQueryData(userGroupKeys.memberSearch(10, '잔재'), [])

@@ -374,6 +374,25 @@ describe('외부 연락처 수정 — 편집 중 다른 곳의 저장 (WP-3637)'
     await waitFor(() => expect(bodies).toEqual([{ phone: '010-5' }]))
   })
 
+  test('남긴 칸을 상대 값에 맞춰 고치면 안내를 거두고, 다시 달라지면 보여 준다', async () => {
+    const { refetch } = renderLive()
+    await screen.findByTestId('c-notes')
+    fill('c-notes', '내 메모')
+    refetch({ notes: '상대 메모' })
+    fill('c-notes', '상대 메모')
+    expect(notice()).toHaveTextContent('')
+    fill('c-notes', '다시 내 메모')
+    expect(notice()).toHaveTextContent('입력하신 값을 남긴 칸: 메모')
+  })
+
+  test('저장된 메모의 앞뒤 빈 줄만 지워도 다듬은 메모를 보낸다', async () => {
+    const { user, bodies } = renderLive({ initial: { ...base, notes: '\n옛 메모\n\n' } })
+    await screen.findByTestId('c-notes')
+    fill('c-notes', '옛 메모')
+    await user.click(screen.getByTestId('c-save'))
+    await waitFor(() => expect(bodies).toEqual([{ notes: '옛 메모' }]))
+  })
+
   test('손대지 않은 공개 범위에는 다른 곳에서 바꾼 값이 들어온다', async () => {
     const { refetch } = renderLive()
     await screen.findByTestId('c-notes')
