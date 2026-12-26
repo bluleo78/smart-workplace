@@ -10,11 +10,14 @@ import type { IssueResponse } from '../../../src/types/issue';
 import { createIssue, createIssueSearchResponse } from '../../factories/issue.factory';
 import { createMember, createProject } from '../../factories/project.factory';
 import { expect, test } from '../../fixtures/auth.fixture';
-import { trackRequests } from '../../fixtures/requests';
+import { bodyOf, trackRequests } from '../../fixtures/requests';
 import { dropDnd, expectStays } from '../../fixtures/wait';
 
 const KEY = 'WP';
 const ISSUES_PATH = `/api/v1/projects/${KEY}/issues`;
+// 사이클 이동 요청 경로 — 캡처 그룹은 옮긴 이슈 번호.
+const MOVE_PATH = /^\/api\/v1\/projects\/WP\/issues\/(\d+)\/cycles\/move$/;
+const movedIssue = (url: string) => Number(new URL(url).pathname.match(MOVE_PATH)![1]);
 
 function cycle(overrides: Partial<CycleResponse>): CycleResponse {
   return {
@@ -41,6 +44,8 @@ const CYCLES: CycleResponse[] = [
 ];
 
 type MoveBody = { fromCycleId: number | null; toCycleId: number | null };
+// 기록한 이동 요청 — 본문에 더해 URL 의 이슈 번호까지 비교해야 엉뚱한 행을 끌어 옮긴 것을 잡는다.
+type MoveRequest = MoveBody & { issue: number };
 
 interface SetupOptions {
   member?: boolean;
@@ -69,8 +74,9 @@ async function setup(page: Page, { member = true, failMove = false }: SetupOptio
     [51, new Set([5])],
   ]);
   const openCycleIds = new Set(CYCLES.filter((c) => c.status !== 'COMPLETED').map((c) => c.id));
-  const moveRequests = trackRequests(page, 'ANY', /^\/api\/v1\/projects\/WP\/issues\/\d+\/cycles\/move$/);
-  const moves = () => moveRequests.bodies<MoveBody>();
+  const moveRequests = trackRequests(page, 'ANY', MOVE_PATH);
+  const moves = (): MoveRequest[] =>
+    moveRequests.requests().map((req) => ({ issue: movedIssue(req.url()), ...(bodyOf(req) as MoveBody) }));
 
   await page.route(`**/api/v1/projects/${KEY}`, (route) =>
     route.fulfill({
@@ -120,13 +126,13 @@ async function setup(page: Page, { member = true, failMove = false }: SetupOptio
   );
   // 서버 이동 규칙 모사 — from 연결이 있으면 끊고, to 에 없으면 붙인다. 실제 적용 차분을 돌려준다.
   await page.route(
-    (url) => /^\/api\/v1\/projects\/WP\/issues\/\d+\/cycles\/move$/.test(url.pathname),
+    (url) => MOVE_PATH.test(url.pathname),
     (route) => {
       const body = route.request().postDataJSON() as MoveBody;
       if (failMove) {
         return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message: '서버 오류' }) });
       }
-      const number = Number(route.request().url().match(/issues\/(\d+)\/cycles/)![1]);
+      const number = movedIssue(route.request().url());
       const cs = membership.get(number)!;
       const removedFrom = body.fromCycleId != null && cs.delete(body.fromCycleId);
       const addedTo = body.toCycleId != null && !cs.has(body.toCycleId);
@@ -144,6 +150,12 @@ async function setup(page: Page, { member = true, failMove = false }: SetupOptio
 
 const section = (page: Page, key: string) => page.getByTestId(`list-cycle-section-${key}`);
 const row = (page: Page, key: string, n: number) => section(page, key).getByTestId(`issue-row-${n}`);
+
+// 구간의 행 이슈 번호를 화면 순서대로 — 한 번의 평가로 읽어 읽는 도중 순서가 섞이지 않게 한다.
+const rowOrder = (page: Page, key: string) =>
+  section(page, key)
+    .getByTestId(/^issue-row-\d+$/)
+    .evaluateAll((els) => els.map((el) => Number(el.getAttribute('data-testid')!.replace('issue-row-', ''))));
 
 // 행을 대상 구간 헤더로 드래그 — PointerSensor distance:5 를 넘기도록 조금 움직인 뒤 헤더 중앙으로. beforeDrop 에서 드래그 중 상태를 단언한다.
 async function dragRowTo(page: Page, source: Locator, targetKey: string, beforeDrop?: () => Promise<void>) {
@@ -171,7 +183,7 @@ async function expand(page: Page, key: string) {
 // 토스트 「되돌리기」 실행 — 한 줄 토스트는 페이지 헤더(z-45) 아래 층(토스터 z-40, #715)에 겹쳐 포인터 클릭이 막힐 수 있다.
 // 이 스펙은 되돌리기 로직(역차분 요청)을 검증하므로 버튼에 click 이벤트를 직접 보낸다(가림 문제는 이 작업 범위 밖).
 // 목 응답이 즉시 와서 토스트가 드롭 직후 50ms(dnd-kit click 삼킴) 안에 뜰 수 있어, 요청이 나갈 때까지 재시도한다.
-async function clickUndo(page: Page, moves: () => MoveBody[]) {
+async function clickUndo(page: Page, moves: () => MoveRequest[]) {
   const before = moves().length;
   await expect(async () => {
     if (moves().length === before) await page.getByRole('button', { name: '되돌리기' }).dispatchEvent('click');
@@ -201,7 +213,7 @@ test.describe('이슈 목록 사이클 구간 드래그 (#881)', { tag: '@input'
         await expect(section(page, 'cycle-1')).not.toHaveAttribute('data-drop-target', 'true');
       });
 
-      await expect.poll(moves).toEqual([{ fromCycleId: 1, toCycleId: 3 }]);
+      await expect.poll(moves).toEqual([{ issue: 12, fromCycleId: 1, toCycleId: 3 }]);
       await expect(row(page, 'cycle-1', 12)).toHaveCount(0);
       await expect(page.getByText('WP-12를 스프린트 13으로 옮겼습니다')).toBeVisible();
       await expand(page, 'cycle-3');
@@ -209,7 +221,7 @@ test.describe('이슈 목록 사이클 구간 드래그 (#881)', { tag: '@input'
 
       // 되돌리기 — 역차분(3 해제 + 1 추가).
       await clickUndo(page, moves);
-      await expect.poll(() => moves().at(-1)).toEqual({ fromCycleId: 3, toCycleId: 1 });
+      await expect.poll(() => moves().at(-1)).toEqual({ issue: 12, fromCycleId: 3, toCycleId: 1 });
       await expect(row(page, 'cycle-1', 12)).toBeVisible();
       await expect(row(page, 'cycle-3', 12)).toHaveCount(0);
     },
@@ -222,13 +234,13 @@ test.describe('이슈 목록 사이클 구간 드래그 (#881)', { tag: '@input'
 
     // 스프린트 12 → 핫픽스 주간(이미 연결) — 결과는 {핫픽스 주간}.
     await dragRowTo(page, row(page, 'cycle-1', 11), 'cycle-2');
-    await expect.poll(moves).toEqual([{ fromCycleId: 1, toCycleId: 2 }]);
+    await expect.poll(moves).toEqual([{ issue: 11, fromCycleId: 1, toCycleId: 2 }]);
     await expect(row(page, 'cycle-1', 11)).toHaveCount(0);
     await expect(row(page, 'cycle-2', 11)).toBeVisible();
 
     // 되돌리기 — 2 는 원래 연결이라 떼지 않고 1 만 다시 붙인다.
     await clickUndo(page, moves);
-    await expect.poll(() => moves().at(-1)).toEqual({ fromCycleId: null, toCycleId: 1 });
+    await expect.poll(() => moves().at(-1)).toEqual({ issue: 11, fromCycleId: null, toCycleId: 1 });
     await expect(row(page, 'cycle-1', 11)).toBeVisible();
     await expect(row(page, 'cycle-2', 11)).toBeVisible();
     expect([...membership.get(11)!].sort()).toEqual([1, 2]);
@@ -240,12 +252,15 @@ test.describe('이슈 목록 사이클 구간 드래그 (#881)', { tag: '@input'
     await expect(row(page, 'backlog', 41)).toBeVisible();
 
     await dragRowTo(page, row(page, 'backlog', 41), 'cycle-1');
-    await expect.poll(moves).toEqual([{ fromCycleId: null, toCycleId: 1 }]);
+    await expect.poll(moves).toEqual([{ issue: 41, fromCycleId: null, toCycleId: 1 }]);
     await expect(row(page, 'cycle-1', 41)).toBeVisible();
     await expect(row(page, 'backlog', 41)).toHaveCount(0);
 
+    // 낙관 반영은 옮긴 41 을 맨 앞에 두고, 이어지는 재조회가 서버 순서(11·12·41)로 바꾼다. 그 전에 좌표를 재면
+    // 누르는 사이 행이 밀려 12 대신 41 을 집으므로 재조회 순서가 반영된 뒤에 끈다(WP-3677).
+    await expect.poll(() => rowOrder(page, 'cycle-1')).toEqual([11, 12, 41]);
     await dragRowTo(page, row(page, 'cycle-1', 12), 'backlog');
-    await expect.poll(() => moves().at(-1)).toEqual({ fromCycleId: 1, toCycleId: null });
+    await expect.poll(() => moves().at(-1)).toEqual({ issue: 12, fromCycleId: 1, toCycleId: null });
     await expect(row(page, 'backlog', 12)).toBeVisible();
     await expect(row(page, 'cycle-1', 12)).toHaveCount(0);
   });
@@ -256,7 +271,7 @@ test.describe('이슈 목록 사이클 구간 드래그 (#881)', { tag: '@input'
     await expect(row(page, 'cycle-1', 11)).toBeVisible();
 
     await dragRowTo(page, row(page, 'cycle-1', 11), 'backlog');
-    await expect.poll(moves).toEqual([{ fromCycleId: 1, toCycleId: null }]);
+    await expect.poll(moves).toEqual([{ issue: 11, fromCycleId: 1, toCycleId: null }]);
     await expect(
       page.getByText('WP-11을 스프린트 12에서 뺐습니다 (다른 진행 중·예정 사이클에 남아 있어 백로그에는 표시되지 않습니다)'),
     ).toBeVisible();
@@ -296,7 +311,7 @@ test.describe('이슈 목록 사이클 구간 드래그 (#881)', { tag: '@input'
     await expect(row(page, 'cycle-1', 12)).toBeVisible();
 
     await dragRowTo(page, row(page, 'cycle-1', 12), 'cycle-2');
-    await expect.poll(() => moves().length).toBe(1);
+    await expect.poll(moves).toEqual([{ issue: 12, fromCycleId: 1, toCycleId: 2 }]);
     await expect(page.getByText('서버 오류')).toBeVisible();
     await expect(row(page, 'cycle-1', 12)).toBeVisible();
     await expect(row(page, 'cycle-2', 12)).toHaveCount(0);
@@ -318,7 +333,7 @@ test.describe('이슈 목록 사이클 구간 드래그 (#881)', { tag: '@input'
     }
     await expect(section(page, 'backlog')).toHaveAttribute('data-drop-target', 'true');
     await page.keyboard.press('Space');
-    await expect.poll(moves).toEqual([{ fromCycleId: 1, toCycleId: null }]);
+    await expect.poll(moves).toEqual([{ issue: 12, fromCycleId: 1, toCycleId: null }]);
 
     // 행 안 제목 링크의 Enter 는 드래그가 아니라 상세 이동.
     await row(page, 'cycle-2', 21).getByRole('link').first().focus();
