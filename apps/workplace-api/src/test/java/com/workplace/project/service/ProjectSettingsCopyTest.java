@@ -199,10 +199,10 @@ class ProjectSettingsCopyTest extends IntegrationTestBase {
             .id();
     workflowService.updateAssignments(
         published,
-        new UpdateAssignmentsRequest("ROLE", "owner", List.of(memberId, coOwnerId)),
+        new UpdateAssignmentsRequest("ROLE", "owner", List.of(memberId, coOwnerId), null),
         owner);
     workflowService.updateAssignments(
-        published, new UpdateAssignmentsRequest("NODE", "pick", List.of(memberId)), owner);
+        published, new UpdateAssignmentsRequest("NODE", "pick", List.of(memberId), null), owner);
     workflowService.publish(published, null, true, owner);
 
     workflowService.create(projectId, new CreateWorkflowRequest("초안만", LABEL_FLOW_YAML), owner);
@@ -213,9 +213,9 @@ class ProjectSettingsCopyTest extends IntegrationTestBase {
             .id();
     // 게시하려면 지정이 있어야 한다.
     workflowService.updateAssignments(
-        deleted, new UpdateAssignmentsRequest("ROLE", "owner", List.of(memberId)), owner);
+        deleted, new UpdateAssignmentsRequest("ROLE", "owner", List.of(memberId), null), owner);
     workflowService.updateAssignments(
-        deleted, new UpdateAssignmentsRequest("NODE", "pick", List.of(memberId)), owner);
+        deleted, new UpdateAssignmentsRequest("NODE", "pick", List.of(memberId), null), owner);
     workflowService.publish(deleted, null, false, owner);
     workflowService.delete(deleted, owner);
     return published;
@@ -834,7 +834,7 @@ class ProjectSettingsCopyTest extends IntegrationTestBase {
             .id();
     workflowService.updateAssignments(
         scheduleFlow,
-        new UpdateAssignmentsRequest("ROLE", "owner", List.of(demo.memberId())),
+        new UpdateAssignmentsRequest("ROLE", "owner", List.of(demo.memberId()), null),
         ownerId);
     workflowService.publish(scheduleFlow, null, false, ownerId);
 

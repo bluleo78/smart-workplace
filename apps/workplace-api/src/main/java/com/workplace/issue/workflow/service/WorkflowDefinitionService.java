@@ -265,6 +265,10 @@ public class WorkflowDefinitionService {
   /**
    * 한 키의 담당을 통째로 바꾼다(멱등) — 편집 권한(초안 저장과 같음). 사용자는 프로젝트의 활성 실효 구성원이어야 하고, 키는 초안 YAML 에 있거나 이미 지정이 남은
    * 키여야 한다(안 쓰는 키도 지우거나 고칠 수 있게). 게시 없이 바로 효력이 있다 — 실행은 다음 이동 때 이 표를 읽는다.
+   *
+   * <p>통째 교체라, 화면을 연 뒤 다른 사람이 넣거나 뺀 담당이 말없이 덮일 수 있다(WP-3639). 그래서 {@code expectedUserIds}(화면이 본
+   * 담당)를 보내면, 정의를 잠근 뒤 지금 담당이 그와도 요청 값과도 다를 때 409 로 거절한다. 요청 값과 같으면 덮어도 잃는 것이 없어 통과한다(응답을 잃고 다시 보낸
+   * 요청).
    */
   public WorkflowAssignmentsView updateAssignments(
       long workflowId, UpdateAssignmentsRequest req, long actorId) {
@@ -274,6 +278,7 @@ public class WorkflowDefinitionService {
     }
     WorkflowModel model = WorkflowYamlParser.parse(locked.draftYaml()).model();
     List<WorkflowAssignmentRepository.Row> rows = assignmentRepository.listAll(locked.id());
+    assertAssignmentNotChanged(rows, req);
     boolean known =
         yamlKeyNames(model, req.kind()).containsKey(req.key())
             || rows.stream()
@@ -293,6 +298,30 @@ public class WorkflowDefinitionService {
     }
     assignmentRepository.replace(locked.id(), req.kind(), req.key(), req.userIds());
     return assignmentsView(locked, model, assignmentRepository.listAll(locked.id()));
+  }
+
+  /**
+   * 화면이 본 담당과 지금 담당이 다르면 거절한다(WP-3639). 「지금 담당」은 {@code assignmentsView} 가 화면에 주는 것과 같이 읽히는 사용자만 센다
+   * — 프로젝트를 나간 사람은 들어가고, 읽을 수 없는 사용자는 화면이 보낼 수 없으므로 뺀다. 순서와 중복은 따지지 않는다.
+   */
+  private void assertAssignmentNotChanged(
+      List<WorkflowAssignmentRepository.Row> rows, UpdateAssignmentsRequest req) {
+    if (req.expectedUserIds() == null) {
+      return;
+    }
+    Set<Long> assigned =
+        rows.stream()
+            .filter(r -> r.kind().equals(req.kind()) && r.key().equals(req.key()))
+            .map(WorkflowAssignmentRepository.Row::userId)
+            .collect(Collectors.toSet());
+    Set<Long> current =
+        userRepository.findAssigneeInfos(assigned, TenantContext.get()).stream()
+            .map(AssigneeInfo::id)
+            .collect(Collectors.toSet());
+    if (!current.equals(Set.copyOf(req.expectedUserIds()))
+        && !current.equals(Set.copyOf(req.userIds()))) {
+      throw WorkflowException.assignmentConflict();
+    }
   }
 
   /** 모델의 역할마다 지정표의 username 을 memberUsernames 로 채운 새 모델(옛 파드 호환용). 지정이 없는 역할은 빈 목록이다. */

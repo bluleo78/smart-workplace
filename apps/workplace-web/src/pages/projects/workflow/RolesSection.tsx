@@ -8,9 +8,9 @@ import { useProjectMembers } from '@/hooks/queries/useProjectMembers'
 import { cn } from '@/lib/utils'
 import { type AssignmentEntry, type AssignmentKind, type AssignmentUser, useIsAssignmentSaving, useUpdateAssignment, useWorkflowAssignments, type WorkflowAssignments, type WorkflowProblem } from '@/lib/workflows'
 
-import { activeIds, canAssign, entryOf, inactiveNames, isAgentMember, leftNotice, type MemberInfo, mergeIds, notMovedLeftNotice, roleSummary, savedAssignableKeys } from './assignmentModel'
+import { activeIds, canAssign, entryOf, inactiveNames, isAgentMember, leftNotice, type MemberInfo, mergeIds, notMovedLeftNotice, roleSummary, savedAssignableKeys, viewedIds } from './assignmentModel'
 import { CollapsibleRow } from './CollapsibleRow'
-import { applyOrRefuse, assignmentMissingRoleKeys } from './drawerModel'
+import { applyOrRefuse, assignmentMissingRoleKeys, sameKeys } from './drawerModel'
 import { DrawerSection } from './DrawerShell'
 import { addRole, readRoles, removeRole, type RoleEntry, type RoleUsage, roleUsages, updateRole, type WorkflowGraph } from './graphYaml'
 import { RoleMemberPicker } from './RoleMemberPicker'
@@ -35,6 +35,9 @@ function removeHint(usage: RoleUsage): string | undefined {
 
 /** 편집 함수가 거절해 YAML 이 그대로일 때 알리는 말 */
 const REFUSE_ROLE = '역할을 바꾸지 못했습니다.'
+
+/** 옮기기 전에 옛 지정이 그사이 바뀐 것을 알았을 때 — 서버의 409(WORKFLOW_ASSIGNMENT_CONFLICT) 문구와 같다 */
+const ASSIGNMENT_CHANGED = '그사이 담당 지정이 바뀌었습니다. 최신 담당을 확인한 뒤 다시 시도해 주세요.'
 
 /** 지정 저장 함수 — 성공 여부를 돌려 준다(실패 메시지·지정표 다시 읽기는 useUpdateAssignment 가 한다). */
 type SaveAssignment = (key: string, userIds: number[]) => Promise<boolean>
@@ -177,8 +180,9 @@ function RoleRow({ role, usage, missing, yaml, readOnly, projectKey, open, onOpe
 /**
  * 「쓰이지 않는 지정」 역할 한 줄 — YAML 에서 사라진 역할 키에 남은 지정. 다른 역할로 옮기거나 지운다.
  * 옮기기 = 대상 역할 지정(기존 활성 ∪ 옛 키 활성)을 저장한 뒤 옛 키를 비운다. 나간 사람은 옮기지 않고 알린다.
+ * 대상을 먼저 저장하므로, 옛 키가 그사이 바뀐 것을 비울 때에야 알면 남이 뺀 사람이 이미 대상 담당이 된 뒤다 — 옮기기 전에 지정표를 다시 읽어 견준다(WP-3639).
  */
-function UnusedRow({ entry, targets, readOnly, busy, view, save }: {
+function UnusedRow({ entry, targets, readOnly, busy, view, refresh, save }: {
   entry: AssignmentEntry
   /** 옮길 수 있는 역할(YAML 역할 중 지정 가능한 것) */
   targets: { key: string; name: string }[]
@@ -186,16 +190,22 @@ function UnusedRow({ entry, targets, readOnly, busy, view, save }: {
   /** 지정 저장 중이면 옮기기·지우기를 끈다 */
   busy: boolean
   view: WorkflowAssignments | undefined
+  /** 지정표를 다시 읽는다 — 읽지 못하면 undefined */
+  refresh: () => Promise<WorkflowAssignments | undefined>
   save: SaveAssignment
 }) {
   const [target, setTarget] = useState('')
   const left = inactiveNames(entry.users)
   const move = async () => {
+    const latest = await refresh()
+    if (!latest) { toast.error('지정을 불러오지 못했습니다'); return }
+    if (!sameKeys(new Set(viewedIds(latest, 'ROLE', entry.key)), new Set(entry.users.map((u) => u.id)))) { toast.error(ASSIGNMENT_CHANGED); return }
     const existing = activeIds(entryOf(view, 'ROLE', target)?.users ?? [])
     const merged = mergeIds(existing, activeIds(entry.users))
     // 대상 저장이 실패하면 옛 지정은 그대로 둔다
     if (!(await save(target, merged))) return
-    if (!(await save(entry.key, []))) return
+    // 대상은 이미 저장됐다 — 실패 메시지만 보면 아무것도 안 옮긴 것으로 읽힌다
+    if (!(await save(entry.key, []))) { toast.info(`${targets.find((t) => t.key === target)?.name ?? target} 역할에는 이미 옮겼습니다 — ${entry.key} 지정은 남아 있습니다`); return }
     const notice = notMovedLeftNotice(left)
     if (notice) toast.info(notice)
   }
@@ -277,8 +287,9 @@ export function RolesSection({ yaml, graph, problems, savedYaml, workflowId, rea
   const saving = useIsAssignmentSaving(workflowId)
   const view = assignments.data
   const [openKeys, setOpenKeys] = useState<Set<string>>(new Set())
-  const saveKind = (kind: AssignmentKind, key: string, userIds: number[]) => update.mutateAsync({ kind, key, userIds }).then(() => true, () => false)
+  const saveKind = (kind: AssignmentKind, key: string, userIds: number[]) => update.mutateAsync({ kind, key, userIds, expectedUserIds: viewedIds(view, kind, key) }).then(() => true, () => false)
   const save: SaveAssignment = (key, userIds) => saveKind('ROLE', key, userIds)
+  const refresh = () => assignments.refetch().then((r) => (r.isError ? undefined : r.data))
   const setOpen = (key: string, open: boolean) => setOpenKeys((prev) => {
     const next = new Set(prev)
     if (open) next.add(key)
@@ -320,7 +331,7 @@ export function RolesSection({ yaml, graph, problems, savedYaml, workflowId, rea
         <div className="space-y-1 pt-1">
           <h5 className="text-xs font-medium text-muted-foreground">쓰이지 않는 지정</h5>
           <ul className="space-y-1.5">
-            {unusedRoles.map((e) => <UnusedRow key={`ROLE:${e.key}`} entry={e} targets={targets} readOnly={readOnly} busy={saving} view={view} save={save} />)}
+            {unusedRoles.map((e) => <UnusedRow key={`ROLE:${e.key}`} entry={e} targets={targets} readOnly={readOnly} busy={saving} view={view} refresh={refresh} save={save} />)}
             {unusedNodes.map((e) => (
               <UnusedNodeRow key={`NODE:${e.key}`} entry={e} label={nodeLabel(e.key)} readOnly={readOnly} busy={saving} onClear={() => void saveKind('NODE', e.key, [])} />
             ))}

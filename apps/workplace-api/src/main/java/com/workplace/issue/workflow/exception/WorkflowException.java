@@ -397,6 +397,15 @@ public class WorkflowException extends RuntimeException {
         List.of());
   }
 
+  /** 화면이 본 뒤에 담당 지정이 바뀌었다(WP-3639). */
+  public static WorkflowException assignmentConflict() {
+    return new WorkflowException(
+        HttpStatus.CONFLICT,
+        "WORKFLOW_ASSIGNMENT_CONFLICT",
+        "그사이 담당 지정이 바뀌었습니다. 최신 담당을 확인한 뒤 다시 시도해 주세요.",
+        List.of());
+  }
+
   /** 게시한 버전 없이 켜려고 했다. */
   public static WorkflowException notPublished() {
     return notPublished("게시한 버전이 없어 켤 수 없습니다. 먼저 게시해 주세요.");

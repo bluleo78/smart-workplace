@@ -17,6 +17,14 @@ export function activeIds(users: AssignmentUser[]): number[] {
   return users.filter((u) => u.active).map((u) => u.id)
 }
 
+/**
+ * 화면이 본 담당 id(WP-3639) — PUT 의 expectedUserIds. 서버는 나간 사람까지 포함한 지금 담당과 비교하므로 걸러내지 않는다.
+ * 줄이 없으면 빈 목록.
+ */
+export function viewedIds(view: WorkflowAssignments | undefined, kind: AssignmentKind, key: string): number[] {
+  return (entryOf(view, kind, key)?.users ?? []).map((u) => u.id)
+}
+
 /** 프로젝트를 나간(active=false) 사람의 이름들. */
 export function inactiveNames(users: AssignmentUser[]): string[] {
   return users.filter((u) => !u.active).map((u) => u.name)

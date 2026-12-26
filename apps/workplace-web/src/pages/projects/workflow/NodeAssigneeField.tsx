@@ -4,7 +4,7 @@ import { useProjectMembers } from '@/hooks/queries/useProjectMembers'
 import { cn } from '@/lib/utils'
 import { useIsAssignmentSaving, useUpdateAssignment, useWorkflowAssignments } from '@/lib/workflows'
 
-import { activeIds, canAssign, entryOf, isAgentMember, roleSummary, savedAssignableKeys } from './assignmentModel'
+import { activeIds, canAssign, entryOf, isAgentMember, roleSummary, savedAssignableKeys, viewedIds } from './assignmentModel'
 import { RoleMemberPicker } from './RoleMemberPicker'
 import { AssigneeChip } from './RolesSection'
 
@@ -50,7 +50,7 @@ export function NodeDirectAssignee({ workflowId, projectKey, nodeKey, savedYaml,
   const empty = assignable && user === undefined
   const pick = (userId: number) => {
     // 실패 알림·지정표 다시 읽기는 훅이 한다 — 여기서는 reject 만 삼킨다
-    update.mutateAsync({ kind: 'NODE', key: nodeKey, userIds: [userId] }).catch(() => {})
+    update.mutateAsync({ kind: 'NODE', key: nodeKey, userIds: [userId], expectedUserIds: viewedIds(view, 'NODE', nodeKey) }).catch(() => {})
   }
   return (
     <div className="space-y-1">
