@@ -31,6 +31,7 @@ import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { TableEmptyRow } from '@/components/ui/table-empty';
 import { useToggleSet } from '@/hooks/useToggleSet';
+import { preventHeldEnter } from '@/lib/busyControl';
 import { useSortableItem } from '@/lib/dnd/useSortableItem';
 import { formatDateOnly } from '@/lib/formatters';
 import { ROW_ENTRY_LINK_CLASS } from '@/lib/rowEntryLink';
@@ -540,7 +541,8 @@ function SortableAgentRow({ agent: a, canUp, canDown, groups, onMoveBy, onSetGro
       {children}
       <TableCell className="w-14" onClick={(e) => e.stopPropagation()}>
         <DropdownMenu onOpenChange={newGroupFocus.onOpenChange}>
-          <DropdownMenuTrigger asChild>
+          {/* 새 그룹 이름을 끝낸 Enter 를 길게 누르고 있으면 반복 입력이 ⋯ 로 넘어와 메뉴를 연다 — 반복은 무시한다. */}
+          <DropdownMenuTrigger asChild onKeyDown={preventHeldEnter}>
             <Button variant="ghost" size="icon" aria-label={`${a.name} 메뉴`} data-testid={`agent-menu-${a.id}`}>
               <MoreHorizontal className="size-4" />
             </Button>

@@ -174,6 +174,19 @@ test('그룹 ⋯ 메뉴의 「이름 바꾸기」 — 초점이 입력 칸으로
   await expect(input).toHaveCount(0);
   await expect(menu).toBeFocused();
 
+  // 「이름 바꾸기」를 고른 Enter 를 누르고 있어도 입력 칸이 닫히지 않는다.
+  await page.keyboard.press('Enter');
+  await expect(rename).toBeFocused();
+  await page.keyboard.down('Enter');
+  await expect(input).toBeFocused();
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  await expect(rename).toHaveCount(0);
+  await expect(input).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeFocused();
+
   // 마우스로 고르고, 이름을 그대로 둔 채 Enter 를 길게 누른다 — 반복 입력이 ⋯ 메뉴를 다시 열지 않는다.
   await menu.click();
   await rename.click();
