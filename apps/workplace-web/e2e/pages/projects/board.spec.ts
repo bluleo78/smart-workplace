@@ -1140,3 +1140,185 @@ test.describe('보드 키보드 놓기 뒤 포커스 (WP-837)', { tag: '@input' 
     await expect(moved).toBeVisible();
   });
 });
+
+// WP-3675 — 카드가 많은 보드의 메뉴·놓기 멈춤을 줄이려고 화면 밖 카드는 내용을 그리지 않는다(content-visibility:auto).
+// 건너뛰기 여부와 잘림은 jsdom 이 잴 수 없다.
+test.describe('보드 화면 밖 카드 (WP-3675)', () => {
+  // TODO 열 하나에 40장 — 뒤쪽 카드는 열의 스크롤 밖에서 시작한다.
+  async function openTallBoard(page: import('@playwright/test').Page) {
+    await stubProjectMeta(page);
+    const issues = Array.from({ length: 40 }, (_, i) =>
+      createIssue({ id: i + 1, number: i + 1, title: `카드 ${i + 1}`, status: 'TODO' }),
+    );
+    await routeIssueSearch(page, (route, url) => {
+      const items = columnStatusOf(url) === 'TODO' ? issues : [];
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(createIssueSearchResponse(items)),
+      });
+    });
+    await page.goto(`/projects/${PROJECT_KEY}?view=board`);
+    await expect(page.getByTestId('issue-card-40')).toBeAttached();
+  }
+
+  // 카드 안 내용이 실제로 그려지는지 — 카드 루트 자신은 건너뛰어도 상자가 남으므로 자손(제목)으로 본다.
+  const titleRendered = (page: import('@playwright/test').Page, number: number) => () =>
+    page
+      .getByTestId(`issue-card-${number}-title`)
+      .evaluate((el) => el.checkVisibility({ contentVisibilityAuto: true }));
+
+  test('@layout 화면 밖 카드는 내용을 그리지 않고 스크롤하면 그린다 (WP-3675)', { tag: '@layout' }, async ({
+    authenticatedPage: page,
+  }) => {
+    await openTallBoard(page);
+
+    await expect.poll(titleRendered(page, 1)).toBe(true);
+    await expect.poll(titleRendered(page, 40)).toBe(false);
+
+    await page.getByTestId('issue-card-40').scrollIntoViewIfNeeded();
+    await expect.poll(titleRendered(page, 40)).toBe(true);
+  });
+
+  test('@layout 화면 밖에서 온 카드의 ⋯ 메뉴가 열리고 단추가 카드 안에 있다 (WP-3675)', { tag: '@layout' }, async ({
+    authenticatedPage: page,
+  }) => {
+    await openTallBoard(page);
+
+    const card = page.getByTestId('issue-card-40');
+    await card.scrollIntoViewIfNeeded();
+    await card.hover();
+    const button = page.getByTestId('issue-card-40-menu');
+    const cardBox = (await card.boundingBox())!;
+    const buttonBox = (await button.boundingBox())!;
+    expect(buttonBox.x).toBeGreaterThanOrEqual(cardBox.x);
+    expect(buttonBox.y).toBeGreaterThanOrEqual(cardBox.y);
+    expect(buttonBox.x + buttonBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width);
+    expect(buttonBox.y + buttonBox.height).toBeLessThanOrEqual(cardBox.y + cardBox.height);
+
+    await button.click();
+    await expect(page.getByRole('menu')).toBeVisible();
+  });
+
+  // 추정 높이보다 큰 카드 — 두 줄 제목이라 처음 그릴 때 자리가 늘어난다.
+  const tallTitle = (i: number) => `좁은 열에서 두 줄로 접히는 아주 긴 제목이라 추정 높이보다 카드가 커지는 확인용 이슈 번호 ${i}`;
+
+  // 끄는 동안 위 레인의 카드가 처음 그려지며 자라면 아래 레인이 밀린다 — 드롭 대상을 다시 재지 않으면 강조·놓기가 다른 레인으로 간다.
+  test('끄는 동안 위 레인의 카드가 그려지며 자라도 자기 레인 칸에 놓인다 (WP-3675)', { tag: '@input' }, async ({
+    authenticatedPage: page,
+  }) => {
+    await stubProjectMeta(page);
+    const alice = { id: 1, username: 'alice', name: 'Alice', kind: 'HUMAN' as const };
+    const bob = { id: 2, username: 'bob', name: 'Bob', kind: 'HUMAN' as const };
+    const issues = Array.from({ length: 120 }, (_, i) =>
+      createIssue({ id: i + 1, number: i + 1, title: tallTitle(i + 1), status: 'TODO', assignees: [alice] }),
+    );
+    issues.push(createIssue({ id: 999, number: 999, title: '끄는 카드', status: 'TODO', assignees: [bob] }));
+    await routeIssueSearch(page, (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(createIssueSearchResponse(issues)) }),
+    );
+    const patches = trackRequests(page, 'PATCH', /\/issues\/\d+\/status$/);
+    await page.route(/\/issues\/\d+\/status$/, (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(createIssueDetail()) }),
+    );
+    await page.goto(`/projects/${PROJECT_KEY}?view=board&group=assignee`);
+    const card = page.getByTestId('issue-card-999');
+    await expect(card).toBeAttached();
+
+    // 맨 아래로 바로 가면 Alice 레인 가운데 카드들은 아직 그려진 적이 없다.
+    const scroll = page.getByTestId('board-scroll');
+    const toBottom = () => scroll.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect(async () => {
+      await toBottom();
+      await expect(card).toBeInViewport({ timeout: 300 });
+    }).toPass({ timeout: 5_000 });
+    await card.hover();
+    await page.mouse.down();
+    const box = (await scroll.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 5 });
+    await expect(page.getByTestId('issue-card-drag-overlay')).toBeVisible();
+
+    // 끄는 채로 위로 훑어 가려져 있던 카드를 그리게 한 뒤 다시 내려온다.
+    const height = () => scroll.evaluate((el) => el.scrollHeight);
+    const before = await height();
+    for (let y = 40; y >= 0; y--) {
+      await scroll.evaluate((el, r) => { el.scrollTop = el.scrollHeight * r; }, y / 40);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    }
+    expect(await height()).toBeGreaterThan(before + 100);
+    await toBottom();
+
+    const own = page.getByTestId('board-lane-u-2-col-2');
+    await expect(async () => {
+      const b = (await own.boundingBox())!;
+      await page.mouse.move(b.x + b.width / 2 - 5, b.y + b.height / 2);
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+      await expect(own).toHaveClass(/bg-accent\/30/, { timeout: 300 });
+    }).toPass({ timeout: 5_000 });
+    await dropDnd(page);
+    await expect.poll(() => patches.bodies()).toEqual([{ statusId: 2 }]);
+  });
+
+  // 돌아온 보드는 카드를 추정 높이로 깔아 두고 초점 카드로 굴린다 — 둘레 카드가 실제 높이로 자라도 초점 카드는 화면에 남아야 한다.
+  test('상세에서 돌아오면 초점 카드가 둘레 카드가 자란 뒤에도 화면 안에 있다 (WP-3675)', { tag: '@layout' }, async ({
+    authenticatedPage: page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await stubProjectMeta(page);
+    // 할 일 열은 추정 높이와 같은 한 줄 카드, 진행 중 열은 더 큰 카드 — 브라우저의 스크롤 보정은 자라지 않는 첫 열을 기준으로 잡아
+    // 진행 중 열에서 자란 만큼 초점 카드가 그대로 밀린다.
+    const short = Array.from({ length: 120 }, (_, i) =>
+      createIssue({ id: i + 201, number: i + 201, title: `카드 ${i + 201}`, status: 'TODO' }),
+    );
+    const tall = Array.from({ length: 120 }, (_, i) =>
+      createIssue({ id: i + 1, number: i + 1, title: tallTitle(i + 1), status: 'IN_PROGRESS' }),
+    );
+    const columns: Record<string, IssueResponse[]> = { TODO: short, IN_PROGRESS: tall };
+    await routeIssueSearch(page, (route, url) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(createIssueSearchResponse(columns[columnStatusOf(url) ?? ''] ?? [])),
+      }),
+    );
+    await mockApi(page, 'GET', `${ISSUES_PATH}/60`, createIssueDetail({ summary: tall[59] }));
+    await page.goto(`/projects/${PROJECT_KEY}?view=board`);
+    const link = page.getByTestId('issue-card-60-link');
+    await link.click();
+    await expect(page).toHaveURL(/\/issues\/60$/);
+    // 상세가 그려져 보드가 내려간 뒤에 돌아와야 새로 마운트된 보드를 본다.
+    await expect(page.getByTestId('issue-back')).toBeVisible();
+    await expect(link).toHaveCount(0);
+    // 상세에서 창을 줄이고 돌아온다 — 보던 스크롤 자리에 카드가 다 들어오지 않아 초점이 카드를 다시 굴려 맞춘다.
+    await page.setViewportSize({ width: 1440, height: 560 });
+    await page.goBack();
+
+    await expect(link).toBeFocused();
+    // 둘레 카드의 높이가 잡힐 때까지 프레임을 흘려보낸 뒤 본다.
+    await page.evaluate(async () => {
+      for (let i = 0; i < 10; i++) await new Promise((r) => requestAnimationFrame(r));
+    });
+    // 화면 끝에 맞춘 카드는 소수 픽셀이 잘릴 수 있어 0.95 로 본다.
+    await expect(page.getByTestId('issue-card-60')).toBeInViewport({ ratio: 0.95 });
+  });
+
+  // content-visibility 는 카드 안 상자 밖 그림을 자른다 — 카드를 꽉 채운 덮개 링크의 초점 윤곽은 안쪽에 그려야 보인다.
+  test('카드 링크의 키보드 초점 윤곽은 카드 안쪽에 그려 잘리지 않는다 (WP-3675)', { tag: '@layout' }, async ({
+    authenticatedPage: page,
+  }) => {
+    await openTallBoard(page);
+
+    await page.getByTestId('issue-card-1').focus();
+    await page.keyboard.press('Tab'); // ⋯ 단추
+    await page.keyboard.press('Tab'); // 덮개 링크
+    const link = page.getByTestId('issue-card-1-link');
+    await expect(link).toBeFocused();
+
+    const outline = await link.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { style: s.outlineStyle, width: parseFloat(s.outlineWidth), offset: parseFloat(s.outlineOffset) };
+    });
+    expect(outline.style).not.toBe('none');
+    expect(outline.offset + outline.width).toBeLessThanOrEqual(0);
+  });
+});

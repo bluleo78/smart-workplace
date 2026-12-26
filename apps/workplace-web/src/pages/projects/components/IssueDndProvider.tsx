@@ -134,8 +134,9 @@ export function IssueDndProvider({ projectKey, children }: { projectKey: string;
       <DndContext
         sensors={sensors}
         collisionDetection={issueCollision}
-        // 드래그 도중 임시 에픽 패널이 마운트되므로 droppable 을 계속 재측정한다.
-        measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
+        // 끄는 동안만 droppable 을 잰다 — 드래그 도중 마운트되는 임시 에픽 패널도 이 전략에서 다시 재진다.
+        // Always 는 놓은 뒤에도 카드 전부를 다시 재, 카드가 많은 보드에서 놓기가 멈췄다(WP-3675).
+        measuring={{ droppable: { strategy: MeasuringStrategy.WhileDragging } }}
         autoScroll={autoScroll}
         accessibility={accessibility}
         onDragStart={handleDragStart}
