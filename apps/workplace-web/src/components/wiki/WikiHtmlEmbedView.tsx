@@ -148,6 +148,7 @@ type EmbedAction = EmbedDialog | 'delete'
  * - 「글자 고치기」(WP-1309): 켜면 그때 소스(base)에 번호·지문을 단 문서(prepareHtmlTextEdit)를 띄우고 글자 고치기 스크립트를 함께 넣는다 — 켜 있는 동안
  *   iframe 문서는 그대로다(늦춘 미리보기를 따라가지 않는다). 입력이 쉴 때마다 고친 것을 base 에 되돌려 소스를 한 거래로 바꾼다(동료에게 바로 간다).
  *   바꾸기 전 소스가 마지막으로 내가 쓴 것과 다르면(동료가 고쳤다) 덮지 않고 글자 고치기를 끝낸다(알림). AI 칸·「다시 올리기」를 열면 먼저 끝낸다.
+ *   켜면 열린 AI 칸을 닫는다(지시는 남는다) — 적용과 겹치면 친 글자가 동료 편집으로 여겨져 버려진다(WP-3623).
  *   노트 스크립트가 멈춘 채(WP-1290) 켜면 「우리 스크립트만」 iframe 으로 띄운다 — 글자 고치기·고르기 스크립트만 돌고 문서 스크립트는 CSP 로 막는다.
  *   스크립트 실행 여부는 켤 때의 소스가 허용된 것인지로 정하고 끝날 때까지 간다(설계 docs/design/wiki-html-visual-edit.md 「WP-1290 와의 관계」).
  *   켠 채 창 폭이 바뀌어 iframe 이 새 창으로 다시 뜨면 지금 소스를 새 기준으로 다시 띄운다 — 동료가 고쳤으면 띄우지 않고 끝낸다(WP-3488).
@@ -170,15 +171,16 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
   const [textEdit, setTextEdit] = useState<{ base: string; pageScripts: boolean; generation: number } | null>(null)
   const textEditOn = editable && textEdit != null
   const writtenRef = useRef<string | null>(null)
-  // 글자 고치기를 끈 직후 보일 소스 — 늦춘 미리보기(동료 편집 박자 2초)가 따라올 때까지 고친 소스를 바로 보인다(고치기 전 모습이 잠깐 돌아오지 않게).
-  const [afterTextEdit, setAfterTextEdit] = useState<string | null>(null)
-  if (afterTextEdit != null && previewSource === source) setAfterTextEdit(null)
+  // 내가 방금 바꾼 소스 — 글자 고치기를 끈 직후·AI 결과를 적용한 직후(WP-3623)에 늦춘 미리보기(동료 편집 박자 2초)가 따라올 때까지
+  // 바뀐 소스를 바로 보인다(고치기 전 모습이 남거나 잠깐 돌아오지 않게).
+  const [settledSource, setSettledSource] = useState<string | null>(null)
+  if (settledSource != null && previewSource === source) setSettledSource(null)
   // 블록 화면 요소 — 노트가 문서에서 떨어진(언마운트되지 않고 남은) 블록을 세지 않게 넘긴다(WP-1290).
-  // 노트에 알리는 소스는 화면에 보이는 것 — 글자 고치기를 끈 직후엔 고친 소스(afterTextEdit)를 알린다. 늦춘 미리보기를 알리면 그것이 따라올 때
-  // 노트 지문이 한 번 더 바뀌어, 그 사이 켠 스위치가 다시 꺼진다.
+  // 노트에 알리는 소스는 화면에 보이는 것 — 글자 고치기를 끈 직후·AI 결과를 적용한 직후엔 바뀐 소스(settledSource)를 알린다.
+  // 늦춘 미리보기를 알리면 그것이 따라올 때 노트 지문이 한 번 더 바뀌어, 그 사이 켠 스위치가 다시 꺼진다.
   const wrapperRef = useRef<HTMLDivElement>(null)
   // 「크게 보기」도 같은 소스를 띄운다 — 옛 미리보기를 주면 고친 직후 허용 목록에 없는 소스로 멈춰 보인다(WP-3504).
-  const shownSource = afterTextEdit ?? previewSource
+  const shownSource = settledSource ?? previewSource
   const script = useBlockScript(shownSource, wrapperRef)
   // 이 iframe 에서 문서 스크립트가 도나 — 글자 고치기 중이면 켤 때 굳힌 값, 아니면 노트 스위치(WP-1290).
   const pageScriptsOn = textEditOn ? textEdit.pageScripts : script.running
@@ -226,7 +228,7 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
   const unansweredToastId = useId()
   /** 글자 고치기 끄기 — 이미 넣은 것은 남는다. 블록 문서는 늦춘 미리보기로 돌아간다. */
   const endTextEdit = () => {
-    setAfterTextEdit(liveSource())
+    setSettledSource(liveSource())
     setTextEdit(null)
     textEditor.reset()
     writtenRef.current = null
@@ -410,10 +412,15 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
     writtenRef.current = next
     if (!replaceSource(next) && writtenRef.current === next) writtenRef.current = current
   }
-  /** 「글자 고치기」 켜기 — 지금 소스로 편집 화면을 띄운다. 고르기는 그대로 쓸 수 있다(켜는 동안 멈춤). */
+  /**
+   * 「글자 고치기」 켜기 — 지금 소스로 편집 화면을 띄운다. 고르기는 그대로 쓸 수 있다(켜는 동안 멈춤).
+   * 열린 AI 칸은 닫는다 — 겹친 채 「적용」하면 그 뒤 친 글자가 동료 편집으로 여겨져 버려진다(WP-3623). 닫히며 진행 중인 생성·적용도 끊긴다.
+   */
   const startTextEdit = () => {
     const current = liveSource()
     if (current == null) return
+    // closeAi 를 쓰지 않는다 — 블록을 통째 선택하며 편집기에 포커스를 줘, 글자를 누르기 전에 친 Backspace 가 블록을 지운다.
+    setAiOpen(false)
     writtenRef.current = current
     textEditor.reset()
     // 띄울 것은 늦춘 미리보기가 아니라 지금 소스라, 허용 여부도 지금 소스로 본다(WP-3504). 미리보기의 판정(script.running)을 쓰면
@@ -469,6 +476,8 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
    * 적용은 ack 를 기다린 뒤에 불려 그사이 편집기가 내려갔을 수 있어 먼저 본다. */
   const applyAi = (html: string): boolean => {
     if (view.isDestroyed || !replaceSource(html)) return false
+    // 늦춘 미리보기를 기다리지 않고 적용한 소스를 바로 보인다(WP-3623).
+    setSettledSource(liveSource())
     setAiOpen(false)
     selectBlock()
     return true

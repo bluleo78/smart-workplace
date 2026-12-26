@@ -2,6 +2,7 @@
 // 격리 iframe(allow-same-origin 없음)·srcdoc(소스 + 높이 스크립트)·높이 메시지(보낸 창 확인·범위)·소스 편집 토글(편집 가능할 때만)을 본다.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { Editor } from '@tiptap/core'
+import { history, undo } from '@tiptap/pm/history'
 import { AllSelection, NodeSelection, TextSelection } from '@tiptap/pm/state'
 import { EditorContent, useEditor } from '@tiptap/react'
 import { http, HttpResponse } from 'msw'
@@ -678,6 +679,16 @@ const sendEdit = (iframe: HTMLIFrameElement, data: Record<string, unknown>) =>
       new MessageEvent('message', { data: { type: 'wp-html-edit', token: editTokenOf(iframe), ...data }, source: iframe.contentWindow }),
     )
   })
+const textEditButton = () => screen.getByTestId('wiki-html-embed-text-edit')
+/** 글자 고치기를 켜고 새로 뜬 iframe(글자 고치기 스크립트를 실은)을 돌려준다. */
+const startTextEdit = async () => {
+  fireEvent.click(textEditButton())
+  return waitFor(() => {
+    const iframe = frame()
+    expect(editTokenOf(iframe)).toBeTruthy()
+    return iframe
+  })
+}
 /** 지금 iframe 이 받은 마지막 flush 의 번호 — 「완료」의 답(flushed)에 싣는다. */
 const lastFlushId = (postSpy: { mock: { calls: unknown[][] } }) =>
   postSpy.mock.calls
@@ -690,15 +701,6 @@ const lastFlushId = (postSpy: { mock: { calls: unknown[][] } }) =>
 describe('HTML 블록 글자 고치기', () => {
   const TEXT_SOURCE = '<h1 class="t">3분기 회고</h1>\n<div id="chart"></div>\n<script>document.getElementById("chart").textContent = "차트"</script>'
   const TEXT_BODY = ['앞 문단', '', '```html-embed', TEXT_SOURCE, '```'].join('\n')
-  /** 글자 고치기를 켜고 새로 뜬 iframe(글자 고치기 스크립트를 실은)을 돌려준다. */
-  const startTextEdit = async () => {
-    fireEvent.click(screen.getByTestId('wiki-html-embed-text-edit'))
-    return waitFor(() => {
-      const iframe = frame()
-      expect(editTokenOf(iframe)).toBeTruthy()
-      return iframe
-    })
-  }
 
   it('막대의 「글자 고치기」를 켜면 번호를 단 소스와 글자 고치기 스크립트로 다시 띄우고, 소스 편집은 끝낼 때까지 막는다', async () => {
     await mountEditor(TEXT_BODY, true)
@@ -770,7 +772,6 @@ describe('HTML 블록 글자 고치기', () => {
   const headingReplaced = (title: string) => TEXT_SOURCE.replace('3분기 회고</h1>', title + '</h1>')
   /** 고르기가 제목을 골랐을 때 알리는 항목. */
   const PICKED = { path: 'h1:nth-of-type(1)', tag: 'h1', kind: '제목', text: '3분기 회고', html: '<h1>', rect: { x: 0, y: 0, width: 10, height: 10 } }
-  const textEditButton = () => screen.getByTestId('wiki-html-embed-text-edit')
 
   it('폭이 바뀌어 iframe 이 새 창으로 다시 떠도 고친 글자가 남고, 같은 곳을 이어 고친 것까지 소스에 들어간다(WP-3488)', async () => {
     const ed = await mountEditor(TEXT_BODY, true)
@@ -2046,5 +2047,113 @@ describe('HTML 블록 AI로 고치기', () => {
       expect(screen.getByTestId('wiki-html-embed-ai-error')).toHaveTextContent('빈 결과')
     })
     expect(screen.queryByTestId('wiki-html-embed-ai-apply')).not.toBeInTheDocument()
+  })
+
+  // WP-3623 — AI 칸과 「글자 고치기」는 함께 켜지지 않는다(겹친 채 적용하면 친 글자가 동료 편집으로 여겨져 버려진다).
+  const HEADING = '<h1>3분기 회고</h1>'
+  const HEADING_AI = '<h1>4분기 회고</h1>'
+
+  /** 제목 블록에서 칸을 열고 지시를 보낸다(결과는 아직 없다). */
+  async function sendHeadingRequest() {
+    const mocked = mockAi()
+    const mounted = await mountAi(['```html-embed', HEADING, '```'].join('\n'))
+    await screen.findByTestId('wiki-html-embed')
+    openPanel()
+    fireEvent.change(input(), { target: { value: '4분기로' } })
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    await waitFor(() => expect(mocked.starts).toHaveLength(1))
+    return { ...mounted, ...mocked }
+  }
+
+  /** 위 요청의 결과까지 받아 「적용」을 누를 수 있게 한다. */
+  async function showHeadingResult() {
+    const sent = await sendHeadingRequest()
+    await waitFor(() => {
+      stream('corr-1', HEADING_AI)
+      expect(screen.getByTestId('wiki-html-embed-ai-apply')).toBeInTheDocument()
+    })
+    return sent
+  }
+
+  it('결과를 띄운 채 「글자 고치기」를 켜면 AI 칸을 닫고 지시는 남긴다 — 친 글자가 들어가고 동료 편집 알림이 없다(WP-3623)', async () => {
+    const { ed } = await showHeadingResult()
+    vi.mocked(toast.info).mockClear()
+    const iframe = await startTextEdit()
+    expect(screen.queryByTestId('wiki-html-embed-ai')).not.toBeInTheDocument()
+    // 편집기에 포커스를 주지 않는다 — 글자를 누르기 전에 친 Backspace 가 블록을 지우지 않게.
+    expect(ed.view.hasFocus()).toBe(false)
+    sendEdit(iframe, { event: 'edits', items: [{ ref: `s:${indexOf(iframe, 'h1')}`, html: '3분기 회고 가' }] })
+    expect(embedSources(ed)).toEqual(['<h1>3분기 회고 가</h1>'])
+    expect(toast.info).not.toHaveBeenCalled()
+    // 끝낸 뒤 칸을 다시 열면 쓴 지시가 그대로다.
+    const postSpy = vi.spyOn(iframe.contentWindow!, 'postMessage')
+    openPanel()
+    sendEdit(iframe, { event: 'edits', items: [], flushed: lastFlushId(postSpy) })
+    await waitFor(() => expect(input().value).toBe('4분기로'))
+  })
+
+  it('AI 가 고치는 중에 「글자 고치기」를 켜면 생성을 끊고 늦은 결과를 보이지 않는다(WP-3623)', async () => {
+    const { ed, cancels } = await sendHeadingRequest()
+    // 시작 응답이 와 구독이 붙은 뒤에 누른다.
+    await waitFor(() => {
+      act(() => emitAiStreamEvent('wiki.ai.delta', { correlationId: 'corr-1', text: '<h1>' }))
+      expect(screen.getByTestId('wiki-html-embed-ai-running')).toHaveTextContent('자 받음')
+    })
+    fireEvent.click(textEditButton())
+    await waitFor(() => expect(cancels).toEqual(['corr-1']))
+    stream('corr-1', HEADING_AI)
+    expect(screen.queryByTestId('wiki-html-embed-ai-result')).not.toBeInTheDocument()
+    expect(embedSources(ed)).toEqual([HEADING])
+  })
+
+  it('「적용」이 기다리는 중에 「글자 고치기」를 켜면 늦게 적용하지 않는다(WP-3623)', async () => {
+    const { ed, ai } = await showHeadingResult()
+    // 실제 requestAiApply 와 같은 약속 — 답(ack)이 온 때 신호가 끊겨 있으면 넣지 않고 false.
+    let waiting: AbortSignal | undefined
+    let ack = () => {}
+    vi.mocked(ai.commit).mockImplementation(
+      (insert, signal) =>
+        new Promise<boolean>((resolve) => {
+          waiting = signal
+          ack = () => {
+            if (!signal?.aborted) insert()
+            resolve(!signal?.aborted)
+          }
+        }),
+    )
+    fireEvent.click(screen.getByTestId('wiki-html-embed-ai-apply'))
+    await waitFor(() => expect(waiting).toBeDefined())
+    expect(waiting!.aborted).toBe(false)
+    fireEvent.click(textEditButton())
+    expect(waiting!.aborted).toBe(true)
+    // 늦게 온 답은 블록을 바꾸지 않는다.
+    await act(async () => ack())
+    expect(embedSources(ed)).toEqual([HEADING])
+  })
+
+  it('적용하면 늦춘 미리보기를 기다리지 않고 바로 보이고, 되돌리면 고치기 전 화면이 돌아온다(WP-3623)', async () => {
+    const { ed } = await showHeadingResult()
+    // 읽기 확장 묶음에는 되돌리기가 없어(노트 편집 화면은 협업 확장이 준다) 여기서 붙인다.
+    ed.registerPlugin(history())
+    expect(frame().getAttribute('srcdoc')).toContain(HEADING)
+    fireEvent.click(screen.getByTestId('wiki-html-embed-ai-apply'))
+    // 제한이 REMOTE_PREVIEW_DEBOUNCE_MS 보다 짧아야 「바로」를 본 것이다.
+    await waitFor(() => expect(frame().getAttribute('srcdoc')).toContain(HEADING_AI), { timeout: 500 })
+    act(() => {
+      undo(ed.state, ed.view.dispatch)
+    })
+    expect(embedSources(ed)).toEqual([HEADING])
+    await waitFor(() => expect(frame().getAttribute('srcdoc')).toContain(HEADING), { timeout: REMOTE_PREVIEW_DEBOUNCE_MS + 1000 })
+  })
+
+  it('적용한 직후 「글자 고치기」를 켜면 적용한 소스에서 시작해 친 글자가 들어간다(WP-3623)', async () => {
+    const { ed } = await showHeadingResult()
+    vi.mocked(toast.info).mockClear()
+    fireEvent.click(screen.getByTestId('wiki-html-embed-ai-apply'))
+    await waitFor(() => expect(embedSources(ed)).toEqual([HEADING_AI]))
+    const iframe = await startTextEdit()
+    sendEdit(iframe, { event: 'edits', items: [{ ref: `s:${indexOf(iframe, 'h1')}`, html: '4분기 회고 가' }] })
+    expect(embedSources(ed)).toEqual(['<h1>4분기 회고 가</h1>'])
+    expect(toast.info).not.toHaveBeenCalled()
   })
 })
