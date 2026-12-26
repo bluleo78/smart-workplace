@@ -23,7 +23,6 @@ import { useProjectStatusList } from '../../../hooks/queries/useProjectStatuses'
 import { buildIssueListContext } from '../../../lib/aiScreenContext/builders/issue';
 import { filterIncludesCanceled, parseFilters, parseGroupBy, parseView, toClientGroupBy, withoutSort } from '../../../lib/issueFilters';
 import { IssueBoardView } from '../components/IssueBoardView';
-import { IssueCreateDialog } from '../components/IssueCreateDialog';
 import { IssueFilterBar } from '../components/IssueFilterBar';
 import { IssueResultStatus } from '../components/IssueResultStatus';
 import { MobileIssueToolbar } from '../components/mobile/MobileIssueToolbar';
@@ -63,7 +62,8 @@ const PERSONAL_FILTER_OPTIONS: IssueFilterBarOptions = {
 };
 
 // 개인 프로젝트 상세 본체. 프로젝트 탭 레이아웃(ProjectTabsLayout)이 개인 프로젝트의 이슈 길에서 바로 그린다(WP-1477).
-export function PersonalProjectDetail({ project }: { project: ProjectResponse }) {
+// 새 이슈 창은 레이아웃 쪽(PersonalIssuesScreen)에 있고 여기서는 onOpenCreate 로 열기만 한다(WP-3640) — statusId 는 보드 컬럼의 상태.
+export function PersonalProjectDetail({ project, onOpenCreate }: { project: ProjectResponse; onOpenCreate: (statusId?: number) => void }) {
   const isMobile = useIsMobile();
   const key = project.key;
   // 상태 편집 권한(WP-2971) — 설정 화면과 같은 규칙: 개인 프로젝트의 주인은 OWNER 멤버다.
@@ -109,15 +109,12 @@ export function PersonalProjectDetail({ project }: { project: ProjectResponse })
   // page 층이라, 뒤에 도착한 페이지 재등록이 "가장 최근 등록" 규칙으로 칩을 목록으로 튀게 하기 때문이다(양쪽이 같은 층이라
   // 한쪽만 등록하는 상호 배제 — 누가 이기는 경쟁이 아니다). task 는 패널 열림의 단일 원천이라 이 값이 사라지면 복귀한다.
   useRegisterAiScreenContext(parseId(params.get('task')) != null ? null : screenContext);
-  const [createOpen, setCreateOpen] = useState(false);
-  // 새 이슈의 처음 상태(WP-464·WP-808) — 보드 컬럼의 「이슈 추가」가 그 컬럼 상태(id)로 만든다.
-  const [createStatusId, setCreateStatusId] = useState<number | undefined>(undefined);
   // 본문 스크롤 컨테이너 — 체크리스트 무한 로드 sentinel 의 root(WP-918). state ref 라 마운트 뒤 observer 가 다시 붙는다.
   const [scrollRoot, setScrollRoot] = useState<HTMLDivElement | null>(null);
   // 설정 화면 주소(WP-1362) — 데스크톱 버튼과 모바일 헤더 링크가 같은 곳으로 간다.
   const settingsTo = `/projects/${key}/settings`;
   // 빠른 추가 — 처음 상태 없이(기본 상태로) 만들기 창을 연다. 데스크톱 버튼·모바일 ＋·체크리스트 빈 상태가 함께 쓴다.
-  const openQuickAdd = () => { setCreateStatusId(undefined); setCreateOpen(true); };
+  const openQuickAdd = () => onOpenCreate();
 
   // 낭독 건수에서 뺄 범주(WP-3383) — 취소를 숨기는 화면은 필터에 취소가 없는 보드뿐이다(체크리스트는 「취소」 묶음이 늘 있다).
   // 상태 id 를 고른 때는 따로 본다 — 상태 목록을 받기 전에는 canceledFiltered 가 false 라서다. 상태 id 를 골랐으면 서버가 그 상태만 세어 제외가 필요 없고,
@@ -197,10 +194,7 @@ export function PersonalProjectDetail({ project }: { project: ProjectResponse })
                     showCategoryBand={false}
                     cardTo={cardTo}
                     showType={false}
-                    onOpenCreate={(statusId) => {
-                      setCreateStatusId(statusId);
-                      setCreateOpen(true);
-                    }}
+                    onOpenCreate={onOpenCreate}
                   />
                 </ProjectStatusesGate>
                 </div>
@@ -221,8 +215,6 @@ export function PersonalProjectDetail({ project }: { project: ProjectResponse })
         {/* 작업 상세 — 체크리스트·보드 모두 넓은 모달(WP-1374), 모바일은 전체 화면. */}
         <PersonalTaskPanel projectKey={key} />
       </Page.Body>
-      {/* 개인 프로젝트 — TASK 단일 유형(#226): 유형 select 숨김 */}
-      <IssueCreateDialog projectKey={key} personal open={createOpen} onOpenChange={setCreateOpen} initialStatusId={createStatusId} />
     </Page>
   );
 }

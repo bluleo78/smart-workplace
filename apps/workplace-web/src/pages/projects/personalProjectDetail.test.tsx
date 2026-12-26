@@ -12,7 +12,7 @@ import { AIAssistantProvider } from '@/components/ai/AIAssistantContext'
 import { notifTarget } from '@/components/home/notifTarget'
 import { readIssueBodyDraftEntry } from '@/lib/issueBodyDraft'
 import IssueDetailPage from '@/pages/projects/IssueDetailPage'
-import { PersonalProjectDetail } from '@/pages/projects/personal/PersonalProjectDetail'
+import { ProjectTabsLayout } from '@/pages/projects/tabs/ProjectTabsLayout'
 import { settleHistory } from '@/test/history'
 import { richEditorOf, setRichBody } from '@/test/kits/projects/issueDetailRef'
 import { openQuickFacet } from '@/test/kits/projects/quickFilter'
@@ -199,15 +199,15 @@ function personalApi(issues: IssueResponse[] = [createIssue({ projectKey: KEY })
 
 /**
  * 개인 화면을 path 로 띄우고 waitFor testid 가 뜰 때까지 기다린다.
- * 프로젝트 화면은 개인 프로젝트면 PersonalProjectDetail 로 갈라지므로 그것만 띄운다(같은 project props).
+ * 새 이슈 창이 탭 레이아웃에 있어(WP-3640) 레이아웃째 띄운다 — 개인 프로젝트면 레이아웃이 PersonalProjectDetail 로 갈라진다.
  * 풀페이지 이슈 주소의 리다이렉트(#207)는 이슈 상세 화면이 하므로 그 라우트도 둔다 — 상세는 AI 패널 모드를 읽어 Provider 로 감싼다.
  */
 async function open(path: string, api: ReturnType<typeof personalApi>, waitForTestId: string) {
   const view = renderScreen(
     <Routes>
-      <Route path="/projects/:key" element={<PersonalProjectDetail project={PROJECT} />} />
+      <Route path="/projects/:key" element={<ProjectTabsLayout />} />
       {/* 이슈 목록 고정 주소(WP-2085) — 개인 프로젝트 풀페이지 이슈 리다이렉트가 여기로 온다 */}
-      <Route path="/projects/:key/issues" element={<PersonalProjectDetail project={PROJECT} />} />
+      <Route path="/projects/:key/issues" element={<ProjectTabsLayout />} />
       <Route
         path="/projects/:key/issues/:number"
         element={
@@ -1588,7 +1588,7 @@ describe('취소 묶음(WP-3383)', () => {
   test('필터로 펼쳐진 것을 접고 필터를 지우면 접힌 채, 다시 켜면 펼쳐진다', async () => {
     const { user } = await open(`/projects/${KEY}?status=CANCELED`, personalApi([todo, canceled]), 'personal-section-canceled')
     await user.click(toggle())
-    await goSearch('')
+    await user.click(screen.getByRole('button', { name: '필터 지우기' }))
     await screen.findByTestId('personal-task-row-1')
     expect(toggle()).toHaveAttribute('aria-expanded', 'false')
     await goSearch('?status=CANCELED')
@@ -1597,9 +1597,9 @@ describe('취소 묶음(WP-3383)', () => {
 
   // 손으로 접지 않아도 필터를 지우면 기본(접힘)으로 돌아간다.
   test('필터로 펼쳐진 채 필터를 지우면 접힌다', async () => {
-    await open(`/projects/${KEY}?status=CANCELED`, personalApi([todo, canceled]), 'personal-section-canceled')
+    const { user } = await open(`/projects/${KEY}?status=CANCELED`, personalApi([todo, canceled]), 'personal-section-canceled')
     await waitFor(() => expect(toggle()).toHaveAttribute('aria-expanded', 'true'))
-    await goSearch('')
+    await user.click(screen.getByRole('button', { name: '필터 지우기' }))
     await screen.findByTestId('personal-task-row-1')
     expect(toggle()).toHaveAttribute('aria-expanded', 'false')
   })

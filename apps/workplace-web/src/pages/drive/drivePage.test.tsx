@@ -15,6 +15,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { DriveSidebar } from '@/components/drive/DriveSidebar'
 import { DriveUploadPanelHost } from '@/components/drive/upload/DriveUploadPanelHost'
 import { closeSearchPalette, searchPaletteSession } from '@/components/search/searchPaletteStore'
+import { SearchTrigger } from '@/components/search/SearchTrigger'
 import { driveKeys } from '@/hooks/queries/driveKeys'
 import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
 import { DRAG_MOVE_TOAST_ID, forgetDragMove, rememberDragMove } from '@/lib/driveDnd'
@@ -25,6 +26,7 @@ import { keepClosingDialogContent, settle } from '@/test/dialogSubmit'
 import { currentScreenContext, withScreenContextProbe } from '@/test/kits/ai/ScreenContextProbe'
 import { API, driveBaseHandlers, fileSideHandlers, manyMeetingNotes, renderDrivePage, spyScrollIntoView } from '@/test/kits/drive/testkit-b6'
 import { clickRetryAndExpectErrorKept, gate, showElementsWithin } from '@/test/loadErrorRetry'
+import { emptySearchHandlers } from '@/test/msw/searchHandlers'
 import { controlOnline, pausedStatuses } from '@/test/offline'
 import { recordAnnouncements } from '@/test/recordAnnouncements'
 import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
@@ -288,6 +290,39 @@ describe('폴더 만들기·이름 변경', () => {
     await user.click(screen.getByTestId('folder-name-confirm'))
     expect(await screen.findByRole('button', { name: '문서' })).toBeInTheDocument()
     expect(posts).toEqual([{ parentId: null, name: '문서' }])
+  })
+
+  // WP-3640 리뷰: 화면은 공간이 바뀌어도 다시 마운트되지 않는다 — 창이 남으면 「만들기」가 옮겨 간 공간에 폴더를 만든다.
+  test('새 폴더 이름을 적다가 상단 검색으로 다른 공간의 폴더에 가면 창이 닫혀 있고 만들기 요청이 없다', async () => {
+    const posts: string[] = []
+    const spaces = [createSpace({ id: 1 }), createSpace({ id: 2, name: '두번째' })]
+    const hit = { kind: 'FOLDER', id: 12, spaceId: 2, spaceName: '두번째', folderId: null, name: '계획', mimeType: null, folderPath: '', snippet: null }
+    const { user, location } = renderDrivePage(SPACE_ID, {
+      // 앱 셸의 상단 틀처럼 모달의 body 차단 밖(pointer-events-auto)에 둔다.
+      extra: <div style={{ pointerEvents: 'auto' }}><SearchTrigger /></div>,
+      handlers: [
+        http.post(`${API}/spaces/:id/folders`, ({ params }) => {
+          posts.push(String(params.id))
+          return HttpResponse.json(createFolder({ name: '적던 이름' }), { status: 201 })
+        }),
+        http.get('/api/v1/search/drive', () => HttpResponse.json({ items: [hit], hasMore: false })),
+        http.get(`${API}/folders/12/path`, () => HttpResponse.json([{ id: 12, name: '계획' }])),
+        ...driveBaseHandlers({ spaces, items: { folders: [], files: [] } }),
+        ...emptySearchHandlers(),
+      ],
+    })
+    await user.click(await screen.findByRole('button', { name: '새 폴더' }, { timeout: PAGE_LOAD_TIMEOUT }))
+    await user.click(await screen.findByTestId('folder-name-input'))
+    await user.paste('적던 이름')
+
+    await user.click(screen.getByTestId('global-search-toggle'))
+    await user.click(await screen.findByTestId('global-search-input'))
+    await user.paste('계획')
+    await user.click(await screen.findByRole('option', { name: /계획/ }))
+
+    await waitFor(() => expect(location()).toBe('/drive/spaces/2?folderId=12'))
+    await waitFor(() => expect(screen.queryByTestId('folder-name-input')).not.toBeInTheDocument())
+    expect(posts).toEqual([])
   })
 
   // #116·WP-1389: 서버 400(공백 이름 @NotBlank) 사유를 대화상자 안 인라인으로 보인다 — 공백만 있어도 클라이언트는 그대로 보내고, 닫지 않는다.

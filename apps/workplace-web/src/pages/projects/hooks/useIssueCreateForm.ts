@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { type FocusEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type FocusEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type FieldErrors, type Resolver, useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 
@@ -67,7 +67,7 @@ const issueCreateResolver: Resolver<CreateIssueFormData> = async (values, contex
 
 // 이슈 생성 폼 로직 — 데스크톱 다이얼로그와 모바일 시트가 공유한다(WP-196). 렌더링은 각 컴포넌트 몫.
 export function useIssueCreateForm({
-  projectKey, open, onOpenChange, initialTypeId, initialStatusId, initialAgentId,
+  projectKey, open, onOpenChange, initialTypeId, initialStatusId, initialAgentId, contentKey,
 }: {
   projectKey: string; open: boolean; onOpenChange: (v: boolean) => void;
   // 유형 기본값 오버라이드 — 에픽 패널 「＋ 에픽 만들기」가 EPIC id 를 넘긴다. 미지정 시 기존 TASK 기본.
@@ -76,6 +76,8 @@ export function useIssueCreateForm({
   initialStatusId?: number;
   // 맡길 AI 미리 채우기(WP-1767) — 사람 카드의 「일 맡기기」. 열리면 「AI 에게 맡기기」가 펼쳐져 그 AI 가 골라진다.
   initialAgentId?: number;
+  // 창 본체가 다시 붙을 때 바뀌는 값(WP-3640) — 데스크톱 창의 modal 여부. 바뀌면 본문 칸이 지금 본문을 이어받아 다시 시작한다.
+  contentKey?: boolean;
 }) {
   const create = useCreateIssue(projectKey);
   const classify = useIssueAiClassify(projectKey);
@@ -115,8 +117,14 @@ export function useIssueCreateForm({
   const ai = useCreateAiHandoff(projectKey, open, initialAgentId);
   // 만들기 뒤 일정 저장·지금 실행까지 도는 동안 버튼을 잠근다(만들기 요청만 끝나도 두 번 누를 수 없게).
   const [submitting, setSubmitting] = useState(false);
-  // 같은 틱에 두 번 눌러도(버튼 비활성이 그려지기 전 — Enter 연타·더블클릭) 만들기·지금 실행이 두 번 나가지 않게 막는 동기 잠금.
-  const inFlight = useRef(false);
+  // 지금 창이 보낸 만들기의 표식(없으면 null). 같은 틱에 두 번 눌러도(버튼 비활성이 그려지기 전 — Enter 연타·더블클릭) 만들기·지금 실행이 두 번
+  // 나가지 않게 막는 동기 잠금이자, 늦게 온 응답이 자기를 보낸 그 창에 온 것인지 가르는 기준이다(WP-3640).
+  const pending = useRef<symbol | null>(null);
+  // 보낸 만들기를 놓는다 — 창을 닫거나 다시 열거나 프로젝트를 바꾸면 늦은 응답이 새로 적던 내용을 지우고 창을 닫지 않게, 「생성」도 옛 응답을 기다리며 잠기지 않게.
+  const abandonPending = useCallback(() => {
+    pending.current = null;
+    setSubmitting(false);
+  }, []);
   // 모바일 에픽 칩 값(R8) — 폼 스키마 밖 별도 상태. 일반 이슈의 부모로 송신되고(다른 프로젝트 에픽은 parentKey, WP-1039), EPIC·SUBTASK 유형이면 해제된다.
   const [epic, setEpic] = useState<CreateEpicChoice | null>(null);
   const form = useForm<CreateIssueFormData>({
@@ -142,6 +150,16 @@ export function useIssueCreateForm({
     uploadingRef.current = next;
     setUploading(next);
   }, []);
+  // 창 본체가 다시 붙으면(contentKey) 앞 칸이 올리던 이미지는 버려지고 끝났다는 알림도 오지 않는다 — 그대로 두면 「생성」이 계속 막히므로
+  // 잠금을 풀고 다시 넣으라고 알린다(WP-3640). 템플릿·프로젝트 바꾸기는 올리는 중에 칸을 다시 붙이지 않아 해당하지 않는다.
+  const prevContentKey = useRef(contentKey);
+  useEffect(() => {
+    if (prevContentKey.current === contentKey) return;
+    prevContentKey.current = contentKey;
+    if (!uploadingRef.current) return;
+    onUploadingChange(false);
+    toast.error('창 배치가 바뀌어 올리던 이미지가 빠졌습니다. 이미지를 다시 넣어 주세요');
+  }, [contentKey, onUploadingChange]);
   // 편집칸 원문 → 폼 값. 다듬지 않는다(앞뒤 공백·빈 줄 그대로 보낸다). 제출한 뒤에는 바로 다시 검사해 줄이면 5만 자 오류가 걷힌다
   // (예전 Textarea 는 react-hook-form 의 onChange 재검사가 했다). form 은 렌더마다 같은 객체라 지금 제출 상태를 읽는다.
   const onBodyChange = useCallback(
@@ -160,16 +178,25 @@ export function useIssueCreateForm({
   // 창을 다시 열거나 닫힌 동안 바뀐 키는 빈 칸으로 시작한다(닫힌 동안 폼 값엔 지난 본문이 남아 있다가 여는 effect 의 reset 이 지운다).
   // 아래 「프로젝트가 바뀌면 폼을 처음으로」 effect 와 감지를 합치지 않는다 — 그쪽 reset·setState 는 렌더 중에 부를 수 없고(react-hook-form 구독·
   // 다른 상태를 그리는 중에 바꾸게 된다), 이쪽은 앞 칸이 살아 있는 렌더 중이어야 해서 시점이 서로 다르다.
-  const [bodySeed, setBodySeed] = useState<{ projectKey: string; open: boolean; body: string; mentions: MentionUser[] }>(
-    { projectKey, open, body: '', mentions: NO_MENTIONS },
+  // 창 본체가 다시 붙을 때(contentKey, WP-3640 — 모달 안에서 연 창에서 AI 패널을 열면 Radix 가 Content 를 갈아 끼운다)도 같게 잇는다.
+  const [bodySeed, setBodySeed] = useState<{ projectKey: string; open: boolean; contentKey?: boolean; body: string; mentions: MentionUser[] }>(
+    { projectKey, open, contentKey, body: '', mentions: NO_MENTIONS },
   );
-  if (bodySeed.projectKey !== projectKey || bodySeed.open !== open) {
-    const carry = open && bodySeed.open && bodySeed.projectKey !== projectKey;
+  // 화면에 그려진(커밋된) 적 있는 열림인지 — 여는 중에는 렌더가 여러 번 돌고(도움말 공존 훅이 렌더 중에 modal 을 정해 contentKey 가 바뀐다),
+  // 그때 폼 값은 아직 reset 전이라 지난번에 버린 본문이다. bodySeed.open 은 첫 번째 렌더에서 이미 참이 되므로 이것으로 가른다(WP-3640).
+  const openCommitted = useRef(false);
+  useLayoutEffect(() => {
+    openCommitted.current = open;
+  }, [open]);
+  if (bodySeed.projectKey !== projectKey || bodySeed.open !== open || bodySeed.contentKey !== contentKey) {
+    // 렌더 중 ref 읽기 — 커밋 전의 렌더끼리는 같은 값(거짓)을 봐야 해서 state 가 아닌 ref 다.
+    const carry = open && openCommitted.current;
     setBodySeed({
       projectKey,
       open,
+      contentKey,
       body: carry ? (form.getValues('body') ?? '') : '',
-      // 렌더 중 ref 읽기 — 앞 칸이 아직 마운트돼 있는 이 렌더에서만 읽을 수 있다(위 설명). 프로젝트가 바뀐 그 한 번만 읽는다.
+      // 렌더 중 ref 읽기 — 앞 칸이 아직 마운트돼 있는 이 렌더에서만 읽을 수 있다(위 설명). 칸이 다시 붙게 된 그 한 번만 읽는다.
       mentions: carry ? (bodyEditorRef.current?.mentionUsers() ?? NO_MENTIONS) : NO_MENTIONS,
     });
   }
@@ -408,6 +435,7 @@ export function useIssueCreateForm({
     // 닫힐 때 거두지 않으면 다시 열린 첫 렌더에 옛 값(true)이 남아 잠깐 hasContent·isSubmitting 이 true 가 된다.
     uploadingRef.current = false;
     setUploading(false);
+    abandonPending();
     if (!open) return;
     reset({ priority: 'MID' });
     setClassifyReason(null); // AI 제안 이유 초기화
@@ -416,7 +444,7 @@ export function useIssueCreateForm({
     setLabelIdsState([]); // 라벨 선택·손질 표시 초기화
     labelsTouched.current = false;
     resetTemplateState(); // 템플릿 고름·적용 기록 초기화
-  }, [open, reset]);
+  }, [open, reset, abandonPending]);
 
   // 열린 채 프로젝트가 바뀌면(WP-1768 창 안 프로젝트 고르기) 제목·본문만 남기고 나머지를 처음으로 — 유형·구성요소·에픽·부모·담당자는
   // 프로젝트마다 다른 값이라 앞 프로젝트의 것을 실으면 서버가 거절한다. 유형은 아래 effect 가 새 프로젝트 목록으로 다시 채운다
@@ -429,6 +457,7 @@ export function useIssueCreateForm({
     // reset 은 요청의 응답 콜백(onSuccess·onError)을 끊어 늦게 온 옛 프로젝트 기준 유형·우선순위·이유가 새 폼에 들어가지 않게 하고,
     // 새 폼의 AI 제안 단추가 옛 요청이 끝날 때까지 「분석 중」으로 잠기는 것도 푼다.
     classify.reset();
+    abandonPending();
     if (!open) return;
     const { title, body } = form.getValues();
     reset({ priority: 'MID', title, body });
@@ -441,7 +470,7 @@ export function useIssueCreateForm({
     labelsTouched.current = false;
     // 템플릿도 프로젝트마다 달라 고름을 비운다. 직전 템플릿 원문 기록은 유지 — 손대지 않은 본문은 새 프로젝트 템플릿으로 바뀌고 가짜 「바꾸기」 안내가 안 뜬다.
     resetTemplateState(true);
-  }, [projectKey, open, form, reset]);
+  }, [projectKey, open, form, reset, abandonPending]);
 
   // 유형 목록 로드 시 기본값 세팅 — name === 'TASK' 우선, 없으면 첫 항목.
   useEffect(() => {
@@ -573,14 +602,17 @@ export function useIssueCreateForm({
       // 고른 라벨 — 지금 프로젝트 라벨 목록에 있는 id 만(없어진 라벨 id 는 서버가 거절한다). 비면 생략.
       labelIds: sendableLabelIds.length > 0 ? sendableLabelIds : undefined,
     };
-    if (inFlight.current) return;
-    inFlight.current = true;
+    if (pending.current) return;
+    const sent = Symbol('issue-create');
+    pending.current = sent;
     setSubmitting(true);
     try {
       const created = await create.mutateAsync(payload);
       // 맡기기가 켜져 있으면 일정 저장(·지금 실행)까지 하고 그 결과를 토스트로 알린다. 일정 저장이 실패해도 작업은 이미 있어 창을 닫는다.
       const handled = !intakeOnly && (await ai.afterCreate(created.number, mode));
       if (!handled) toast.success('이슈를 생성했습니다');
+      // 응답을 기다리는 사이 놓은 만들기면 지금 창을 건드리지 않는다(abandonPending).
+      if (pending.current !== sent) return;
       reset({ priority: 'MID' });
       onOpenChange(false);
     } catch (e) {
@@ -592,8 +624,7 @@ export function useIssueCreateForm({
         handleApiError(e, '이슈 생성에 실패했습니다');
       }
     } finally {
-      inFlight.current = false;
-      setSubmitting(false);
+      if (pending.current === sent) abandonPending();
     }
   };
 

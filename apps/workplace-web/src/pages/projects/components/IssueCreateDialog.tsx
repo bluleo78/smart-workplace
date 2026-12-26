@@ -1,5 +1,10 @@
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { Path } from 'react-router-dom';
 
+import { useAiPanelAwareDialog } from '@/components/ai/useAiPanelAwareDialog';
+import { useNavigationHold } from '@/components/board-app/useNavigationHold';
+import { useKeepTopCenterFloating } from '@/components/layout/HeaderDensityContext';
+import { BELOW_TOP_CENTER_MAX_HEIGHT } from '@/components/layout/topCenterButton';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/overlay/select';
@@ -17,6 +22,8 @@ import { useAllProjects } from '@/hooks/queries/useProjects';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useMountAfterPaint } from '@/hooks/useMountAfterPaint';
 import { isRichBodyTarget } from '@/lib/richBodyTarget';
+import { preventDismissOnSearch } from '@/lib/searchDismiss';
+import { cn } from '@/lib/utils';
 
 import { CreateComponentsField } from '../../../components/components/CreateComponentsField';
 import { AiClassifyButton } from '../../../components/issue/AiClassifyButton';
@@ -44,6 +51,9 @@ type Props = {
   initialAgentId?: number;
   // 창 안에서 프로젝트를 고른다(WP-1768) — 프로젝트가 정해지지 않은 곳(채팅·노트의 사람 카드)에서 연다. projectKey 는 처음 값 힌트(없으면 목록 첫 프로젝트).
   selectProject?: boolean;
+  // 이 주소로 옮겨도 창을 품은 곳이 남는가(WP-3640) — 남으면 적던 내용이 사라지지 않으므로 이동을 붙들지 않는다.
+  // 앱 셸의 전역 「일 맡기기」 창은 늘, 프로젝트 탭 틀은 탭 사이에서만 남는다. 없으면 pathname 이 바뀌는 이동을 모두 붙든다.
+  outlivesRoute?: (to: Partial<Path>) => boolean;
 };
 
 /**
@@ -66,23 +76,41 @@ export function IssueCreateDialog({ selectProject, ...props }: Props) {
  * 목록을 받기 전이나 고를 프로젝트가 없으면 폼 대신 작은 안내 창을 그린다.
  */
 function ProjectPickingIssueCreate({ isMobile, ...props }: Omit<Props, 'selectProject'> & { isMobile: boolean }) {
-  const { open, onOpenChange, projectKey: hint } = props;
+  const { open, onOpenChange } = props;
   const all = useAllProjects();
   const projects = selectableCreateProjects(all.data?.content);
   // 사용자가 고른 키 — 없으면 힌트, 그것도 목록에 없으면 첫 프로젝트.
   const [picked, setPicked] = useState<string | undefined>(undefined);
+  // 힌트는 연 때의 것으로 둔다 — 앱 전역의 창은 화면을 옮겨도 남는데(outlivesRoute), 힌트를 따라가면 적던 이슈의 프로젝트가 말없이 바뀐다(WP-3640).
+  const [hint, setHint] = useState(props.projectKey);
   // 다시 열면 고른 값을 버린다 — 렌더 중에 맞춰 효과 뒤 한 번 더 그리지 않게(열린 첫 렌더부터 처음 값으로 폼 훅이 열린다).
   const [prevOpen, setPrevOpen] = useState(open);
   if (prevOpen !== open) {
     setPrevOpen(open);
-    if (open) setPicked(undefined);
+    if (open) {
+      setPicked(undefined);
+      setHint(props.projectKey);
+    }
   }
   const projectKey = [picked, hint].find((k) => k && projects.some((p) => p.key === k)) ?? projects[0]?.key;
 
-  if (!projectKey) {
+  // 안내 창에서 폼으로 넘길 때는 한 번 거친다(WP-3640) — 폼의 도움말 공존 훅은 첫 렌더에 DOM 의 aria-modal 창을 「품은 모달」로
+  // 세는데, 그때 안내 창이 아직 남아 있으면 공존을 포기해 나중에 「?」를 누를 때 폼이 다시 붙으며 본문이 비었다. 그래서 먼저 안내 창의
+  // aria-modal 만 내려 그리고, 화면에 그리기 전(layout 효과)에 폼으로 바꾼다 — 빈 화면이 끼지 않는다.
+  const [waited, setWaited] = useState(false);
+  if (!projectKey && open && !waited) setWaited(true);
+  useLayoutEffect(() => {
+    if (projectKey && waited) setWaited(false);
+  }, [projectKey, waited]);
+
+  if (!projectKey || waited) {
     return (
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent data-testid="issue-create-project-pending">
+        <DialogContent
+          data-testid="issue-create-project-pending"
+          // 폼으로 넘길 때는 닫힘 포커스 복원도 막는다 — 늦게 도는 복원이 막 열린 폼(모달이 아니라 포커스를 가두지 않는다)에서 초점을 빼 간다.
+          {...(projectKey ? { 'aria-modal': false, onCloseAutoFocus: (e: Event) => e.preventDefault() } : {})}
+        >
           <DialogHeader><DialogTitle>새 이슈</DialogTitle><DialogDescription className="sr-only">새 이슈</DialogDescription></DialogHeader>
           <p className="text-sm text-muted-foreground" role={all.isPending ? 'status' : undefined}>
             {all.isPending
@@ -109,14 +137,72 @@ function ProjectPickingIssueCreate({ isMobile, ...props }: Omit<Props, 'selectPr
 // 유형 select 의 기본값은 프로젝트 유형 목록에서 name === 'TASK' 인 id (없으면 첫 번째).
 // personal=true 면 개인 프로젝트(#226) — 유형 select 를 숨긴다. 기본값 effect 가 typeId 를 TASK 로
 // 채우므로 셀렉트가 없어도 payload 의 typeId 는 TASK 로 유지된다.
-function DesktopIssueCreateDialog({ projectKey, open, onOpenChange, personal = false, initialTypeId, initialStatusId, initialAgentId, renderProjectField }: IssueCreateFormProps) {
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
-  // 저장 성공 등 부모가 창을 닫을 때 별도 확인 창 상태도 끝내 다시 열 때 남지 않게 한다.
-  const handleOpenChange = (nextOpen: boolean) => {
-    if (!nextOpen) setConfirmDiscard(false);
-    onOpenChange(nextOpen);
+function DesktopIssueCreateDialog({ projectKey, open, onOpenChange, personal = false, initialTypeId, initialStatusId, initialAgentId, renderProjectField, outlivesRoute }: IssueCreateFormProps) {
+  // 버림 확인(null 이면 닫힘) — 닫기 요청은 {}, 다른 화면으로 가려다 붙든 이동은 { run }(WP-3640).
+  // ref 는 같은 값이다 — 저장 성공은 누를 때의 렌더에 묶인 handleOpenChange 를 부르므로, 그 뒤에 붙든 이동은 ref 로 읽는다.
+  const [confirm, setConfirmState] = useState<{ run?: () => void } | null>(null);
+  const confirmRef = useRef(confirm);
+  const setConfirm = (next: { run?: () => void } | null) => {
+    confirmRef.current = next;
+    setConfirmState(next);
   };
-  const f = useIssueCreateForm({ projectKey, open, onOpenChange: handleOpenChange, initialTypeId, initialStatusId, initialAgentId });
+  // 붙든 이동의 확인 창은 닫힌 검색 팔레트에서 열려 돌려줄 초점이 없다 — 「계속 작성」이면 이 창으로 돌린다.
+  const contentRef = useRef<HTMLDivElement>(null);
+  const focusBackRef = useRef(false);
+  // 창이 닫히는 공통 경로(「버리기」·저장 성공) — 확인 창을 끝내 다시 열 때 남지 않게 하고, 붙든 이동이 있으면 한 번 한다.
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (nextOpen) {
+      onOpenChange(nextOpen);
+      return;
+    }
+    const run = confirmRef.current?.run;
+    setConfirm(null);
+    focusBackRef.current = false;
+    onOpenChange(nextOpen);
+    run?.();
+  };
+  // 품은 쪽이 바로 닫은 때(프로젝트가 바뀜)도 확인·붙든 이동을 버린다 — 남으면 다음에 연 빈 창이 버릴지 묻고 옛 곳으로 옮긴다.
+  useEffect(() => {
+    if (open) return;
+    confirmRef.current = null;
+    setConfirmState(null);
+    focusBackRef.current = false;
+  }, [open]);
+  // 도움말을 열면 창이 그 옆으로 비켜서 적으며 찾아볼 수 있다(WP-3640, 일정 창과 같은 배치).
+  const aiAware = useAiPanelAwareDialog({
+    open,
+    avoidHelp: true,
+    handlers: {
+      onEscapeKeyDown: (e) => { if (isRichBodyTarget(e.target)) e.preventDefault(); },
+      // 상단 검색을 열어도 닫지 않는다 — 결과로 옮겨 갈 때는 아래 useNavigationHold 가 다룬다.
+      onInteractOutside: preventDismissOnSearch,
+    },
+  });
+  // 창이 열린 동안 검색·「?」를 흐린 막 위에 둔다 — 좁은 창에서 도움말을 열면 두 단추가 막 아래 헤더로 들어가, 누르면 닫기 요청이 됐다(WP-3640).
+  useKeepTopCenterFloating(open);
+  const f = useIssueCreateForm({ projectKey, open, onOpenChange: handleOpenChange, initialTypeId, initialStatusId, initialAgentId, contentKey: aiAware.modal });
+  // 검색 결과·AI 답변 링크처럼 다른 화면으로 가는 앱 안 이동은 창째 지우므로, 적던 내용이 있으면 붙들고 버릴지 묻는다(WP-3640).
+  // 빈 창은 묻지 않고 닫고 옮긴다 — 남겨 두면 옮겨 간 화면을 덮는다.
+  useNavigationHold(
+    open,
+    (run) => {
+      if (!f.hasContent) {
+        handleOpenChange(false);
+        run();
+        return;
+      }
+      focusBackRef.current = true;
+      setConfirm({ run });
+    },
+    (to, from, replace) => {
+      const samePath = to.pathname === from;
+      // 같은 주소의 replace(AI 채팅을 연 뒤 ?aiChat= 을 걷는 것 등)는 화면을 바꾸지 않아 늘 남는다 — 홈의 탭 되돌리기도 새로 들어올 때만 한다(shouldRestoreTab).
+      if (replace && samePath) return true;
+      if (!outlivesRoute) return samePath;
+      // 빈 창은 품은 곳이 남더라도 pathname 이 바뀌면 닫는다.
+      return outlivesRoute(to) && (f.hasContent || samePath);
+    },
+  );
   const { register, watch, setValue, formState: { errors } } = f.form;
   const { types, classify, classifyReason, isSubtaskSelected, intakeOnly } = f;
   // 본문 칸(본문 모드 RichInput)에 넘길 것 — 훅이 메모해 둔 같은 참조들.
@@ -156,15 +242,21 @@ function DesktopIssueCreateDialog({ projectKey, open, onOpenChange, personal = f
   }, [open, fieldsReady, pendingSubmit, f]);
   // 닫기 요청 공통 경로 — 제목·본문이 있으면 확인하고, 빈 폼은 바로 닫는다.
   const requestClose = () => {
-    if (f.hasContent) setConfirmDiscard(true);
+    if (f.hasContent) setConfirm({});
     else handleOpenChange(false);
   };
 
   return (
-    <Dialog open={open} onOpenChange={(o) => { if (o) onOpenChange(true); else requestClose(); }}>
+    <Dialog open={open} onOpenChange={(o) => { if (o) onOpenChange(true); else requestClose(); }} modal={aiAware.modal}>
+      {aiAware.overlay}
       {/* 본문 칸 안의 Esc 는 창을 닫지 않고 칸(RichInput)에 맡긴다 — 멘션 팝업이 열려 있으면 팝업만 닫고, 아니면 onCancel(=닫기 요청).
           바로 닫으면 Esc 한 번에 팝업과 창이 함께 닫힌다. 칸 밖 Esc 는 지금처럼 닫기 요청. */}
-      <DialogContent onEscapeKeyDown={(e) => { if (isRichBodyTarget(e.target)) e.preventDefault(); }}>
+      {/* 옆 패널이 열리면 창이 왼쪽으로 옮겨 떠 있는 검색·「?」 밑에 오므로, 닫기 단추가 덮이지 않게 그 아래로 내린다(WP-3640). */}
+      <DialogContent
+        ref={contentRef}
+        className={cn(aiAware.contentClassName, !aiAware.covers && BELOW_TOP_CENTER_MAX_HEIGHT)}
+        {...aiAware.contentProps}
+      >
         {/* 유형 드롭다운(에픽/버그/스토리 등)과 무관한 중립 문구로 통일 — 유형별 동적 제목보다 단순하고 확장에 안전 (#641) */}
         <DialogHeader><DialogTitle>새 이슈</DialogTitle><DialogDescription className="sr-only">새 이슈</DialogDescription></DialogHeader>
         {/* noValidate — 날짜 칸 min/max·부모 번호 칸 min/step 을 넘는 값이면 브라우저 기본 검증(영문 말풍선)이 제출을 먼저
@@ -392,9 +484,17 @@ function DesktopIssueCreateDialog({ projectKey, open, onOpenChange, personal = f
           </DialogFooter>
         </form>
       </DialogContent>
-      {/* 저장 성공은 훅의 부모 콜백으로 바로 닫고, 사용자의 닫기 요청만 폐기를 확인한다. */}
-      <AlertDialog open={open && confirmDiscard} onOpenChange={setConfirmDiscard}>
-        <AlertDialogContent data-testid="issue-create-discard-dialog">
+      {/* 저장 성공은 훅의 부모 콜백으로 바로 닫고, 사용자의 닫기 요청·다른 화면으로의 이동만 폐기를 확인한다. */}
+      <AlertDialog open={open && confirm !== null} onOpenChange={(o) => { if (!o) setConfirm(null); }}>
+        <AlertDialogContent
+          data-testid="issue-create-discard-dialog"
+          onCloseAutoFocus={(e) => {
+            if (!focusBackRef.current) return;
+            focusBackRef.current = false;
+            e.preventDefault();
+            contentRef.current?.focus();
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>작성 중인 내용을 버릴까요?</AlertDialogTitle>
             <AlertDialogDescription>입력한 제목과 설명이 사라집니다.</AlertDialogDescription>

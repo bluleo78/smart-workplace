@@ -115,6 +115,20 @@ export function tabFromPath(pathname: string, key: string): ProjectTabId | null 
   return PROJECT_TAB_PATHS.find((t) => t === rest) ?? null
 }
 
+/**
+ * 이 주소로 가도 프로젝트 탭 틀(과 그 안의 새 이슈 창)이 그대로 남는가(WP-3640) — 지금 보이는 탭의 주소일 때만 참.
+ * 조건 없는 홈(`/projects/:key`, 지금 그 주소여도 — shouldRestoreTab)과 숨긴 탭은 다른 탭으로 되돌려 보내는 사이 틀이 한 번 사라져 거짓이다.
+ */
+export function keepsTabsFrame(
+  { pathname = '', search = '' }: { pathname?: string; search?: string },
+  key: string,
+  notesVisible: boolean,
+  workflowVisible: boolean,
+): boolean {
+  const tab = isProjectHomePath(pathname, key) && search === '' ? null : tabFromPath(pathname, key)
+  return visibleProjectTabs(notesVisible, workflowVisible).some((t) => t.id === tab)
+}
+
 /** 기억한 값 중 지금 표시하는 탭만 되살린다. */
 export function parseTab(raw: string | null, notesVisible = false, workflowVisible = false): ProjectTabId | null {
   const found = visibleProjectTabs(notesVisible, workflowVisible).find((t) => t.id === raw)
