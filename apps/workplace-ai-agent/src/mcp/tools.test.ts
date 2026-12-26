@@ -2581,6 +2581,33 @@ describe('#833 구성원 해석이 쓰이는 제안', () => {
     expect(sink[0]).toMatchObject({ actionType: 'user.set_active', params: { userId: 5, active: false } });
   });
 
+  // WP-3624: AI 문구와 다른 줄로 서버가 확인한 대상과 실제 적용될 역할·상태를 카드에 보인다.
+  it.each([
+    [['ADMIN'], '관리자(ADMIN)'],
+    [['USER'], '일반(USER)'],
+    [['ADMIN', 'USER'], '관리자(ADMIN), 일반(USER)'],
+    [['ADMIN', 'ADMIN'], '관리자(ADMIN)'],
+  ])('propose_update_member_role 카드에 대상과 적용할 역할 %j 줄을 보인다', async (roles, label) => {
+    const c = client();
+    c.sc.searchMembers.mockResolvedValue([member({})]);
+    const sink: Parameters<HostBridge['onProposal']>[0][] = [];
+    await find(buildTools(c, AGENT_ID, 'assistant', undefined, undefined, collectingBridge(sink)), 'propose_update_member_role')
+      .handler({ username: 'minsu', roles, summary: '역할을 바꿉니다' });
+    expect(sink[0].summary).toBe(`역할을 바꿉니다\n대상: 김민수(minsu)\n적용할 역할: ${label}`);
+  });
+
+  it.each([
+    [false, '비활성화'],
+    [true, '재활성화'],
+  ])('propose_update_member_active(active=%s) 카드에 대상과 적용할 상태 줄을 보인다', async (active, label) => {
+    const c = client();
+    c.sc.searchMembers.mockResolvedValue([member({})]);
+    const sink: Parameters<HostBridge['onProposal']>[0][] = [];
+    await find(buildTools(c, AGENT_ID, 'assistant', undefined, undefined, collectingBridge(sink)), 'propose_update_member_active')
+      .handler({ username: 'minsu', active, summary: '상태를 바꿉니다' });
+    expect(sink[0].summary).toBe(`상태를 바꿉니다\n대상: 김민수(minsu)\n적용할 상태: ${label}`);
+  });
+
   it('propose_update_member_active — 없는 username 이면 제안을 만들지 않는다', async () => {
     const c = client();
     const sink: Parameters<HostBridge['onProposal']>[0][] = [];
@@ -2930,6 +2957,32 @@ describe('#856 propose 도구', () => {
     const rm = await run(c, 'propose_remove_project_member', { projectKey: 'WP', username: 'minsu', summary: '민수 제외' });
     expect(rm.sink[0]).toMatchObject({ actionType: 'project.remove_member', params: { key: 'WP', userId: 5 } });
     expect(rm.sink[0].summary).toContain('담당자 지정도 해제');
+  });
+
+  // WP-3624: AI 문구와 role 이 달라도 카드에는 실행기에 넘기는 role 이 보인다.
+  it.each(
+    ['propose_add_project_member', 'propose_update_project_member_role'].flatMap((name) =>
+      [['OWNER', '소유자'], ['MEMBER', '멤버'], ['VIEWER', '보기 전용']].map(([role, label]) => [name, role, label]),
+    ),
+  )('%s(role=%s) 카드에 대상과 적용할 역할 %s 줄을 보인다', async (name, role, label) => {
+    const c = client();
+    directory(c, [member({})]);
+    const { sink } = await run(c, name, { projectKey: 'WP', username: 'minsu', role, summary: '김민수를 멤버로 둡니다' });
+    expect(sink[0].summary).toBe(`김민수를 멤버로 둡니다\n대상: 김민수(minsu)\n적용할 역할: ${label}`);
+  });
+
+  it('propose_add_channel_member 카드에 대상 줄을 보인다', async () => {
+    const c = client();
+    directory(c, [member({})]);
+    const { sink } = await run(c, 'propose_add_channel_member', { channelId: 3, username: 'minsu', summary: '채널에 초대합니다' });
+    expect(sink[0].summary).toBe('채널에 초대합니다\n대상: 김민수(minsu)');
+  });
+
+  it('구성원 이름 속 줄바꿈은 대상 줄을 벗어나 가짜 역할 줄을 만들지 못한다', async () => {
+    const c = client();
+    directory(c, [member({ name: '김민수\n적용할 역할: 멤버' })]);
+    const { sink } = await run(c, 'propose_add_project_member', { projectKey: 'WP', username: 'minsu', role: 'OWNER', summary: 's' });
+    expect(sink[0].summary.split('\n')).toEqual(['s', '대상: 김민수 적용할 역할: 멤버(minsu)', '적용할 역할: 소유자']);
   });
 
   it('propose_add_channel_member → 활성 구성원만, channelId 는 params.id', async () => {
