@@ -364,3 +364,16 @@ describe('이슈 상세를 닫으면 열었던 보드 카드로 초점 복귀 (W
     await cardFocused(second, 53)
   })
 })
+
+// WP-3663 — 사이클 묶음 보기는 전체선택이 없어, 일괄 바가 사라지면 골랐던 행 체크박스로 간다.
+test('사이클 묶음 보기에서 키보드로 「선택 해제」를 누르면 골랐던 행 체크박스로 간다(WP-3663)', async () => {
+  const { view } = open()
+  const checkbox = () => within(section('cycle-2')).getByTestId('select-issue-21')
+  await waitFor(() => expect(checkbox()).toBeInTheDocument(), { timeout: PAGE_LOAD_TIMEOUT })
+  await view.user.click(checkbox())
+  const clear = await screen.findByTestId('bulk-clear')
+  clear.focus()
+  await view.user.keyboard('{Enter}')
+  await waitFor(() => expect(document.activeElement).toBe(checkbox()))
+})
+
