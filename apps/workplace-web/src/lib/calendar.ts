@@ -1,5 +1,5 @@
 import {
-  addDays, eachDayOfInterval, endOfMonth, format, isSameDay, isSameYear,
+  addDays, addMonths, eachDayOfInterval, endOfMonth, format, isSameDay, isSameYear,
   startOfDay, startOfMonth, startOfWeek,
 } from 'date-fns'
 
@@ -63,16 +63,26 @@ export function visibleRange(view: CalendarViewType, anchor: Date): { from: stri
   if (view === 'month') {
     start = startOfWeek(startOfMonth(anchor), { weekStartsOn: 0 })
     end = addDays(start, 42)
-  } else if (view === 'week' || view === 'workweek' || view === 'agenda') {
+  } else if (view === 'agenda') {
+    // 목록은 머리에 쓴 달의 1일 00:00 ~ 다음 달 1일 00:00(WP-3699) — 머리·범위·‹ › 가 한 단위여야 빠지는 날이 없다.
+    start = startOfMonth(anchor)
+    end = addMonths(start, 1)
+  } else if (view === 'week' || view === 'workweek') {
     // 작업주(workweek)는 「주」와 같은 범위(일 00:00 ~ 다음 일 00:00)를 조회한다 — 일정 목록 쿼리 키가 같아 주 ⇄ 작업주 전환 때
     // 캐시를 공유해 빈 격자 깜빡임이 없다. 화면은 TimeGrid 의 days(월~금)가 잘라 보인다.
     start = startOfWeek(anchor, { weekStartsOn: 0 })
-    end = view === 'agenda' ? addDays(start, 30) : addDays(start, 7)
+    end = addDays(start, 7)
   } else {
     start = startOfDay(anchor)
     end = addDays(start, 1)
   }
   return { from: start.toISOString(), to: end.toISOString() }
+}
+
+// ‹ › 한 번에 옮기는 단위 — 이동과 단추 이름이 함께 써 둘이 어긋나지 않게 한다. 목록은 범위가 달이라 달 단위다(WP-3699).
+export function calendarStepUnit(view: CalendarViewType): 'month' | 'week' | 'day' {
+  if (view === 'month' || view === 'agenda') return 'month'
+  return view === 'day' ? 'day' : 'week'
 }
 
 // 사용자가 실제로 보는 기간(ISO) — 작업주는 월 00:00 ~ 토 00:00(배타), 그 외는 조회 범위와 같다.

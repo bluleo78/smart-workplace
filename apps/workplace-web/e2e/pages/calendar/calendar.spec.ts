@@ -105,7 +105,7 @@ test(
 // 잘라 내는 조상도 코드로 스크롤해 수정 없이도 통과하므로 쓰지 않는다. 스크롤 기하는 jsdom 이 잴 수 없어 @layout.
 test('데스크톱 목록 보기 — 일정이 많으면 휠로 세로 스크롤해 마지막 일정까지 닿는다 (WP-1662)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
-  await page.clock.setFixedTime(new Date('2026-06-10T03:00:00Z'))
+  await page.clock.setFixedTime(new Date('2026-06-01T03:00:00Z'))
   // 2026년 6월 1~6일에 하루 10건 — 목록 범위(이번 달) 안에 60건(화면 높이를 넘기기에 충분하다)
   const store = Array.from({ length: 60 }, (_, i) => {
     const day = String(Math.floor(i / 10) + 1).padStart(2, '0')
@@ -136,6 +136,49 @@ test('데스크톱 목록 보기 — 일정이 많으면 휠로 세로 스크롤
     })
     .toBe(true)
   await expect(lastRow).toBeInViewport()
+})
+
+// WP-3699 목록이 달 전체라 기준일로 내려가지 않으면 「오늘」·작은 달력에서 고른 날이 화면 밖에 있고, 스크롤한 채 달을 넘기면 다음 달 첫머리가 가려진다.
+// 스크롤 위치는 jsdom 이 잴 수 없어 @layout.
+test('데스크톱 목록 보기 — 오늘·고른 날 자리로 옮기고 ‹ › 로 넘긴 달은 처음부터 보인다 (WP-3699)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.clock.setFixedTime(new Date('2026-06-15T03:00:00Z'))
+  // 6월·7월 날마다 두 건 — id 는 월일 + 순번(6월 15일 첫 일정 = 6150)
+  const store = [6, 7].flatMap((month) =>
+    Array.from({ length: 60 }, (_, i) => {
+      const day = Math.floor(i / 2) + 1
+      const date = `2026-0${month}-${String(day).padStart(2, '0')}`
+      return calendarEvent({ id: month * 1000 + day * 10 + (i % 2), title: `${month}월 ${day}일 일정`, startsAt: `${date}T0${1 + (i % 2)}:00:00Z`, endsAt: `${date}T0${1 + (i % 2)}:30:00Z` })
+    }),
+  )
+  await stubCalendarEvents(page, store)
+  await page.goto('/calendar')
+  await page.getByTestId('calendar-view-agenda-btn').click()
+  const agenda = page.getByTestId('calendar-view-agenda')
+  /** 그 일정 행의 위쪽이 목록 맨 위에 붙어 있다. */
+  const expectAtTop = async (id: number) =>
+    expect
+      .poll(async () => {
+        const [row, root] = [await page.getByTestId(`calendar-event-${id}`).boundingBox(), await agenda.boundingBox()]
+        return row && root ? Math.abs(row.y - root.y) : null
+      })
+      .toBeLessThanOrEqual(1)
+
+  await expectAtTop(6150)
+  // 읽느라 내린 뒤 「오늘」을 누르면 같은 날이어도 돌아온다
+  await agenda.evaluate((el) => el.scrollTo(0, 0))
+  await expectAtTop(6010)
+  await page.getByTestId('calendar-today').click()
+  await expectAtTop(6150)
+  // 같은 달의 다른 날
+  await page.getByTestId('calendar-mini').locator('[data-day="2026-06-05"] button').click()
+  await expectAtTop(6050)
+  // 넘긴 달은 1일부터 — 이미 받아 둔 달로 돌아와도 같다
+  await page.getByTestId('calendar-next').click()
+  await expectAtTop(7010)
+  await agenda.evaluate((el) => el.scrollTo(0, el.scrollHeight))
+  await page.getByTestId('calendar-prev').click()
+  await expectAtTop(6010)
 })
 
 // WP-3540 목록 보기의 이슈 마감 줄은 제목 칸이 줄바꿈되지 않으면 긴 제목(띄어쓰기 없는 URL)에 밀려 목록 전체에 가로 스크롤이 생긴다.

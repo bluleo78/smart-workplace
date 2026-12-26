@@ -9,6 +9,7 @@ import {
   type AgendaItem,
   agendaNowState,
   agendaProgress,
+  agendaStartIndex,
   agendaTimeLabels,
   agendaTitle,
   duesWithinLoaded,
@@ -351,5 +352,22 @@ describe('duesWithinLoaded', () => {
   it('다음 청크까지 불러오면 11-12 마감이 들어온다', () => {
     const { to } = agendaChunkRange(new Date('2026-10-13T09:00:00'), 1)
     expect(duesWithinLoaded([due(12, '2026-11-12')], to).map((d) => d.issueId)).toEqual([12])
+  })
+})
+
+// WP-3699 — 달 전체가 한 목록인 데스크톱 목록에서 기준일을 맨 위에 둔다.
+describe('agendaStartIndex', () => {
+  const times = [new Date(2026, 4, 30, 9), new Date(2026, 5, 3, 9), new Date(2026, 5, 20), new Date(2026, 5, 20, 9)].map((d) => d.getTime())
+
+  it('기준일 이후 첫 행 — 그날 종일(자정)도 든다', () => {
+    expect(agendaStartIndex(times, new Date(2026, 5, 20))).toBe(2)
+    expect(agendaStartIndex(times, new Date(2026, 5, 4))).toBe(2)
+  })
+  it('1일이면 전달에서 이어지는 행까지 보이게 맨 앞', () => {
+    expect(agendaStartIndex(times, new Date(2026, 5, 1))).toBe(0)
+  })
+  it('기준일 뒤에 행이 없으면 마지막 행, 행이 없으면 -1', () => {
+    expect(agendaStartIndex(times, new Date(2026, 5, 25))).toBe(3)
+    expect(agendaStartIndex([], new Date(2026, 5, 25))).toBe(-1)
   })
 })

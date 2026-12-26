@@ -2,12 +2,13 @@
 import { format } from 'date-fns'
 import { ko } from 'date-fns/locale'
 import { CalendarDays, Flag, Loader2, Plus } from 'lucide-react'
+import { useLayoutEffect, useRef } from 'react'
 
 import { DeclinedTitle } from '@/components/calendar/declinedEvent'
 import { EmptyState } from '@/components/layout/EmptyState'
 import { Button } from '@/components/ui/button'
 import { eventDisplayColor } from '@/lib/calendar'
-import { eventDate } from '@/lib/calendarAgenda'
+import { agendaStartIndex, eventDate } from '@/lib/calendarAgenda'
 import { isDeclinedByMe, showAsLabel } from '@/lib/calendarEventView'
 import { resolvePalette } from '@/lib/calendarPalette'
 import { formatLocalClockTime24 } from '@/lib/formatters'
@@ -24,6 +25,7 @@ type Row =
 // loaded 는 「0건」을 믿어도 되는지 — 불러오는 중·실패에 빈 상태와 「새 일정」을 보이면 일정이 없다고 잘못 알린다(WP-2466). 기본 true.
 // loading 은 아직 받는 중인지 — 0건을 믿을 수 없는 동안 빈 칸 대신 스피너를 보인다(‹ › 로 새 기간을 열 때). 첫 조회 실패면 false(띠가 알린다).
 export function AgendaView({
+  anchor,
   events,
   issueDues,
   onSelectEvent,
@@ -42,11 +44,23 @@ export function AgendaView({
     })),
   ].sort((a, b) => a.sortKey - b.sortKey)
 
+  // 기준일이 바뀔 때마다 그 날 행을 맨 위로 옮긴다(WP-3699). 같은 날을 다시 골라도(「오늘」) anchor 는 새 객체라 다시 옮긴다.
+  // 다 받은 뒤 한 번만 — 다시 받거나 일정이 바뀌어 그려질 때는 읽던 자리를 그대로 둔다.
+  const rootRef = useRef<HTMLDivElement>(null)
+  const scrolledFor = useRef<Date | null>(null)
+  useLayoutEffect(() => {
+    const root = rootRef.current
+    if (!root || !loaded || scrolledFor.current === anchor) return
+    scrolledFor.current = anchor
+    const row = root.children[agendaStartIndex(rows.map((r) => r.sortKey), anchor)]
+    if (row) root.scrollTop += row.getBoundingClientRect().top - root.getBoundingClientRect().top
+  })
+
   return (
     // 루트가 스스로 세로 스크롤한다(WP-1662) — 부모(페이지 본문)가 고정 높이에 overflow-hidden 으로 잘라 내므로,
     // 높이 제한 없이 행 전체만큼 늘어나면 화면 아래 일정에 닿을 수 없다. 모바일 목록(MobileAgendaView) 루트와 같은 방식 —
     // flex-1 로 남은 높이만 차지해(오류 띠가 위에 떠도) min-h-0 로 줄어들 수 있게 하고 넘치는 만큼 스스로 스크롤한다.
-    <div data-testid="calendar-view-agenda" data-opener-area="list" className="flex min-h-0 flex-1 flex-col divide-y overflow-y-auto">
+    <div ref={rootRef} data-testid="calendar-view-agenda" data-opener-area="list" className="flex min-h-0 flex-1 flex-col divide-y overflow-y-auto">
       {rows.length === 0 && !loaded && loading ? (
         // 아직 받는 중 — 빈 칸으로 두면 일정이 없는지 오는 중인지 알 수 없다(06 §A 위젯 스피너)
         <div data-testid="calendar-agenda-loading" role="status" aria-busy="true" className="flex flex-1 items-center justify-center py-16">
