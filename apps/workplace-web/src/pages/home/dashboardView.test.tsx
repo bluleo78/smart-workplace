@@ -7,10 +7,11 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { RequestHandler } from 'msw'
 import { delay, http, HttpResponse } from 'msw'
-import { expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 
 import { dashboardKeys } from '@/hooks/queries/dashboardKeys'
-import { card, cardById, catalog, headerLink, issues, layout, notification, order, renderDashboard } from '@/test/kits/home/dashboardKit-b1'
+import { stubElementResize } from '@/test/kits/elementResize'
+import { card, cardById, catalog, columnTypes, headerLink, issues, layout, notification, order, renderDashboard } from '@/test/kits/home/dashboardKit-b1'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { settleAbsence } from '@/test/nextFrames'
 import type { ScreenUser } from '@/test/renderScreen'
@@ -351,10 +352,7 @@ test('저장 순서대로 세 열에 돌아가며 놓고 숨긴 위젯은 자리
   await renderDashboard(
     layout(['my_tasks', { id: 'calendar_today', type: 'calendar_today', count: 5, hidden: true }, 'notifications', 'recent_chats', 'unread_mail']),
   )
-  const columns = screen
-    .getAllByTestId('dashboard-column')
-    .map((col) => within(col).getAllByTestId('dashboard-widget').map((el) => el.getAttribute('data-widget')))
-  expect(columns).toEqual([['my_tasks', 'unread_mail'], ['notifications'], ['recent_chats']])
+  expect(columnTypes()).toEqual([['my_tasks', 'unread_mail'], ['notifications'], ['recent_chats']])
 })
 
 // 메일 요약만 500 — 메일 위젯은 오류+다시 시도, 내 작업은 정상. 메일 위젯이 거짓 빈/정상 상태를 보이면 안 된다.
@@ -649,4 +647,47 @@ test('attention 스켈레톤은 로딩을 aria 로 알리고 자리 수는 한 �
   expect(skeleton.querySelectorAll('[data-testid="dashboard-attention-skeleton-row"]')).toHaveLength(4)
   // 스켈레톤 분기 자체가 240px 하한을 가진다(래퍼는 분기별로 나눴다 — 리뷰 후속 ③).
   expect(skeleton.className).toContain('min-h-[240px]')
+})
+
+// ── WP-3647 — 본문(위젯 격자) 폭에 따른 열 수 ──────────
+
+afterEach(() => vi.unstubAllGlobals())
+
+const fourWidgets = ['my_tasks', 'notifications', 'recent_chats', 'unread_mail']
+
+test('본문이 좁아지면 위젯이 두 열·한 열로 줄고, 넓어지면 세 열로 돌아온다 (WP-3647)', async () => {
+  const resize = stubElementResize('dashboard')
+  await renderDashboard(layout(fourWidgets))
+  resize(566)
+  expect(columnTypes()).toEqual([['my_tasks', 'recent_chats'], ['notifications', 'unread_mail']])
+  resize(400)
+  expect(columnTypes()).toEqual([fourWidgets])
+  resize(926)
+  expect(columnTypes()).toEqual([['my_tasks', 'unread_mail'], ['notifications'], ['recent_chats']])
+})
+
+test.each([
+  ['머리 링크', /^대화$/],
+  ['본문 링크', /^새 대화/],
+])('열 수가 바뀌어도 카드 안 초점이 같은 자리에 남는다 — %s (WP-3647)', async (_where, name) => {
+  const resize = stubElementResize('dashboard')
+  await renderDashboard(layout(fourWidgets))
+  const target = () => within(card('recent_chats')).getByRole('link', { name })
+  const before = await within(card('recent_chats')).findByRole('link', { name })
+  before.focus()
+  const oldCard = card('recent_chats')
+  resize(566)
+  // 다른 열로 옮겨 카드가 다시 만들어진 상황에서의 판정이다.
+  expect(card('recent_chats')).not.toBe(oldCard)
+  expect(target()).toHaveFocus()
+})
+
+test('초점이 카드 밖이면 열 수가 바뀌어도 그대로다 (WP-3647)', async () => {
+  const resize = stubElementResize('dashboard')
+  await renderDashboard(layout(fourWidgets))
+  const toggle = screen.getByTestId('dashboard-edit-toggle')
+  toggle.focus()
+  resize(566)
+  expect(columnTypes()).toHaveLength(2)
+  expect(toggle).toHaveFocus()
 })

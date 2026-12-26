@@ -1,4 +1,4 @@
-// 홈 편집(데스크톱 세 열)의 키보드 이동(WP-3327) — 화살표마다 갈 카드를 사각형만으로 정한다.
+// 홈 편집(데스크톱 열 배치)의 키보드 이동(WP-3327) — 화살표마다 갈 카드를 사각형만으로 정한다.
 // sortableKeyboardCoordinates 는 행이 맞는 격자를 전제해, 높이가 제각각인 열 배치에서는 엉뚱한 카드를 고른다.
 import type { ClientRect, KeyboardCoordinateGetter } from '@dnd-kit/core'
 
@@ -14,7 +14,7 @@ function verticalGap(a: ClientRect, b: ClientRect): number {
 
 /**
  * 지금 카드에서 key 방향으로 갈 카드 id. 갈 곳이 없으면 null.
- * - 위·아래: 가로로 겹치는 카드 중 변 사이 거리가 가장 짧은 것, 같으면 왼쪽(전체 폭 카드 아래의 세 열이면 왼쪽 열).
+ * - 위·아래: 가로로 겹치는 카드 중 변 사이 거리가 가장 짧은 것, 같으면 왼쪽(전체 폭 카드 아래의 열 묶음이면 왼쪽 열).
  * - 좌·우: 지금 카드 바깥쪽의 가장 가까운 열에서 세로 거리가 가장 짧은 것, 같으면 top 이 가까운 것.
  */
 export function nextCardId(key: MoveKey, currentId: string, rects: ReadonlyMap<string, ClientRect>): string | null {

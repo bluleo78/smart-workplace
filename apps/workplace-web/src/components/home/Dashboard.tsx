@@ -1,6 +1,6 @@
 // 홈 대시보드 — 위젯 열 배치 + 편집 모드.
 // synthesis/quick_actions 같은 합성·액션 위젯도 다른 시스템 위젯과 동일하게 저장 순서의 항목으로 렌더된다(고정
-// 풀폭 레이어 아님). 데스크톱은 세 열에 돌아가며 놓고 wide 로 표시된 위젯만 한 줄 전체를 쓴다(dashboard/columnLayout).
+// 풀폭 레이어 아님). 데스크톱은 본문 폭에 따른 1~3열에 돌아가며 놓고 wide 로 표시된 위젯만 한 줄 전체를 쓴다(dashboard/columnLayout).
 // 편집 모드는 배치 전체에 적용: 표시/숨김·순서 이동·항목 수·설정(카탈로그)·삭제(카탈로그)·되돌리기 → 저장/취소.
 // 위젯은 두 종류다 — 시스템 위젯(싱글턴, count 기반)과 카탈로그 위젯(다중 인스턴스, params 기반,
 // chatWidgetRegistry 컴포넌트를 그대로 재사용).
@@ -23,18 +23,21 @@ import { buildHomeContext } from '@/lib/aiScreenContext/builders/mobileLists'
 import { failedWithoutData } from '@/lib/queryFailure'
 import type { DashboardDevice } from '@/types/dashboard'
 
+import { GRID_COLUMNS_CLASS } from './dashboard/columnLayout'
 import { DashboardWidgetList } from './dashboard/DashboardWidgetList'
 import { entryTitle, MAX_WIDGETS, type ResolvedEntry, resolveEntries } from './dashboard/resolvedEntry'
 import { useDashboardEditDraft } from './dashboard/useDashboardEditDraft'
+import { useHomeColumnCount } from './dashboard/useHomeColumnCount'
 import { AddWidgetModal } from './widgets/AddWidgetModal'
 import { allCatalogWidgets } from './widgets/catalogRegistry'
 import { allDashboardWidgets, getDashboardWidget } from './widgets/registry'
 import { WidgetPausedAnnouncer } from './widgets/WidgetPausedAnnouncer'
 
-/** 레이아웃 로딩 중 스켈레톤 그리드(단일 lg 분기). */
-function DashboardSkeleton() {
+/** 레이아웃 로딩 중 스켈레톤 그리드 — 데스크톱은 위젯 격자와 같은 폭 기준으로 열 수를 정하고(WP-3647), 모바일은 한 열이다. */
+function DashboardSkeleton({ isMobile }: { isMobile: boolean }) {
+  const { columnCount, gridRef } = useHomeColumnCount(false)
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-3" data-testid="dashboard-skeleton">
+    <div ref={gridRef} className={`grid gap-4 ${GRID_COLUMNS_CLASS[isMobile ? 1 : columnCount]}`} data-testid="dashboard-skeleton">
       {Array.from({ length: 5 }).map((_, i) => (
         <Skeleton key={i} className="h-40 w-full" />
       ))}
@@ -88,7 +91,7 @@ export function Dashboard() {
       <Page width="home">
         <Page.Header data-testid="canvas-header" title="홈" icon={homeIcon} />
         <Page.Body>
-          <DashboardSkeleton />
+          <DashboardSkeleton isMobile={isMobile} />
         </Page.Body>
       </Page>
     )

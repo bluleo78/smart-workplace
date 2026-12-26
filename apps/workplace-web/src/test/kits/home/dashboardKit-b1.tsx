@@ -189,5 +189,8 @@ export const card = (type: string) => document.querySelector<HTMLElement>(`[data
 export const cardById = (id: string) => document.querySelector<HTMLElement>(`[data-testid="dashboard-widget"][data-widget-id="${id}"]`)!
 /** 카탈로그 카드 직속 헤더 링크(본문 안 링크와 구분). */
 export const headerLink = (id: string) => cardById(id).querySelector<HTMLAnchorElement>(':scope > [data-slot="card-header"] a')
+/** 지금 그려진 열마다의 data-widget 순서(왼쪽 열부터). */
+export const columnTypes = () =>
+  screen.getAllByTestId('dashboard-column').map((col) => [...col.querySelectorAll('[data-testid="dashboard-widget"]')].map((el) => el.getAttribute('data-widget')))
 /** 지금 그려진 카드들의 data-widget 순서. */
 export const order = () => screen.queryAllByTestId('dashboard-widget').map((el) => el.getAttribute('data-widget'))

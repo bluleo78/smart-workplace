@@ -73,7 +73,7 @@ function cardNearPointer(args: Parameters<CollisionDetection>[0]) {
   return nearest?.container
 }
 
-// 데스크톱 세 열 배치(WP-3327) — 키보드 좌표(columnKeyboardCoordinates)는 끄는 카드의 왼쪽 위를 목표 카드의 왼쪽 위에 맞춘다.
+// 데스크톱 열 배치(WP-3327) — 키보드 좌표(columnKeyboardCoordinates)는 끄는 카드의 왼쪽 위를 목표 카드의 왼쪽 위에 맞춘다.
 // 카드마다 폭·높이가 달라 겹침 비율로는 목표를 알 수 없으므로, 왼쪽 위가 가장 가까운 카드(집은 직후는 자기 자신)를 over 로 잡는다.
 // 포인터로 끌 때는 포인터 아래 카드가 먼저고, 카드 밖 빈 곳이면 그 열의 가까운 카드(cardNearPointer)다 — 끄는 카드의 겹침으로
 // 고르면 짧은 열 아래에 놓은 카드가 제자리에 남거나 옆 열로 간다.
