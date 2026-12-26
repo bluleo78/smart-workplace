@@ -790,6 +790,81 @@ test('합성 — 메일 요약을 처음부터 받지 못하면 안내를 그리
   expect(screen.queryByTestId('dashboard-mail-cta')).toBeNull()
 })
 
+/** 오늘 마감 이슈 count 건(id 1부터) — 「오늘」은 /me/overview/today 응답의 날짜다. */
+function dueTodayIssues(count: number) {
+  return Array.from({ length: count }, (_, i) =>
+    createIssue({ id: i + 1, projectKey: 'WP', number: i + 1, title: `오늘 할 이슈 ${i + 1}`, dueDate: createMeDaySummary().today }),
+  )
+}
+
+test('합성 — 「먼저 볼 일」이 5건을 넘으면 전체 건수와 「급한 5건만 표시」를 보이고 지난 이슈가 앞에 온다 (WP-3642)', async () => {
+  renderHome(layout(['synthesis']), {
+    notifications: [],
+    mail: { ...baseMail, recent: [] },
+    issues: [
+      ...dueTodayIssues(5),
+      createIssue({ id: 6, projectKey: 'WP', number: 6, title: '지난 이슈', dueDate: '2020-02-01' }),
+      createIssue({ id: 7, projectKey: 'WP', number: 7, title: '가장 오래 지난 이슈', dueDate: '2020-01-01' }),
+    ],
+  })
+  await screen.findByRole('heading', { name: '먼저 볼 일 (7) 급한 5건만 표시' })
+  const links = within(screen.getByTestId('dashboard-attention')).getAllByRole('link')
+  expect(links).toHaveLength(5)
+  expect(links[0]).toHaveTextContent('가장 오래 지난 이슈')
+  expect(links[1]).toHaveTextContent('지난 이슈')
+  expect(links[2]).toHaveTextContent('오늘 마감')
+})
+
+test('합성 — 「먼저 볼 일」이 정확히 5건이면 「급한 5건만 표시」가 없다 (WP-3642)', async () => {
+  renderHome(layout(['synthesis']), { notifications: [], mail: { ...baseMail, recent: [] }, issues: dueTodayIssues(5) })
+  await screen.findByRole('heading', { name: '먼저 볼 일 (5)' })
+  expect(screen.queryByText('급한 5건만 표시')).toBeNull()
+})
+
+test('합성 — 회신 필요 메일이 서버 합계로 더 있으면 받은 5건이 아니라 전체 건수를 보인다 (WP-3642)', async () => {
+  renderHome(layout(['synthesis']), {
+    notifications: [],
+    issues: [],
+    mail: { unreadCount: 12, needsReplyCount: 12, classificationActive: true, recent: [1, 2, 3, 4, 5].map((id) => mailItem({ id, subject: `회신 ${id}`, aiNeedsReply: true })) },
+  })
+  await screen.findByRole('heading', { name: '먼저 볼 일 (12) 5건만 표시' })
+})
+
+test('합성 — 자리가 남았는데 받지 못한 건이 있으면 「급한」 없이 몇 건만 보이는지 알린다 (WP-3642)', async () => {
+  renderHome(layout(['synthesis']), {
+    notifications: [],
+    issues: dueTodayIssues(1),
+    mail: { unreadCount: 3, needsReplyCount: 2, classificationActive: true, recent: [] },
+  })
+  await screen.findByRole('heading', { name: '먼저 볼 일 (3) 1건만 표시' })
+})
+
+test('합성 — AI 우선순위가 늦어도 행을 만드는 소스를 다 받았으면 전체 건수를 보인다 (WP-3642)', async () => {
+  const priority = gate()
+  renderHome(layout(['synthesis']), { notifications: [], mail: { ...baseMail, recent: [] }, issues: dueTodayIssues(7) }, [
+    http.get(`${API}/me/priority-items`, async () => {
+      await priority.promise
+      return HttpResponse.json({ items: [] })
+    }),
+  ])
+  await screen.findByRole('heading', { name: '먼저 볼 일 (7) 급한 5건만 표시' })
+  priority.release()
+})
+
+test('합성 — 아직 받는 소스가 있으면 건수를 말하지 않고, 다 받은 뒤 전체 건수를 보인다 (WP-3642)', async () => {
+  const mail = gate()
+  renderHome(layout(['synthesis']), { notifications: [], issues: dueTodayIssues(7) }, [
+    http.get(`${API}/me/mail-summary`, async () => {
+      await mail.promise
+      return HttpResponse.json({ ...baseMail, recent: [] })
+    }),
+  ])
+  await screen.findByTestId('dashboard-attention-focus')
+  expect(screen.getByRole('heading', { name: '먼저 볼 일' })).toBeInTheDocument()
+  mail.release()
+  await screen.findByRole('heading', { name: '먼저 볼 일 (7) 급한 5건만 표시' })
+})
+
 // ── AI 우선순위 위젯 ──────────────────────────────────────────────────────
 
 test('AI 우선순위 — 4분면에 항목을 그리고 누르면 원본으로 간다, 0건 분면은 아이콘 + 「항목 없음」 (#650)', async () => {

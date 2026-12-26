@@ -345,7 +345,8 @@ test('기준일 확정 전에는 메일·멘션 행도 먼저 보이지 않고 �
         http.get('/api/v1/me/messaging-summary', () =>
           HttpResponse.json({
             replyWaitingCount: 1,
-            attentionCount: 1,
+            // 받은 대화는 1건이지만 전체는 9건 — 문구 조건만으로는 뜰 수 있는 자료여야 확정 전 가림을 확인한다(WP-3642).
+            attentionCount: 9,
             recent: [
               {
                 kind: 'CHANNEL',
@@ -371,6 +372,9 @@ test('기준일 확정 전에는 메일·멘션 행도 먼저 보이지 않고 �
   expect(await screen.findByTestId('dashboard-attention-skeleton')).toBeInTheDocument()
   await new Promise((r) => setTimeout(r, 150))
   expect(screen.queryByText('#dev')).toBeNull()
+  // 확정 전에는 건수·「급한 5건만 표시」도 먼저 보이지 않는다(WP-3642).
+  expect(screen.queryByText(/먼저 볼 일 \(/)).toBeNull()
+  expect(screen.queryByText(/건만 표시/)).toBeNull()
   expect(screen.getByTestId('dashboard-attention-skeleton')).toBeInTheDocument()
   // 확정 뒤에는 마감 지남 행과 함께 한 번에 보인다.
   await waitFor(() => expect(within(screen.getByTestId('dashboard-attention')).getAllByText('마감 지남')).toHaveLength(2))
