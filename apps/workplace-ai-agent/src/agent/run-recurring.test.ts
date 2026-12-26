@@ -435,7 +435,7 @@ describe('runRecurring — 테스트 실행', () => {
     const body = c2.scoped.reportRecurringRun.mock.calls[0][2];
     expect(body).toMatchObject({ ok: true, question: true, pausedActions: [{ tool: 'delete_event', args: { eventId: 7, scope: 'THIS' } }] });
     expect(body.message).toContain('delete_event');
-    expect(body.message).toContain('지금 실행이라 되돌릴 수 없는 쓰기(');
+    expect(body.message).toContain('지금 실행이라 아래 되돌릴 수 없는 쓰기는 하지 않고');
   });
 
   // WP-3596: 모델이 질문에 범위를 빠뜨려도 누른 사람이 얼마나 지워지는지 알고 답하게 — 멈춘 쓰기 기록에서 범위를 적는다.
@@ -1487,26 +1487,39 @@ describe('runRecurring — 멈춘 쓰기가 많은 질문 (WP-3621)', () => {
   const END = '진행해도 될까요? 답하시면 이 쓰기만 이어서 처리합니다.';
   type Write = { tool: string; args: Record<string, unknown> };
   const mails = (n: number, bodyChars: number): Write[] =>
-    Array.from({ length: n }, (_, i) => ({ tool: 'send_mail', args: { subject: `메일${i + 1}번`, body: '가'.repeat(bodyChars) } }));
+    Array.from({ length: n }, (_, i) => ({
+      tool: 'send_mail',
+      // 글 하나는 120자까지 줄지 않는다 — 줄을 길게 하려고 둘로 나눈다.
+      args: { subject: `메일${i + 1}번`, body: '가'.repeat(bodyChars / 2), html: '나'.repeat(bodyChars / 2) },
+    }));
   const testRun: IssueRecurringRunPayload = { ...payload, runId: '3-t1790000000123', round: undefined };
 
-  // 쓰기마다 멈춤을 알린 뒤 중간에 끝난(기본은 최대 턴) 실행의 보고 글.
-  async function endEarly(
-    run: IssueRecurringRunPayload,
-    paused: Write[],
-    getEvent?: ReturnType<typeof vi.fn>,
-    fail?: Error,
-  ) {
+  // 쓰기마다 멈춤을 알린 뒤 finish 로 끝난 실행의 보고 글.
+  async function reportOf(run: IssueRecurringRunPayload, paused: Write[], finish: () => string[], getEvent?: ReturnType<typeof vi.fn>) {
     vi.mocked(runSdkCollect).mockImplementation(async () => {
       const bridge = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls.at(-1)?.[0].hostBridge;
       for (const a of paused) bridge?.onProposal({ actionType: a.tool, summary: '', params: a.args });
-      if (fail) throw fail;
-      return [resultLine('error_max_turns', '')];
+      return finish();
     });
     const c = client(undefined, null, getEvent);
     await runRecurring(run, { client: c }, { test: true });
     return c.scoped.reportRecurringRun.mock.calls[0][2];
   }
+
+  // 중간에 끝난(기본은 최대 턴) 실행.
+  const endEarly = (run: IssueRecurringRunPayload, paused: Write[], getEvent?: ReturnType<typeof vi.fn>, fail?: Error) =>
+    reportOf(
+      run,
+      paused,
+      () => {
+        if (fail) throw fail;
+        return [resultLine('error_max_turns', '')];
+      },
+      getEvent,
+    );
+
+  // 모델이 정상으로 끝낸 실행.
+  const endNormally = (paused: Write[], final: string) => reportOf(testRun, paused, () => [resultLine('success', final)]);
 
   // 모든 경우 공통 — 한도 안이고 끝 문장까지 남는다.
   function expectWhole(body: { message: string }) {
@@ -1522,14 +1535,14 @@ describe('runRecurring — 멈춘 쓰기가 많은 질문 (WP-3621)', () => {
   }
 
   it('긴 쓰기 20건이면 담은 것만 허락하고 뺀 수를 알린다', async () => {
-    const paused = mails(20, 300);
+    const paused = mails(20, 150);
     const body = await endEarly(testRun, paused);
     expectWhole(body);
     expectOnlyShown(body, paused);
     const k = body.pausedActions.length;
     expect(k).toBeGreaterThan(0);
     expect(k).toBeLessThan(20);
-    expect(body.message).toContain(`외 ${20 - k}건은 한 번에 다 묻지 못해 이 질문에서 뺐습니다. 답하셔도 처리하지 않습니다.`);
+    expect(body.message).toContain(`외 ${20 - k}건은 한 번에 다 묻지 못해 이 질문에 넣지 않았습니다. 필요하면 따로 처리해 주세요.`);
     // 담을 수 있는 만큼 담는다 — 한 줄을 더하면 한도를 넘는다.
     const line = body.message.split('\n').find((l: string) => l.includes(`"메일${k}번"`)) as string;
     expect(body.message.length + line.length + 1).toBeGreaterThan(3900);
@@ -1563,8 +1576,8 @@ describe('runRecurring — 멈춘 쓰기가 많은 질문 (WP-3621)', () => {
   });
 
   it('확인하지 못한 쓰기 안내가 붙어도 한도 안이다', async () => {
-    const permittedActions = mails(6, 300).map((a) => ({ ...a, args: { ...a.args, subject: `앞${a.args.subject}` } }));
-    const paused = mails(20, 300);
+    const permittedActions = mails(6, 150).map((a) => ({ ...a, args: { ...a.args, subject: `앞${a.args.subject}` } }));
+    const paused = mails(20, 150);
     const body = await endEarly({ ...testRun, followUp: { question: 'q', answer: '진행', permittedActions } }, paused);
     expectWhole(body);
     expectOnlyShown(body, paused);
@@ -1572,7 +1585,7 @@ describe('runRecurring — 멈춘 쓰기가 많은 질문 (WP-3621)', () => {
   });
 
   it('실패 사유가 길어도 끝 문장이 남는다', async () => {
-    const paused = mails(20, 300);
+    const paused = mails(20, 150);
     const body = await endEarly(testRun, paused, undefined, new Error('x'.repeat(500)));
     expectWhole(body);
     expectOnlyShown(body, paused);
@@ -1582,7 +1595,127 @@ describe('runRecurring — 멈춘 쓰기가 많은 질문 (WP-3621)', () => {
     const paused = mails(2, 0);
     const body = await endEarly(testRun, paused);
     expectWhole(body);
-    expect(body.message).not.toContain('뺐습니다');
+    expect(body.message).not.toContain('넣지 않았습니다');
     expect(body.pausedActions).toEqual(paused);
+  });
+
+  it('모델이 쓴 질문이 한도를 넘으면 모델 글을 줄이고 목록에 보인 쓰기만 허락한다', async () => {
+    const few = mails(2, 0);
+    const short = await endNormally(few, `[확인 필요] ${'나'.repeat(5000)}`);
+    expect(short.message.length).toBeLessThanOrEqual(3900);
+    expect(short.message).toContain(END);
+    // 목록이 짧으면 남는 자리를 모델 글이 모두 쓴다.
+    expect(short.message.length).toBe(3900);
+    expect(short.message.endsWith('나…')).toBe(true);
+    expect(short.message).not.toContain('넣지 않았습니다');
+    expectOnlyShown(short, few);
+    expect(short.pausedActions).toHaveLength(2);
+
+    const many = mails(20, 150);
+    const long = await endNormally(many, `[확인 필요] ${'나'.repeat(5000)}`);
+    expect(long.message.length).toBeLessThanOrEqual(3900);
+    expectOnlyShown(long, many);
+    expect(long.pausedActions.length).toBeGreaterThan(0);
+    expect(long.message).toContain(`외 ${20 - long.pausedActions.length}건은`);
+  });
+
+  it('모델이 쓴 질문이 짧아도 20건을 넘으면 목록과 뺀 수를 붙인다', async () => {
+    const paused = mails(25, 0);
+    const body = await endNormally(paused, '[확인 필요] 메일 25건을 보낼까요?');
+    expectOnlyShown(body, paused);
+    expect(body.pausedActions).toHaveLength(20);
+    expect(body.message).toContain('외 5건은');
+    expect(body.message).toContain('AI 가 남긴 글(참고용 — 답하시면 처리하는 쓰기는 위 목록입니다)\n\n메일 25건을 보낼까요?');
+  });
+
+  it('한도 안의 모델 질문은 그대로 보낸다', async () => {
+    const paused = mails(20, 150);
+    const body = await endNormally(paused, '[확인 필요] 메일 20건을 보낼까요?');
+    expect(body.message).toBe('메일 20건을 보낼까요?');
+    expect(body.pausedActions).toHaveLength(20);
+  });
+
+  it('모델 답이 비면 멈춘 쓰기를 하나씩 적고 보인 것만 허락한다', async () => {
+    const few = mails(12, 0);
+    const body = await endNormally(few, '');
+    expectWhole(body);
+    expectOnlyShown(body, few);
+    expect(body.pausedActions).toHaveLength(12);
+
+    const many = mails(25, 150);
+    const cut = await endNormally(many, '');
+    expectWhole(cut);
+    expectOnlyShown(cut, many);
+    expect(cut.message).toContain(`외 ${25 - cut.pausedActions.length}건은`);
+  });
+
+  it('본문이 앞에 와도 받는 사람·제목이 보인다', async () => {
+    const args = { bodyText: '가'.repeat(3000), to: ['boss@x.com'], subject: '주간 보고', accountId: 3 };
+    const body = await endEarly(testRun, [{ tool: 'send_mail', args }]);
+    expect(body.message).toContain('boss@x.com');
+    expect(body.message).toContain('주간 보고');
+    expect(body.message).toMatch(/"bodyText":"가+…/);
+    // 받는 사람 10명은 모두 적는다 — 짧은 본문이 받는 사람을 밀어내지 않는다.
+    const to = Array.from({ length: 10 }, (_, i) => `receiver${i}@example.com`);
+    const many = await endEarly(testRun, [{ tool: 'send_mail', args: { accountId: 3, to, subject: '주간 보고', bodyText: '가'.repeat(100) } }]);
+    expect(many.message).toContain(`"to":${JSON.stringify(to)},"subject":"주간 보고"`);
+    // 허락 목록의 인자는 줄이거나 순서를 바꾸지 않는다.
+    expect(JSON.stringify(body.pausedActions[0].args)).toBe(JSON.stringify(args));
+  });
+
+  it('본문이 길어도 받는 사람 4명을 모두 적는다 — 주소는 자르지 않는다', async () => {
+    const to = ['a', 'b', 'c'].map((n) => `${n}@example.com`).concat('very.long.receiver.name@subsidiary.example.com');
+    const args = { accountId: 3, to, subject: '주간 보고', bodyText: '가'.repeat(210) };
+    const { message } = await endEarly(testRun, [{ tool: 'send_mail', args }]);
+    expect(message).toContain(`"to":${JSON.stringify(to)}`);
+    expect(message).toContain('"subject":"주간 보고"');
+    expect(message).not.toMatch(/외 \d+개/);
+  });
+
+  it('설명이 긴 일정도 참석자 3명·제목·일시를 모두 적는다', async () => {
+    const attendees = ['kim@example.com', 'lee@example.com', 'park@example.com'];
+    const args = {
+      title: '분기 계획 회의',
+      description: '가'.repeat(3000),
+      startsAt: '2026-12-28T10:00:00+09:00',
+      endsAt: '2026-12-28T11:00:00+09:00',
+      allDay: false,
+      location: '서울 본사 12층 대회의실 (엘리베이터에서 내려 오른쪽 끝)',
+      recurrenceRule: 'FREQ=WEEKLY;BYDAY=MO,WE,FR;UNTIL=20271231T000000Z',
+      attendees,
+      notify: true,
+    };
+    const { message } = await endEarly(testRun, [{ tool: 'create_event', args }]);
+    expect(message).toContain(`{"attendees":${JSON.stringify(attendees)},"title":"분기 계획 회의"`);
+    expect(message).toContain('"startsAt":"2026-12-28T10:00:00+09:00"');
+    expect(message).toContain('"endsAt":"2026-12-28T11:00:00+09:00"');
+    expect(message).toContain('"recurrenceRule":"FREQ=WEEKLY;BYDAY=MO,WE,FR;UNTIL=20271231T000000Z"');
+  });
+
+  it('받는 사람이 너무 많으면 몇 명이 더 있는지와 제목을 남긴다', async () => {
+    const people = (n: number) => Array.from({ length: n }, (_, i) => `receiver${i}@example.com`);
+    const args = { bodyText: '가'.repeat(500), to: people(30), cc: people(8), bcc: people(4), subject: '나'.repeat(100) };
+    const { message } = await endEarly(testRun, [{ tool: 'send_mail', args }]);
+    expect(message).toMatch(/"to":\[("receiver\d@example\.com",)+"외 \d+개"\]/);
+    expect(message).toMatch(/"cc":\[("receiver\d@example\.com",)+"외 \d+개"\]/);
+    expect(message).toMatch(/"bcc":\["receiver0@example\.com"/);
+    expect(message).toContain(`"subject":"${'나'.repeat(30)}…"`);
+    // 주소가 아주 길어도 뒤쪽 받는 사람이 말없이 빠지지 않는다.
+    const long = { to: [`${'a'.repeat(250)}@x.com`], cc: [`${'b'.repeat(250)}@x.com`], bcc: ['hidden@x.com'], subject: '보고' };
+    const cut = await endEarly(testRun, [{ tool: 'send_mail', args: long }]);
+    expect(cut.message).toContain('{"to":["외 1개"],"cc":["외 1개"],"bcc":["외 1개"],"subject":"보고"}');
+  });
+
+  it('참석자를 바꾸는 일정 고치기도 일정 번호·범위·일시를 모두 적는다', async () => {
+    const at = '2026-12-28T10:00:00+09:00';
+    const people = (p: string) => [1, 2, 3].map((n) => `${p}${n}@example.com`);
+    const args = {
+      eventId: 4321, scope: 'THIS', occurrenceDate: at, title: '가'.repeat(60), description: '나'.repeat(2000), startsAt: at, endsAt: at,
+      addAttendees: people('add'), removeAttendees: people('remove'),
+    };
+    const { message } = await endEarly(testRun, [{ tool: 'update_event', args }]);
+    for (const k of ['eventId', 'scope', 'occurrenceDate', 'startsAt', 'endsAt'] as const) expect(message).toContain(`"${k}":${JSON.stringify(args[k])}`);
+    expect(message).toContain('"addAttendees":["add1@example.com"');
+    expect(message).toContain('"removeAttendees":["remove1@example.com"');
   });
 });
