@@ -132,7 +132,7 @@ export function ContactDetailPanel({
           <button
             type="button"
             data-testid="contact-detail-fav"
-            aria-label={m.isFavorite ? '즐겨찾기 해제' : '즐겨찾기 추가'}
+            aria-label="즐겨찾기"
             aria-pressed={m.isFavorite}
             aria-disabled={favoritePending}
             onClick={() => {
@@ -170,7 +170,7 @@ export function ContactDetailPanel({
             <button
               type="button"
               data-testid="contact-detail-fav"
-              aria-label={e.isFavorite ? '즐겨찾기 해제' : '즐겨찾기 추가'}
+              aria-label="즐겨찾기"
               aria-pressed={e.isFavorite}
               aria-disabled={favoritePending}
               onClick={() => {

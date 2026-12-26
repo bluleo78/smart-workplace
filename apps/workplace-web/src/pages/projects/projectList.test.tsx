@@ -126,7 +126,9 @@ describe('프로젝트 목록', () => {
   test('즐겨찾기를 켜면 핀 그룹이 생기고 서버에 저장되며 브라우저 저장소에는 쓰지 않는다 (WP-1001)', async () => {
     const favorites = projectFavoriteHandlers()
     const { user, queryClient } = await open(projects, favorites)
-    await user.click(await screen.findByTestId('fav-toggle-DONE1'))
+    const star = await screen.findByTestId('fav-toggle-DONE1')
+    expect(star).toHaveAccessibleName('즐겨찾기')
+    await user.click(star)
     expect(await screen.findByTestId('fav-group')).toBeInTheDocument()
     await waitFor(() => expect(favorites.requests).toEqual(['PUT DONE1']))
     expect(favorites.keys()).toEqual(['DONE1'])
@@ -134,6 +136,8 @@ describe('프로젝트 목록', () => {
     // 서버에 남아 있어 다시 조회해도 핀된다(새로고침과 같다).
     await queryClient.invalidateQueries()
     await waitFor(() => expect(screen.getByTestId('fav-toggle-DONE1')).toHaveAttribute('aria-pressed', 'true'))
+    // 켜져도 이름은 같다 — 상태는 눌림이 말한다(WP-3707).
+    expect(screen.getByTestId('fav-toggle-DONE1')).toHaveAccessibleName('즐겨찾기')
   })
 
   // WP-863 — 첫 페이지(20개)만 받아 21번째부터 목록·이름순 정렬·즐겨찾기에서 사라졌다. 끝 페이지까지 이어 받는다.

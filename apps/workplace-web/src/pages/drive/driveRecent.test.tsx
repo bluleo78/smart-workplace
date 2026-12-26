@@ -226,7 +226,7 @@ describe('최근 화면', () => {
     await user.click(star)
     await waitFor(() => expect(puts).toEqual([{ kind: 'FILE', id: 1 }]))
     expect(screen.getByTestId('drive-recent-star-1')).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByTestId('drive-recent-star-1')).toHaveAccessibleName('파일1.txt 별표 빼기')
+    expect(screen.getByTestId('drive-recent-star-1')).toHaveAccessibleName('파일1.txt 별표')
     // 다시 누르면 뺀다 — 줄은 그대로 남는다(「최근」은 별표 목록이 아니다).
     await user.click(screen.getByTestId('drive-recent-star-1'))
     await waitFor(() => expect(deletes).toEqual([{ kind: 'FILE', id: 1 }]))
@@ -241,7 +241,7 @@ describe('최근 화면', () => {
     })
     const on = await screen.findByTestId('drive-recent-star-1')
     expect(on).toHaveAttribute('aria-pressed', 'true')
-    expect(on).toHaveAccessibleName('파일1.txt 별표 빼기')
+    expect(on).toHaveAccessibleName('파일1.txt 별표')
     expect(screen.getByTestId('drive-recent-star-2')).toHaveAttribute('aria-pressed', 'false')
   })
 

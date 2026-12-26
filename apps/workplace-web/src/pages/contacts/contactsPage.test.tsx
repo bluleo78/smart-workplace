@@ -779,11 +779,32 @@ test('목록 행 별 토글 — 이름이 구분되고 추가 요청 payload 가
     handlers: [emptyTree(), listHandler([], () => [member(), external()]), favoriteHandler(posts)],
   })
   const ext = await screen.findByTestId('contact-fav-EXTERNAL-100')
-  expect(ext).toHaveAccessibleName('박외부 즐겨찾기 추가')
-  expect(screen.getByTestId('contact-fav-MEMBER-1')).toHaveAccessibleName('김멤버 즐겨찾기 추가')
+  expect(ext).toHaveAccessibleName('박외부 즐겨찾기')
+  expect(screen.getByTestId('contact-fav-MEMBER-1')).toHaveAccessibleName('김멤버 즐겨찾기')
   await user.click(ext)
   await waitFor(() => expect(posts).toHaveLength(1))
   expect(posts[0].body).toMatchObject({ targetType: 'EXTERNAL', targetId: 100 })
+})
+
+// WP-3707: 이미 켜진 별도 이름은 꺼진 별과 같고 켜짐은 눌림으로만 알린다 — 목록과 상세(멤버·외부) 모두.
+test.each([
+  { kind: 'member', id: 1, url: '/api/v1/contacts/members/1', row: 'contact-fav-MEMBER-1', name: '김멤버', detail: () => memberDetail({ isFavorite: true }) },
+  { kind: 'external', id: 100, url: '/api/v1/contacts/external/100', row: 'contact-fav-EXTERNAL-100', name: '박외부', detail: () => externalDetail({ isFavorite: true }) },
+])('켜진 별의 이름은 고정이고 눌림만 true — $kind', async ({ kind, id, url, row, name, detail }) => {
+  renderContacts(`/contacts?contact=${kind}:${id}`, {
+    handlers: [
+      emptyTree(),
+      listHandler([], () => [member({ isFavorite: true }), external({ isFavorite: true })]),
+      http.get(url, () => HttpResponse.json(detail())),
+    ],
+  })
+  const listFav = await screen.findByTestId(row)
+  expect(listFav).toHaveAccessibleName(`${name} 즐겨찾기`)
+  expect(listFav).toHaveAttribute('aria-pressed', 'true')
+  await screen.findByTestId(`contact-detail-${kind}`)
+  const detailFav = screen.getByTestId('contact-detail-fav')
+  expect(detailFav).toHaveAccessibleName('즐겨찾기')
+  expect(detailFav).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('상세 패널 별 토글 — 추가 요청', async () => {

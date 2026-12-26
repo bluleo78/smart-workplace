@@ -171,7 +171,7 @@ export function GroupContactView({ groupId, selected, onSelect, search = '', onS
                     variant="ghost"
                     size="icon"
                     data-testid={`group-member-leader-toggle-${m.targetId}`}
-                    aria-label={m.leader ? `${m.name} 리더 해제` : `${m.name} 리더로 지정`}
+                    aria-label={`${m.name} 리더`}
                     title={m.leader ? '리더 해제' : '리더로 지정'}
                     aria-pressed={!!m.leader}
                     // 처리 중에도 disabled 를 쓰지 않는다 — 누른 단추의 초점이 body 로 빠진다(WP-3668). 알리기만 하고 누름은 직접 막는다.

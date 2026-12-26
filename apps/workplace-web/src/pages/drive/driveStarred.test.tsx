@@ -100,7 +100,7 @@ describe('「별표」 목록', () => {
     expect(within(fileRow).getByTestId('drive-starred-meta-file-70')).toHaveTextContent('보고/1분기 · 2.0 KB')
     expect(within(fileRow).getByTestId('drive-starred-space-file-70')).toHaveTextContent('경영지원')
     expect(within(fileRow).getAllByText('11월 13일').length).toBeGreaterThan(0)
-    expect(within(fileRow).getByRole('button', { name: '사업계획.txt 별표 빼기' })).toHaveAttribute('aria-pressed', 'true')
+    expect(within(fileRow).getByRole('button', { name: '사업계획.txt 별표' })).toHaveAttribute('aria-pressed', 'true')
 
     const folderRow = screen.getByTestId('drive-starred-row-folder-12')
     expect(within(folderRow).getByTestId('drive-starred-meta-folder-12')).toHaveTextContent('보고 · 폴더 2개 · 파일 5개')
@@ -245,7 +245,7 @@ describe('「별표」 목록', () => {
     const { handlers, state } = starredServer([fileItem, folderItem])
     const { user } = renderScreen(<DriveStarredView />, { path: '/drive/starred', handlers })
 
-    await user.click(await screen.findByRole('button', { name: '사업계획.txt 별표 빼기' }))
+    await user.click(await screen.findByRole('button', { name: '사업계획.txt 별표' }))
     await waitFor(() => expect(screen.queryByTestId('drive-starred-row-file-70')).not.toBeInTheDocument())
     expect(state.deletes).toEqual([{ kind: 'FILE', id: 70 }])
     expect(await screen.findByText('별표 뺌')).toBeInTheDocument()
@@ -259,9 +259,9 @@ describe('「별표」 목록', () => {
     const { handlers, state } = starredServer([fileItem, folderItem])
     const { user } = renderScreen(<DriveStarredView />, { path: '/drive/starred', handlers })
 
-    await user.click(await screen.findByRole('button', { name: '사업계획.txt 별표 빼기' }))
+    await user.click(await screen.findByRole('button', { name: '사업계획.txt 별표' }))
     await screen.findByText('별표 뺌')
-    await user.click(screen.getByRole('button', { name: '1분기 별표 빼기' }))
+    await user.click(screen.getByRole('button', { name: '1분기 별표' }))
     await waitFor(() => expect(screen.getAllByRole('button', { name: '되돌리기' })).toHaveLength(2))
     expect(state.deletes).toEqual([
       { kind: 'FILE', id: 70 },
@@ -285,7 +285,7 @@ describe('「별표」 목록', () => {
       path: '/drive/starred',
       handlers: [http.delete(`${API}/stars`, () => new HttpResponse(null, { status: 500 })), ...handlers],
     })
-    await user.click(await screen.findByRole('button', { name: '사업계획.txt 별표 빼기' }))
+    await user.click(await screen.findByRole('button', { name: '사업계획.txt 별표' }))
     expect(await screen.findByText('별표를 빼지 못했습니다. 잠시 후 다시 시도하세요.')).toBeInTheDocument()
     expect(await screen.findByTestId('drive-starred-row-file-70')).toBeInTheDocument()
   })
@@ -306,8 +306,8 @@ describe('「별표」 목록', () => {
         ...handlers,
       ],
     })
-    await user.click(await screen.findByRole('button', { name: '사업계획.txt 별표 빼기' }))
-    await user.click(screen.getByRole('button', { name: '1분기 별표 빼기' }))
+    await user.click(await screen.findByRole('button', { name: '사업계획.txt 별표' }))
+    await user.click(screen.getByRole('button', { name: '1분기 별표' }))
 
     expect(await screen.findByText('별표 뺌')).toBeInTheDocument()
     expect(await screen.findByText('별표를 빼지 못했습니다. 잠시 후 다시 시도하세요.')).toBeInTheDocument()
