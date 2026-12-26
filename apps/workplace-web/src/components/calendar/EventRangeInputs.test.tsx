@@ -145,6 +145,27 @@ describe('EventRangeInputs 시각 — 시작을 고치면 길이를 지킨다 (W
     expect(endInput()).toHaveValue('2026-12-22T02:00')
   })
 
+  it('연도를 덜 넣고 칸을 떠나 종료부터 고쳤으면 시작을 마저 고쳐도 종료를 옮기지 않는다', () => {
+    timed()
+    fireEvent.focus(startInput())
+    for (const year of ['0002', '0026']) changeStart(`${year}-12-28T01:00`)
+    changeEnd('2026-12-28T05:00')
+    fireEvent.focus(startInput())
+    for (const year of ['0002', '0020', '0202', '2026']) changeStart(`${year}-12-28T01:00`)
+    expect(endInput()).toHaveValue('2026-12-28T05:00')
+  })
+
+  it('연도를 덜 넣은 채 종료의 시각만 고쳤으면 시작을 마저 고칠 때 새 길이로 따라온다', () => {
+    timed()
+    fireEvent.focus(startInput())
+    changeStart('0026-12-28T01:00')
+    expect(endInput()).toHaveValue('0026-12-28T02:00')
+    changeEnd('0026-12-28T05:00')
+    fireEvent.focus(startInput())
+    changeStart('2026-12-28T01:00')
+    expect(endInput()).toHaveValue('2026-12-28T05:00')
+  })
+
   it('종료가 비었으면 비어 있는 채로 둔다', () => {
     timed()
     changeEnd('')
@@ -204,6 +225,16 @@ describe('EventRangeInputs 종일', () => {
     fireEvent.focus(startInput())
     for (const date of ['2026-06-01', '2026-06-15']) changeStart(date)
     expect(endInput()).toHaveValue('2026-06-20')
+  })
+
+  it('연도를 덜 넣고 칸을 떠나 종료부터 고쳤으면 시작을 마저 고쳐도 종료를 옮기지 않는다 (WP-3688)', () => {
+    render(<Harness />)
+    fireEvent.focus(startInput())
+    changeStart('0026-06-10')
+    changeEnd('2026-06-15')
+    fireEvent.focus(startInput())
+    changeStart('2026-06-10')
+    expect(endInput()).toHaveValue('2026-06-15')
   })
 
   it('시작 칸을 비웠다가 다시 넣어도 종료일이 하루 늘지 않는다', () => {

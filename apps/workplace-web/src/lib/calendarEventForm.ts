@@ -318,8 +318,13 @@ export function isReadableFormValue(value: string): boolean {
   return formValueToUtc(value) !== null
 }
 
-/** 시작~종료의 길이(ms). 어느 한쪽을 못 읽거나 0 이하면 지킬 길이가 없어 null */
+/**
+ * 시작~종료의 길이(ms). 어느 한쪽을 못 읽거나 0 이하면 지킬 길이가 없어 null.
+ * 한쪽만 앱이 받는 범위(1900년~) 밖이어도 null — 연도를 「26」까지만 넣은 0026년과 2026년의 간격은 길이가 아니라, 재면 종료가 4026년으로 간다.
+ * 둘 다 밖이면 시작을 따라 종료도 0026년으로 간 것이라 그 간격은 진짜 길이다(WP-3688).
+ */
 export function rangeLengthMs(start: string, end: string): number | null {
+  if (isSupportedDateKey(localDateOnly(start)) !== isSupportedDateKey(localDateOnly(end))) return null
   const startMs = formValueToUtc(start)
   const endMs = formValueToUtc(end)
   if (startMs === null || endMs === null || endMs <= startMs) return null
