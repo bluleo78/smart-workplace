@@ -2,6 +2,7 @@ import { Ban, CloudUpload, Eye, Loader2, LogIn, RefreshCw, RotateCw, Trash2, Wif
 import type { ReactNode } from 'react'
 
 import { reloadPage, type SyncStatus } from '../../lib/collab/collabStatus'
+import { CompactTooltip } from './CompactTooltip'
 
 /**
  * 노트 동기화 상태 칩(예전 "저장 중/저장됨" 대체, WP-287) — 저장 버튼·저장 표시 없이 자동 동기화되므로
@@ -11,6 +12,7 @@ import { reloadPage, type SyncStatus } from '../../lib/collab/collabStatus'
  * 두는 시안이라 Badge warning(글자 --warning-text, WP-303 에서 AA 로 수정됨)과 모양이 다르다.
  *
  * - 정상(live): 데스크톱은 초록 점 + "실시간"(시안 ①), 모바일(compact)은 헤더 폭을 지키려 점 하나만.
+ * - iconOnly(WP-3644, 좁은 데스크톱 머리 줄): 정상이 아닌 칩은 아이콘·상태색만 남기고 이름은 스크린리더 글·툴팁으로 둔다.
  * - 문제 상태는 짧은 글자 칩으로 커진다 — 모바일은 말줄임표 없이 짧게.
  * - connecting(새로 연 노트의 첫 연결 중)은 경고가 아닌 중립(muted) — 끊긴 적이 없으니 '재연결'이 아니다.
  * - forbidden(권한 회수, 또는 삭제 여부를 모르는 거절)은 재연결하지 않는 종료 상태라 스피너 없이 표시.
@@ -88,7 +90,7 @@ const CHIPS: Record<SyncStatus, ChipSpec> = {
   },
 }
 
-export function WikiSyncStatusChip({ status, compact }: { status: SyncStatus; compact: boolean }) {
+export function WikiSyncStatusChip({ status, compact, iconOnly = false }: { status: SyncStatus; compact: boolean; iconOnly?: boolean }) {
   // 모바일 정상 상태는 헤더 폭을 지키려 글자 없이 점 하나만.
   if (status === 'live' && compact) {
     return (
@@ -104,27 +106,38 @@ export function WikiSyncStatusChip({ status, compact }: { status: SyncStatus; co
     )
   }
   const chip = CHIPS[status]
-  const label = compact ? (chip.compactLabel ?? chip.label) : chip.label
-  // 누를 수 있는 칩(새 버전 → 새로고침)은 같은 모양의 버튼 — 접근 가능한 이름은 보이는 라벨, 설명은 title.
-  if (chip.onClick) {
-    return (
-      <button
-        type="button"
-        data-testid="wiki-sync-status"
-        data-status={status}
-        className={`${COMMON} ${chip.tone} ${CLICKABLE}`}
-        title={chip.title}
-        onClick={chip.onClick}
-      >
-        {chip.icon}
-        {label}
-      </button>
-    )
-  }
+  const hideLabel = iconOnly && status !== 'live'
+  // 글자를 감추면 폭 때문에 줄일 까닭이 없다 — 이름은 온전한 글자로 둔다.
+  const label = compact && !hideLabel ? (chip.compactLabel ?? chip.label) : chip.label
+  const text = hideLabel ? <span className="sr-only">{label}</span> : label
+  // 이름 툴팁이 설명까지 보이므로 브라우저 title 과 겹쳐 뜨지 않게 하나만 둔다.
+  const tooltip = chip.title ? `${label} — ${chip.title}` : label
+  const title = hideLabel ? undefined : chip.title
+  const box = `${COMMON} ${chip.tone}`
   return (
-    <span data-testid="wiki-sync-status" data-status={status} className={`${COMMON} ${chip.tone}`} title={chip.title}>
-      {chip.icon}
-      {label}
-    </span>
+    <CompactTooltip label={tooltip} enabled={hideLabel}>
+      {chip.onClick ? (
+        // 누를 수 있는 칩(새 버전 → 새로고침)은 같은 모양의 버튼 — 접근 가능한 이름은 보이는 라벨, 설명은 title.
+        <button
+          type="button"
+          data-testid="wiki-sync-status"
+          data-status={status}
+          className={`${box} ${CLICKABLE}`}
+          title={title}
+          aria-description={hideLabel ? chip.title : undefined}
+          onClick={chip.onClick}
+        >
+          {chip.icon}
+          {text}
+        </button>
+      ) : (
+        <span data-testid="wiki-sync-status" data-status={status} className={box} title={title}>
+          {chip.icon}
+          {/* 초점을 받지 않는 칩은 툴팁을 키보드·스크린리더로 열 수 없다 — 설명도 감춘 글로 둔다. */}
+          {text}
+          {hideLabel && chip.title && <span className="sr-only">{` — ${chip.title}`}</span>}
+        </span>
+      )}
+    </CompactTooltip>
   )
 }

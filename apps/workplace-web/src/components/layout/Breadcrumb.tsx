@@ -15,6 +15,8 @@ export type { BreadcrumbItem } from './breadcrumb.helpers'
 const DEFAULT_MAX_ITEMS = 4
 /** 접은 뒤에도 현재 항목이 받아야 할 최소 폭(px) — 이것도 안 되면 시작점까지 접는다(몇 글자는 보이게, WP-304·WP-979). */
 const CURRENT_MIN_WIDTH = 56
+/** 「… ›」 옆에서 현재 항목이 받아야 할 최소 폭(px) — 이것도 안 되면 currentOnlyWhenTight 화면은 「… ›」도 접는다(WP-3644). */
+const CURRENT_TIGHT_WIDTH = 40
 
 /** 경로 줄의 모양 — title: Page.Header 의 제목 자리(기본), row: 본문의 작은 경로 줄. */
 type BreadcrumbVariant = 'title' | 'row'
@@ -57,6 +59,8 @@ function variantStyle({ text, ancestor = '', stretch = '', more, collapsedWidth 
     stretch,
     more,
     collapsedWidth,
+    /** 「… › 현재」 줄에서 현재를 뺀 고정 폭(px) — 위에서 구분자 하나(14)와 간격 둘(6×2)이 빠진다. */
+    moreWidth: collapsedWidth - 26,
   }
 }
 
@@ -213,6 +217,7 @@ function BreadcrumbRow({
  * - 마지막 항목만 제목 무게(onSelect 가 있으면 같은 모양의 단추), 나머지는 to 가 있으면 링크(Link — 이력에 쌓인다).
  * - maxItems 를 넘거나 폭이 모자라면 시작·마지막만 남기고 가운데를 「…」 메뉴로 접는다. 그래도 현재 항목이 몇 글자도 못 받을 만큼
  *   좁으면(헤더 왼쪽이 AI 런처 앞까지로 줄어든 1024px 등) 시작점까지 접어 「… › 현재」만 남긴다. 그 뒤로는 마지막 항목이 말줄임된다.
+ * currentOnlyWhenTight 를 켠 화면은 현재 항목이 40px 도 못 받으면 「… ›」까지 접어 현재만 남긴다(WP-3644).
  * variant='row' 는 본문의 작은 경로 줄(Page.Header 제목 자리가 아닌 곳)에 쓴다 — 작은 글자에 조상·「…」이 줄 높이를 채운다.
  * 높이는 부모(가로 flex 줄)가 정한다.
  * 폭 판정을 하려면 nav 가 남는 폭을 받아야 한다(flex-1 min-w-0) — Page.Header 에 leadingGrow 를 함께 넘겨 좌측 그룹을 남는 폭만큼 늘린다.
@@ -227,8 +232,14 @@ export function Breadcrumb({
   trailing,
   variant = 'title',
   currentMissing = false,
+  currentOnlyWhenTight = false,
 }: {
   items: BreadcrumbItem[]
+  /**
+   * 「… › 현재」로도 현재 항목이 40px 을 못 받을 만큼 좁으면 「… ›」까지 접는다(WP-3644, 노트 머리 줄) — 상위 단계로 갈 길이
+   * 경로 밖에도 있는 화면(노트는 왼쪽 페이지 나무)만 켠다.
+   */
+  currentOnlyWhenTight?: boolean
   /**
    * 지금 위치를 아직(또는 끝내) 모를 때 true — items 의 마지막도 상위 단계이므로 조상 모양으로 그리고 aria-current 를 달지 않는다
    * (폴더를 옮긴 직후·경로 조회 실패, WP-3589).
@@ -251,9 +262,9 @@ export function Breadcrumb({
   const navRef = useRef<HTMLElement>(null)
   const measureRef = useRef<HTMLOListElement>(null)
   const trailingRef = useRef<HTMLDivElement>(null)
-  // 폭 부족 단계 — 0: 다 펼침, 1: 시작·현재만(가운데 접기), 2: 현재만(시작점까지 접기).
+  // 폭 부족 단계 — 0: 다 펼침, 1: 시작·현재만(가운데 접기), 2: 「… › 현재」(시작점까지 접기), 3: 현재만(「…」도 접기 — currentOnlyWhenTight 만).
   // 항목 수로 접히는 경우와 별개로, 다 펼친 사본의 폭이 nav 폭을 넘으면 1, 시작점을 남기면 현재가 최소 폭도 못 받으면 2.
-  const [narrow, setNarrow] = useState<0 | 1 | 2>(0)
+  const [narrow, setNarrow] = useState<0 | 1 | 2 | 3>(0)
   // 다시 잴 때를 정하는 열쇠 — 보이는 내용(단계 key·글자 이름)이 바뀔 때만. items 배열은 렌더마다 새로 만들어지고
   // to 에는 검색어(q)가 실려, 이들로 잡으면 검색 입력 한 글자마다 다시 잰다.
   const hasTrailing = trailing != null
@@ -271,7 +282,11 @@ export function Breadcrumb({
       if (measure.scrollWidth <= room) return setNarrow(0)
       // 시작·「…」·현재 줄의 폭 — 시작점 li 폭 + 고정 폭(「…」·구분자·간격, 모양별) + 현재 최소 폭(56).
       const startWidth = (measure.firstElementChild as HTMLElement | null)?.offsetWidth ?? 0
-      setNarrow(startWidth + VARIANTS[variant].collapsedWidth + CURRENT_MIN_WIDTH > room ? 2 : 1)
+      if (startWidth + VARIANTS[variant].collapsedWidth + CURRENT_MIN_WIDTH <= room) return setNarrow(1)
+      // 현재 이름이 40px 보다 짧으면 그 폭만 있으면 된다 — 사본에서 재므로 「…」을 접었다 폈다 해도 판정이 바뀌지 않는다.
+      const currentWidth = (measure.lastElementChild as HTMLElement | null)?.offsetWidth ?? 0
+      const currentNeeds = Math.min(CURRENT_TIGHT_WIDTH, currentWidth)
+      setNarrow(currentOnlyWhenTight && VARIANTS[variant].moreWidth + currentNeeds > room ? 3 : 2)
     }
     // 즉시 잼을 하지 않는다 — 브라우저가 먼저 레이아웃을 계산한 뒤 ResizeObserver 가 알려 주므로 강제 재레이아웃이 없다(WP-2793).
     const ro = new ResizeObserver(check)
@@ -279,14 +294,14 @@ export function Breadcrumb({
     ro.observe(measure)
     if (trailingRef.current) ro.observe(trailingRef.current)
     return () => ro.disconnect()
-  }, [layoutKey, hasTrailing, variant])
+  }, [layoutKey, hasTrailing, variant, currentOnlyWhenTight])
 
   const { visible, hidden } = collapseBreadcrumbItems(items, narrow > 0 ? 2 : maxItems, { keepStart: narrow < 2 })
 
   return (
     <nav ref={navRef} aria-label={ariaLabel} data-testid={testId} className={cn('relative flex min-w-0 flex-1 items-center gap-2', VARIANTS[variant].stretch, className)}>
       <ol className={cn('flex min-w-0 items-center gap-1.5 whitespace-nowrap', VARIANTS[variant].stretch)}>
-        <BreadcrumbRow items={visible} hidden={hidden} variant={variant} renderItem={renderItem} currentMissing={currentMissing} />
+        <BreadcrumbRow items={visible} hidden={narrow === 3 ? null : hidden} variant={variant} renderItem={renderItem} currentMissing={currentMissing} />
       </ol>
       {hasTrailing && (
         <div ref={trailingRef} className="flex shrink-0 items-center">

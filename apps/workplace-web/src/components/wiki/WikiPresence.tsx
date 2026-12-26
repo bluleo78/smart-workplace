@@ -115,7 +115,10 @@ export function WikiPresenceList({
 /** 헤더 접속자 표시의 입력 — 바깥(WikiPresence)과 안쪽(WikiPresenceTrigger)이 같은 모양을 쓴다. */
 type WikiPresenceProps = {
   people: PresencePerson[]
+  /** 모바일 — 누르면 아래 시트가 열린다. */
   compact: boolean
+  /** 좁은 데스크톱 머리 줄(WP-3644) — 둘 이상이면 아바타 대신 인원수 동그라미 하나. 팝오버 목록과 이름은 그대로다. */
+  condensed?: boolean
   stale: boolean
   onJump?: (p: PresencePerson) => void
 }
@@ -123,21 +126,24 @@ type WikiPresenceProps = {
 /**
  * 노트 헤더 접속자(WP-292, 스펙 §7.1·§7.2) — 다른 접속자가 없으면 아무것도 그리지 않는다.
  * - 데스크톱: 아바타 최대 3 + "+N"(각 아바타 hover 툴팁) → 클릭 시 팝오버 목록.
+ * - 좁은 데스크톱 머리 줄(condensed, WP-3644): 한 명이면 아바타, 둘 이상이면 인원수 동그라미 하나 → 같은 팝오버 목록.
  * - 모바일: 아바타 1 + "+N"(44px 터치 영역) → 탭 시 바텀시트 목록. hover 가 없으므로 툴팁 대신 시트가 이름을 보인다.
  * - stale(끊긴 동안)이면 아바타 묶음을 흐리게 — 버튼 자체가 아니라 안쪽만 흐려 포커스 링 대비를 지킨다.
  */
-export function WikiPresence({ people, compact, stale, onJump }: WikiPresenceProps) {
+export function WikiPresence({ people, compact, condensed = false, stale, onJump }: WikiPresenceProps) {
   if (people.length === 0) return null
   // 열림 상태는 안쪽(WikiPresenceTrigger)에 둔다 — 목록이 비면 안쪽이 내려가 열림이 함께 사라지고, 데스크톱↔모바일 전환은 key 로
   // 새로 시작한다. 바깥에 두면 연 채로 모두 나간 뒤 다음 사람이 들어오는 순간 누르지도 않은 팝오버·시트가 열린다.
-  return <WikiPresenceTrigger key={compact ? 'compact' : 'wide'} people={people} compact={compact} stale={stale} onJump={onJump} />
+  return <WikiPresenceTrigger key={compact ? 'compact' : 'wide'} people={people} compact={compact} condensed={condensed} stale={stale} onJump={onJump} />
 }
 
 /** 접속자가 있을 때의 헤더 버튼 + 목록(팝오버·바텀시트) — 열림 상태의 수명이 "접속자가 보이는 동안" 과 같다. */
-function WikiPresenceTrigger({ people, compact, stale, onJump }: WikiPresenceProps) {
+function WikiPresenceTrigger({ people, compact, condensed, stale, onJump }: WikiPresenceProps) {
   const [open, setOpen] = useState(false)
   const titleId = useId()
-  const { shown, more } = splitVisible(people, compact ? MOBILE_MAX : DESKTOP_MAX)
+  // 줄인 모양은 여럿이면 수만 보인다 — condensed 는 key 에 넣지 않아 머리 줄 폭이 바뀌어도 열린 목록이 남는다.
+  const countOnly = condensed && !compact && people.length > 1
+  const { shown, more } = countOnly ? { shown: [], more: 0 } : splitVisible(people, compact ? MOBILE_MAX : DESKTOP_MAX)
   const title = `이 노트를 보고 있는 사람 ${people.length}`
   const select = onJump
     ? (p: PresencePerson) => {
@@ -159,6 +165,11 @@ function WikiPresenceTrigger({ people, compact, stale, onJump }: WikiPresencePro
               <TooltipContent side="bottom">{p.aiWriting ? `${p.name} · AI 작성 중` : p.name}</TooltipContent>
             </Tooltip>
           ),
+        )}
+        {countOnly && (
+          <AvatarGroupCount data-testid="wiki-presence-count" className="size-6 text-xs">
+            {people.length}
+          </AvatarGroupCount>
         )}
         {more > 0 && (
           // ms-1: 앞 아바타의 겹침(-space-x-1.5)·링이 "+N" 글자를 가리지 않게 숫자만 덜 겹친다(시각 검증에서 다크 링이 "+" 를 잘랐다).
