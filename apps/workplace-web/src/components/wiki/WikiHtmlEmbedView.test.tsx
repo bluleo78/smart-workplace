@@ -57,14 +57,14 @@ async function mountEditor(markdown: string, editable = true): Promise<Editor> {
   return ed!
 }
 
-/** 블록 소스 글자 위치(첫 글자 앞) — 문서의 첫 HTML 블록 기준. */
-function embedTextPos(ed: Editor): number {
-  let at = -1
+/** 블록 소스 글자 위치(첫 글자 앞) — 문서의 index 번째 HTML 블록(기본은 첫 블록). */
+function embedTextPos(ed: Editor, index = 0): number {
+  const found: number[] = []
   ed.state.doc.descendants((n, pos) => {
-    if (at < 0 && n.type.name === 'wikiHtmlEmbed') at = pos + 1
-    return at < 0
+    if (n.type.name === 'wikiHtmlEmbed') found.push(pos + 1)
+    return true
   })
-  return at
+  return found[index] ?? -1
 }
 
 /** 편집기에 키를 누른다 — 단축키 플러그인(handleKeyDown)을 실제 키 이벤트로 거친다. */
@@ -1270,18 +1270,20 @@ describe('HTML 블록 글자 고치기', () => {
   })
 
   /** 블록 화면의 글자를 누른 것처럼 — iframe 이 포커스를 받고 창이 blur 된다. */
-  const focusFrame = () =>
+  const focusFrame = (iframe = frame()) =>
     act(async () => {
-      frame().focus()
+      iframe.focus()
       window.dispatchEvent(new Event('blur'))
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
-  /** 「완료」를 누르고 블록 문서의 답까지 보낸다. */
-  const completeTextEdit = async () => {
-    const postSpy = vi.spyOn(frame().contentWindow!, 'postMessage')
-    fireEvent.click(textEditButton())
-    sendEdit(frame(), { event: 'edits', items: [], flushed: lastFlushId(postSpy) })
-    await waitFor(() => expect(textEditButton()).toHaveAttribute('aria-pressed', 'false'))
+  /** index 번째 블록(기본은 첫 블록)의 「완료」를 누르고 블록 문서의 답까지 보낸다. */
+  const completeTextEdit = async (index = 0) => {
+    const button = screen.getAllByTestId('wiki-html-embed-text-edit')[index]
+    const iframe = screen.getAllByTestId<HTMLIFrameElement>('wiki-html-embed-frame')[index]
+    const postSpy = vi.spyOn(iframe.contentWindow!, 'postMessage')
+    fireEvent.click(button)
+    sendEdit(iframe, { event: 'edits', items: [], flushed: lastFlushId(postSpy) })
+    await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'false'))
   }
   /** 동료가 소스를 바꾸고, 다음 입력이 그것을 알아채 글자 고치기를 끝낸다. */
   const endByColleague = (ed: Editor) => {
@@ -1411,20 +1413,130 @@ describe('HTML 블록 글자 고치기', () => {
     expect(ed.view.hasFocus()).toBe(false)
   })
 
-  it('동료 편집으로 끝난 뒤 다른 블록의 글자 고치기를 켜면 편집기에 주지 않는다(WP-3641)', async () => {
-    const ed = await endByColleagueWhileTyping()
+  /** 같은 편집기에 블록을 하나 더 넣고 그 블록의 글자 고치기를 켠다. 두 블록의 글자 고치기 단추를 돌려준다. */
+  const startSecondBlock = async (ed: Editor) => {
     act(() => {
-      const first = ed.state.doc.nodeAt(embedTextPos(ed) - 1)!
-      ed.view.dispatch(ed.state.tr.insert(ed.state.doc.content.size, first.copy(first.content)))
+      // 글자가 같은 블록을 넣으면 ProseMirror 가 앞 블록의 화면을 새 블록에 옮겨 쓴다 — 두 블록을 가리게 글자를 달리한다.
+      const other = ed.schema.nodes.wikiHtmlEmbed.create(null, ed.schema.text('<h1>다른 블록</h1>'))
+      ed.view.dispatch(ed.state.tr.insert(ed.state.doc.content.size, other))
     })
     await waitFor(() => expect(screen.getAllByTestId('wiki-html-embed-text-edit')).toHaveLength(2))
-    const second = screen.getAllByTestId('wiki-html-embed-text-edit')[1]
+    const [first, second] = screen.getAllByTestId('wiki-html-embed-text-edit')
     fireEvent.click(second)
     expect(second).toHaveAttribute('aria-pressed', 'true')
+    return { first, second }
+  }
+
+  it('동료 편집으로 끝난 뒤 다른 블록의 글자 고치기를 켜면 편집기에 주지 않는다(WP-3641)', async () => {
+    const ed = await endByColleagueWhileTyping()
+    await startSecondBlock(ed)
     pressUndo()
     fireEvent.keyDown(document.activeElement!, { key: 'Backspace' })
     expect(ed.view.hasFocus()).toBe(false)
     expect(embedSources(ed)).toHaveLength(2)
+  })
+
+  it('「완료」의 답을 기다리는 사이 다른 블록의 글자 고치기를 켜면 늦은 답이 와도 편집기에 주지 않고, 그 블록을 끝내면 준다(WP-3641)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    const waiting = await startTextEdit()
+    await focusFrame()
+    editHeading('회고 가')
+    const postSpy = vi.spyOn(waiting.contentWindow!, 'postMessage')
+    fireEvent.click(textEditButton())
+    const { first, second } = await startSecondBlock(ed)
+    // 단추는 포커스를 받지 않아 앞 블록 화면이 포커스를 쥐고 있다 — 답에 실린 앞서 친 글자를 지금 치는 것으로 세면 안 된다.
+    act(() => waiting.focus())
+    sendEdit(waiting, { event: 'edits', items: [{ ref: 's:' + indexOf(waiting, 'h1'), html: '회고 나' }] })
+    sendEdit(waiting, { event: 'edits', items: [{ ref: 's:' + indexOf(waiting, 'h1'), html: '회고 가나' }], flushed: lastFlushId(postSpy) })
+    await waitFor(() => expect(first).toHaveAttribute('aria-pressed', 'false'))
+    expect(second).toHaveAttribute('aria-pressed', 'true')
+    expect(ed.view.hasFocus()).toBe(false)
+
+    // 앞 블록이 돌려주지 못한 포커스는 남은 블록이 이어받는다 — 글자를 누르지 않고 끝내도 돌아온다.
+    await completeTextEdit(1)
+    expect(ed.view.hasFocus()).toBe(true)
+  })
+
+  it('다른 블록의 글자 고치기를 켜 둔 채 이 블록을 고치고 「완료」하면 편집기로 포커스가 돌아온다(WP-3641)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await startTextEdit()
+    const { second } = await startSecondBlock(ed)
+    await focusFrame(screen.getAllByTestId<HTMLIFrameElement>('wiki-html-embed-frame')[0])
+    await completeTextEdit(0)
+    expect(second).toHaveAttribute('aria-pressed', 'true')
+    expect(ed.view.hasFocus()).toBe(true)
+  })
+
+  it('글자를 친 뒤 다른 블록을 켜기만 하고 「완료」해도 편집기로 포커스가 돌아온다(WP-3641)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await startTextEdit()
+    await focusFrame()
+    editHeading('회고 가')
+    await startSecondBlock(ed)
+    await completeTextEdit(0)
+    expect(ed.view.hasFocus()).toBe(true)
+  })
+
+  /** 둘째 블록을 고치다 첫 블록 화면을 바로 누르고 글자를 친다 — iframe 사이를 옮길 때는 창 blur 가 다시 오지 않는다. */
+  const typeInFirstAfterSecond = async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await startTextEdit()
+    await startSecondBlock(ed)
+    const [first, second] = screen.getAllByTestId<HTMLIFrameElement>('wiki-html-embed-frame')
+    await focusFrame(second)
+    act(() => first.focus())
+    const type = (html: string) => sendEdit(first, { event: 'edits', items: [{ ref: 's:' + indexOf(first, 'h1'), html }] })
+    type('회고 가')
+    return { ed, type }
+  }
+
+  it('다른 블록을 고치다 이 블록을 바로 눌러 고치고 「완료」하면 편집기로 포커스가 돌아온다(WP-3641)', async () => {
+    const { ed } = await typeInFirstAfterSecond()
+    await completeTextEdit(0)
+    expect(ed.view.hasFocus()).toBe(true)
+  })
+
+  it('다른 블록을 고치다 이 블록을 바로 눌러 고치던 중 동료 편집으로 끝나면 되돌리기 키로 편집기로 돌아온다(WP-3641)', async () => {
+    const { ed, type } = await typeInFirstAfterSecond()
+    act(() => {
+      ed.view.dispatch(ed.state.tr.insertText('<p>동료</p>', embedTextPos(ed) + embedSources(ed)[0].length))
+    })
+    type('회고 가나')
+    await waitFor(() => expect(screen.getAllByTestId('wiki-html-embed-text-edit')[0]).toHaveAttribute('aria-pressed', 'false'))
+    expect(ed.view.hasFocus()).toBe(false)
+    pressUndo()
+    expect(ed.view.hasFocus()).toBe(true)
+  })
+
+  it('나중에 켠 블록이 지워지면 먼저 켠 블록을 끝낼 때 편집기로 포커스가 돌아온다(WP-3641)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await startTextEdit()
+    await focusFrame()
+    await startSecondBlock(ed)
+    act(() => {
+      const at = embedTextPos(ed, 1) - 1
+      ed.view.dispatch(ed.state.tr.delete(at, at + ed.state.doc.nodeAt(at)!.nodeSize))
+    })
+    await waitFor(() => expect(screen.getAllByTestId('wiki-html-embed-text-edit')).toHaveLength(1))
+    await completeTextEdit()
+    expect(embedSources(ed)).toEqual([TEXT_SOURCE])
+    expect(ed.view.hasFocus()).toBe(true)
+  })
+
+  it('「응답 없음」 뒤 다른 블록의 글자 고치기를 켜고 「그대로 마치기」를 누르면 편집기에 주지 않는다(WP-3641)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await startTextEdit()
+    await focusFrame()
+    editHeading('받은 고침')
+    vi.mocked(toast.warning).mockClear()
+    fireEvent.click(textEditButton())
+    await waitForUnanswered()
+    const { action } = vi.mocked(toast.warning).mock.calls[0][1] as unknown as { action: { onClick: () => void } }
+    const { first, second } = await startSecondBlock(ed)
+    act(() => action.onClick())
+    expect(first).toHaveAttribute('aria-pressed', 'false')
+    expect(second).toHaveAttribute('aria-pressed', 'true')
+    expect(ed.view.hasFocus()).toBe(false)
   })
 
   it('동료 편집으로 끝난 뒤 블록이 사라지면 편집기에 포커스를 주지 않는다(WP-3641)', async () => {

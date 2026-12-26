@@ -688,6 +688,28 @@ test.describe('노트 HTML 블록 (WP-1242)', () => {
     })
     await expect(titleBox).toBeFocused()
   })
+  // 화면(iframe) 사이를 바로 누르면 창 blur 가 다시 오지 않는다 — jsdom 은 이것을 흉내 낼 뿐이라 실제 클릭으로 본다.
+  test('두 블록의 글자 고치기를 켜고 둘째를 고치다 첫 블록을 바로 눌러 고친 뒤 「완료」하면 Ctrl+Z 로 되돌아간다(WP-3641)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    const pageId = 84
+    const embed = (title: string) => ['```html-embed', `<h1 id="t">${title}</h1>`, '```', '']
+    await mockWikiPageEditor(page, { spaceId: 1, pageId, title: '두 블록 글자 고치기', body: ['앞 문단', '', ...embed('첫 블록'), ...embed('둘째 블록'), '뒤 문단'].join('\n'), role: 'EDITOR' })
+    await openWikiEditor(page, { spaceId: 1, pageId })
+    const blocks = page.getByTestId('wiki-html-embed')
+    await expect(blocks).toHaveCount(2)
+    for (const i of [0, 1]) await blocks.nth(i).getByTestId('wiki-html-embed-text-edit').click()
+    for (const [i, title] of [[1, '둘째 블록'], [0, '첫 블록']] as const) {
+      await blocks.nth(i).frameLocator('[data-testid="wiki-html-embed-frame"]').locator('#t').click()
+      await page.keyboard.press('End')
+      await page.keyboard.type(' 고침')
+      await expect.poll(() => savedMarkdown(page, pageId)).toContain(`<h1 id="t">${title} 고침</h1>`)
+    }
+    const button = blocks.nth(0).getByTestId('wiki-html-embed-text-edit')
+    await button.click()
+    await expect(button).toHaveAttribute('aria-pressed', 'false')
+    await expect(page.locator('.ProseMirror')).toBeFocused()
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect.poll(() => savedMarkdown(page, pageId)).toContain('<h1 id="t">첫 블록</h1>')
+  })
   // WP-3588 — 떠날 때 편집기·노드뷰가 정리되는 순서와, 그때 넣은 글자가 동기화 서버까지 가는지는 브라우저에서만 안다(@platform).
   test('「글자 고치기」로 친 직후 다른 노트로 옮겼다 돌아와도 마지막 글자가 있다(WP-3588)', { tag: ['@platform'] }, async ({ authenticatedPage: page }) => {
     const pageId = 77
