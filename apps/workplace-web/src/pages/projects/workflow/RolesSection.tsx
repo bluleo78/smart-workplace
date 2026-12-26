@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useProjectMembers } from '@/hooks/queries/useProjectMembers'
 import { cn } from '@/lib/utils'
-import { type AssignmentEntry, type AssignmentKind, type AssignmentUser, useIsAssignmentSaving, useUpdateAssignment, useWorkflowAssignments, type WorkflowAssignments, type WorkflowProblem } from '@/lib/workflows'
+import { type AssignmentEntry, type AssignmentKind, type AssignmentUser, useAssignmentTask, useIsAssignmentSaving, useRefreshAssignments, useUpdateAssignment, useWorkflowAssignments, type WorkflowAssignments, type WorkflowProblem } from '@/lib/workflows'
 
 import { activeIds, canAssign, entryOf, inactiveNames, isAgentMember, leftNotice, type MemberInfo, mergeIds, notMovedLeftNotice, roleSummary, savedAssignableKeys, viewedIds } from './assignmentModel'
 import { CollapsibleRow } from './CollapsibleRow'
@@ -181,8 +181,9 @@ function RoleRow({ role, usage, missing, yaml, readOnly, projectKey, open, onOpe
  * 「쓰이지 않는 지정」 역할 한 줄 — YAML 에서 사라진 역할 키에 남은 지정. 다른 역할로 옮기거나 지운다.
  * 옮기기 = 대상 역할 지정(기존 활성 ∪ 옛 키 활성)을 저장한 뒤 옛 키를 비운다. 나간 사람은 옮기지 않고 알린다.
  * 대상을 먼저 저장하므로, 옛 키가 그사이 바뀐 것을 비울 때에야 알면 남이 뺀 사람이 이미 대상 담당이 된 뒤다 — 옮기기 전에 지정표를 다시 읽어 견준다(WP-3639).
+ * 다시 읽기부터 비우기까지 한 작업(runTask)으로 돌려, 그동안 지우기 같은 다른 지정 편집이 끼어들지 못하게 한다.
  */
-function UnusedRow({ entry, targets, readOnly, busy, view, refresh, save }: {
+function UnusedRow({ entry, targets, readOnly, busy, view, refresh, runTask, save }: {
   entry: AssignmentEntry
   /** 옮길 수 있는 역할(YAML 역할 중 지정 가능한 것) */
   targets: { key: string; name: string }[]
@@ -192,6 +193,8 @@ function UnusedRow({ entry, targets, readOnly, busy, view, refresh, save }: {
   view: WorkflowAssignments | undefined
   /** 지정표를 다시 읽는다 — 읽지 못하면 undefined */
   refresh: () => Promise<WorkflowAssignments | undefined>
+  /** 끝날 때까지 지정 편집을 모두 끈 채 돌린다 */
+  runTask: (task: () => Promise<void>) => void
   save: SaveAssignment
 }) {
   const [target, setTarget] = useState('')
@@ -205,7 +208,16 @@ function UnusedRow({ entry, targets, readOnly, busy, view, refresh, save }: {
     // 대상 저장이 실패하면 옛 지정은 그대로 둔다
     if (!(await save(target, merged))) return
     // 대상은 이미 저장됐다 — 실패 메시지만 보면 아무것도 안 옮긴 것으로 읽힌다
-    if (!(await save(entry.key, []))) { toast.info(`${targets.find((t) => t.key === target)?.name ?? target} 역할에는 이미 옮겼습니다 — ${entry.key} 지정은 남아 있습니다`); return }
+    if (!(await save(entry.key, []))) {
+      const moved = `${targets.find((t) => t.key === target)?.name ?? target} 역할에는 이미 옮겼습니다`
+      // 그사이 다른 사람이 비웠거나 응답만 잃었을 수 있다 — 다시 읽어 남은 사람이 있을 때만 남아 있다고 한다
+      const after = await refresh()
+      const rest = !after
+        ? ` — ${entry.key} 지정이 남았는지는 확인하지 못했습니다`
+        : viewedIds(after, 'ROLE', entry.key).length > 0 ? ` — ${entry.key} 지정은 남아 있습니다` : ''
+      toast.info(moved + rest)
+      if (rest) return
+    }
     const notice = notMovedLeftNotice(left)
     if (notice) toast.info(notice)
   }
@@ -225,7 +237,7 @@ function UnusedRow({ entry, targets, readOnly, busy, view, refresh, save }: {
           <option value="">옮길 역할</option>
           {targets.map((t) => <option key={t.key} value={t.key}>{t.name}</option>)}
         </WorkflowSelect>
-        <Button type="button" variant="outline" size="sm" className="pointer-coarse:h-10" aria-label={`${entry.key} 옮기기`} disabled={readOnly || busy || target === ''} onClick={() => void move()}>옮기기</Button>
+        <Button type="button" variant="outline" size="sm" className="pointer-coarse:h-10" aria-label={`${entry.key} 옮기기`} disabled={readOnly || busy || target === ''} onClick={() => runTask(move)}>옮기기</Button>
         <Button type="button" variant="ghost" size="sm" className="pointer-coarse:h-10" aria-label={`${entry.key} 지우기`} disabled={readOnly || busy} onClick={() => void save(entry.key, [])}>지우기</Button>
       </div>
     </li>
@@ -289,7 +301,8 @@ export function RolesSection({ yaml, graph, problems, savedYaml, workflowId, rea
   const [openKeys, setOpenKeys] = useState<Set<string>>(new Set())
   const saveKind = (kind: AssignmentKind, key: string, userIds: number[]) => update.mutateAsync({ kind, key, userIds, expectedUserIds: viewedIds(view, kind, key) }).then(() => true, () => false)
   const save: SaveAssignment = (key, userIds) => saveKind('ROLE', key, userIds)
-  const refresh = () => assignments.refetch().then((r) => (r.isError ? undefined : r.data))
+  const refresh = useRefreshAssignments(workflowId)
+  const task = useAssignmentTask(workflowId)
   const setOpen = (key: string, open: boolean) => setOpenKeys((prev) => {
     const next = new Set(prev)
     if (open) next.add(key)
@@ -331,7 +344,7 @@ export function RolesSection({ yaml, graph, problems, savedYaml, workflowId, rea
         <div className="space-y-1 pt-1">
           <h5 className="text-xs font-medium text-muted-foreground">쓰이지 않는 지정</h5>
           <ul className="space-y-1.5">
-            {unusedRoles.map((e) => <UnusedRow key={`ROLE:${e.key}`} entry={e} targets={targets} readOnly={readOnly} busy={saving} view={view} refresh={refresh} save={save} />)}
+            {unusedRoles.map((e) => <UnusedRow key={`ROLE:${e.key}`} entry={e} targets={targets} readOnly={readOnly} busy={saving} view={view} refresh={refresh} runTask={task.mutate} save={save} />)}
             {unusedNodes.map((e) => (
               <UnusedNodeRow key={`NODE:${e.key}`} entry={e} label={nodeLabel(e.key)} readOnly={readOnly} busy={saving} onClear={() => void saveKind('NODE', e.key, [])} />
             ))}
