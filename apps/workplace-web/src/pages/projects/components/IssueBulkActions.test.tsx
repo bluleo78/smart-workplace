@@ -254,6 +254,65 @@ describe('IssueBulkActions — 바가 사라질 때 초점 복귀 (WP-3663)', ()
     expect(document.activeElement).toBe(document.body)
   })
 
+  it('목록이 새로 고치는 중(inert)이면 풀릴 때까지 기다렸다 옮긴다', async () => {
+    renderList({ selectAll: true })
+    const root = screen.getByTestId('root')
+    screen.getByTestId('bulk-clear').focus()
+    root.setAttribute('inert', '')
+    fireEvent.click(screen.getByTestId('empty-selection'))
+    await afterTimer()
+    expect(document.activeElement).toBe(document.body)
+    act(() => root.removeAttribute('inert'))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('issue-select-all')))
+  })
+
+  it('바 밖 빈 곳을 누른 뒤 키를 눌러도, 바가 사라질 때 초점을 끌어오지 않는다', async () => {
+    renderList({ selectAll: true })
+    screen.getByTestId('bulk-status-trigger').focus()
+    fireEvent.pointerDown(document.body)
+    // jsdom 의 pointerDown 은 초점을 떼지 않는다 — 브라우저처럼 직접 뗀다.
+    screen.getByTestId('bulk-status-trigger').blur()
+    fireEvent.keyDown(document.body, { key: 'PageDown' })
+    fireEvent.click(screen.getByTestId('empty-selection'))
+    await afterTimer()
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('밖을 눌러도 초점이 바에 남았으면, 뒤이은 키보드 처리에서는 목록으로 간다', async () => {
+    renderList({ selectAll: true })
+    screen.getByTestId('bulk-clear').focus()
+    fireEvent.pointerDown(document.body)
+    await userEvent.setup().keyboard('{Enter}')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('issue-select-all')))
+  })
+
+  it('inert 가 풀리기를 기다리는 사이 다른 곳으로 초점을 옮기면 끌어오지 않는다', async () => {
+    renderList({ selectAll: true })
+    const root = screen.getByTestId('root')
+    screen.getByTestId('bulk-clear').focus()
+    root.setAttribute('inert', '')
+    fireEvent.click(screen.getByTestId('empty-selection'))
+    await afterTimer()
+    act(() => screen.getByTestId('outside').focus())
+    act(() => screen.getByTestId('outside').blur())
+    act(() => root.removeAttribute('inert'))
+    await afterTimer()
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it.each([
+    ['화면에 보이는 골랐던 행을 먼저 쓴다', { 1: -500, 3: 100 }, 3],
+    ['보이는 행이 없으면 가장 가까운 행을 쓴다', { 1: -500, 3: 800 }, 3],
+  ] as const)('%s', async (_name, tops, expected) => {
+    renderList({ rows: [1, 2, 3], picked: [1, 3] })
+    // jsdom 은 레이아웃이 없어 체크박스의 화면 위치를 만들어 준다(화면 높이 768).
+    for (const [number, top] of Object.entries(tops)) {
+      vi.spyOn(screen.getByTestId(`select-issue-${number}`), 'getBoundingClientRect').mockReturnValue(new DOMRect(0, top, 16, 16))
+    }
+    await pressClear()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId(`select-issue-${expected}`)))
+  })
+
   it('일괄 처리 뒤 선택이 비어도(버튼 초점 상태) 목록으로 간다', async () => {
     renderList({ selectAll: true })
     screen.getByTestId('bulk-status-trigger').focus()

@@ -15,6 +15,20 @@ const CLOSING_DIALOG = '[role="dialog"][data-state="closed"], [role="alertdialog
 /** 바가 연 메뉴·확인 창·바텀 시트 — 여기 있던 초점도 바의 것이다. */
 const BAR_OVERLAY = '[data-bulk-overlay], [data-testid="bulk-status-picker"], [data-testid="bulk-assignee-picker"]';
 
+/** 화면(가장 가까운 스크롤 칸, 없으면 창)에서 벗어난 거리 — 0 이면 보인다. */
+function distanceFromView(el: HTMLElement): number {
+  let view = { top: 0, bottom: window.innerHeight };
+  for (let box = el.parentElement; box && box !== document.body; box = box.parentElement) {
+    const { overflowY } = getComputedStyle(box);
+    if (overflowY === 'auto' || overflowY === 'scroll') {
+      view = box.getBoundingClientRect();
+      break;
+    }
+  }
+  const rect = el.getBoundingClientRect();
+  return Math.max(view.top - rect.top, rect.bottom - view.bottom, 0);
+}
+
 /** 그 요소에 스크롤 없이 초점을 줬으면 true — 없거나 초점을 못 받으면 false 라 다음 후보로 넘어간다. */
 const focusIfVisible = (el: HTMLElement | null) => el != null && tryFocus([el]);
 
@@ -65,6 +79,29 @@ export function useBulkBarFocusReturn(listRoot: HTMLElement | null, selected: Re
     releaseRef.current = () => listeners.abort();
   }, [release]);
 
+  /**
+   * blocked 가 풀릴 때까지 기다렸다 then 을 부른다(닫히는 창·새로 고치는 중인 목록).
+   * 기다리는 사이 사용자가 다른 곳을 누르면(cancelOn 에 focusin 을 주면 초점을 옮겨도) 그만둔다.
+   */
+  const waitWhile = useCallback(
+    (blocked: () => boolean, attribute: string, then: () => void, cancelOn: string[] = ['pointerdown']) => {
+      const observer = new MutationObserver(() => {
+        if (blocked()) return;
+        release();
+        // 창의 초점 복귀 타이머(Radix)가 먼저 돌게 미룬다.
+        timerRef.current = window.setTimeout(then, 0);
+      });
+      observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: [attribute] });
+      const pressed = new AbortController();
+      for (const type of cancelOn) document.addEventListener(type, release, { capture: true, signal: pressed.signal });
+      releaseRef.current = () => {
+        pressed.abort();
+        observer.disconnect();
+      };
+    },
+    [release],
+  );
+
   const restore = useCallback(
     function restore() {
       release();
@@ -73,30 +110,24 @@ export function useBulkBarFocusReturn(listRoot: HTMLElement | null, selected: Re
       const dialog = document.activeElement?.closest(CLOSING_DIALOG);
       if (dialog) {
         // 응답이 창 닫힘보다 빠르면 아직 창 안에 초점이 있다 — 창이 지워지거나 다시 열리면 다시 판정한다.
-        const observer = new MutationObserver(() => {
-          if (dialog.isConnected && dialog.matches(CLOSING_DIALOG)) return;
-          release();
-          // 창의 초점 복귀 타이머(Radix)가 먼저 돌게 미룬다.
-          timerRef.current = window.setTimeout(restore, 0);
-        });
-        observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-state'] });
-        // 창이 닫히는 사이 사용자가 다른 곳을 누르면 그만둔다.
-        const pressed = new AbortController();
-        document.addEventListener('pointerdown', release, { capture: true, signal: pressed.signal });
-        releaseRef.current = () => {
-          pressed.abort();
-          observer.disconnect();
-        };
+        waitWhile(() => dialog.isConnected && dialog.matches(CLOSING_DIALOG), 'data-state', restore);
         return;
       }
       if (!focusLostOrDetached()) return;
       const root = rootRef.current;
       // 목록 영역이 아직 없으면(스켈레톤) 새 영역이 올 때 다시 본다.
       if (!root?.isConnected) return watchUser();
+      // 새 조건으로 다시 불러오는 동안 목록은 inert 라 초점을 받지 못한다(RefreshingResults) — 풀리면 다시 판정한다.
+      const busy = root.closest('[inert]');
+      // 창 닫힘과 달리 여기서는 키보드로 다른 곳에 간 것도 그만둘 까닭이다(Radix 초점 복귀가 끼지 않는다).
+      if (busy) return waitWhile(() => busy.isConnected && busy.hasAttribute('inert'), 'inert', restore, ['pointerdown', 'focusin']);
       if (!focusIfVisible(root.querySelector<HTMLElement>('[data-testid="issue-select-all"]'))) {
-        const checkbox = Array.from(root.querySelectorAll<HTMLElement>('[data-testid^="select-issue-"]')).find(
-          (el) => pickedRef.current.has(Number(el.dataset.testid?.slice('select-issue-'.length))) && focusIfVisible(el),
-        );
+        // 화면에 보이는 골랐던 행을 먼저, 없으면 가장 가까운 행 — 보던 자리를 잃지 않게.
+        const checkbox = Array.from(root.querySelectorAll<HTMLElement>('[data-testid^="select-issue-"]'))
+          .filter((el) => pickedRef.current.has(Number(el.dataset.testid?.slice('select-issue-'.length))))
+          .map((el) => ({ el, distance: distanceFromView(el) }))
+          .sort((a, b) => a.distance - b.distance)
+          .find(({ el }) => focusIfVisible(el))?.el;
         if (checkbox) {
           checkbox.scrollIntoView?.({ block: 'nearest' });
           watchRow(checkbox, []);
@@ -104,7 +135,7 @@ export function useBulkBarFocusReturn(listRoot: HTMLElement | null, selected: Re
       }
       watchUser();
     },
-    [release, watchUser, watchRow],
+    [release, watchUser, watchRow, waitWhile],
   );
 
   // 목록 영역이 바뀌면(표 → 빈 상태) 기다리던 판정·옮긴 초점을 새 영역에서 다시 본다.
@@ -136,12 +167,26 @@ export function useBulkBarFocusReturn(listRoot: HTMLElement | null, selected: Re
         },
         { capture: true, signal: listeners.signal },
       );
-      for (const type of ['pointerdown', 'keydown']) {
-        document.addEventListener(type, (e) => (pointerRef.current = e.type === 'pointerdown'), {
-          capture: true,
-          signal: listeners.signal,
-        });
-      }
+      document.addEventListener(
+        'pointerdown',
+        (e) => {
+          pointerRef.current = true;
+          // 바와 바가 연 창 밖을 눌렀으면 더는 바의 초점이 아니다 — 뒤이어 키를 눌러도 끌어오지 않는다.
+          const target = e.target as Element;
+          if (!bar?.contains(target) && target.closest(BAR_OVERLAY) == null) ownedRef.current = false;
+        },
+        { capture: true, signal: listeners.signal },
+      );
+      document.addEventListener(
+        'keydown',
+        () => {
+          pointerRef.current = false;
+          // 밖을 눌러도 초점이 바에 남는 때(터치 스크롤·스크롤바 끌기)가 있다 — 키를 누른 순간 바에 있으면 다시 바의 초점이다.
+          const active = document.activeElement;
+          if (bar?.contains(active) || active?.closest(BAR_OVERLAY)) ownedRef.current = true;
+        },
+        { capture: true, signal: listeners.signal },
+      );
       return () => {
         listeners.abort();
         barRef.current = null;
