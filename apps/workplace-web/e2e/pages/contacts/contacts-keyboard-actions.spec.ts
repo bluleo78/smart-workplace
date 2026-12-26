@@ -5,7 +5,7 @@
 import type { Page } from '@playwright/test'
 
 import { external, page as makePage } from '../../factories/contacts.factory'
-import { personalDetail, personalNode, tree } from '../../factories/userGroups.factory'
+import { personalDetail, personalNode, sharedDetail, sharedNode, tree } from '../../factories/userGroups.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { trackRequests } from '../../fixtures/requests'
 
@@ -219,4 +219,120 @@ test('외부 연락처 중복 경고에서 「그래도 추가」가 실패해�
   await expect(warning).toBeHidden()
   await expect(page.getByTestId('external-contact-dialog')).toBeVisible()
   await expect(page.getByTestId('c-save')).toBeFocused()
+})
+
+// WP-3668 — 조직 구성원의 왕관(리더 지정·해제) 단추. 처리 중에 disabled 로 끄면 초점이 body 로 빠진다(jsdom 은 재현하지 못한다).
+const ORG_MEMBERS = [
+  { id: 3, name: '박리더' },
+  { id: 2, name: '이개발' },
+  { id: 4, name: '김하늘' },
+]
+
+/**
+ * 개발본부(10) 스텁 — 처음 리더는 박리더(3). 상세는 서버처럼 리더를 앞에 정렬해 준다.
+ * 리더 지정·해제 응답은 release() 를 부를 때까지 붙잡는다. failFirst 면 첫 요청은 500 이다.
+ */
+async function stubOrg(page: Page, { failFirst = false } = {}) {
+  const leaders = new Set([3])
+  const held: (() => void)[] = []
+  let shouldFail = failFirst
+  const detail = () =>
+    sharedDetail({
+      members: ORG_MEMBERS.map((m) => ({
+        targetType: 'MEMBER' as const, targetId: m.id, name: m.name, email: null, title: null, organization: null, leader: leaders.has(m.id),
+      })).sort((a, b) => Number(b.leader) - Number(a.leader)),
+    })
+  await stub(page)
+  await page.route((u) => u.pathname === '/api/v1/user-groups', (r) =>
+    r.request().method() === 'GET' ? r.fulfill(json(tree({ shared: [sharedNode()] }))) : r.fallback())
+  await page.route((u) => u.pathname === '/api/v1/user-groups/10', (r) =>
+    r.request().method() === 'GET' ? r.fulfill(json(detail())) : r.fallback())
+  await page.route((u) => /^\/api\/v1\/user-groups\/10\/leaders\/\d+$/.test(u.pathname), async (r) => {
+    await new Promise<void>((resolve) => held.push(resolve))
+    if (shouldFail) {
+      shouldFail = false
+      return r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ status: 500, message: '서버 오류' }) })
+    }
+    const id = Number(new URL(r.request().url()).pathname.split('/').pop())
+    if (r.request().method() === 'PUT') leaders.add(id)
+    else leaders.delete(id)
+    return r.fulfill(json(detail()))
+  })
+  return {
+    /** 요청이 도착하기를 기다렸다가 응답을 풀어 준다. */
+    release: async () => {
+      await expect.poll(() => held.length).toBeGreaterThan(0)
+      held.shift()!()
+    },
+  }
+}
+
+test('조직 구성원 — 키보드로 리더를 지정·해제해도 초점이 같은 왕관 단추에 남는다', { tag: '@input' }, async ({ adminPage: page }) => {
+  const org = await stubOrg(page)
+  const puts = trackRequests(page, 'PUT', '/api/v1/user-groups/10/leaders/4')
+  const deletes = trackRequests(page, 'DELETE', '/api/v1/user-groups/10/leaders/4')
+  await page.goto('/contacts?group=10')
+  const crown = page.getByTestId('group-member-leader-toggle-4')
+  const rows = page.getByTestId(/^group-member-MEMBER-\d+$/)
+  await expect(rows.nth(2)).toHaveAttribute('data-testid', 'group-member-MEMBER-4')
+
+  await crown.focus()
+  await page.keyboard.press('Enter')
+  await expect(crown).toHaveAttribute('aria-busy', 'true')
+  await expect(crown).toHaveAttribute('aria-disabled', 'true')
+  await expect(crown).toBeFocused()
+
+  // 지정 — 행이 리더 자리(이개발 위)로 옮겨져도 초점은 같은 사람의 단추에 있다.
+  await org.release()
+  await expect(crown).toHaveAccessibleName('김하늘 리더 해제')
+  await expect(rows.nth(1)).toHaveAttribute('data-testid', 'group-member-MEMBER-4')
+  await expect(crown).toBeFocused()
+
+  // 해제 — 행이 다시 내려간다.
+  await page.keyboard.press('Enter')
+  await org.release()
+  await expect(crown).toHaveAccessibleName('김하늘 리더로 지정')
+  await expect(rows.nth(2)).toHaveAttribute('data-testid', 'group-member-MEMBER-4')
+  await expect(crown).toBeFocused()
+  expect(puts.count()).toBe(1)
+  expect(deletes.count()).toBe(1)
+})
+
+test('조직 구성원 — 리더 지정이 실패해도 초점이 왕관 단추에 남고 다시 누를 수 있다', { tag: '@input' }, async ({ adminPage: page }) => {
+  const org = await stubOrg(page, { failFirst: true })
+  await page.goto('/contacts?group=10')
+  const crown = page.getByTestId('group-member-leader-toggle-4')
+
+  await crown.focus()
+  await page.keyboard.press('Enter')
+  await expect(crown).toHaveAttribute('aria-disabled', 'true')
+  await org.release()
+  await expect(page.getByText('서버 오류')).toBeVisible()
+  await expect(crown).not.toHaveAttribute('aria-disabled')
+  await expect(crown).toBeFocused()
+
+  await page.keyboard.press('Enter')
+  await org.release()
+  await expect(crown).toHaveAccessibleName('김하늘 리더 해제')
+})
+
+test('조직 구성원 — 왕관 단추에서 Enter 를 누르고 있어도 한 번만 처리한다', { tag: '@input' }, async ({ adminPage: page }) => {
+  const org = await stubOrg(page)
+  const writes = trackRequests(page, 'ANY', /^\/api\/v1\/user-groups\/10\/leaders\//)
+  await page.goto('/contacts?group=10')
+  const crown = page.getByTestId('group-member-leader-toggle-4')
+
+  await crown.focus()
+  // 누른 채 down 을 되풀이하면 반복 입력(repeat)이 된다.
+  for (let i = 0; i < 4; i++) await page.keyboard.down('Enter')
+  await org.release()
+  await expect(crown).toHaveAccessibleName('김하늘 리더 해제')
+  // 처리가 끝나 잠금이 풀린 뒤의 반복 입력도 해제로 이어지지 않는다.
+  await expect(crown).not.toHaveAttribute('aria-disabled')
+  for (let i = 0; i < 4; i++) await page.keyboard.down('Enter')
+  await page.keyboard.up('Enter')
+
+  await expect(crown).toBeFocused()
+  await expect(crown).not.toHaveAttribute('aria-disabled')
+  expect(writes.requests().map((r) => r.method())).toEqual(['PUT'])
 })

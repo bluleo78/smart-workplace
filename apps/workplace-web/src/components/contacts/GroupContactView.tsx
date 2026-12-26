@@ -9,6 +9,7 @@ import { useGroupMemberSearch } from '@/hooks/queries/useGroupMemberSearch'
 import { useUserGroupDetail } from '@/hooks/queries/useUserGroupDetail'
 import { useSetGroupLeader } from '@/hooks/queries/useUserGroupMutations'
 import { useAuth } from '@/hooks/useAuth'
+import { BUSY_AMBER_ICON_CLASS, BUSY_GHOST_ICON_CLASS, BUSY_ICON_CLASS, preventHeldEnter } from '@/lib/busyControl'
 import { failedWithoutData, useNotFoundWithoutData } from '@/lib/queryFailure'
 import { SELECTED_SURFACE_CLASS } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
@@ -171,9 +172,27 @@ export function GroupContactView({ groupId, selected, onSelect, search = '', onS
                     aria-label={m.leader ? `${m.name} 리더 해제` : `${m.name} 리더로 지정`}
                     title={m.leader ? '리더 해제' : '리더로 지정'}
                     aria-pressed={!!m.leader}
-                    disabled={setLeader.isPending}
-                    onClick={() => setLeader.mutate({ id: groupId, userId: m.targetId, leader: !m.leader })}
-                    className={cn('mr-2 shrink-0', m.leader ? 'text-amber-600' : 'text-muted-foreground')}
+                    // 처리 중에도 disabled 를 쓰지 않는다 — 누른 단추의 초점이 body 로 빠진다(WP-3668). 알리기만 하고 누름은 직접 막는다.
+                    aria-disabled={setLeader.isPending || undefined}
+                    aria-busy={
+                      (setLeader.isPending && setLeader.variables.id === groupId && setLeader.variables.userId === m.targetId) || undefined
+                    }
+                    // 초점이 남으므로, 누르고 있는 Enter 의 반복 입력이 지정·해제를 되풀이하지 않게 막는다.
+                    onKeyDown={preventHeldEnter}
+                    onClick={() => {
+                      if (setLeader.isPending) return
+                      setLeader.mutate({ id: groupId, userId: m.targetId, leader: !m.leader })
+                    }}
+                    className={cn(
+                      'mr-2 shrink-0',
+                      m.leader ? 'text-amber-600' : 'text-muted-foreground',
+                      // 옅게 하되 리더의 호박색은 지킨다 — 회색이 되면 처리하는 동안 다른 리더까지 해제된 것처럼 보인다.
+                      setLeader.isPending && [
+                        'cursor-progress',
+                        BUSY_GHOST_ICON_CLASS,
+                        m.leader ? BUSY_AMBER_ICON_CLASS : BUSY_ICON_CLASS,
+                      ],
+                    )}
                   >
                     <Crown className="h-4 w-4" />
                   </Button>
