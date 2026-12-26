@@ -4,12 +4,15 @@
 // 받아 둔 행이 비거나 첫 쪽이 비어도 다음 쪽이 남으면 빈 상태가 아니고 다음 쪽 행이 이어 보이는 경우를 본다.
 import type { QueryClient } from '@tanstack/react-query'
 import { act, screen, waitFor, within } from '@testing-library/react'
-import { delay, http, HttpResponse } from 'msw'
+import { delay, http, HttpResponse, type RequestHandler } from 'msw'
 import { afterEach, describe, expect, onTestFinished, test } from 'vitest'
 
+import { wikiKeys } from '@/hooks/queries/wikiKeys'
+import { expectHeldEnterIgnored } from '@/test/dialogSubmit'
 import { controlIntersection } from '@/test/kits/layout'
 import { wikiSpace, wikiSpacesHandler } from '@/test/kits/wiki/wikiSpaces'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
+import { nextFrames } from '@/test/nextFrames'
 import { renderScreen } from '@/test/renderScreen'
 import type { WikiStarredItem } from '@/types/wiki'
 
@@ -484,5 +487,145 @@ describe('노트 즐겨찾기 화면 — 실패 뒤 다시 시도하는 동안 �
     expect(await screen.findByText('불러오는 중…')).toBeInTheDocument()
     await act(async () => { release() })
     expect(await screen.findByTestId('wiki-starred-empty')).toBeInTheDocument()
+  })
+})
+
+// WP-3666: 별을 빼면 그 행이 바로 사라진다 — 키보드 초점이 body 로 떨어지지 않고 이웃 행의 제목 링크(별이 아니다)로 간다.
+describe('노트 즐겨찾기 화면 — 별을 뺀 뒤 초점(WP-3666)', () => {
+  const rowStar = (id: number) => within(screen.getByTestId(`wiki-starred-row-${id}`)).getByTestId('wiki-star-button')
+  const rowLink = (id: number) => within(screen.getByTestId(`wiki-starred-row-${id}`)).getByRole('link')
+  const rowGone = (id: number) => waitFor(() => expect(screen.queryByTestId(`wiki-starred-row-${id}`)).not.toBeInTheDocument())
+  const editable = [wikiSpace(2, 'PERSONAL', 'OWNER')]
+  const readonly = [wikiSpace(4, 'TEAM', 'VIEWER')]
+
+  /** id 집합이 와 별이 켜진 뒤 초점을 두고 Enter — 키보드로 뺀다. */
+  async function unstarByKeyboard(user: ReturnType<typeof renderScreen>['user'], id: number) {
+    await screen.findByTestId(`wiki-starred-row-${id}`)
+    await waitFor(() => expect(rowStar(id)).toHaveAttribute('aria-pressed', 'true'))
+    act(() => rowStar(id).focus())
+    await user.keyboard('{Enter}')
+  }
+
+  /** 상태를 기억하는 서버로 그린다. 공간 목록은 실제 화면(노트 틀)처럼 미리 받아 두어 빈 안내 단추가 도중에 바뀌지 않게 한다. */
+  function renderStarred(ids: number[], spaces = editable, extra: RequestHandler[] = []) {
+    const { handlers } = statefulStarServer(ids)
+    const view = renderScreen(<WikiStarredView />, { path: '/wiki/starred', handlers: [...extra, wikiSpacesHandler(spaces), ...handlers] })
+    act(() => {
+      view.queryClient.setQueryData(wikiKeys.spaces(), spaces)
+    })
+    return view
+  }
+
+  test('가운데 행을 빼면 다음 행의 제목 링크로 간다 (WP-3666)', async () => {
+    const { user } = renderStarred([1, 2, 3])
+    await unstarByKeyboard(user, 2)
+    await rowGone(2)
+    await waitFor(() => expect(rowLink(3)).toHaveFocus())
+  })
+
+  test('끝 행을 빼면 앞 행의 제목 링크로 간다 (WP-3666)', async () => {
+    const { user } = renderStarred([1, 2, 3])
+    await unstarByKeyboard(user, 3)
+    await rowGone(3)
+    await waitFor(() => expect(rowLink(2)).toHaveFocus())
+  })
+
+  test('하나뿐인 행을 빼면 빈 안내의 「새 페이지 만들기」로 간다 (WP-3666)', async () => {
+    const { user } = renderStarred([1])
+    await unstarByKeyboard(user, 1)
+    await waitFor(() => expect(screen.getByTestId('wiki-starred-empty-create')).toHaveFocus())
+  })
+
+  test('편집할 공간이 없으면 「노트로 가기」로 가고, 누르고 있던 Enter 는 무시한다 (WP-3666)', async () => {
+    const { user } = renderStarred([1], readonly)
+    await unstarByKeyboard(user, 1)
+    await waitFor(() => expect(screen.getByTestId('wiki-starred-empty-go-notes')).toHaveFocus())
+    expectHeldEnterIgnored(screen.getByTestId('wiki-starred-empty-go-notes'))
+  })
+
+  test('행의 제목 링크는 누르고 있던 Enter 를 무시한다 (WP-3666)', async () => {
+    renderStarred([1])
+    await screen.findByTestId('wiki-starred-row-1')
+    expectHeldEnterIgnored(rowLink(1))
+  })
+
+  test('빼기가 실패하면 돌아온 행의 제목 링크로 간다 (WP-3666)', async () => {
+    const { promise, release } = gate()
+    onTestFinished(release)
+    const { user } = renderStarred([1], editable, [
+      http.delete('/api/v1/wiki/pages/:id/star', async () => {
+        await promise
+        return HttpResponse.json({ message: 'x' }, { status: 500 })
+      }),
+    ])
+    await unstarByKeyboard(user, 1)
+    await waitFor(() => expect(screen.getByTestId('wiki-starred-empty-create')).toHaveFocus())
+    await act(async () => release())
+    await waitFor(() => expect(rowLink(1)).toHaveFocus())
+  })
+
+  test('첫 쪽의 행을 다 빼고 다음 쪽이 남으면 다음 쪽 행이 온 뒤 그 링크로 간다 (WP-3666)', async () => {
+    const io = controlIntersection()
+    let removed = false
+    const { user } = renderScreen(<WikiStarredView />, {
+      path: '/wiki/starred',
+      handlers: [
+        http.get('/api/v1/wiki/starred', ({ request }) => {
+          const cursor = new URL(request.url).searchParams.get('cursor')
+          return HttpResponse.json(cursor ? { items: [item(5)], nextCursor: null } : { items: removed ? [] : [item(1)], nextCursor: 'c2' })
+        }),
+        http.get('/api/v1/wiki/starred/ids', () => HttpResponse.json({ pageIds: removed ? [5] : [1, 5] })),
+        http.delete('/api/v1/wiki/pages/:id/star', () => {
+          removed = true
+          return new HttpResponse(null, { status: 204 })
+        }),
+      ],
+    })
+    await unstarByKeyboard(user, 1)
+    await rowGone(1)
+    await io.setUntil(() => expect(screen.getByTestId('wiki-starred-row-5')).toBeInTheDocument())
+    await waitFor(() => expect(rowLink(5)).toHaveFocus())
+  })
+
+  test('행이 빠지기 전에 다른 곳으로 옮겼으면 초점을 빼앗지 않는다 (WP-3666)', async () => {
+    const { handlers } = statefulStarServer([1, 2])
+    renderScreen(
+      <>
+        <WikiStarredView />
+        <button type="button">바깥 단추</button>
+      </>,
+      { path: '/wiki/starred', handlers },
+    )
+    await screen.findByTestId('wiki-starred-row-1')
+    await waitFor(() => expect(rowStar(1)).toHaveAttribute('aria-pressed', 'true'))
+    const star = rowStar(1)
+    const outside = screen.getByRole('button', { name: '바깥 단추' })
+    act(() => star.focus())
+    act(() => {
+      star.click()
+      outside.focus()
+    })
+    await rowGone(1)
+    // 늦게 도는 초점 옮김이 있었다면 끝났을 만큼 기다린 뒤 본다.
+    await nextFrames()
+    expect(outside).toHaveFocus()
+  })
+
+  test('빈 곳을 눌러 초점이 떠난 뒤 다시 받기로 행이 빠지면 끌어오지 않는다 (WP-3666)', async () => {
+    const { queryClient } = renderStarred([1, 2])
+    await screen.findByTestId('wiki-starred-row-1')
+    act(() => rowLink(1).focus())
+    // 떠났는지는 훅이 마이크로태스크 뒤에 본다.
+    await act(async () => rowLink(1).blur())
+    expect(document.body).toHaveFocus()
+    // 다른 기기에서 별을 뺀 것처럼 캐시의 목록만 바꾼다.
+    act(() => {
+      queryClient.setQueryData<{ pages: { items: WikiStarredItem[]; nextCursor: string | null }[]; pageParams: unknown[] }>(wikiKeys.starred(), (old) =>
+        old && { ...old, pages: old.pages.map((p) => ({ ...p, items: p.items.filter((it) => it.pageId !== 1) })) },
+      )
+    })
+    await rowGone(1)
+    await nextFrames()
+    expect(document.body).toHaveFocus()
   })
 })

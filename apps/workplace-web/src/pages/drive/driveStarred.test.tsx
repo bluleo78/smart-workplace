@@ -2,14 +2,17 @@
 // 드라이브 「별표」(WP-1698) — 화면 컴포넌트 테스트(renderScreen).
 // 「별표」 목록(행 칸·빈 화면·더 불러오기), 별표 빼기 토스트와 되돌리기(여러 행을 연달아 빼도 각자 맞는 항목), 폴더 클릭 이동 주소·파일 클릭 보기 창,
 // 행 ⋯ 메뉴(위치 열기·링크 복사·빼기), 사이드바 입구 순서, 공간 화면 행 메뉴 「별표」/「별표 빼기」와 이름 옆 별, 보기 창 별표 단추를 본다.
+// 별표를 뺀 뒤 키보드 초점이 이웃 행·빈 안내로 이어지는지(WP-3666)도 본다.
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse, type RequestHandler } from 'msw'
-import { describe, expect, test, vi } from 'vitest'
+import { describe, expect, onTestFinished, test, vi } from 'vitest'
 
 import { DriveSidebar } from '@/components/drive/DriveSidebar'
 import { LIST_PAUSED_LABEL } from '@/hooks/useNextPageRequest'
+import { expectHeldEnterIgnored } from '@/test/dialogSubmit'
 import { API, driveBaseHandlers, fileSideHandlers, renderDrivePage } from '@/test/kits/drive/testkit-b6'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
+import { nextFrames } from '@/test/nextFrames'
 import { controlOnline, pausedStatuses } from '@/test/offline'
 import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
 import { renderScreen } from '@/test/renderScreen'
@@ -624,5 +627,144 @@ describe('연결이 끊긴 채 열기(WP-3513)', () => {
     expect(await screen.findByTestId('drive-starred-row-file-70')).toBeInTheDocument()
     expect(screen.queryByTestId('drive-starred-error')).toBeNull()
     expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(0)
+  })
+})
+
+// WP-3666: 별을 빼면 그 행이 바로 사라진다 — 키보드 초점이 body 로 떨어지지 않고 이웃 행의 이름 단추(별이 아니다)로 간다.
+describe('별표를 뺀 뒤 초점(WP-3666)', () => {
+  const nameButton = (key: string) => screen.getByTestId(`drive-starred-open-${key}`)
+  const rowStar = (key: string) => screen.getByTestId(`drive-starred-star-${key}`)
+  const rowGone = (key: string) => waitFor(() => expect(screen.queryByTestId(`drive-starred-row-${key}`)).not.toBeInTheDocument())
+  const viewerHandlers = [
+    http.get(`${API}/files/70/content`, () => new HttpResponse('본문', { headers: { 'Content-Type': 'text/plain' } })),
+    ...fileSideHandlers(70),
+  ]
+
+  function renderStarred(items: DriveStarredItem[], extra: RequestHandler[] = []) {
+    const { handlers } = starredServer(items)
+    return renderScreen(<DriveStarredView />, { path: '/drive/starred', handlers: [...extra, ...handlers] })
+  }
+
+  /** 별 단추에 초점을 두고 Enter — 키보드로 뺀다. */
+  async function unstarByKeyboard(user: ReturnType<typeof renderScreen>['user'], key: string) {
+    await screen.findByTestId(`drive-starred-row-${key}`)
+    act(() => rowStar(key).focus())
+    await user.keyboard('{Enter}')
+  }
+
+  test('가운데 행을 빼면 다음 행의 이름 단추로 간다 (WP-3666)', async () => {
+    const { user } = renderStarred([fileItem, folderItem, otherFile])
+    await unstarByKeyboard(user, 'folder-12')
+    await rowGone('folder-12')
+    await waitFor(() => expect(nameButton('file-71')).toHaveFocus())
+  })
+
+  test('끝 행을 빼면 앞 행의 이름 단추로 간다 (WP-3666)', async () => {
+    const { user } = renderStarred([fileItem, folderItem, otherFile])
+    await unstarByKeyboard(user, 'file-71')
+    await rowGone('file-71')
+    await waitFor(() => expect(nameButton('folder-12')).toHaveFocus())
+  })
+
+  test('하나뿐인 행을 빼면 빈 안내로 간다 (WP-3666)', async () => {
+    const { user } = renderStarred([fileItem])
+    await unstarByKeyboard(user, 'file-70')
+    await waitFor(() => expect(screen.getByTestId('drive-starred-empty')).toHaveFocus())
+  })
+
+  test('빼기가 실패하면 빈 안내에서 돌아온 행의 이름 단추로 간다 (WP-3666)', async () => {
+    const { promise, release } = gate()
+    onTestFinished(release)
+    const { user } = renderStarred(
+      [fileItem],
+      [
+        http.delete(`${API}/stars`, async () => {
+          await promise
+          return new HttpResponse(null, { status: 500 })
+        }),
+      ],
+    )
+    await unstarByKeyboard(user, 'file-70')
+    await waitFor(() => expect(screen.getByTestId('drive-starred-empty')).toHaveFocus())
+    await act(async () => release())
+    await waitFor(() => expect(nameButton('file-70')).toHaveFocus())
+  })
+
+  test('⋯ 메뉴 「별표 빼기」를 키보드로 골라도 다음 행의 이름 단추로 간다 (WP-3666)', async () => {
+    const { user } = renderStarred([fileItem, folderItem, otherFile])
+    await screen.findByTestId('drive-starred-row-folder-12')
+    act(() => screen.getByTestId('drive-starred-menu-folder-12').focus())
+    await user.keyboard('{Enter}')
+    await screen.findByRole('menu')
+    await user.keyboard('{End}')
+    expect(screen.getByRole('menuitem', { name: '별표 빼기' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    await rowGone('folder-12')
+    await waitFor(() => expect(nameButton('file-71')).toHaveFocus())
+  })
+
+  /** 파일 70 의 이름 단추에서 Enter — 키보드로 보기 창을 연다. */
+  async function openViewer(user: ReturnType<typeof renderScreen>['user']) {
+    await screen.findByTestId('drive-starred-row-file-70')
+    act(() => nameButton('file-70').focus())
+    await user.keyboard('{Enter}')
+    return screen.findByRole('dialog')
+  }
+
+  /** Escape 로 보기 창을 닫는다. */
+  async function closeViewer(user: ReturnType<typeof renderScreen>['user']) {
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  }
+
+  test.each([
+    { name: '다음 행의 이름 단추로', items: [folderItem, fileItem, otherFile], target: 'drive-starred-open-file-71' },
+    { name: '하나뿐이었으면 빈 안내로', items: [fileItem], target: 'drive-starred-empty' },
+  ])('보기 창에서 별표를 빼고 Escape 로 닫으면 $name 간다 (WP-3666)', async ({ items, target }) => {
+    const { user } = renderStarred(items, viewerHandlers)
+    const dialog = await openViewer(user)
+    act(() => within(dialog).getByTestId('viewer-star').focus())
+    await user.keyboard('{Enter}')
+    await rowGone('file-70')
+    // 닫기 전에는 초점이 창 안에 남는다 — 뒤 목록이 끌어가지 않는다.
+    expect(dialog).toContainElement(document.activeElement as HTMLElement)
+    await closeViewer(user)
+    await waitFor(() => expect(screen.getByTestId(target)).toHaveFocus())
+  })
+
+  test('보기 창을 별표를 빼지 않고 닫으면 연 행의 이름 단추로 돌아간다 (WP-3666)', async () => {
+    const { user } = renderStarred([folderItem, fileItem, otherFile], viewerHandlers)
+    await openViewer(user)
+    await closeViewer(user)
+    await waitFor(() => expect(nameButton('file-70')).toHaveFocus())
+  })
+
+  test('행이 빠지기 전에 다른 곳으로 옮겼으면 초점을 빼앗지 않는다 (WP-3666)', async () => {
+    const { handlers } = starredServer([fileItem, otherFile])
+    renderScreen(
+      <>
+        <DriveStarredView />
+        <button type="button">바깥 단추</button>
+      </>,
+      { path: '/drive/starred', handlers },
+    )
+    await screen.findByTestId('drive-starred-row-file-70')
+    const star = rowStar('file-70')
+    const outside = screen.getByRole('button', { name: '바깥 단추' })
+    act(() => star.focus())
+    act(() => {
+      star.click()
+      outside.focus()
+    })
+    await rowGone('file-70')
+    // 늦게 도는 초점 옮김이 있었다면 끝났을 만큼 기다린 뒤 본다.
+    await nextFrames()
+    expect(outside).toHaveFocus()
+  })
+
+  test('행의 이름 단추는 누르고 있던 Enter 를 무시한다 (WP-3666)', async () => {
+    renderStarred([fileItem])
+    await screen.findByTestId('drive-starred-row-file-70')
+    expectHeldEnterIgnored(nameButton('file-70'))
   })
 })
