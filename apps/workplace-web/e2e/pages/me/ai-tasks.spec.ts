@@ -633,3 +633,56 @@ test('행이 300개면 화면 근처만 그리고, 중간에서도 화면이 행
   await expect(more).toBeFocused()
   expect(await scroll()).toBe(before)
 })
+
+// 긴 이슈 키(WP-3679) — ID 열이 고정 72px 이면 9자 이상 키가 두 줄로 꺾이고 제목 칸의 유형 아이콘을 덮는다. 줄 수·겹침은 브라우저만 잰다.
+const LONG_KEY_ROWS = [['WP', 1], ['PERF', 1495], ['PLATFORM', 1440], ['PERFORMANC', 12345]].map(([projectKey, number], i) =>
+  createIssue({
+    id: 700 + i, projectKey: String(projectKey), number: Number(number), title: '긴 이슈 키 옆에서도 제목이 남아 있어야 하는 작업',
+    status: 'IN_PROGRESS', assignees: [agent], agentWork: [createAgentWork()],
+  }),
+)
+
+for (const width of [1024, 1280, 1440]) {
+  test(`이슈 키가 길어도 한 줄로 보이고 제목 칸을 덮지 않는다 @${width}`, { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await setup(page, LONG_KEY_ROWS)
+    await page.goto('/me/ai-tasks')
+    for (const issue of LONG_KEY_ROWS) {
+      const cells = page.getByTestId(`ai-row-${issue.id}`).locator('td')
+      await expect(cells.nth(2)).toHaveText(`${issue.projectKey}-${issue.number}`)
+      // 키 글자가 실제로 그려진 자리 — 칸 상자가 아니라 글자를 재야 넘침이 보인다.
+      const key = await cells.nth(2).evaluate((el) => {
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        const rects = [...range.getClientRects()]
+        return { lines: new Set(rects.map((r) => Math.round(r.top))).size, right: Math.max(...rects.map((r) => r.right)) }
+      })
+      expect(key.lines, `${issue.projectKey} 줄 수`).toBe(1)
+      // 제목 칸 내용의 왼쪽 끝은 맨 앞 유형 아이콘이다.
+      const content = (await cells.nth(3).locator(':scope > div > div > :first-child').boundingBox())!
+      expect(key.right + 4, `${issue.projectKey} 겹침`).toBeLessThanOrEqual(content.x)
+      // 링크 상자는 min-w(96px)라 늘 96 이상이다 — 자르는 줄(overflow-hidden) 안에 다 들어 있어야 제목이 실제로 보인다.
+      const link = (await cells.nth(3).getByRole('link').boundingBox())!
+      const line = (await cells.nth(3).locator(':scope > div > div').boundingBox())!
+      expect(link.x + link.width, `${issue.projectKey} 제목 잘림`).toBeLessThanOrEqual(line.x + line.width + 0.5)
+    }
+  })
+}
+
+// 표가 최소 폭보다 좁은 자리(앱 레일을 펼친 1024 등) — 긴 키가 늘린 몫을 표 최소 폭에 더해야 제목 칸이 최소 몫(11rem = 176px)을 지킨다.
+test('긴 이슈 키가 있어도 좁은 자리에서 제목 칸이 176px 아래로 줄지 않는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 })
+  await setup(page, LONG_KEY_ROWS)
+  await page.goto('/me/ai-tasks')
+  await page.getByTestId('ai-tasks-table').evaluate((el) => { el.style.width = '40rem' })
+  const title = page.getByTestId('ai-row-703').locator('td').nth(3)
+  await expect.poll(async () => Math.round((await title.boundingBox())!.width)).toBe(176)
+})
+
+test('짧은 키만 있으면 ID 열은 72px 그대로다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await setup(page)
+  await page.goto('/me/ai-tasks')
+  await expect(page.getByTestId('ai-row-412')).toBeVisible()
+  const th = page.getByTestId('ai-tasks-table').getByRole('columnheader', { name: 'ID', exact: true })
+  expect(Math.abs((await th.boundingBox())!.width - 72)).toBeLessThanOrEqual(1)
+})
