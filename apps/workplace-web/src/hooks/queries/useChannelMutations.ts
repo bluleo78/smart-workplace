@@ -95,14 +95,23 @@ export function useLeaveChannel({ awaitRefetch = true }: { awaitRefetch?: boolea
         throw e;
       }
     },
-    onSuccess: (_data, channelId) => {
+    onSuccess: async (_data, channelId) => {
+      // 나가기 전에 보낸 상세 요청이 늦게 와 아래에서 고친 비구성원 표시를 되돌리지 않게 먼저 끊는다(되돌리기가 끝난 뒤 고치도록 기다린다).
+      await qc.cancelQueries({ queryKey: messagingKeys.detail(channelId), exact: true });
       // 그룹 DM 나가기도 이 훅을 쓴다 — DM 목록·안 읽음 요약도 다시 받는다. 이 둘은 기다리지 않는다(위 awaitRefetch 설명과 같은 이유).
       qc.invalidateQueries({ queryKey: messagingKeys.dms() });
       qc.invalidateQueries({ queryKey: ['messaging-summary'], exact: true });
-      // 나간 대화의 상세는 낡음 표시만 한다(WP-3635) — 곧 떠날 화면에서 다시 받을 필요는 없고, 다시 열면 비멤버로 새로 받아야 한다.
+      // 나간 대화의 상세는 비구성원으로 고친다(WP-3635) — 공개 채널을 곧바로 다시 열어도 옛 대화·입력창이 잠깐 비치지 않게.
+      // 낡음 표시는 고친 뒤에 한다(setQueryData 가 지운다) — 곧 떠날 화면에서 다시 받을 필요는 없고, 다시 열면 새로 받아야 한다.
+      qc.setQueryData<ChannelResponse>(messagingKeys.detail(channelId), (c) =>
+        c?.member ? { ...c, member: false, role: null } : c,
+      );
       qc.invalidateQueries({ queryKey: messagingKeys.detail(channelId), refetchType: 'none' });
+      // 구성원 목록·탐색 결과에도 내가 남아 있지 않게 낡음 표시한다(참여와 같은 범위).
+      qc.invalidateQueries({ queryKey: messagingKeys.members(channelId), refetchType: 'none' });
+      qc.invalidateQueries({ queryKey: messagingKeys.discoverAll(), refetchType: 'none' });
       const channels = qc.invalidateQueries({ queryKey: messagingKeys.channels() });
-      if (awaitRefetch) return channels;
+      if (awaitRefetch) await channels;
     },
     onError: (err) =>
       handleApiError(err, '먼저 소유권을 다른 멤버에게 넘긴 뒤 나갈 수 있습니다'),

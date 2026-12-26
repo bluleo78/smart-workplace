@@ -44,7 +44,7 @@ import { useConversationLinkJump } from '@/hooks/useMessageLinkJump'
 import { onChannelProgress } from '@/hooks/useMessageStream'
 import { useOpenThread } from '@/hooks/useOpenThread'
 import { useReadBaselineDetail } from '@/hooks/useReadBaselineDetail'
-import { focusLost } from '@/hooks/useRestoreFocusOnExit'
+import { focusLostOrDetached } from '@/hooks/useRestoreFocusOnExit'
 import { buildChannelContext } from '@/lib/aiScreenContext/builders/messaging'
 import { shouldAutoShowCatchup } from '@/lib/catchupGate'
 import { catchupWatermark } from '@/lib/catchupWatermark'
@@ -109,9 +109,13 @@ export default function ChannelPage() {
   useDocumentTitle([detail.data && channelHashName(detail.data.name, ' '), '대화'])
   // 구성원이 아닌 공개 채널(WP-3635) — 메시지·입력창 대신 참여 안내를 보이고 조회를 끈다. 보던 중 내보내져도 상세 무효화로 여기에 걸린다.
   // 데이터 유무가 아니라 구성원 여부로 가른다(캐시 비우기는 effect 라 한 번은 옛 메시지가 남는다). DM 은 비공개라 해당 없다.
-  // 스스로 나가는 중이면 뺀다 — /chat 으로 옮기기 전에 상세가 먼저 비구성원으로 바뀌어 안내가 잠깐 비치지 않게.
+  // 스스로 나가는 중에는 구성원이던 마지막 상세로 그린다 — /chat 으로 옮기기 전에 상세가 먼저 비구성원으로 바뀌어도 참여 안내나
+  // 멤버 창의 「채널 참여」가 비치거나 「파일」 단추가 사라지지 않게(DmPage 의 lastDm 과 같은 방식 — 렌더 중 상태 맞추기).
   const departing = useDepartingConversation(channelId)
-  const needsJoin = detail.data != null && canJoinChannel(detail.data) && !departing
+  const [lastJoined, setLastJoined] = useState<ChannelResponse>()
+  if (detail.data?.member && detail.data !== lastJoined) setLastJoined(detail.data)
+  const shown = departing && lastJoined ? lastJoined : detail.data
+  const needsJoin = shown != null && canJoinChannel(shown)
   // 상세를 받기 전에는 메시지를 함께 받는다(구성원의 첫 진입을 늦추지 않는다).
   const messagesQuery = useChannelMessages(channelId, !needsJoin)
   const { data } = messagesQuery
@@ -156,7 +160,7 @@ export default function ChannelPage() {
   // 읽음 기준점 상세 — 평소엔 지금 상세, 방문 중 멤버 창·참여 안내에서 참여했을 때만 참여 직전 상세를 얼린다(WP-2453).
   // watermark = 서버 원본(null 가능: 빈 채널 가입·비멤버) — 구분선 전용. 캐치업은 catchupSince 를 쓴다(WP-256).
   // freezeReadBaseline = 이 화면의 멤버 창이나 참여 안내에서 참여에 성공했을 때 부른다.
-  const { markSource, freeze: freezeReadBaseline } = useReadBaselineDetail(detail.data)
+  const { markSource, freeze: freezeReadBaseline } = useReadBaselineDetail(shown)
   const watermark = markSource?.lastReadMessageId ?? null
   const catchupSince = catchupWatermark(markSource)
   // 진입 시점 최대 메시지 id — 진입 후 도착한 라이브 메시지(내 전송·AI 답글·남의 신규)를 미읽음 경계에서 제외(#491).
@@ -168,13 +172,16 @@ export default function ChannelPage() {
   // 입력창은 늦게 불러오는 데다(ChannelMessageComposer) 휴대폰에서는 키보드가 올라와 쓰지 않는다. 초점이 다른 곳에 있으면 건드리지 않는다.
   const columnRef = useRef<HTMLDivElement>(null)
   // 지금 그린 갈래 — 상세를 받기 전은 null 이라, 채널을 처음 열 때는 초점을 옮기지 않는다.
-  const branch = detail.data ? needsJoin : null
+  const branch = shown ? needsJoin : null
   const shownBranch = useRef(branch)
   useEffect(() => {
     const switched = shownBranch.current != null && shownBranch.current !== branch
     shownBranch.current = branch
-    if (switched && columnRef.current && focusLost()) focusRow(columnRef.current)
+    if (switched && columnRef.current && focusLostOrDetached()) focusRow(columnRef.current)
   }, [branch])
+  const focusColumn = () => {
+    if (columnRef.current) focusRow(columnRef.current)
+  }
 
   // 캐치업 카드 — 진입 시 미읽음을 AI가 요약. 진입-고정 기준점(null→0 해석) + 진입 스냅샷 사용.
   // 자동 임계 게이트용 미읽음 카운트(첫 페이지로 ≥5 판별 충분).
@@ -246,17 +253,17 @@ export default function ChannelPage() {
     return <LoadErrorState title="채널을 불러오지 못했습니다" queries={[detail]} testId="channel-load-error" />
   }
 
-  if (!detail.data) {
+  if (!shown) {
     return <div className="p-4 text-sm text-muted-foreground">불러오는 중…</div>
   }
 
   // DM 은 채널 화면이 아니라 DM 화면에서 연다 — 이름이 없고(null) 헤더·이름 바꾸기·멤버 관리가 채널 전용이다. 스레드 인박스·첨부·드라이브
   // 백링크처럼 채널 주소로 들어온 DM 은 같은 ?thread 와 넘겨받은 state(스레드 루트)를 그대로 들고 DM 화면으로 바꿔 간다(WP-1083).
-  if (detail.data.kind === 'DM') {
-    return <Navigate to={`/chat/dms/${detail.data.id}${location.search}${location.hash}`} replace state={location.state} />
+  if (shown.kind === 'DM') {
+    return <Navigate to={`/chat/dms/${shown.id}${location.search}${location.hash}`} replace state={location.state} />
   }
 
-  const channel = detail.data
+  const channel = shown
   // 빈 채널의 다음 행동 — 없으면(null) 빈 상태에 action 슬롯을 넘기지 않아 빈 여백이 생기지 않는다(WP-1859).
   const emptyAction = channelEmptyAction(channel)
   // 모바일 스레드는 전체폭 상세 — 채널 헤더·채널 컬럼을 함께 숨기고 스레드 자체 헤더(‹)만 보인다(WP-207).
@@ -276,6 +283,7 @@ export default function ChannelPage() {
           setRenameMode('unarchive')
           setRenameOpen(true)
         }}
+        onFilesFocusLost={focusColumn}
         className={cn(hideChannel && 'hidden')}
       />
       <Page.Body padded={false}>

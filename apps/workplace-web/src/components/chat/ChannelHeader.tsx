@@ -3,7 +3,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { ChevronDown, Folder, Lock, Users } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import { messagingApi } from '@/api/messaging'
@@ -44,6 +44,7 @@ export function ChannelHeader({
   onOpenMembers,
   onOpenRename,
   onUnarchiveNameTaken,
+  onFilesFocusLost,
   className,
 }: {
   channel: ChannelResponse
@@ -51,6 +52,8 @@ export function ChannelHeader({
   onOpenRename: () => void
   /** 보관 해제가 같은 이름의 공개 채널 때문에 거절됐을 때 — 새 이름으로 해제하는 대화창을 연다(WP-1084). */
   onUnarchiveNameTaken: () => void
+  /** 파일 드로워가 닫혔는데 초점을 돌려줄 단추가 없을 때(내보내져 「파일」 단추도 사라짐, 주소로 바로 열림) — 화면이 초점 자리를 정한다. */
+  onFilesFocusLost: () => void
   /** 헤더 바 추가 클래스 — 모바일 스레드 전체폭일 때 채널 헤더를 숨기는 용도(채널 컬럼과 함께 가려짐). */
   className?: string
 }) {
@@ -73,7 +76,15 @@ export function ChannelHeader({
   // #76 → 채널 파일 드로워 — 열림 = URL ?files=1(WP-207). 시스템 뒤로가기가 드로워(와 그 안 폴더)부터 닫는다.
   // 닫을 때(콜드 진입) 드로워 안 하위 키(폴더·미리보기·휴지통)도 함께 지운다.
   const filesParam = useHistoryParam('files', { clear: ['filesFolder', 'preview', 'view'] })
-  const filesOpen = filesParam.value === '1'
+  // 채널 파일(연동 드라이브 공간)은 멤버 전용 — 보관된 공개 채널을 읽는 비멤버(WP-621)에겐 버튼을 보이지 않고,
+  // 드로워를 연 채 내보내지면 닫아 참여 안내를 가리지 않는다(WP-3635).
+  const showFiles = channel.member
+  const filesOpen = showFiles && filesParam.value === '1'
+  // 멤버가 아니게 되면 주소의 열림 표시도 지운다 — 남겨 두면 다시 참여하거나 초대된 순간 드로워가 저절로 열려 대화를 가린다(WP-3635).
+  const { value: filesValue, close: closeFiles } = filesParam
+  useEffect(() => {
+    if (!showFiles && filesValue != null) closeFiles()
+  }, [showFiles, filesValue, closeFiles])
   // 연동 공간 보장(POST, 멱등) — 드로워가 열려 있을 때만. 딥링크·새로고침으로 ?files=1 이 남아 있어도 다시 보장한다.
   const filesSpace = useQuery({
     queryKey: ['drive', 'channel-space', channel.id],
@@ -82,8 +93,6 @@ export function ChannelHeader({
     staleTime: Infinity,
   })
   const openFiles = () => filesParam.open('1')
-  // 채널 파일(연동 드라이브 공간)은 멤버 전용 — 보관된 공개 채널을 읽는 비멤버(WP-621)에겐 버튼을 보이지 않는다.
-  const showFiles = channel.member
 
   // 삭제 확인 다이얼로그·파일 드로워 — 데스크톱 헤더 안(기존 위치) 또는 모바일 병합 헤더 옆에 둔다.
   const overlays: ReactNode = (
@@ -122,6 +131,7 @@ export function ChannelHeader({
         failed={filesSpace.isError}
         title={channel.name}
         onClose={filesParam.close}
+        onFocusLost={onFilesFocusLost}
       />
     </>
   )
