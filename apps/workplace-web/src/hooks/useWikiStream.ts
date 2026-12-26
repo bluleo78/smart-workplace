@@ -193,18 +193,20 @@ function pageTitleChanged(qc: QueryClient, p: WikiPagePayload): boolean {
 }
 
 /**
- * 옮긴 페이지의 하위 상세까지 다시 받는다(WP-988) — 다른 스페이스로 옮기면 하위 페이지의 spaceId 도 바뀌는데, 이벤트는 옮긴 루트만 알린다.
- * 하위를 열어 둔 다른 사람의 화면이 낡은 spaceId 로 옛 스페이스 문맥에 남지 않게, 캐시된 트리(트리 무효화 전 — 아직 옛 모양)에서
- * 루트의 서브트리를 찾아 그 상세들을 무효화한다. 다시 받은 상세의 spaceId 가 바뀌면 페이지 화면이 새 주소로 옮긴다.
+ * 옮기거나 지운 페이지의 하위 상세까지 다시 받는다 — 이벤트는 옮긴·지운 루트 하나만 알린다.
+ * 이동(WP-988): 다른 스페이스로 옮기면 하위 페이지의 spaceId 도 바뀐다. 다시 받은 상세의 spaceId 가 바뀌면 페이지 화면이 새 주소로 옮긴다.
+ * 삭제(WP-3636): 하위를 보던 HTML 문서는 다시 받기가 404 면 안내로 바뀐다. 블록 편집기 노트는 화면을 그대로 둔다.
+ * 지운 사람의 화면은 이벤트보다 트리를 먼저 다시 받을 수 있어 useDeletePage 도 부른다.
+ * 캐시된 트리(트리 무효화 전 — 아직 옛 모양)에서 루트의 서브트리를 찾으므로 트리 무효화보다 먼저 불러야 한다.
  */
-function invalidateMovedSubtree(qc: QueryClient, pageId: number) {
-  const moved = new Set<number>();
+export function invalidateSubtreeDetails(qc: QueryClient, pageId: number) {
+  const descendants = new Set<number>();
   for (const [, pages] of qc.getQueriesData<WikiPageSummary[]>({ queryKey: ['wiki', 'tree'] })) {
-    if (pages?.some((x) => x.id === pageId)) subtreeIds(pages, pageId).forEach((id) => moved.add(id));
+    if (pages?.some((x) => x.id === pageId)) subtreeIds(pages, pageId).forEach((id) => descendants.add(id));
   }
-  moved.delete(pageId); // 루트는 아래 공통 무효화가 한다.
-  if (moved.size === 0) return;
-  qc.invalidateQueries({ queryKey: ['wiki', 'page'], predicate: (q) => moved.has(q.queryKey[2] as number) });
+  descendants.delete(pageId); // 루트는 아래 공통 무효화가 한다.
+  if (descendants.size === 0) return;
+  qc.invalidateQueries({ queryKey: ['wiki', 'page'], predicate: (q) => descendants.has(q.queryKey[2] as number) });
 }
 
 /** wiki.page.lock payload(백엔드 WikiSseDispatcher.onHtmlLockChanged) — 바뀐 뒤의 잠금. 풀렸으면 locked=false·holder 없음. */
@@ -250,7 +252,9 @@ export function handleWikiEvent(qc: QueryClient, eventName: string, data: unknow
   const p = data as WikiPagePayload;
   // 제목 변경 판정은 다른 무효화·재조회가 캐시(옛 제목)를 건드리기 전에 계산한다(WP-2687).
   const titleChanged = eventName === 'wiki.page.updated' && pageTitleChanged(qc, p);
-  if (eventName === 'wiki.page.moved' && typeof p?.pageId === 'number') invalidateMovedSubtree(qc, p.pageId);
+  if ((eventName === 'wiki.page.moved' || eventName === 'wiki.page.deleted') && typeof p?.pageId === 'number') {
+    invalidateSubtreeDetails(qc, p.pageId);
+  }
   // 「최근」·「즐겨찾기」 행은 노트의 상위 경로를 함께 싣는다 — 이동으로 그 경로가 바뀌므로 다른 접속자·AI·다른 탭의 열린 목록도 다시 받는다(WP-2685).
   // 내가 옮긴 경우는 useMovePage 가 이미 무효화하지만(self-echo 는 무해), 남이 옮긴 경우는 이 이벤트가 유일한 신호다.
   if (eventName === 'wiki.page.moved') {
@@ -262,13 +266,14 @@ export function handleWikiEvent(qc: QueryClient, eventName: string, data: unknow
     qc.invalidateQueries({ queryKey: wikiKeys.tree(p.spaceId) });
   }
   if (typeof p?.pageId === 'number' && Number.isFinite(p.pageId)) {
-    // 열린 화면(observer 있음)은 아래 무효화로 재조회하고(404), 에디터는 그대로 둔 채 동기화 세션이 삭제됨을 알린다.
+    // 서버의 삭제 이벤트도 지운 노트 하나만 알린다 — 하위 상세는 위 invalidateSubtreeDetails 가 다시 받게 한다(WP-3636).
+    // 열린 화면(observer 있음)은 아래 무효화로 재조회한다(404). HTML 문서는 안내로 바뀌고, 블록 편집기 노트는 화면을 둔 채 동기화 세션이 삭제됨을 알린다.
     if (eventName === 'wiki.page.deleted') {
       dropInactiveWikiPage(qc, p.pageId);
       lastEventTitles.get(qc)?.delete(p.pageId);
     }
     // 열린 단건 페이지 — 제목·AI 사용 이력(aiLastUsedAt)·updatedAt 등 본문 밖 필드를 다시 불러온다.
-    // 삭제면 재조회가 404 지만 열린 에디터는 그대로 둔다(WP-296, wikiPageViewMode) — 삭제됨 안내는 동기화 세션의 종료 상태가 띄운다.
+    // 삭제면 재조회가 404 지만 열린 블록 편집기는 그대로 둔다(WP-296, wikiPageViewMode) — 삭제됨 안내는 동기화 세션의 종료 상태가 띄운다.
     // 본문은 동기화 서버(Yjs)가 에디터에 넣으며 에디터는 page.body 를 읽지 않아(WP-287) 재조회가 편집을 건드리지 않는다.
     // 제목은 에디터의 판정기(wikiTitleSync)가 입력 중 덮어쓰기·늦은 메아리를 거른다.
     qc.invalidateQueries({ queryKey: wikiKeys.page(p.pageId) });

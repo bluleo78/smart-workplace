@@ -8,7 +8,7 @@ import { saveLatestOnly } from '../../lib/saveLatestOnly'
 import { EDIT_LOCKED_REASON, PAGE_EDIT_LOCKED_CODE } from '../../lib/wiki/editLock'
 import type { WikiMovePreview, WikiPageDetail, WikiPageSummary, WikiShareResolved, WikiSpace } from '../../types/wiki'
 import { useAuth } from '../useAuth'
-import { onOwnWikiTitleSaved } from '../useWikiStream'
+import { invalidateSubtreeDetails, onOwnWikiTitleSaved } from '../useWikiStream'
 import { dropInactiveWikiPage, wikiKeys, wikiPageKey } from './wikiKeys'
 
 export function useCreatePage(spaceId: number) {
@@ -193,6 +193,8 @@ export function useDeletePage(spaceId: number) {
     onSuccess: (_, pageId) => {
       // 사이드바에서 다른 노트를 지운 경우처럼 보는 화면이 없는 노트의 캐시는 버린다.
       dropInactiveWikiPage(qc, pageId)
+      // 하위 문서를 보던 중이면 그 화면도 다시 받는다(WP-3636) — 트리에서 하위를 찾으므로 트리를 다시 받기 전에 부른다.
+      invalidateSubtreeDetails(qc, pageId)
       return qc.invalidateQueries({ queryKey: wikiKeys.tree(spaceId) })
     },
   })

@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { isAxiosError } from 'axios'
 import { BookOpen, FileQuestion } from 'lucide-react'
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 
 import { AiLabel } from '@/components/ai/AiLabel'
@@ -13,6 +12,7 @@ import { LoadErrorState } from '@/components/LoadErrorState'
 import { useRegisterShareTarget } from '@/components/share/useRegisterShareTarget'
 import { Button } from '@/components/ui/button'
 import { buildWikiContext } from '@/lib/aiScreenContext/builders/wiki'
+import { isNotFoundError } from '@/lib/api-error'
 import { useFailureKindWithoutData } from '@/lib/queryFailure'
 import { wikiSpaceShareTarget } from '@/lib/shareTarget'
 import { cn } from '@/lib/utils'
@@ -35,7 +35,16 @@ import { WikiHtmlDocumentView } from './html-document/WikiHtmlDocumentView'
 import { useCreateWikiPageAndOpen } from './useCreateWikiPageAndOpen'
 import { WikiEditor } from './WikiEditor'
 import { WikiPageSkeleton } from './WikiPageSkeleton'
-import { type ConfirmedLoadState, holdEditorMount, type NetworkArrivalState, trackConfirmedLoad, trackNetworkArrival, wikiPageViewMode } from './wikiPageViewMode'
+import {
+  type ConfirmedLoadState,
+  type GoneErrorState,
+  holdEditorMount,
+  type NetworkArrivalState,
+  trackConfirmedLoad,
+  trackGoneError,
+  trackNetworkArrival,
+  wikiPageViewMode,
+} from './wikiPageViewMode'
 import { useWikiRoutes } from './WikiRoutesContext'
 import { canEditWikiSpace, isWikiSpaceReadOnly, isWikiSpaceUnavailable } from './wikiSpaceUnavailable'
 import { WikiSpaceUnavailableState } from './WikiSpaceUnavailableState'
@@ -73,6 +82,11 @@ export function WikiPageView({
   const [confirmState, setConfirmState] = useState<ConfirmedLoadState>({ pageId: null, confirmed: false })
   const nextConfirm = trackConfirmedLoad(confirmState, { pageId, dataId: page?.id, isSuccess, isFetching })
   if (nextConfirm !== confirmState) setConfirmState(nextConfirm)
+  // 보던 노트가 지워졌거나 볼 수 없게 된 실패(404·403)는 다음 성공까지 기억한다(WP-3636) — HTML 문서의 안내가 쓴다.
+  const gone = isError && isWikiPageGone(error)
+  const [goneState, setGoneState] = useState<GoneErrorState>({ pageId: null, error: null })
+  const nextGone = trackGoneError(goneState, { pageId, isSuccess, goneError: gone ? error : null })
+  if (nextGone !== goneState) setGoneState(nextGone)
   const { create: createPage, isPending: createPending } = useCreateWikiPageAndOpen(spaceId)
   const navigate = useNavigate()
   // 실패·접근 불가 안내의 「노트 목록으로」가 함께 쓰는 나가는 길 — 노트 홈.
@@ -115,7 +129,6 @@ export function WikiPageView({
   // 보던 중 삭제·권한 상실(404/403)된 페이지가 기록돼 있으면 지워, 에러 화면의 「노트 목록으로」가
   // 같은 페이지로 되돌아오지 않게 한다.
   const loadedPageId = isError ? undefined : page?.id
-  const gone = isError && isWikiPageGone(error)
   useEffect(() => {
     if (!recordLastVisited || !lastVisitedKey) return
     if (loadedPageId != null) writeWikiLastVisited(lastVisitedKey, loadedPageId)
@@ -135,6 +148,16 @@ export function WikiPageView({
 
   // 본문 자리 분기 — 이 화면에서 불러온 노트는 재조회가 실패해도(삭제 SSE 뒤 404) 에디터를 유지한다(WP-296).
   const mode = wikiPageViewMode({ pageId, isLoading, isError, dataId: page?.id, loadedInThisView: nextConfirm.confirmed, failureIsGone })
+  /**
+   * 없거나 볼 수 없게 된 노트의 안내 — 'error' 분기와, 보던 HTML 문서가 지워진 때(WP-3636)가 함께 쓴다.
+   * 404 면 이 페이지를 덮는 공유가 있는지 먼저 묻는다(WP-987) — 스페이스 멤버가 아닌 사람이 노트 주소를 받았으면 공유 보기로 옮겨 연다.
+   */
+  const goneNotice = (cause: Error | null): ReactNode => {
+    if (pageId != null && isNotFoundError(cause)) {
+      return <WikiPageShareFallback pageId={pageId} onBack={goNoteHome} />
+    }
+    return <WikiPageUnavailableState onBack={goNoteHome} />
+  }
   // 공간 주소만 열었는데 내 공간 목록에 없으면(남의·없는 공간) 「새 페이지 만들기」 빈 상태 대신 안내만 둔다(WP-559) —
   // 만들기를 눌러도 404 라 쓸모없고, 페이지 주소의 접근 불가 안내와 같은 모양으로 맞춘다.
   if (mode === 'empty' && isWikiSpaceUnavailable(spaces, spaceId)) {
@@ -206,11 +229,7 @@ export function WikiPageView({
   }
   if (mode === 'error') {
     /** #788: 존재하지 않는 페이지 ID 등 로드 실패 — 무한 skeleton 대신 ResourceErrorState(4요소) 표시. 404·403 만 온다(그 밖은 'load-error', WP-3050). */
-    // 404 면 이 페이지를 덮는 공유가 있는지 먼저 묻는다(WP-987) — 스페이스 멤버가 아닌 사람이 노트 주소를 받았으면 공유 보기로 옮겨 연다.
-    if (pageId != null && isAxiosError(error) && error.response?.status === 404) {
-      return <WikiPageShareFallback pageId={pageId} onBack={goNoteHome} />
-    }
-    return <WikiPageUnavailableState onBack={goNoteHome} />
+    return goneNotice(error)
   }
   // !page 는 타입 좁히기용 — 모드가 'editor' 면 page 가 있다.
   if (mode === 'loading' || !page) {
@@ -220,7 +239,8 @@ export function WikiPageView({
   // 다른 스페이스로 옮겨진 노트의 예전 주소(WP-988) — 옮긴 스페이스 주소로 연결한다. 옛 스페이스 사이드바에 남지 않게.
   if (page.spaceId !== spaceId) return <Navigate to={routes.pagePath(page.spaceId, page.id)} replace />
   // 「HTML 문서」(WP-1307)는 블록 편집기(동기화 서버) 대신 원본을 격리 iframe 으로 그리는 화면 — 서버가 동기화 접근을 409 로 막는다.
-  if (isHtmlPage(page)) return <WikiHtmlDocumentView key={page.id} page={page} spaceId={spaceId} />
+  // 지워졌거나 볼 수 없게 됐으면(WP-3636) 안내를 넘긴다 — 동기화 세션이 없어 삭제를 따로 알 길이 없다. 그릴 때는 뷰가 편집 상태를 보고 정한다.
+  if (isHtmlPage(page)) return <WikiHtmlDocumentView key={page.id} page={page} spaceId={spaceId} goneNotice={nextGone.error ? goneNotice(nextGone.error) : undefined} />
   // 지연 마운트(WP-2790) — 네트워크로 처음 도착한 노트만, 미룬 값이 따라잡을 때까지 skeleton 을 유지한다.
   if (holdEditorMount({ sawLoading: nextArrival.sawLoading, deferredPageId: deferredPage?.id })) return <WikiPageSkeleton testId="wiki-page-skeleton" />
   return <WikiEditor key={page.id} page={page} spaceId={spaceId} />

@@ -57,6 +57,21 @@ describe('handleWikiEvent', () => {
     expect(qc.getQueryState(wikiKeys.page(10))?.isInvalidated).toBe(false)
   })
 
+  // 서버는 지운 노트 하나만 알린다(WP-3636) — 하위 HTML 문서를 보던 화면도 다시 받아 안내로 바뀌게 하위 상세까지 낡음 처리한다.
+  it('삭제 이벤트도 캐시된 트리에서 찾은 하위 페이지 상세까지 낡음 처리한다(WP-3636)', () => {
+    const qc = new QueryClient()
+    qc.setQueryData(wikiKeys.tree(1), [
+      { id: 7, parentId: null },
+      { id: 8, parentId: 7 },
+      { id: 9, parentId: 8 },
+      { id: 10, parentId: null },
+    ])
+    for (const id of [8, 9, 10]) qc.setQueryData(wikiKeys.page(id), { id, spaceId: 1 })
+    handleWikiEvent(qc, 'wiki.page.deleted', { spaceId: 1, pageId: 7 })
+    expect([8, 9].map((id) => qc.getQueryState(wikiKeys.page(id))?.isInvalidated)).toEqual([true, true])
+    expect(qc.getQueryState(wikiKeys.page(10))?.isInvalidated).toBe(false)
+  })
+
   // 이동하면 「최근」·「즐겨찾기」 행의 상위 경로가 바뀐다(WP-2685) — 남이 옮겨도 열어 둔 목록이 옛 경로를 그대로 보이지 않게 두 목록을 다시 받는다.
   it('이동 이벤트는 최근·즐겨찾기 목록을 무효화하고, 수정 이벤트는 건드리지 않는다', () => {
     const moved = invalidatedKeys('wiki.page.moved', { spaceId: 1, pageId: 7 })

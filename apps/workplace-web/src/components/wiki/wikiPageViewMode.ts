@@ -72,6 +72,25 @@ export function trackConfirmedLoad(
   return prev
 }
 
+/** 지금 방문 중인 노트가 지워졌거나 볼 수 없게 됐다는 마지막 실패(404·403) — 없으면 null. */
+export interface GoneErrorState {
+  pageId: number | null
+  error: Error | null
+}
+
+/**
+ * 없음·권한 없음 실패를 다음 조회 성공까지 기억한다(WP-3636) — 그 뒤 다시 받기가 5xx·네트워크 오류로 실패했다고 지워진 문서와 단추가 되살아나지 않게.
+ * 안내의 종류(404 면 공유를 묻는다)도 바뀌지 않게 실패 자체를 쥔다. 노트가 바뀌면 버리고, 바뀐 게 없으면 같은 객체를 돌려준다(렌더 중 갱신 루프 방지).
+ */
+export function trackGoneError(
+  prev: GoneErrorState,
+  i: { pageId: number | null; isSuccess: boolean; goneError: Error | null },
+): GoneErrorState {
+  const kept = prev.pageId === i.pageId && !i.isSuccess ? prev.error : null
+  const error = i.goneError ?? kept
+  return prev.pageId === i.pageId && prev.error === error ? prev : { pageId: i.pageId, error }
+}
+
 /** 이 노트를 불러오는 동안(isLoading)을 이번 화면에서 봤는지 — 캐시에서 바로 나온 노트와 네트워크로 처음 도착한 노트를 가른다(WP-2790). */
 export type NetworkArrivalState = { pageId: number | null; sawLoading: boolean }
 
