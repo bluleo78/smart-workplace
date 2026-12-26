@@ -33,7 +33,7 @@ function captureCardFocus(grid: HTMLElement): () => void {
  * 폭 픽셀이 아니라 열 수만 상태로 들어 기준을 넘을 때만 다시 그린다.
  * 폭은 ResizeObserver 알림으로만 읽는다 — 레이아웃을 직접 읽지 않는다. 알림은 그리기 직전에 오므로
  * 그 자리에서 바로 반영한다(flushSync) — 미루면 좁은 세 열이 한 프레임 보인다.
- * @param hold 참이면 열 수를 붙잡아 둔다(위젯을 끄는 중 — 카드와 놓을 자리가 도중에 바뀌면 엉뚱한 자리에 놓인다).
+ * @param hold 참이면 열 수를 붙잡아 둔다(위젯을 끄는 중 — 카드와 놓을 자리가 도중에 바뀌면 엉뚱한 자리에 놓인다. 위젯 설정 창이 떠 있는 중 — 적던 값이 사라진다).
  *   풀리면 다시 관찰하며 오는 첫 알림으로 그사이 바뀐 폭을 반영한다.
  */
 export function useHomeColumnCount(hold: boolean): { columnCount: number; gridRef: (el: HTMLElement | null) => void } {

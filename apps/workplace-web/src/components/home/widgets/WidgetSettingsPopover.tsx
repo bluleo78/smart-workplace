@@ -3,7 +3,7 @@
 // 모바일 편집 카드에서는 팝오버 대신 바텀시트(MobileSheetShell)로 연다 — 좁은 화면에서 팝오버가 배경 딤 없이
 // 아래 위젯 카드 위에 겹쳐 떠, 다른 모바일 편집 흐름(위젯 추가·선택 시트)과 같은 시트 패턴으로 맞춘다(WP-642).
 import { Slot } from 'radix-ui'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 
 import { MobileSheetShell } from '@/components/mobile/MobileSheetShell'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/overlay/popover'
@@ -38,12 +38,27 @@ function savedViewOptionLabel(v: AccessibleSavedView): string {
   return `${v.name} · ${v.projectName ?? '모든 이슈'}`
 }
 
+/**
+ * 설정 창이 화면에 있는 동안을 알린다(WP-3647 리뷰 후속) — 창 안에 두어, 닫는 애니메이션이 끝나거나 카드째 사라질 때까지를 센다.
+ * 떠남은 다음 틱에 알린다. Radix 도 다음 틱에 초점을 설정 단추로 돌려주는데, 그보다 먼저 카드가 다시 만들어지면 초점을 잃는다.
+ */
+function SettingsPresence({ onChange }: { onChange: (present: boolean) => void }) {
+  useEffect(() => {
+    onChange(true)
+    return () => {
+      setTimeout(() => onChange(false))
+    }
+  }, [onChange])
+  return null
+}
+
 export function WidgetSettingsPopover({
   catalogDef,
   cfg,
   onApply,
   mobile = false,
   tooltip,
+  onPresenceChange,
   children,
 }: {
   catalogDef: CatalogWidget
@@ -53,6 +68,8 @@ export function WidgetSettingsPopover({
   mobile?: boolean
   /** 데스크톱 편집 모드 ⚙ 트리거 버튼에 붙일 호버 툴팁 문구 — 제공되면 PopoverTrigger 를 Tooltip 으로 감싼다. */
   tooltip?: string
+  /** 설정 팝오버가 뜨면 true, 사라지면 false — 들어옴과 나감이 짝을 이룬다. 렌더마다 바뀌지 않는 함수를 넘긴다. */
+  onPresenceChange?: (present: boolean) => void
   children: ReactNode
 }) {
   const [open, setOpen] = useState(false)
@@ -300,6 +317,7 @@ export function WidgetSettingsPopover({
         trigger
       )}
       <PopoverContent className="w-72 space-y-3" aria-label="위젯 설정" data-testid="widget-settings-popover">
+        {onPresenceChange && <SettingsPresence onChange={onPresenceChange} />}
         {form}
       </PopoverContent>
     </Popover>

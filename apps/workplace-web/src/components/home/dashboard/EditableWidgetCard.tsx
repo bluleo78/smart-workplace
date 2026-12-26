@@ -26,6 +26,7 @@ export function EditableWidgetCard({
   onCount,
   onApplyCatalogConfig,
   onRemove,
+  onSettingsPresenceChange,
   cardRef,
   upRef,
   downRef,
@@ -42,6 +43,8 @@ export function EditableWidgetCard({
   onCount: (count: number) => void
   onApplyCatalogConfig: (patch: CatalogConfigPatch) => void
   onRemove: () => void
+  /** 설정 팝오버가 뜨고 사라질 때 — 그동안 목록이 열 수를 붙잡는다. */
+  onSettingsPresenceChange: (present: boolean) => void
   // 포커스 복원용 ref(I2: 경계 이동 후 포커스 유지) — 카드/위·아래 버튼.
   cardRef: (el: HTMLDivElement | null) => void
   upRef: (el: HTMLButtonElement | null) => void
@@ -148,6 +151,7 @@ export function EditableWidgetCard({
                 onToggleHidden={onToggleHidden}
                 onApplyCatalogConfig={onApplyCatalogConfig}
                 onRemove={onRemove}
+                onSettingsPresenceChange={onSettingsPresenceChange}
                 afterHide={
                   <WidgetControlTooltip
                     label={cfg.chromeless ? `테두리·제목 표시: ${title}` : `테두리·제목 숨김: ${title}`}
