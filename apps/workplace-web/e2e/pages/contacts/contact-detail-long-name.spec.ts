@@ -10,11 +10,20 @@ import {
   page as makePage,
 } from "../../factories/contacts.factory";
 import { expect, test } from "../../fixtures/auth.fixture";
+import {
+  mockHelpBundle,
+  openHelpPanel,
+} from "../../fixtures/help-bundle-mock";
+import { expectEndInset, expectInside, measureWords } from "../../fixtures/layout";
+import { measureBox, stableBox } from "../../fixtures/wait";
+
+// 띄어쓰기가 있는 평범한 이름 — 좁은 상세(300px)에서 두 줄로 꺾이던 것(WP-3646).
+const SHORT_NAME = "외부 연락처 00";
 
 // 공백 없는 80자 영문 이름 — 줄바꿈 지점이 없어 break-words 없이는 한 줄로 넘친다(한글은 글자 사이에서 꺾여 재현되지 않는다).
 const LONG_NAME = "A".repeat(80);
 
-async function stubAll(page: Page) {
+async function stubAll(page: Page, name = LONG_NAME) {
   await page.route(
     (url) => url.pathname === "/api/v1/contacts",
     (route) =>
@@ -22,7 +31,7 @@ async function stubAll(page: Page) {
         status: 200,
         contentType: "application/json",
         body: JSON.stringify(
-          makePage([member({ name: LONG_NAME }), external({ name: LONG_NAME })]),
+          makePage([member({ name }), external({ name })]),
         ),
       }),
   );
@@ -32,7 +41,7 @@ async function stubAll(page: Page) {
       route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify(memberDetail({ name: LONG_NAME })),
+        body: JSON.stringify(memberDetail({ name })),
       }),
   );
   await page.route(
@@ -41,7 +50,7 @@ async function stubAll(page: Page) {
       route.fulfill({
         status: 200,
         contentType: "application/json",
-        body: JSON.stringify(externalDetail({ name: LONG_NAME })),
+        body: JSON.stringify(externalDetail({ name })),
       }),
   );
 }
@@ -92,3 +101,64 @@ for (const vp of VIEWPORTS) {
     },
   );
 }
+
+test(
+  "상세가 좁으면 수정·삭제가 아랫줄로 내려가 이름이 한 줄로 읽힌다 (WP-3646)",
+  { tag: ["@layout"] },
+  async ({ authenticatedPage: page }) => {
+    await stubAll(page, SHORT_NAME);
+    await mockHelpBundle(page);
+    // 도움말을 연 1240px 가 두 칸으로 남는 가장 좁은 상세(300px 안팎)다.
+    await page.setViewportSize({ width: 1240, height: 800 });
+    await page.goto("/contacts?contact=external:100");
+    const panel = page.getByTestId("contact-detail-external");
+    const h2 = panel.locator("h2");
+    await expect(h2).toHaveText(SHORT_NAME);
+    await openHelpPanel(page);
+
+    // 전제: 패널이 자리를 잡아 상세가 좁아진 뒤에 잰다.
+    const panelWidth = async () => (await stableBox(panel)).width;
+    await expect.poll(panelWidth).toBeLessThan(320);
+
+    const fav = panel.getByTestId("contact-detail-fav");
+    const del = panel.getByTestId("contact-delete");
+    await expect(async () => {
+      expect((await h2.evaluate(measureWords))[0].lines).toBe(1);
+      const h2Box = await measureBox(h2, "h2");
+      const editBox = await measureBox(panel.getByTestId("contact-edit"), "edit");
+      const favBox = await measureBox(fav, "fav");
+      expect(editBox.y).toBeGreaterThanOrEqual(h2Box.y + h2Box.height);
+      expect(favBox.x).toBeGreaterThanOrEqual(h2Box.x + h2Box.width);
+      await expectInside(fav, panel, 0.5);
+      await expectInside(del, panel, 0.5);
+    }).toPass();
+
+    // 같은 좁은 상세에서 공백 없는 긴 이름도 패널 밖으로 넘치지 않는다. 도움말 열림은 기억돼 다시 열 필요가 없다.
+    await stubAll(page, LONG_NAME);
+    await page.goto("/contacts?contact=external:100");
+    await expect(page.getByTestId("help-panel")).toBeVisible();
+    await expect.poll(panelWidth).toBeLessThan(320);
+    await expectTitleFits(page, "contact-detail-external");
+  },
+);
+
+test(
+  "상세가 넓으면 수정·삭제가 이름과 같은 줄 오른쪽에 있다 (WP-3646)",
+  { tag: ["@layout"] },
+  async ({ authenticatedPage: page }) => {
+    await stubAll(page, SHORT_NAME);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/contacts?contact=external:100");
+    const panel = page.getByTestId("contact-detail-external");
+    const h2 = panel.locator("h2");
+    await expect(h2).toHaveText(SHORT_NAME);
+
+    await expect(async () => {
+      const h2Box = await measureBox(h2, "h2");
+      const editBox = await measureBox(panel.getByTestId("contact-edit"), "edit");
+      expect(editBox.y).toBeLessThan(h2Box.y + h2Box.height);
+      // 상세 여백 p-4(16px) — 단추가 오른쪽 끝에 붙어 있다.
+      await expectEndInset(panel.getByTestId("contact-delete"), panel, 16);
+    }).toPass();
+  },
+);
