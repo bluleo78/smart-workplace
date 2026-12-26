@@ -151,6 +151,82 @@ describe('AI 작성 중 판 고르기 막힘', () => {
   })
 })
 
+// 미리보기만 닫히고 목록이 남으면 누른 단추가 사라진다(WP-3555) — 보던 판의 줄로, 못 돌리면 목록의 닫기 단추로 초점을 돌린다.
+// 초점 링(:focus-visible)과 inert 가 풀린 뒤의 초점은 실제 브라우저가 본다(E2E wiki-revisions 데스크톱·모바일).
+describe('미리보기만 닫힐 때 초점', () => {
+  const barGone = () => waitFor(() => expect(screen.queryByTestId('wiki-revision-bar')).not.toBeInTheDocument())
+  const panelClose = () => screen.getByTestId('wiki-revision-panel-close')
+
+  test('바의 「닫기」로 닫으면 마지막에 보던 판의 줄로 간다', async () => {
+    const { user } = open('?history=1')
+    await user.click(await screen.findByTestId('wiki-revision-item-5'))
+    await user.click(row(4))
+    await waitFor(() => expect(row(4)).toHaveAttribute('aria-current', 'true'))
+    await user.click(screen.getByTestId('wiki-revision-close'))
+    await barGone()
+    await waitFor(() => expect(row(4)).toHaveFocus())
+  })
+
+  test('데스크톱에서 복원해 미리보기가 닫혀도 복원한 판의 줄로 간다', async () => {
+    const { user, restores } = open('?history=1&rev=4', { restoreStatus: 200 })
+    await user.click(await screen.findByTestId('wiki-revision-restore'))
+    await barGone()
+    expect(restores).toEqual([4])
+    await waitFor(() => expect(row(4)).toHaveFocus())
+  })
+
+  test('목록에 없는 판(rev 주소)을 닫으면 패널 ✕ 로 간다', async () => {
+    const { user } = open('?history=1&rev=999')
+    await screen.findByTestId('wiki-revision-item-5')
+    await user.click(screen.getByTestId('wiki-revision-close'))
+    await barGone()
+    await waitFor(() => expect(panelClose()).toHaveFocus())
+  })
+
+  test('AI 작성이 시작돼 미리보기가 닫히면 줄이 비활성이라 패널 ✕ 로 간다', async () => {
+    open('?history=1&rev=5')
+    await screen.findByTestId('wiki-revision-item-5')
+    screen.getByTestId('wiki-revision-close').focus()
+    act(() => blockedSetter.current(true))
+    await barGone()
+    expect(row(5)).toBeDisabled()
+    expect(panelClose()).toHaveFocus()
+  })
+
+  test('방금 고른 줄에 초점을 둔 채 AI 작성이 시작돼도 비활성이 된 줄에 남지 않고 패널 ✕ 로 간다', async () => {
+    const { user } = open('?history=1')
+    await user.click(await screen.findByTestId('wiki-revision-item-5'))
+    await screen.findByTestId('wiki-revision-bar')
+    expect(row(5)).toHaveFocus()
+    act(() => blockedSetter.current(true))
+    await barGone()
+    expect(panelClose()).toHaveFocus()
+  })
+
+  test('「현재 버전」을 눌러 닫으면 보던 판의 줄로 초점을 빼앗지 않는다 — 누른 단추에 초점을 주지 않는 브라우저(Safari)에서도', async () => {
+    open('?history=1&rev=5')
+    // fireEvent.click 은 초점을 옮기지 않는다 — Safari 의 마우스 클릭과 같다.
+    fireEvent.click(await screen.findByTestId('wiki-revision-item-current'))
+    await barGone()
+    expect(row('current')).toHaveFocus()
+  })
+
+  test('모바일 미리보기 ‹ 는 보던 판의 줄로 간다', async () => {
+    const { user } = open('?history=1', { isMobile: true })
+    await user.click(await screen.findByTestId('wiki-revision-item-5'))
+    await user.click(within(await screen.findByTestId('wiki-revision-mobile-preview')).getByTestId('mobile-back'))
+    await waitFor(() => expect(row(5)).toHaveFocus())
+  })
+
+  test('모바일에서 목록에 없는 판(rev 주소)의 ‹ 를 누르면 목록 ‹ 로 간다', async () => {
+    const { user } = open('?history=1&rev=999', { isMobile: true })
+    await screen.findByTestId('wiki-revision-item-5')
+    await user.click(within(screen.getByTestId('wiki-revision-mobile-preview')).getByTestId('mobile-back'))
+    await waitFor(() => expect(screen.queryByTestId('wiki-revision-mobile-preview')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('mobile-back')).toHaveFocus())
+  })
+})
+
 describe('목록 갱신', () => {
   test('목록을 연 채 wiki.page.updated 가 오면 목록을 다시 받아 새 판이 생기고 현재 버전(편집자)이 바뀐다', async () => {
     const { queryClient, setList } = open('?history=1')

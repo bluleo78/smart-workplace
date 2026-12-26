@@ -1,7 +1,7 @@
 // 모바일 상세 헤더 바 — [‹ 뒤로] [제목] [trailing 액션] [✦ AI]. 탭바가 없는 화면의 단일 헤더(U1-1).
 // 병합 모드 PageHeader 와 알림 푸시 화면이 같은 모양·동작을 공유한다.
 import { ChevronLeft } from 'lucide-react'
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 
 import { cn } from '@/lib/utils'
 
@@ -18,6 +18,7 @@ export function MobileDetailBar({
   trailing,
   showAi = true,
   onBack: onBackOverride,
+  backRef,
   className,
   'data-testid': testId,
 }: {
@@ -37,6 +38,8 @@ export function MobileDetailBar({
   showAi?: boolean
   /** ‹ 동작 재정의 — 화면이 자체 복귀 규칙을 가질 때(이슈 상세: 들어오기 직전 화면으로, #885). 없으면 히스토리/모듈 루트. */
   onBack?: () => void
+  /** ‹ 단추 ref — 위에 덮인 층이 닫힌 뒤 초점을 ‹ 로 돌려야 하는 화면만 넘긴다(노트 버전 기록, WP-3555). */
+  backRef?: Ref<HTMLButtonElement>
   className?: string
   'data-testid'?: string
 }) {
@@ -54,6 +57,7 @@ export function MobileDetailBar({
       className={cn('relative z-[45] bg-background', mobileDetailBarClass, className)}
     >
       <button
+        ref={backRef}
         type="button"
         data-testid="mobile-back"
         aria-label="뒤로"

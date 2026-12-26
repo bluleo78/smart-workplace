@@ -96,6 +96,29 @@ test.describe('노트 버전 기록 — 닫힘 초점', { tag: '@input' }, () =>
     await expect(menu).toBeFocused()
     expect(await menu.evaluate((el) => el.matches(':focus-visible'))).toBe(false)
   })
+
+  test('미리보기만 닫으면 초점이 보던 판의 줄로 돌아오고, 마우스로 닫으면 초점 링이 뜨지 않는다', async ({ authenticatedPage: a }) => {
+    await mockWikiPageEditor(a, { spaceId: SPACE_ID, pageId: PAGE_ID, title: TITLE, body: LIVE })
+    await mockWikiRevisions(a, { pageId: PAGE_ID, list: LIST, details: DETAILS })
+    await a.clock.install({ time: NOW })
+    await a.goto(pagePath)
+    await openHistory(a)
+
+    await revItem(a, 4).focus()
+    await a.keyboard.press('Enter')
+    await expect(bar(a)).toBeVisible()
+    await a.getByTestId('wiki-revision-close').focus()
+    await a.keyboard.press('Enter')
+    await expect(bar(a)).toHaveCount(0)
+    await expect(panel(a)).toBeVisible()
+    await expect(revItem(a, 4)).toBeFocused()
+
+    await revItem(a, 5).click()
+    await a.getByTestId('wiki-revision-close').click()
+    await expect(bar(a)).toHaveCount(0)
+    await expect(revItem(a, 5)).toBeFocused()
+    expect(await revItem(a, 5).evaluate((el) => el.matches(':focus-visible'))).toBe(false)
+  })
 })
 
 test.describe('노트 버전 기록', { tag: '@platform' }, () => {
@@ -186,6 +209,8 @@ test.describe('노트 버전 기록', { tag: '@platform' }, () => {
     await expect(panel(a)).toBeVisible()
     await expect(revRow(a, 7)).toContainText('복원 전')
     await expect(revItem(a, 'current')).toHaveAttribute('aria-current', 'true')
+    // 누른 복원 단추가 바와 함께 사라져도 초점은 복원한 판의 줄에 남는다(WP-3555).
+    await expect(revItem(a, 4)).toBeFocused()
     // 접속 중인 다른 화면과 내 에디터 모두 복원 본문.
     await expect(b.locator('.ProseMirror')).toContainText('아직 정하지 않았다.')
     await expect(b.locator('.ProseMirror')).not.toContainText('Yjs 로 간다')
