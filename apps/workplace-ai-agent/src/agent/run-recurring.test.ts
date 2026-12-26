@@ -1906,3 +1906,68 @@ describe('runRecurring — 멈춘 쓰기가 많은 질문 (WP-3621)', () => {
     expect(message).toContain('"removeAttendees":["remove1@example.com"');
   });
 });
+
+// WP-3631: 확인하지 못한 쓰기 안내가 없는 긴 질문도 챗 글 한도에 맞춰 줄인다 — API 가 뒤를 자르면 「정해 주세요」 절이 사라진다.
+describe('runRecurring — 안내 없는 긴 질문 (WP-3631)', () => {
+  beforeEach(() => {
+    vi.mocked(runSdkCollect).mockReset();
+    // 앞 describe 가 runSdkStream 구현을 바꿔 둘 수 있어 처음 구현(collect 라인을 흘림)으로 되돌린다.
+    vi.mocked(runSdkStream).mockReset();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const section = '## 정해 주세요\n1. A안으로 할까요?\n2. B안은 보류할까요?';
+  // 끝이 「정해 주세요」 절이고 전체 길이가 정확히 length 인 결과 글.
+  const sized = (length: number, prefix = '') => `${prefix}${'가'.repeat(length - prefix.length - section.length - 2)}\n\n${section}`;
+
+  async function run(final: string, test = false) {
+    vi.mocked(runSdkCollect).mockResolvedValue([resultLine('success', final)]);
+    const c = client();
+    await runRecurring(test ? { ...payload, runId: '3-t1790000000123', round: undefined } : payload, { client: c }, { test });
+    return c.scoped.reportRecurringRun.mock.calls[0][2];
+  }
+
+  // 줄인 글의 공통 조건 — 한도 안, 앞 글과 절이 남고 질문으로 보고.
+  function expectClipped(report: { message: string; question?: boolean }, max: number) {
+    expect(report.message.length).toBeLessThanOrEqual(max);
+    expect(report.message.startsWith('가')).toBe(true);
+    expect(report.message.endsWith(section)).toBe(true);
+    expect(report.question).toBe(true);
+  }
+
+  it.each([
+    ['「정해 주세요」', ''],
+    ['표지', '[확인 필요] '],
+  ])('정기 회차(%s) — 4000자를 넘으면 절을 남기고 줄인다', async (_name, marker) => {
+    expectClipped(await run(sized(5000, marker)), 4000);
+  });
+
+  it('정기 회차 — 정확히 4000자면 그대로 보낸다', async () => {
+    const final = sized(4000);
+    expect((await run(final)).message).toBe(final);
+  });
+
+  it('테스트 실행 — 3988자면 그대로 보낸다', async () => {
+    const final = sized(3988);
+    expect((await run(final, true)).message).toBe(final);
+  });
+
+  it.each([3989, 5000])('테스트 실행 — %i자면 「지금 실행」 머리말 몫을 뺀 한도로 줄인다', async (length) => {
+    expectClipped(await run(sized(length), true), 3988);
+  });
+
+  // 절이 글 첫 줄에 오면 API 가 붙이는 「**[지금 실행]** 」이 제목 줄에 붙어, 답을 받은 이어 처리가 「정해 주세요」 질문으로 알아보지 못한다.
+  it.each([
+    ['짧은 절', section],
+    ['앞 글이 모두 잘리는 긴 절', `앞 글\n\n## 정해 주세요\n1. ${'가'.repeat(4000)}`],
+  ])('테스트 실행(%s) — 머리말을 붙여도 절 제목이 따로 한 줄이다', async (_name, final) => {
+    const { message } = await run(final, true);
+    // API 는 보고 글의 앞뒤 공백을 지운 뒤(strip) 머리말을 붙인다.
+    expect(hasDecisionSection(`**[지금 실행]** ${message.trim()}`)).toBe(true);
+    expect(message.length).toBeLessThanOrEqual(3988);
+  });
+});
