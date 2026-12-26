@@ -58,6 +58,13 @@ function listHandlers(initial: SharedWithMeItem[]) {
 }
 
 describe('공유받은 항목 화면', () => {
+  test('만든 사람을 찾지 못한 링크는 접힌 줄에도 「알 수 없음」을 적는다(WP-3655)', async () => {
+    const { handlers } = listHandlers([{ ...openItem, sharedBy: null }])
+    renderScreen(<DriveSharedWithMeView />, { path: '/drive/shared', handlers })
+    const row = await screen.findByTestId('drive-shared-row-11', undefined, { timeout: PAGE_LOAD_TIMEOUT })
+    expect(within(row).getByTitle(/^알 수 없음 · /)).toHaveClass('@min-[44rem]:hidden')
+  })
+
   test('행마다 이름·공간·크기·공유한 사람·마지막으로 연 날을 보인다', async () => {
     const { handlers } = listHandlers([openItem])
     renderScreen(<DriveSharedWithMeView />, { path: '/drive/shared', handlers })
@@ -66,6 +73,10 @@ describe('공유받은 항목 화면', () => {
     expect(within(row).getByRole('button', { name: '2026 하반기 사업계획.pptx' })).toBeInTheDocument()
     expect(within(row).getByTestId('drive-shared-meta-11')).toHaveTextContent('경영지원 · 4.2 MB')
     expect(within(row).getAllByText('김민수').length).toBeGreaterThan(0)
+    // 접힌 목록에서 잘린 이름·아랫줄을 title 로 읽는다(WP-3655).
+    expect(within(row).getByRole('button', { name: '2026 하반기 사업계획.pptx' })).toHaveAttribute('title', '2026 하반기 사업계획.pptx')
+    expect(within(row).getByTestId('drive-shared-meta-11')).toHaveAttribute('title', '경영지원 · 4.2 MB')
+    expect(within(row).getByTitle(/^김민수 · /)).toHaveClass('@min-[44rem]:hidden')
     expect(row).toHaveAttribute('data-openable', 'true')
     expect(within(row).queryByText('열 수 없음')).not.toBeInTheDocument()
   })
@@ -78,6 +89,7 @@ describe('공유받은 항목 화면', () => {
     expect(row).toHaveAttribute('data-openable', 'false')
     expect(within(row).getByTestId('drive-shared-closed-12')).toHaveTextContent('열 수 없음')
     expect(within(row).getByTestId('drive-shared-meta-12')).toHaveTextContent('링크가 폐기됐거나 만료됐습니다')
+    expect(within(row).getByText('10월 행사 사진.zip')).toHaveAttribute('title', '10월 행사 사진.zip')
     // 이름은 눌러 열 수 있는 단추가 아니다
     expect(within(row).queryByRole('button', { name: '10월 행사 사진.zip' })).not.toBeInTheDocument()
 

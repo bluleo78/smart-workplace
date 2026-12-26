@@ -31,11 +31,14 @@ import { HIT_AREA_COARSE } from '@/lib/hitArea'
 import { cn } from '@/lib/utils'
 import type { SharedWithMeItem } from '@/types/drive'
 
+import { COLLECTED_HEADER, COLLECTED_NARROW_ONLY, COLLECTED_ROW_ICON, COLLECTED_WIDE_CELL } from './collectedListClasses'
+
 /**
- * 표 열 — 이름(남는 폭) · 공유한 사람 · 마지막으로 연 날 · ⋯. 좁은 폭(sm 미만)은 이름 칸 하나와 ⋯ 만 두고
+ * 표 열 — 이름(남는 폭) · 공유한 사람 · 마지막으로 연 날 · ⋯. 좁은 폭은 이름 칸 하나와 ⋯ 만 두고
  * 공유한 사람·날짜를 둘째 줄로 접어 가로로 넘치지 않게 한다.
+ * 좁은지는 창 폭이 아니라 목록 폭(목록의 @container)으로 정한다 — 세 모아 보기 목록이 함께 접히게 「최근」(DriveRecentView)과 같은 44rem 을 쓴다(WP-3655).
  */
-const ROW_GRID = 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 sm:grid-cols-[minmax(0,1fr)_8rem_7rem_2rem]'
+const ROW_GRID = 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 @min-[44rem]:grid-cols-[minmax(0,1fr)_8rem_7rem_2rem]'
 
 /** 드라이브 「공유받은 항목」 화면(/drive/shared). */
 export function DriveSharedWithMeView() {
@@ -135,9 +138,9 @@ export function DriveSharedWithMeView() {
     )
   } else {
     body = (
-      <div role="table" aria-label="공유받은 항목" data-testid="drive-shared-list">
+      <div role="table" aria-label="공유받은 항목" data-testid="drive-shared-list" className="@container">
         {/* 머리 줄 — 넓은 폭에서만(좁은 폭은 둘째 줄로 접는다). */}
-        <div role="row" className={cn(ROW_GRID, 'hidden border-b py-2 text-xs text-muted-foreground sm:grid', pageGutterClass)}>
+        <div role="row" className={cn(ROW_GRID, COLLECTED_HEADER, pageGutterClass)}>
           <span role="columnheader">이름</span>
           <span role="columnheader">공유한 사람</span>
           <span role="columnheader">마지막으로 연 날</span>
@@ -174,6 +177,11 @@ export function SharedLoading() {
 function SharedRow({ item, actions, onOpen }: { item: SharedWithMeItem; actions: MobileSheetAction[]; onOpen: () => void }) {
   const openable = canOpenShared(item)
   const opened = sharedOpenedLabel(item.lastOpenedAt)
+  const metaLine = sharedMetaLine(item)
+  // 만든 사람을 찾지 못한 링크 — 칸과 접힌 줄 모두 같은 말로 알린다(날짜만 남으면 무슨 날짜인지 알 수 없다).
+  const sharedBy = item.sharedBy ?? '알 수 없음'
+  // 좁은 폭에서 접어 두는 줄 — 공유한 사람 · 연 날.
+  const foldedLine = [sharedBy, opened].filter(Boolean).join(' · ')
   return (
     <div
       role="row"
@@ -186,19 +194,22 @@ function SharedRow({ item, actions, onOpen }: { item: SharedWithMeItem; actions:
           <Folder
             data-testid={`drive-shared-folder-icon-${item.shareLinkId}`}
             aria-hidden
-            className={cn('h-8 w-8 shrink-0 p-1 text-muted-foreground', !openable && 'opacity-50')}
+            className={cn(COLLECTED_ROW_ICON, 'text-muted-foreground', !openable && 'opacity-50')}
           />
         ) : (
-          <FileTypeIcon mimeType={item.mimeType ?? ''} className={cn('h-8 w-8 shrink-0 p-1', !openable && 'opacity-50')} />
+          <FileTypeIcon mimeType={item.mimeType ?? ''} className={cn(COLLECTED_ROW_ICON, !openable && 'opacity-50')} />
         )}
         <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-2">
+          {/* 아주 좁은 목록(20rem 미만)에서는 「열 수 없음」 배지를 다음 줄로 내린다 — 한 줄에 두면 줄지 않는 배지가 이름을 밀어낸다(「별표」와 같은 규칙). */}
+          <div className="flex min-w-0 items-center gap-x-2 @max-xs:flex-wrap">
             {openable ? (
-              <button type="button" onClick={onOpen} className="min-w-0 truncate text-left font-medium hover:underline">
+              <button type="button" onClick={onOpen} title={item.name} className="min-w-0 truncate text-left font-medium hover:underline">
                 {item.name}
               </button>
             ) : (
-              <span className="min-w-0 truncate text-muted-foreground">{item.name}</span>
+              <span title={item.name} className="min-w-0 truncate text-muted-foreground">
+                {item.name}
+              </span>
             )}
             {!openable && (
               <span
@@ -209,19 +220,19 @@ function SharedRow({ item, actions, onOpen }: { item: SharedWithMeItem; actions:
               </span>
             )}
           </div>
-          <p className="truncate text-xs text-muted-foreground" data-testid={`drive-shared-meta-${item.shareLinkId}`}>
-            {sharedMetaLine(item)}
+          <p className="truncate text-xs text-muted-foreground" title={metaLine} data-testid={`drive-shared-meta-${item.shareLinkId}`}>
+            {metaLine}
           </p>
           {/* 좁은 폭 — 공유한 사람·날짜 칸이 없으니 둘째 줄 아래에 접어 둔다. */}
-          <p className="truncate text-xs text-muted-foreground sm:hidden">
-            {[item.sharedBy, opened].filter(Boolean).join(' · ')}
+          <p className={cn('truncate text-xs text-muted-foreground', COLLECTED_NARROW_ONLY)} title={foldedLine}>
+            {foldedLine}
           </p>
         </div>
       </div>
-      <span role="cell" className={cn('hidden truncate sm:block', !openable && 'text-muted-foreground')}>
-        {item.sharedBy ?? '알 수 없음'}
+      <span role="cell" className={cn(COLLECTED_WIDE_CELL, !openable && 'text-muted-foreground')} title={sharedBy}>
+        {sharedBy}
       </span>
-      <span role="cell" className="hidden truncate text-muted-foreground sm:block">
+      <span role="cell" className={cn(COLLECTED_WIDE_CELL, 'text-muted-foreground')}>
         {opened}
       </span>
       <div role="cell" className="flex justify-end">

@@ -40,13 +40,17 @@ import { HIT_AREA_COARSE } from '@/lib/hitArea'
 import { cn } from '@/lib/utils'
 import type { DriveFile, DriveStarredItem } from '@/types/drive'
 
+import { COLLECTED_HEADER, COLLECTED_NARROW_ONLY, COLLECTED_ROW_ICON, COLLECTED_WIDE_CELL } from './collectedListClasses'
+
 /**
- * 표 열 — 이름(남는 폭) · 공간 · 별표한 날 · 별표 · ⋯. 좁은 폭(sm 미만)은 이름 칸(둘째 줄 경로·크기, 셋째 줄 공간·날짜)과
+ * 표 열 — 이름(남는 폭) · 공간 · 별표한 날 · 별표 · ⋯. 좁은 폭은 이름 칸(둘째 줄 경로·크기, 셋째 줄 공간·날짜)과
  * 별표·⋯ 만 두어 가로로 넘치지 않게 한다.
+ * 좁은지는 창 폭이 아니라 목록 폭(목록의 @container)으로 정한다 — 세 모아 보기 목록이 함께 접히게 「최근」(DriveRecentView)과 같은 44rem 을 쓴다(WP-3655).
  */
 // 좁은 폭의 칸 사이 24px — 별표·⋯ 의 터치 확장(HIT_AREA_COARSE, 사방 10px)이 서로·이름 칸을 덮지 않고 각자 44px 로 눌리게 한다(맞닿게 20px 로 두면 경계 좌표가 이웃 단추로 잡힌다).
+// 아주 좁은 목록(20rem 미만)은 마우스일 때만 8px 로 줄여 이름 자리를 넓힌다(「최근」과 같은 규칙).
 const ROW_GRID =
-  'grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-6 gap-y-2 sm:grid-cols-[minmax(0,1fr)_9rem_7rem_2rem_2rem] sm:gap-3'
+  'grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-6 gap-y-2 @max-xs:pointer-fine:gap-x-2 @min-[44rem]:grid-cols-[minmax(0,1fr)_9rem_7rem_2rem_2rem] @min-[44rem]:gap-3'
 
 /** 행 단추(별표·⋯) 공통 모양 — 16px 아이콘만 있어 터치에서는 누름 영역만 넓힌다(HIT_AREA_COARSE). */
 const ROW_ICON_BUTTON = cn('rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground', HIT_AREA_COARSE)
@@ -185,9 +189,9 @@ export function DriveStarredView() {
     )
   } else {
     body = (
-      <div role="table" aria-label="별표한 항목" data-testid="drive-starred-list">
+      <div role="table" aria-label="별표한 항목" data-testid="drive-starred-list" className="@container">
         {/* 머리 줄 — 넓은 폭에서만(좁은 폭은 이름 칸 아래로 접는다). */}
-        <div role="row" className={cn(ROW_GRID, 'hidden border-b py-2 text-xs text-muted-foreground sm:grid', pageGutterClass)}>
+        <div role="row" className={cn(ROW_GRID, COLLECTED_HEADER, pageGutterClass)}>
           <span role="columnheader">이름</span>
           <span role="columnheader">공간</span>
           <span role="columnheader">별표한 날</span>
@@ -253,17 +257,20 @@ function StarredRow({
 }) {
   const key = rowKey(item)
   const starredOn = sharedOpenedLabel(item.starredAt)
+  // 좁은 폭에서 접어 두는 줄 — 공간 · 별표한 날.
+  const foldedLine = [item.spaceName, starredOn].filter(Boolean).join(' · ')
   const missing = isStarredMissing(item)
   return (
     <div role="row" data-testid={`drive-starred-row-${key}`} className={cn(ROW_GRID, 'border-b py-2 text-sm hover:bg-accent/40', pageGutterClass)}>
       <div role="cell" className="flex min-w-0 items-center gap-3">
         {item.kind === 'FOLDER' ? (
-          <Folder aria-hidden className="h-8 w-8 shrink-0 p-1 text-muted-foreground" />
+          <Folder aria-hidden className={cn(COLLECTED_ROW_ICON, 'text-muted-foreground')} />
         ) : (
-          <FileTypeIcon mimeType={item.mimeType ?? ''} className="h-8 w-8 shrink-0 p-1" />
+          <FileTypeIcon mimeType={item.mimeType ?? ''} className={COLLECTED_ROW_ICON} />
         )}
         <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-2">
+          {/* 아주 좁은 목록(20rem 미만 — 패널을 넓힌 1024px 창)에서는 배지를 다음 줄로 내린다. 한 줄에 두면 줄지 않는 배지가 이름을 0px 로 민다. */}
+          <div className="flex min-w-0 items-center gap-x-2 @max-xs:flex-wrap">
             <button
               type="button"
               onClick={onOpen}
@@ -286,15 +293,15 @@ function StarredRow({
             {starredMetaLine(item)}
           </p>
           {/* 좁은 폭 — 공간·날짜 칸이 없으니 셋째 줄로 접어 둔다. */}
-          <p className="truncate text-xs text-muted-foreground sm:hidden" title={[item.spaceName, starredOn].filter(Boolean).join(' · ')}>
-            {[item.spaceName, starredOn].filter(Boolean).join(' · ')}
+          <p className={cn('truncate text-xs text-muted-foreground', COLLECTED_NARROW_ONLY)} title={foldedLine}>
+            {foldedLine}
           </p>
         </div>
       </div>
-      <span role="cell" className="hidden truncate sm:block" title={item.spaceName} data-testid={`drive-starred-space-${key}`}>
+      <span role="cell" className={COLLECTED_WIDE_CELL} title={item.spaceName} data-testid={`drive-starred-space-${key}`}>
         {item.spaceName}
       </span>
-      <span role="cell" className="hidden truncate text-muted-foreground sm:block">
+      <span role="cell" className={cn(COLLECTED_WIDE_CELL, 'text-muted-foreground')}>
         {starredOn}
       </span>
       <div role="cell" className="flex justify-end">

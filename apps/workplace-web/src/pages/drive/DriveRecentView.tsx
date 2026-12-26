@@ -34,13 +34,18 @@ import { groupRecent, RECENT_BUCKET_LABEL, recentActivityLabel, recentPathLine, 
 import { cn } from '@/lib/utils'
 import type { DriveFile, DriveRecentFile, DriveRecentPage } from '@/types/drive'
 
+import { COLLECTED_HEADER, COLLECTED_NARROW_ONLY, COLLECTED_ROW_ICON, COLLECTED_WIDE_CELL } from './collectedListClasses'
+
 /**
- * 표 열 — 이름(남는 폭) · 공간 · 마지막 활동 · 별표 · ⋯. 좁은 폭(sm 미만)은 이름 칸과 별표·⋯ 만 두고
+ * 표 열 — 이름(남는 폭) · 공간 · 마지막 활동 · 별표 · ⋯. 좁은 폭은 이름 칸과 별표·⋯ 만 두고
  * 공간·마지막 활동은 이름 칸 안 둘째·셋째 줄로 접어 가로로 넘치지 않게 한다.
+ * 어느 쪽인지는 창 폭이 아니라 목록 폭(목록의 @container)으로 정한다 — 넓은 창이라도 도움말·AI 패널을 열면 고정 폭 열이 이름을 밀어내기 때문(WP-3655).
+ * 44rem 은 고정 폭(열 25rem + 사이 3rem)과 좌우 여백 2rem 을 빼고 이름에 14rem 이 남는 폭이다.
  */
 // 좁은 폭의 칸 사이 24px — 「별표」 화면과 같은 규칙. 별표·⋯ 의 터치 확장(HIT_AREA_COARSE, 사방 10px)이 서로·이름 칸을 덮지 않고 각자 44px 로 눌리게 한다.
+// 아주 좁은 목록(20rem 미만 — 패널을 넓힌 1024px 창)은 마우스일 때만 8px 로 줄여 이름 자리를 넓힌다. 마우스에는 터치 확장이 없어 겹치지 않는다.
 const ROW_GRID =
-  'grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-6 gap-y-2 sm:grid-cols-[minmax(0,1fr)_9rem_12rem_2rem_2rem] sm:gap-3'
+  'grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-6 gap-y-2 @max-xs:pointer-fine:gap-x-2 @min-[44rem]:grid-cols-[minmax(0,1fr)_9rem_12rem_2rem_2rem] @min-[44rem]:gap-3'
 
 /** 「최근」 캐시에서 한 파일의 starred 를 바꾼 사본 — 별표 단추가 서버 응답 전에 바로 켜지고 꺼지게 한다. */
 function withRecentStar(data: InfiniteData<DriveRecentPage>, driveFileId: number, starred: boolean): InfiniteData<DriveRecentPage> {
@@ -173,9 +178,9 @@ export function DriveRecentView() {
     )
   } else {
     body = (
-      <div role="table" aria-label="최근" data-testid="drive-recent-list">
+      <div role="table" aria-label="최근" data-testid="drive-recent-list" className="@container">
         {/* 머리 줄 — 넓은 폭에서만(좁은 폭은 이름 칸 안 줄로 접는다). */}
-        <div role="row" className={cn(ROW_GRID, 'hidden border-b py-2 text-xs text-muted-foreground sm:grid', pageGutterClass)}>
+        <div role="row" className={cn(ROW_GRID, COLLECTED_HEADER, pageGutterClass)}>
           <span role="columnheader">이름</span>
           <span role="columnheader">공간</span>
           <span role="columnheader">마지막 활동</span>
@@ -261,23 +266,26 @@ function RecentRow({
       className={cn(ROW_GRID, 'border-b py-2 text-sm hover:bg-accent/40', pageGutterClass)}
     >
       <div role="cell" className="flex min-w-0 items-center gap-3">
-        <FileTypeIcon mimeType={item.mimeType} className="h-8 w-8 shrink-0 p-1" />
+        <FileTypeIcon mimeType={item.mimeType} className={COLLECTED_ROW_ICON} />
         <div className="min-w-0 flex-1">
-          <button type="button" onClick={onOpen} className="block max-w-full truncate text-left font-medium hover:underline">
+          {/* 접힌 목록에서는 이름·아랫줄이 짧게 잘린다 — 「별표」처럼 title 로 전체를 읽게 한다. */}
+          <button type="button" onClick={onOpen} title={item.name} className="block max-w-full truncate text-left font-medium hover:underline">
             {item.name}
           </button>
-          <p className="truncate text-xs text-muted-foreground" data-testid={`drive-recent-path-${item.driveFileId}`}>
-            <span className="sm:hidden">{prefix}</span>
+          <p className="truncate text-xs text-muted-foreground" title={`${prefix}${rest}`} data-testid={`drive-recent-path-${item.driveFileId}`}>
+            <span className={COLLECTED_NARROW_ONLY}>{prefix}</span>
             {rest}
           </p>
           {/* 좁은 폭 — 마지막 활동 칸이 없으니 셋째 줄로 접어 둔다. */}
-          <p className="truncate text-xs text-muted-foreground sm:hidden">{activity}</p>
+          <p className={cn('truncate text-xs text-muted-foreground', COLLECTED_NARROW_ONLY)} title={activity}>
+            {activity}
+          </p>
         </div>
       </div>
-      <span role="cell" className="hidden truncate text-muted-foreground sm:block">
+      <span role="cell" className={cn(COLLECTED_WIDE_CELL, 'text-muted-foreground')} title={item.spaceName}>
         {item.spaceName}
       </span>
-      <span role="cell" data-testid={`drive-recent-activity-${item.driveFileId}`} className="hidden truncate text-muted-foreground sm:block">
+      <span role="cell" data-testid={`drive-recent-activity-${item.driveFileId}`} className={cn(COLLECTED_WIDE_CELL, 'text-muted-foreground')}>
         {activity}
       </span>
       <div role="cell" className="flex justify-end">
