@@ -11,6 +11,7 @@ import { contactHandlers } from '@/test/kits/mobile/contacts'
 import { gate } from '@/test/loadErrorRetry'
 
 import { external, externalDetail, page as makePage } from '../../../e2e/factories/contacts.factory'
+import { sharedDetail } from '../../../e2e/factories/userGroups.factory'
 
 /** 두 칸을 감싼 요소의 폭을 알린다. */
 let resizePanes: (width: number) => void
@@ -316,4 +317,88 @@ test('폭 599: 수정 창을 연 채 뒤로 가면 방금 본 행에 초점이 �
   await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement))
   await goBack()
   await waitFor(() => expect(rowButton('contact-row-EXTERNAL-100')).toHaveFocus())
+})
+
+// ── 리뷰 후속(PR #3821) ──
+
+/** 외부 연락처 100~103 의 즐겨찾기 목록 — 상세에서 별을 풀면 다음 조회에서 빠진다. */
+async function openFavoriteAndUnstar(id: number) {
+  const removed = new Set<number>()
+  const handlers = [
+    emptyTree(),
+    http.get('/api/v1/contacts', () =>
+      HttpResponse.json(
+        makePage([100, 101, 102, 103].filter((i) => !removed.has(i)).map((i) => external({ id: i, name: `연락처${i}`, isFavorite: true }))),
+      ),
+    ),
+    http.get('/api/v1/contacts/external/:id', ({ params }) =>
+      HttpResponse.json(externalDetail({ id: Number(params.id), name: `연락처${params.id}`, isFavorite: !removed.has(Number(params.id)) })),
+    ),
+    http.delete('/api/v1/contacts/favorites', () => {
+      removed.add(id)
+      return new HttpResponse(null, { status: 204 })
+    }),
+  ]
+  const view = renderContacts('/contacts?type=FAVORITE', { handlers })
+  await screen.findByTestId(`contact-row-EXTERNAL-${id}`)
+  resizePanes(599)
+  rowButton(`contact-row-EXTERNAL-${id}`).focus()
+  await view.user.keyboard('{Enter}')
+  await view.user.click(await screen.findByTestId('contact-detail-fav'))
+  await waitFor(() => expect(screen.queryByTestId(`contact-row-EXTERNAL-${id}`)).not.toBeInTheDocument())
+  return view
+}
+
+test.each([
+  { id: 102, to: 103, where: '다음 행' },
+  { id: 103, to: 102, where: '마지막이면 앞 행' },
+])('폭 599: 보던 연락처($id)가 즐겨찾기 목록에서 빠졌으면 「목록으로」 뒤 있던 자리의 $where 에 초점이 간다', async ({ id, to }) => {
+  const { user } = await openFavoriteAndUnstar(id)
+  backButton()!.focus()
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(rowButton(`contact-row-EXTERNAL-${to}`)).toHaveFocus())
+})
+
+test('보던 연락처가 목록에서 빠진 채 「목록으로」에 초점을 두고 넓어지면 있던 자리의 이웃 행에 초점이 간다', async () => {
+  await openFavoriteAndUnstar(102)
+  backButton()!.focus()
+  resizePanes(800)
+  expect(rowButton('contact-row-EXTERNAL-103')).toHaveFocus()
+})
+
+test('목록을 불러오는 중에 「목록으로」에 초점을 둔 채 넓어지면 검색 칸에 초점이 간다', async () => {
+  renderContacts('/contacts?contact=external:100', {
+    handlers: [http.get('/api/v1/contacts', () => new Promise<never>(() => {})), ...contactHandlers(), emptyTree()],
+  })
+  await screen.findByTestId('contact-detail-external')
+  resizePanes(599)
+  backButton()!.focus()
+  resizePanes(800)
+  expect(screen.getByTestId('contact-search')).toHaveFocus()
+})
+
+test('그룹 보기에서 외부 연락처를 삭제하면 다음 구성원 행에 초점이 간다', async () => {
+  const deleted = new Set<number>()
+  const members = () =>
+    [500, 501, 502]
+      .filter((i) => !deleted.has(i))
+      .map((i) => ({ targetType: 'EXTERNAL' as const, targetId: i, name: `외부${i}`, email: null, title: null, organization: null, leader: false }))
+  const handlers = [
+    emptyTree(),
+    http.get('/api/v1/user-groups/:id', () => HttpResponse.json(sharedDetail({ id: 7, name: '개발팀', members: members() }))),
+    http.get('/api/v1/contacts', () => HttpResponse.json(makePage([]))),
+    http.get('/api/v1/contacts/external/:id', ({ params }) =>
+      HttpResponse.json(externalDetail({ id: Number(params.id), name: `외부${params.id}` })),
+    ),
+    http.delete('/api/v1/contacts/external/:id', ({ params }) => {
+      deleted.add(Number(params.id))
+      return new HttpResponse(null, { status: 204 })
+    }),
+  ]
+  const { user } = renderContacts('/contacts?group=7', { handlers })
+  await user.click(await screen.findByTestId('group-member-EXTERNAL-501'))
+  await user.click(await screen.findByTestId('contact-delete'))
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '삭제' }))
+  await waitFor(() => expect(screen.queryByTestId('group-member-EXTERNAL-501')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.getByTestId('group-member-EXTERNAL-502')).toHaveFocus())
 })
