@@ -525,6 +525,22 @@ describe('createSharedToolClient 경로 매핑', () => {
     expect(http.get).toHaveBeenNthCalledWith(2, '/drive/spaces/3/items', { params: { parentId: 8, limit: 11, offset: 20 } });
   });
 
+  // WP-3638: 삭제 확인 카드가 파일·폴더 이름을 찾는 두 경로.
+  it('getDriveFileLocation 은 /drive/locations 에 fileId 를 싣고 data 를 그대로 돌려준다', async () => {
+    const { http, client } = mockHttp();
+    http.get.mockResolvedValueOnce({ data: { spaceId: 2, folderId: null } });
+    await expect(client.getDriveFileLocation(99)).resolves.toEqual({ spaceId: 2, folderId: null });
+    expect(http.get).toHaveBeenCalledWith('/drive/locations', { params: { fileId: 99 } });
+  });
+
+  it('getDriveFolderPath 는 /drive/folders/{id}/path 의 data 를 그대로 돌려준다', async () => {
+    const { http, client } = mockHttp();
+    const path = [{ id: 1, name: '상위' }, { id: 3, name: '자료' }];
+    http.get.mockResolvedValueOnce({ data: path });
+    await expect(client.getDriveFolderPath(3)).resolves.toEqual(path);
+    expect(http.get).toHaveBeenCalledWith('/drive/folders/3/path');
+  });
+
   it('searchDrive 는 q 를 params 로 보낸다', async () => {
     const { http, client } = mockHttp();
     await client.searchDrive(3, '보고서');

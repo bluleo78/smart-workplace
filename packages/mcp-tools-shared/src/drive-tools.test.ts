@@ -11,6 +11,9 @@ function mockClient(): DriveToolClient {
     listDriveItems: vi.fn().mockResolvedValue({ folders: [], files: [] }),
     searchDrive: vi.fn().mockResolvedValue({ folders: [], files: [] }),
     getDriveFileSummary: vi.fn().mockResolvedValue({ summary: null, status: 'PENDING', reason: null }),
+    // WP-3638: 공유 드라이브 도구는 부르지 않지만 DriveToolClient 를 채운다.
+    getDriveFileLocation: vi.fn().mockResolvedValue({ spaceId: 1, folderId: null }),
+    getDriveFolderPath: vi.fn().mockResolvedValue([]),
     searchDriveContent: vi.fn().mockResolvedValue({ hits: [], semantic: false }),
     listDriveTrash: vi.fn().mockResolvedValue([]),
     restoreDriveFile: vi.fn().mockResolvedValue(undefined),
