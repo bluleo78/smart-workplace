@@ -11,6 +11,7 @@ import {
   CalendarCreateEventDialog,
   type CalendarCreateEventDialogHandle,
 } from '@/components/calendar/CalendarCreateEventDialog'
+import { CalendarDesktopHeader } from '@/components/calendar/CalendarDesktopHeader'
 import { CalendarEditDialog } from '@/components/calendar/CalendarEditDialog'
 import { CalendarSidebar } from '@/components/calendar/CalendarSidebar'
 import { CalendarTagDeleteDialog } from '@/components/calendar/CalendarTagDeleteDialog'
@@ -1510,11 +1511,11 @@ export function CalendarPage() {
     [visibleEvents, layers.issueDues, issueDues, anchor, holidays, viewTodayKey, openEdit, openIssue, openNew, isMobile, moveEvent, calendars],
   )
 
-  // 오늘/이전/다음 — 데스크톱은 헤더 제목 앞(icon 슬롯), 모바일은 헤더 아래 도구 줄 왼쪽에 둔다.
-  // WP-3539: 머리 줄이 680px 이하면 여기와 보기 전환 단추(Page.Header actions)의 간격·좌우 여백을 줄여 연월 자리를 만든다.
+  // 오늘/이전/다음 — 데스크톱은 CalendarDesktopHeader 가 헤더 제목 앞(icon 슬롯)에, 아주 좁으면 헤더 아래 줄에 둔다(WP-3582). 모바일은 헤더 아래 도구 줄 왼쪽.
+  // WP-3539: 머리 줄이 680px 이하면 여기와 보기 전환 단추(CalendarDesktopHeader)의 간격·좌우 여백을 줄여 연월 자리를 만든다.
   // 옆 패널을 열면 머리 줄이 604~624px, 사이드바를 숨긴 1024px 창은 608px 에 여는 단추(40px)까지 들어 가장 빠듯하다.
   // 기준이 680px 인 이유: 여는 단추까지 들면 넓은 간격으로는 연월이 다 보이는 데 약 668px 이 필요하다(여유를 둔 값).
-  // 컨테이너는 데스크톱 머리 줄에만 있어 모바일 도구 줄에는 이 변형이 걸리지 않는다.
+  // 컨테이너는 데스크톱 머리 줄에만 있어 모바일 도구 줄·데스크톱 아래 줄에는 이 변형이 걸리지 않는다.
   const navControls = (
     <div className="flex items-center gap-1 @max-[680px]/calendar-header:gap-0">
       <Button
@@ -1610,31 +1611,12 @@ export function CalendarPage() {
         {/* 데스크톱은 사이드바 옆 나머지 폭(flex-1)을 차지하는 Page 틀. */}
         <Page className="min-w-0 flex-1">
           {/* 상단 네비게이션 바 — 오늘/이전/다음 + 뷰 전환. 모바일은 헤더에 제목만, 이동·뷰 전환은 아래 도구 줄(U2-5). */}
-          <Page.Header
-            icon={isMobile ? undefined : navControls}
-            title={title}
-            // 보기 전환 단추를 머리 줄 폭에 맞춰 좁히기 위한 컨테이너(WP-3539) — 옆 패널이 열리면 뷰포트가 아니라 머리 줄 폭이 준다.
-            className={isMobile ? undefined : '@container/calendar-header'}
-            actions={isMobile ? undefined : (
-              // 머리 줄이 좁으면 간격·여백을 줄인다(WP-3539, 기준 폭의 근거는 navControls). 여백을 줄여도 단추는 32px 이상이다(min-w-8, WP-3142).
-              <div className="flex items-center gap-2 @max-[680px]/calendar-header:gap-0.5">
-                {CALENDAR_VIEWS.map((v) => (
-                  <Button
-                    key={v.key}
-                    size="sm"
-                    variant={view === v.key ? 'default' : 'ghost'}
-                    className="min-w-8 @max-[680px]/calendar-header:px-2"
-                    // 시각적으로만(배경색) 표현되던 선택 상태를 프로그램적으로도 노출 (#818).
-                    aria-pressed={view === v.key}
-                    data-testid={`calendar-view-${v.key}-btn`}
-                    onClick={() => setView(v.key)}
-                  >
-                    {v.label}
-                  </Button>
-                ))}
-              </div>
-            )}
-          />
+          {isMobile ? (
+            <Page.Header title={title} />
+          ) : (
+            // 데스크톱은 머리 줄 폭에 따라 보기 전환의 모양·자리가 바뀐다(WP-3582).
+            <CalendarDesktopHeader title={title} nav={navControls} view={view} onViewChange={setView} />
+          )}
           {isMobile && (
             // 제목 버튼 설명(aria-describedby 대상) — h1 밖에 두어 제목 텍스트·이름에 섞이지 않게 한다. 화면엔 보이지 않는다.
             <span id="calendar-title-hint" hidden>

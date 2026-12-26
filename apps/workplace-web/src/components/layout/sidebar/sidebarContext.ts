@@ -46,6 +46,12 @@ export const SidebarFrameContext = createContext<SidebarState | null>(null)
 /** 메뉴가 쓰는 행동 — SidebarFrameContext 와 같은 자리에서 내리되 상태를 빼, 메뉴 본체가 접고 열 때마다 다시 렌더되지 않게 한다. */
 export const SidebarActionsContext = createContext<SidebarActions | null>(null)
 
+/** 본문 헤더에 사이드바 여는 버튼이 보이는지 — 메뉴가 고정돼 있거나 문맥이 없으면 없다. 버튼과 헤더 폭 판정이 함께 쓴다. */
+export function useSidebarOpenerShown(): boolean {
+  const sidebar = useContext(SidebarContext)
+  return sidebar != null && sidebar.mode !== 'pinned'
+}
+
 /** 메뉴가 새 항목이 있는지 알린다 — 숨긴 동안 여는 버튼에 점이 뜬다. 틀 밖(모바일·탭 안)에서는 아무 일도 하지 않는다. */
 export function useSidebarAttention(on: boolean): void {
   const setAttention = useContext(SidebarActionsContext)?.setAttention
