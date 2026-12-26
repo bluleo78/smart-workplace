@@ -1,9 +1,10 @@
 // 그룹 머리줄 일반화(WP-2905) — noun·testIdPrefix 로 계정 목록에도 같은 부품을 쓴다. 기본값(에이전트)은 agentListGroups.test 가 지킨다.
 import { DndContext } from '@dnd-kit/core';
 import { SortableContext } from '@dnd-kit/sortable';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, test, vi } from 'vitest';
+import { AxiosError, type AxiosResponse } from 'axios';
+import { expect, onTestFinished, test, vi } from 'vitest';
 
 import { Table, TableBody } from '@/components/ui/table';
 import { renderWithProviders } from '@/test/renderWithProviders';
@@ -211,6 +212,116 @@ test('이름 바꾸기를 고르면 입력이 서고 접기 단추는 없다', a
   renderRows(<AgentGroupHeaderRow {...headerProps({ collapsed: false, onToggleCollapse: vi.fn() })} />);
   await user.click(screen.getByTestId('agent-group-menu-3'));
   await user.click(await screen.findByTestId('agent-group-rename-3'));
-  expect(await screen.findByTestId('agent-group-name-input')).toBeInTheDocument();
+  await renameMenuClosed();
+  // 마우스로 골라도 메뉴가 닫힌 뒤 초점은 입력 칸이다(WP-3673).
+  expect(screen.getByTestId('agent-group-name-input')).toHaveFocus();
   expect(screen.queryByTestId('agent-group-toggle-3')).not.toBeInTheDocument();
+});
+
+/** 메뉴가 닫히기를 기다린다 — Radix 는 닫힌 뒤 한 틱 늦게 초점을 되돌리므로 그 뒤까지 본다. */
+async function renameMenuClosed() {
+  await waitFor(() => expect(screen.queryByTestId('agent-group-rename-3')).not.toBeInTheDocument());
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+}
+
+/** ⋯ 메뉴를 키보드로 열어 「이름 바꾸기」를 고른다 — 메뉴가 닫힐 때까지 기다린다. */
+async function pickRename(user: ReturnType<typeof userEvent.setup>) {
+  screen.getByTestId('agent-group-menu-3').focus();
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(screen.getByTestId('agent-group-rename-3')).toHaveFocus());
+  await user.keyboard('{Enter}');
+  await renameMenuClosed();
+}
+
+/** 입력 칸이 사라질 때까지 기다린다. */
+const nameInputGone = () => waitFor(() => expect(screen.queryByTestId('agent-group-name-input')).not.toBeInTheDocument());
+
+test('이름 바꾸기를 고르면 메뉴가 닫힌 뒤에도 입력 칸에 초점이 있다(WP-3673)', async () => {
+  const user = userEvent.setup();
+  renderRows(<AgentGroupHeaderRow {...headerProps()} />);
+  await pickRename(user);
+  const input = screen.getByTestId('agent-group-name-input');
+  expect(input).toHaveFocus();
+  await user.keyboard('2');
+  expect(input).toHaveValue('보안2');
+});
+
+test.each(['{Escape}', '{Enter}'])('Esc 로 취소하거나 이름을 그대로 두고 Enter 하면 ⋯ 단추로 돌아온다(%s)', async (key) => {
+  const user = userEvent.setup();
+  const onRename = vi.fn();
+  renderRows(<AgentGroupHeaderRow {...headerProps({ onRename })} />);
+  await pickRename(user);
+  await user.keyboard(key);
+  await nameInputGone();
+  expect(screen.getByTestId('agent-group-menu-3')).toHaveFocus();
+  expect(onRename).not.toHaveBeenCalled();
+});
+
+test('저장하면 ⋯ 단추로 돌아온다', async () => {
+  const user = userEvent.setup();
+  const onRename = vi.fn().mockResolvedValue(undefined);
+  renderRows(<AgentGroupHeaderRow {...headerProps({ onRename })} />);
+  await pickRename(user);
+  await user.keyboard('2{Enter}');
+  await nameInputGone();
+  expect(onRename).toHaveBeenCalledWith(3, '보안2');
+  expect(screen.getByTestId('agent-group-menu-3')).toHaveFocus();
+});
+
+test('저장을 기다리는 동안 다른 곳으로 옮긴 초점은 뺏지 않는다', async () => {
+  const user = userEvent.setup();
+  let release = () => {};
+  const onRename = vi.fn(() => new Promise<void>((resolve) => (release = resolve)));
+  const outside = document.createElement('button');
+  document.body.appendChild(outside);
+  onTestFinished(() => outside.remove());
+  renderRows(<AgentGroupHeaderRow {...headerProps({ onRename })} />);
+  await pickRename(user);
+  await user.keyboard('2{Enter}');
+  outside.focus();
+  await act(async () => release());
+  await nameInputGone();
+  expect(outside).toHaveFocus();
+});
+
+test('저장을 기다리다 Esc 로 닫고 접기 단추로 옮긴 초점은 늦게 끝난 저장이 뺏지 않는다', async () => {
+  const user = userEvent.setup();
+  let release = () => {};
+  const onRename = vi.fn(() => new Promise<void>((resolve) => (release = resolve)));
+  renderRows(<AgentGroupHeaderRow {...headerProps({ onRename, collapsed: false, onToggleCollapse: vi.fn() })} />);
+  await pickRename(user);
+  await user.keyboard('2{Enter}{Escape}');
+  await nameInputGone();
+  const toggle = screen.getByTestId('agent-group-toggle-3');
+  toggle.focus();
+  await act(async () => release());
+  expect(toggle).toHaveFocus();
+});
+
+test('이름이 겹치면(409) 오류를 보이고 초점은 입력 칸에 남는다', async () => {
+  const user = userEvent.setup();
+  const response = { status: 409, data: { errors: { code: 'AGENT_GROUP_NAME_TAKEN' } } } as AxiosResponse;
+  const onRename = vi.fn().mockRejectedValue(new AxiosError('dup', undefined, undefined, undefined, response));
+  renderRows(<AgentGroupHeaderRow {...headerProps({ onRename })} />);
+  await pickRename(user);
+  await user.keyboard('2{Enter}');
+  expect(await screen.findByRole('alert')).toHaveTextContent('같은 이름의 그룹이 있어요.');
+  expect(screen.getByTestId('agent-group-name-input')).toHaveFocus();
+});
+
+test('이름 바꾸기를 취소한 뒤 위로 이동을 고르면 초점은 ⋯ 단추에 있다', async () => {
+  const user = userEvent.setup();
+  const onMove = vi.fn();
+  renderRows(<AgentGroupHeaderRow {...headerProps({ onMove })} />);
+  await pickRename(user);
+  await user.keyboard('{Escape}');
+  await nameInputGone();
+
+  screen.getByTestId('agent-group-menu-3').focus();
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(screen.getByTestId('agent-group-rename-3')).toHaveFocus());
+  await user.keyboard('{ArrowDown}{Enter}');
+  await waitFor(() => expect(screen.queryByTestId('agent-group-move-up-3')).not.toBeInTheDocument());
+  expect(onMove).toHaveBeenCalledWith(3, -1);
+  await waitFor(() => expect(screen.getByTestId('agent-group-menu-3')).toHaveFocus());
 });

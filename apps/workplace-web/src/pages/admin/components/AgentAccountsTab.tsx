@@ -84,7 +84,7 @@ import type { AgentAccountBoundAgent, AgentAccountGroup, AgentAccountResponse } 
 import { AgentGroupCreateRow, AgentGroupEmptyRow, AgentGroupHeaderRow } from './agent-list/AgentGroupHeaderRow';
 import { AgentGroupMenu } from './agent-list/AgentGroupMenu';
 import { findHeaderOpener } from './agent-list/findHeaderOpener';
-import { useNewGroupMenuFocus } from './agent-list/useNewGroupMenuFocus';
+import { useMenuPickFocus } from './agent-list/useMenuPickFocus';
 import { useNewGroupRow } from './agent-list/useNewGroupRow';
 import { AgentAccountDialog } from './AgentAccountDialog';
 import { AccountStatusCell, AccountUsagePair, AccountUsageTableCells } from './AgentAccountUsageParts';
@@ -652,9 +652,9 @@ const AccountMenu = memo(function AccountMenu({
   onEdit: AccountAction;
   onDelete: AccountAction;
 } & AccountOrderProps) {
-  const newGroupFocus = useNewGroupMenuFocus(() => onNewGroup(a.id));
+  const newGroupFocus = useMenuPickFocus(() => onNewGroup(a.id));
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={newGroupFocus.onOpenChange}>
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
@@ -687,7 +687,7 @@ const AccountMenu = memo(function AccountMenu({
           currentGroupId={groupId}
           groups={groups}
           onSelect={(gid) => onSetGroup(a.id, gid)}
-          onNewGroup={newGroupFocus.onNewGroup}
+          onNewGroup={newGroupFocus.onPick}
         />
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" onSelect={() => onDelete(a)} data-testid={`agent-account-delete-${a.id}`}>
