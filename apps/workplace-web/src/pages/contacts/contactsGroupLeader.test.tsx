@@ -5,6 +5,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, type HttpHandler, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
+import { gate } from '@/test/loadErrorRetry'
 import { MOCK_ADMIN_ROLE, MOCK_USER_ROLE } from '@/test/msw/baseHandlers'
 import { PAGE_LOAD_TIMEOUT, renderPage } from '@/test/renderPage'
 import type { UserGroupDetail } from '@/types/userGroup'
@@ -69,9 +70,75 @@ test('관리자는 구성원 행에서 리더로 지정(PUT)·해제(DELETE)하�
 
   fireEvent.click(make)
   await waitFor(() => expect(calls).toContain('PUT 10/2'))
-  await waitFor(() => expect(screen.getByTestId('group-member-leader-toggle-3')).not.toBeDisabled())
+  await waitFor(() => expect(screen.getByTestId('group-member-leader-toggle-3')).not.toHaveAttribute('aria-disabled'))
   fireEvent.click(screen.getByTestId('group-member-leader-toggle-3'))
   await waitFor(() => expect(calls).toContain('DELETE 10/3'))
+})
+
+test('처리 중에는 다른 행의 왕관을 눌러도 요청이 더 나가지 않는다', async () => {
+  const calls: string[] = []
+  const held = gate()
+  const extra = [
+    http.put('/api/v1/user-groups/:id/leaders/:userId', async ({ params }) => {
+      calls.push(`PUT ${params.id}/${params.userId}`)
+      await held.promise
+      return HttpResponse.json(detail())
+    }),
+    http.delete('/api/v1/user-groups/:id/leaders/:userId', ({ params }) => {
+      calls.push(`DELETE ${params.id}/${params.userId}`)
+      return HttpResponse.json(detail())
+    }),
+  ]
+  renderPage('/contacts?group=10', { handlers: handlers(extra), roles: ADMIN })
+  const make = await screen.findByTestId('group-member-leader-toggle-2', {}, { timeout: PAGE_LOAD_TIMEOUT })
+  const other = screen.getByTestId('group-member-leader-toggle-3')
+  fireEvent.click(make)
+  // 누른 단추만 처리 중(aria-busy)이고 다른 행의 단추는 잠기기만 한다.
+  await waitFor(() => expect(other).toHaveAttribute('aria-disabled', 'true'))
+  expect(other).not.toHaveAttribute('aria-busy')
+  expect(make).toHaveAttribute('aria-busy', 'true')
+  fireEvent.click(other)
+  fireEvent.click(make)
+  held.release()
+  await waitFor(() => expect(other).not.toHaveAttribute('aria-disabled'))
+  expect(calls).toEqual(['PUT 10/2'])
+})
+
+test('지정한 뒤 목록을 다시 읽을 때까지 잠겨 있어, 이어 누르면 같은 요청이 아니라 해제가 나간다', async () => {
+  const calls: string[] = []
+  let leader = false
+  let reads = 0
+  const held = gate()
+  const extra = [
+    http.get('/api/v1/user-groups/:id', async () => {
+      // 처음 읽기는 바로, 지정한 뒤의 다시 읽기는 붙잡는다.
+      if (++reads > 1) await held.promise
+      return HttpResponse.json(detail({ members: detail().members.map((m) => (m.targetId === 2 ? { ...m, leader } : m)) }))
+    }),
+    http.put('/api/v1/user-groups/:id/leaders/:userId', () => {
+      calls.push('PUT')
+      leader = true
+      return HttpResponse.json(detail())
+    }),
+    http.delete('/api/v1/user-groups/:id/leaders/:userId', () => {
+      calls.push('DELETE')
+      return HttpResponse.json(detail())
+    }),
+  ]
+  renderPage('/contacts?group=10', { handlers: handlers(extra), roles: ADMIN })
+  const crown = await screen.findByTestId('group-member-leader-toggle-2', {}, { timeout: PAGE_LOAD_TIMEOUT })
+  fireEvent.click(crown)
+  // 요청은 끝났지만(토스트) 단추는 아직 옛 상태다 — 이때 누른 것은 무시한다.
+  await screen.findByText('리더로 지정했습니다')
+  await waitFor(() => expect(reads).toBe(2))
+  expect(crown).toHaveAttribute('aria-disabled', 'true')
+  fireEvent.click(crown)
+
+  held.release()
+  await waitFor(() => expect(crown).not.toHaveAttribute('aria-disabled'))
+  expect(crown).toHaveAccessibleName('이개발 리더 해제')
+  fireEvent.click(crown)
+  await waitFor(() => expect(calls).toEqual(['PUT', 'DELETE']))
 })
 
 test('개인 그룹(내 분류)에는 관리자여도 리더 지정 버튼이 없다', async () => {

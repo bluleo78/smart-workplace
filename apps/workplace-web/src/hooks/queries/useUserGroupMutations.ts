@@ -70,15 +70,15 @@ export function useRemoveGroupMember() {
   })
 }
 
-/** 조직 리더 지정·해제(WP-1327) — 성공하면 그룹 상세·검색을 다시 읽어 리더가 맨 위로 오게 한다. */
+/** 조직 리더 지정·해제(WP-1327) — 성공하면 그룹 상세·검색을 다시 읽어 리더가 맨 위로 오게 한다. 다 읽을 때까지 처리 중으로 두어, 옛 상태를 보고 같은 요청을 또 보내지 않게 한다(WP-3668). */
 export function useSetGroupLeader() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: ({ id, userId, leader }: { id: number; userId: number; leader: boolean }) =>
       userGroupsApi.setLeader(id, userId, leader).then((r) => r.data),
     onSuccess: (_d, v) => {
-      qc.invalidateQueries({ queryKey: userGroupKeys.all })
       toast.success(v.leader ? '리더로 지정했습니다' : '리더 지정을 해제했습니다')
+      return qc.invalidateQueries({ queryKey: userGroupKeys.all })
     },
     onError: (e) => handleApiError(e, '리더 지정을 바꾸지 못했습니다'),
   })
