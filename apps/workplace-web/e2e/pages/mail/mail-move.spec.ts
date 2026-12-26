@@ -87,11 +87,28 @@ test.describe('메일 옮기기 메뉴 — 데스크톱(WP-962)', () => {
   // WP-3560 별표 보기에서 별을 끄면 행과 별이 함께 사라진다 — 초점은 다음 행이 받는다.
   test('별표 보기에서 키보드로 별 끄기 → 초점이 다음 행으로 이어진다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
     await openThree(page)
-    await mockApi(page, 'GET', '/api/v1/mail/accounts/1/messages', [10, 11].map((id) => summary({ id, seen: true, flagged: true })))
-    await mockApi(page, 'PUT', '/api/v1/mail/messages/10/flag', {})
+    // 별 끄기를 서버처럼 목록에서도 빼 준다 — 안 빼면 끈 뒤의 재조회가 10번을 되살려, 초점 이동보다 먼저 닿으면 행이 남는다(WP-3634).
+    let starred: number[] = [10, 11]
+    await page.route(
+      (url) => url.pathname === '/api/v1/mail/accounts/1/messages',
+      (route) => {
+        if (route.request().method() !== 'GET') return route.fallback()
+        return route.fulfill({ json: starred.map((id) => summary({ id, seen: true, flagged: true })) })
+      },
+    )
+    await page.route(
+      (url) => url.pathname === '/api/v1/mail/messages/10/flag',
+      (route) => {
+        if (route.request().method() !== 'PUT') return route.fallback()
+        if (route.request().postDataJSON().flagged === false) starred = starred.filter((id) => id !== 10)
+        return route.fulfill({ json: {} })
+      },
+    )
     await page.goto('/mail/1?flagged=true')
     await page.getByTestId('mail-row-star-10').focus()
     await page.keyboard.press('Enter')
     await expect(page.getByTestId('mail-row-open-11')).toBeFocused()
+    // 화면만 바뀐 것이 아니라 서버에도 별 끄기가 갔는지 본다.
+    await expect.poll(() => starred).toEqual([11])
   })
 })
