@@ -3,6 +3,7 @@ import type { EditorState } from '@tiptap/pm/state'
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { toast } from 'sonner'
 
+import { decodeHtmlBytes } from '../../lib/htmlCharset'
 import { isCodeText } from './wikiBlockExit'
 import { convertHtmlToWiki, looksLikeHtmlDocument, newImportScopeClass, type WikiHtmlImportResult } from './wikiHtmlImport'
 import { isNoteCopyHtml } from './wikiPasteShape'
@@ -51,14 +52,21 @@ export function acceptHtmlFile(file: Pick<File, 'name' | 'type' | 'size'>): bool
   return !rejectOversizedHtmlFile(file)
 }
 
-/** HTML 파일을 글자로 읽는다 — 실패하면 알리고 null. 슬래시 「HTML 파일 넣기」와 「HTML 파일로 새 노트」가 함께 쓴다. */
-export async function readHtmlFile(file: Pick<File, 'text'>): Promise<string | null> {
+/**
+ * HTML 파일을 글자로 읽는다 — 실패하면 알리고 null. HTML 파일을 받는 모든 길(넣기·새 노트·문서 올리기·다시 올리기)이 함께 쓴다.
+ * `file.text()` 는 늘 UTF-8 로 읽어 EUC-KR 등의 한글이 깨진 채 저장되므로, 파일이 밝힌 인코딩으로 읽는다(WP-3734).
+ */
+export async function readHtmlFile(file: Pick<File, 'arrayBuffer'>): Promise<string | null> {
+  let buffer: ArrayBuffer
   try {
-    return await file.text()
+    buffer = await file.arrayBuffer()
   } catch {
     toast.error('HTML 파일을 읽지 못했습니다.')
     return null
   }
+  const text = decodeHtmlBytes(buffer)
+  if (text === null) toast.error('파일의 글자를 읽지 못했습니다 — 글자 인코딩을 UTF-8 로 바꿔 저장한 뒤 다시 올려 주세요.')
+  return text
 }
 
 /** 이 자리에 HTML 들여오기를 넣을 수 있는지 — 코드 블록·HTML 블록 소스 안(글자로 붙여야 한다)과 표 셀 안(모양·블록을 담지 못한다)은 아니다. */

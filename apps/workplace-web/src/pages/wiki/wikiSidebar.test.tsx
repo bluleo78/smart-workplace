@@ -969,6 +969,66 @@ test('본문 심기가 실패하면 알리고 제목만 있는 새 노트를 그
   await waitFor(() => expect(location()).toBe('/wiki/spaces/1/pages/5'))
 })
 
+/** '주간 업무 보고'·'이번 주 매출' 의 EUC-KR 바이트(WP-3734). */
+const EUC_KR_TITLE = [0xc1, 0xd6, 0xb0, 0xa3, 0x20, 0xbe, 0xf7, 0xb9, 0xab, 0x20, 0xba, 0xb8, 0xb0, 0xed]
+const EUC_KR_BODY = [0xc0, 0xcc, 0xb9, 0xf8, 0x20, 0xc1, 0xd6, 0x20, 0xb8, 0xc5, 0xc3, 0xe2]
+
+/** meta 로 euc-kr 을 밝힌 HTML 파일. */
+const eucKrFile = () =>
+  new File(
+    [
+      '<html><head><meta charset="euc-kr"><title>',
+      new Uint8Array(EUC_KR_TITLE),
+      '</title></head><body><p>',
+      new Uint8Array(EUC_KR_BODY),
+      '</p></body></html>',
+    ],
+    '보고.html',
+    { type: 'text/html' },
+  )
+
+test('EUC-KR 파일로 새 노트를 만들면 제목과 본문의 한글이 그대로다', async () => {
+  const creates: unknown[] = []
+  const saves: { body?: string }[] = []
+  const { user } = open({
+    tree: () => [wikiPageSummary({ id: 1, title: '제품 문서' })],
+    handlers: [
+      http.post('/api/v1/wiki/spaces/1/pages', async ({ request }) => {
+        creates.push(await request.json())
+        return HttpResponse.json(wikiPageDetail({ id: 6, title: '주간 업무 보고', version: 1 }), { status: 201 })
+      }),
+      http.put('/api/v1/wiki/pages/6', async ({ request }) => {
+        saves.push((await request.json()) as { body?: string })
+        return HttpResponse.json(wikiPageDetail({ id: 6 }))
+      }),
+    ],
+  })
+  await screen.findByTestId('wiki-tree-row-1')
+  await user.upload(screen.getByTestId('wiki-html-new-page-input'), eucKrFile())
+  await waitFor(() => expect(creates).toEqual([{ parentId: null, title: '주간 업무 보고' }]))
+  await waitFor(() => expect(saves.map((s) => s.body)).toEqual(['이번 주 매출']))
+})
+
+test('읽을 수 없는 HTML 파일은 알리고 노트를 만들지 않는다', async () => {
+  const creates: unknown[] = []
+  const { user } = open({
+    tree: () => [wikiPageSummary({ id: 1, title: '제품 문서' })],
+    handlers: [
+      http.post('/api/v1/wiki/spaces/1/pages', async ({ request }) => {
+        creates.push(await request.json())
+        return HttpResponse.json(wikiPageDetail({ id: 7 }), { status: 201 })
+      }),
+    ],
+  })
+  await screen.findByTestId('wiki-tree-row-1')
+  const broken = new File(['<p>', new Uint8Array(20).fill(0xff), '</p>'], '깨짐.html', { type: 'text/html' })
+  await user.upload(screen.getByTestId('wiki-html-new-page-input'), broken)
+  expect(
+    await screen.findByText('파일의 글자를 읽지 못했습니다 — 글자 인코딩을 UTF-8 로 바꿔 저장한 뒤 다시 올려 주세요.'),
+  ).toBeInTheDocument()
+  expect(creates).toEqual([])
+})
+
 test('5MB 넘는 HTML 파일은 읽지 않고 알리며 노트를 만들지 않는다', async () => {
   const creates: unknown[] = []
   const { user } = open({
@@ -983,9 +1043,9 @@ test('5MB 넘는 HTML 파일은 읽지 않고 알리며 노트를 만들지 않�
   await screen.findByTestId('wiki-tree-row-1')
   const big = new File([new Uint8Array(5 * 1024 * 1024 + 1)], '큰 파일.html', { type: 'text/html' })
   let read = false
-  big.text = async () => {
+  big.arrayBuffer = async () => {
     read = true
-    return ''
+    return new ArrayBuffer(0)
   }
   await user.upload(screen.getByTestId('wiki-html-new-page-input'), big)
   expect(await screen.findByText('HTML 파일이 너무 큽니다 — 5MB 이하 파일만 가져올 수 있습니다.')).toBeInTheDocument()
@@ -1115,15 +1175,30 @@ test('▾ 「파일 올리기」 → 원본 그대로 HTML 문서로 만든다(�
   ])
 })
 
+test('EUC-KR 파일을 「파일 올리기」 하면 한글 그대로, 선언은 utf-8 로 바꿔 보낸다', async () => {
+  const { posts, handler } = htmlPageCreates(17)
+  const { user, location } = open({ handlers: [handler] })
+  await screen.findByTestId('wiki-new-menu')
+  await user.upload(screen.getByTestId('wiki-html-document-input'), eucKrFile())
+  await waitFor(() => expect(location()).toBe('/wiki/spaces/1/pages/17'))
+  expect(posts).toEqual([
+    {
+      parentId: null,
+      title: '주간 업무 보고',
+      html: '<html><head><meta charset="utf-8"><title>주간 업무 보고</title></head><body><p>이번 주 매출</p></body></html>',
+    },
+  ])
+})
+
 test('「파일 올리기」에서 5MB 넘는 파일은 읽지 않고 알리며 요청하지 않는다', async () => {
   const { posts, handler } = htmlPageCreates()
   const { user } = open({ handlers: [handler] })
   await screen.findByTestId('wiki-new-menu')
   const big = new File([new Uint8Array(5 * 1024 * 1024 + 1)], '큰 파일.html', { type: 'text/html' })
   let read = false
-  big.text = async () => {
+  big.arrayBuffer = async () => {
     read = true
-    return ''
+    return new ArrayBuffer(0)
   }
   await user.upload(screen.getByTestId('wiki-html-document-input'), big)
   expect(await screen.findByText('HTML 파일이 너무 큽니다 — 5MB 이하 파일만 가져올 수 있습니다.')).toBeInTheDocument()

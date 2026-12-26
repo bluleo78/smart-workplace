@@ -10,7 +10,7 @@ const PDF_MAGIC = new TextEncoder().encode('%PDF-')
 export const PDF_MAGIC_SCAN_BYTES = 1024
 
 /** 디코딩 결과의 대체 문자(U+FFFD) 수 — 해당 인코딩으로 해석할 수 없던 바이트의 양. */
-function countReplacement(text: string): number {
+export function countReplacement(text: string): number {
   let n = 0
   for (const ch of text) if (ch === '\uFFFD') n++
   return n
