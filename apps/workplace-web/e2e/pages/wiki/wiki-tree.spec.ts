@@ -566,11 +566,15 @@ test.describe('빈 화면의 만들기 단추 초점(WP-3607)', { tag: '@input' 
     await expect(topic).toBeFocused()
     expect(creates.count()).toBe(1)
 
-    // 표식은 한 번만 쓴다 — 닫은 뒤 새로고침해도 초안 입력이 다시 열리지 않는다.
+    // 연 단추가 빈 화면과 함께 사라졌으므로, 닫으면 초점은 새 페이지의 제목으로 간다.
     await page.keyboard.press('Escape')
     await expect(topic).toBeHidden()
+    const title = page.getByRole('textbox', { name: '페이지 제목' })
+    await expect(title).toBeFocused()
+
+    // 표식은 한 번만 쓴다 — 닫은 뒤 새로고침해도 초안 입력이 다시 열리지 않는다.
     await page.reload()
-    await expect(page.getByRole('textbox', { name: '페이지 제목' })).toBeVisible()
+    await expect(title).toBeVisible()
     await expect(topic).toHaveCount(0)
   })
 

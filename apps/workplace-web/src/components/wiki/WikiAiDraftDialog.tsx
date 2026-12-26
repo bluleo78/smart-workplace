@@ -13,6 +13,8 @@ interface WikiAiDraftDialogProps {
   onConfirm: (topic: string) => void
   /** 취소·닫기 */
   onClose: () => void
+  /** 닫히며 초점을 되돌리기 직전 — 연 단추가 사라진 창의 초점을 호출부가 챙긴다(WP-3607). */
+  onCloseAutoFocus?: (event: Event) => void
 }
 
 /**
@@ -20,7 +22,7 @@ interface WikiAiDraftDialogProps {
  * 이름이 아니라 긴 글을 받는 칸임을 테스트로 고정한다(WP-2675 리뷰 후속).
  * maxLength·limitNotice 를 여기서 정하면 WikiEditor 를 통째로 띄우지 않고도 시험할 수 있다.
  */
-export function WikiAiDraftDialog({ open, onConfirm, onClose }: WikiAiDraftDialogProps) {
+export function WikiAiDraftDialog({ open, onConfirm, onClose, onCloseAutoFocus }: WikiAiDraftDialogProps) {
   return (
     <RenameDialog
       open={open}
@@ -33,6 +35,7 @@ export function WikiAiDraftDialog({ open, onConfirm, onClose }: WikiAiDraftDialo
       limitNotice
       onConfirm={onConfirm}
       onClose={onClose}
+      onCloseAutoFocus={onCloseAutoFocus}
     />
   )
 }

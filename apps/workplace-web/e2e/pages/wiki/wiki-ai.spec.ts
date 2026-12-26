@@ -478,6 +478,48 @@ test('위키 AI 노출 — 빈 본문에 placeholder 힌트와 초안 CTA 가 �
   await expect(cta).toHaveCount(0)
 })
 
+// 빈 화면에서 시작한 창만 제목으로 보낸다 — 연 단추가 남아 있으면 그 단추로 돌아간다(WP-3607).
+test('위키 AI 초안 대화상자 — 편집기의 「AI 초안 작성」으로 연 창을 닫으면 초점이 그 단추로 돌아간다 (WP-3607)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  await setupWikiMocks(page, 'EDITOR')
+  await open(page)
+
+  const button = page.getByTestId('wiki-ai-empty-draft')
+  const topic = page.getByRole('textbox', { name: '초안 주제' })
+  await button.focus()
+  await page.keyboard.press('Enter')
+  await expect(topic).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(topic).toBeHidden()
+  await expect(button).toBeFocused()
+})
+
+// 확인하면 초안이 본문에 들어가며 초점도 본문으로 간다 — 그 전에 제목으로 보내면 치던 글자가 갈라진다(WP-3607).
+test('위키 AI 초안 대화상자 — 주제를 확인해 닫으면 초점을 제목으로 보내지 않는다 (WP-3607)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  await setupWikiMocks(page, 'EDITOR')
+  // 생성이 끝나지 않게 시작 응답을 붙잡는다 — 초안이 들어가며 옮기는 초점과 섞이지 않게, 창이 닫힌 직후만 본다.
+  const starts = trackRequests(page, 'POST', AI_START_PATH)
+  await page.route('**/api/v1/wiki/pages/*/ai', () => {})
+  await open(page)
+
+  const title = page.getByRole('textbox', { name: '페이지 제목' })
+  // 잠깐 스친 초점도 잡도록 제목이 초점을 받으면 표시를 남긴다.
+  await title.evaluate((el) => el.addEventListener('focus', () => el.setAttribute('data-focused', '')))
+
+  // 헤더 「AI」 메뉴의 단추는 생성 중 비활성이라, 닫을 때 초점이 돌아갈 곳이 없다.
+  await page.getByTestId('wiki-ai-header-button').click()
+  await page.getByTestId('wiki-ai-header-draft').click()
+  const topic = page.getByRole('textbox', { name: '초안 주제' })
+  await topic.fill('회의록 템플릿')
+  await page.keyboard.press('Enter')
+  await expect(topic).toBeHidden()
+  await expect.poll(() => starts.count()).toBe(1)
+  await expect(title).not.toHaveAttribute('data-focused')
+})
+
 test('위키 AI 노출 — VIEWER 는 빈 본문 CTA 가 노출되지 않는다 (#733)', { tag: '@platform' }, async ({
   authenticatedPage: page,
 }) => {
