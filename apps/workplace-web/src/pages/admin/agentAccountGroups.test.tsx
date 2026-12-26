@@ -1,7 +1,7 @@
 // 설정 › 에이전트 › 계정 탭의 그룹(WP-2905) — 머리줄·개수·빈 그룹 줄·그룹 없음, 머리 「+ 그룹」, 계정 ⋯ 메뉴의 그룹 옮기기·새 그룹,
 // 그룹 안 위로/아래로 이동의 저장 본문, 그룹 머리줄 메뉴(이름 바꾸기·순서·삭제), 이름 중복 문구, 모르는 그룹 소속의 그룹 목록 다시 받기, 60초 다시 받기 때 줄 다시 그리기(WP-1693).
 // 끌기 자체(포인터 좌표)는 jsdom 이 잴 수 없어 순수 함수(groupedRows.test.ts)와 E2E 가 지킨다. 모바일 머리는 뷰포트가 파일 하나뿐이라 agentAccountGroupsMobile.test.tsx 가 본다.
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
 import { describe, expect, test, vi } from 'vitest'
 
@@ -193,6 +193,18 @@ describe('movingIntoCollapsedGroup_expandsIt', () => {
     expect(screen.getByTestId('agent-account-group-toggle-2')).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByTestId('agent-account-row-3')).toBeInTheDocument()
   })
+})
+
+// WP-3673 리뷰 후속: 새 그룹 이름을 끝낸 Enter 를 누르고 있으면 반복 입력이 ⋯ 로 넘어온다 — 메뉴를 다시 열지 않는다.
+test('rowMenu_heldEnterDoesNotOpen', async () => {
+  const { user } = render({ accounts: grouped, groups: twoGroups })
+  const menu = await screen.findByTestId('agent-account-menu-3')
+  menu.focus()
+  fireEvent.keyDown(menu, { key: 'Enter', repeat: true })
+  expect(menu).toHaveAttribute('aria-expanded', 'false')
+  // 뗐다가 다시 누른 Enter 는 그대로 연다.
+  await user.keyboard('{Enter}')
+  expect(menu).toHaveAttribute('aria-expanded', 'true')
 })
 
 test('allGrouped_hidesUngroupedHeader', async () => {

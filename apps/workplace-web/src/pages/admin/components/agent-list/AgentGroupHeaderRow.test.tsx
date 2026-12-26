@@ -1,7 +1,7 @@
 // 그룹 머리줄 일반화(WP-2905) — noun·testIdPrefix 로 계정 목록에도 같은 부품을 쓴다. 기본값(에이전트)은 agentListGroups.test 가 지킨다.
 import { DndContext } from '@dnd-kit/core';
 import { SortableContext } from '@dnd-kit/sortable';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AxiosError, type AxiosResponse } from 'axios';
 import { expect, onTestFinished, test, vi } from 'vitest';
@@ -81,6 +81,17 @@ test('createRow_submitButtonCallsOnSubmitWithTrimmedName', async () => {
   await user.type(screen.getByPlaceholderText('새 그룹 이름'), ' 보안 ');
   await user.click(screen.getByRole('button', { name: '만들기' }));
   expect(onSubmit).toHaveBeenCalledTimes(1);
+  expect(onSubmit).toHaveBeenCalledWith('보안');
+});
+
+test('createRow_heldEnterDoesNotSubmit', async () => {
+  const user = userEvent.setup();
+  const { onSubmit } = renderCreateRow();
+  const input = screen.getByPlaceholderText('새 그룹 이름');
+  await user.type(input, '보안');
+  fireEvent.keyDown(input, { key: 'Enter', repeat: true });
+  expect(onSubmit).not.toHaveBeenCalled();
+  await user.keyboard('{Enter}');
   expect(onSubmit).toHaveBeenCalledWith('보안');
 });
 
@@ -255,6 +266,20 @@ test.each(['{Escape}', '{Enter}'])('Esc 로 취소하거나 이름을 그대로 
   await nameInputGone();
   expect(screen.getByTestId('agent-group-menu-3')).toHaveFocus();
   expect(onRename).not.toHaveBeenCalled();
+});
+
+test('「이름 바꾸기」를 고른 Enter 를 누르고 있어도 입력 칸이 닫히지 않는다', async () => {
+  const user = userEvent.setup();
+  renderRows(<AgentGroupHeaderRow {...headerProps()} />);
+  await pickRename(user);
+  const input = screen.getByTestId('agent-group-name-input');
+  // 반복 입력의 기본 동작도 막는다 — fireEvent 는 막힌 이벤트에 false 를 돌려준다.
+  expect(fireEvent.keyDown(input, { key: 'Enter', repeat: true })).toBe(false);
+  expect(input).toBeInTheDocument();
+  expect(input).toHaveFocus();
+  // 뗐다가 다시 누른 Enter 는 그대로 입력을 끝낸다.
+  await user.keyboard('{Enter}');
+  await nameInputGone();
 });
 
 test('저장하면 ⋯ 단추로 돌아온다', async () => {

@@ -1,6 +1,6 @@
 // 설정 › 에이전트 › 목록 탭의 그룹(WP-2916) — 머리줄·개수·빈 그룹 줄, 그룹 만들기·이름 바꾸기·순서·삭제, 에이전트 ⋯ 메뉴의 그룹 옮기기,
 // 저장 실패 되돌리기, 개인 비서 구역. 끌기 자체(포인터 좌표)는 jsdom 이 잴 수 없어 순수 함수(groupedRows.test.ts)가 지킨다.
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, test } from 'vitest'
 
@@ -206,6 +206,18 @@ describe('movingIntoCollapsedGroup_expandsIt', () => {
     expect(screen.getByTestId('agent-group-toggle-2')).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByTestId('agent-row-3')).toBeInTheDocument()
   })
+})
+
+// WP-3673 리뷰 후속: 새 그룹 이름을 끝낸 Enter 를 누르고 있으면 반복 입력이 ⋯ 로 넘어온다 — 메뉴를 다시 열지 않는다.
+test('rowMenu_heldEnterDoesNotOpen', async () => {
+  const { user } = render({ agents: grouped, groups: twoGroups })
+  const menu = await screen.findByTestId('agent-menu-3')
+  menu.focus()
+  fireEvent.keyDown(menu, { key: 'Enter', repeat: true })
+  expect(menu).toHaveAttribute('aria-expanded', 'false')
+  // 뗐다가 다시 누른 Enter 는 그대로 연다.
+  await user.keyboard('{Enter}')
+  expect(menu).toHaveAttribute('aria-expanded', 'true')
 })
 
 test('allGrouped_hidesUngroupedHeader', async () => {

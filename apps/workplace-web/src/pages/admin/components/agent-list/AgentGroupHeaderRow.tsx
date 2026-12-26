@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { DeleteConfirmDialog } from '@/components/ui/delete-confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { TableCell, TableRow } from '@/components/ui/table';
+import { useSingleLineEnter } from '@/hooks/useSingleLineEnter';
 import { preventHeldEnter } from '@/lib/busyControl';
 import { useSortableItem } from '@/lib/dnd/useSortableItem';
 import { cn } from '@/lib/utils';
@@ -83,6 +84,7 @@ export function GroupNameInput({
   const [value, setValue] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const enterKey = useSingleLineEnter();
 
   async function submit() {
     const name = value.trim();
@@ -118,12 +120,12 @@ export function GroupNameInput({
             setValue(e.target.value);
             setError(null);
           }}
+          onCompositionEnd={enterKey.onCompositionEnd}
           onKeyDown={(e) => {
+            // 누르고 있는 Enter 도 거른다 — 「이름 바꾸기」를 고른 Enter 의 반복 입력이 방금 선 입력 칸을 바로 닫지 않게.
+            enterKey.handleEnter(e, () => void submit());
             if (e.nativeEvent.isComposing) return;
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              void submit();
-            } else if (e.key === 'Escape') {
+            if (e.key === 'Escape') {
               e.preventDefault();
               e.stopPropagation();
               onCancel();

@@ -75,6 +75,7 @@ import { useToggleSet } from '@/hooks/useToggleSet';
 import { accountLabel } from '@/lib/agentAccount';
 import { checkedText, lastUsedText } from '@/lib/agentAccountUsage';
 import { extractApiErrorCode, handleApiError, isConflictError } from '@/lib/api-error';
+import { preventHeldEnter } from '@/lib/busyControl';
 import { useSortableItem } from '@/lib/dnd/useSortableItem';
 import { EMPTY_GLYPH } from '@/lib/formatters';
 import { failedWithoutData } from '@/lib/queryFailure';
@@ -659,7 +660,8 @@ const AccountMenu = memo(function AccountMenu({
   const newGroupFocus = useMenuPickFocus(() => onNewGroup(a.id));
   return (
     <DropdownMenu onOpenChange={newGroupFocus.onOpenChange}>
-      <DropdownMenuTrigger asChild>
+      {/* 새 그룹 이름을 끝낸 Enter 를 길게 누르고 있으면 반복 입력이 ⋯ 로 넘어와 메뉴를 연다 — 반복은 무시한다. */}
+      <DropdownMenuTrigger asChild onKeyDown={preventHeldEnter}>
         <Button
           variant="ghost"
           size="icon"
