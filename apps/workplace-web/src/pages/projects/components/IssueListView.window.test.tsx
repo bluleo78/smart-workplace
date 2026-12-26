@@ -535,3 +535,28 @@ describe('창 렌더링', () => {
     })
   })
 })
+
+// WP-3663 — 일괄 바가 사라지고 목록까지 비면 표가 빈 상태로 바뀐다. 초점이 body 로 떨어지지 않고 빈 상태 영역에 남아야 한다.
+describe('일괄 바가 사라진 뒤 목록이 비면 (WP-3663)', () => {
+  const emptyArea = () => screen.getByTestId('empty-no-issues')
+
+  test('선택이 먼저 비고 목록이 뒤에 비면, 전체선택으로 갔던 초점이 빈 상태 영역으로 간다', async () => {
+    const { user, reload } = await openList(2)
+    await user.click(screen.getByTestId('select-issue-1'))
+    // 초점 복귀는 키보드로 다룬 때만 한다 — 「선택 해제」를 Enter 로 누른다.
+    const clear = await screen.findByTestId('bulk-clear')
+    act(() => clear.focus())
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('issue-select-all')))
+    await reload([])
+    await waitFor(() => expect(document.activeElement).toBe(emptyArea()))
+  })
+
+  test('선택이 남은 채 목록이 먼저 비면, 바에 있던 초점이 빈 상태 영역으로 간다', async () => {
+    const { user, reload } = await openList(2)
+    await user.click(screen.getByTestId('select-issue-1'))
+    act(() => screen.getByTestId('bulk-status-trigger').focus())
+    await reload([])
+    await waitFor(() => expect(document.activeElement).toBe(emptyArea()))
+  })
+})

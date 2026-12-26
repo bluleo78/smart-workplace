@@ -4,7 +4,7 @@
 
 import { useQueryClient } from '@tanstack/react-query';
 import { Download, UserPlus, X } from 'lucide-react';
-import { type FocusEvent, Fragment, useState } from 'react';
+import { type FocusEvent, Fragment, type Ref, useState } from 'react';
 
 import {
   DropdownMenu,
@@ -100,6 +100,7 @@ export function IssueBulkActions({
   closedHiding,
   filters,
   columns = DEFAULT_COLUMNS,
+  barRef,
 }: {
   projectKey: string;
   /** 목록이 서버에 보내는 필터(기본 범위·정렬 반영) — 내보내기 대화상자가 「지금 조건」 건수·요청에 쓴다(WP-2313). */
@@ -116,6 +117,8 @@ export function IssueBulkActions({
   onSettled: (failed: number[]) => void;
   /** 종료 이슈를 숨기는 목록 — 일괄 종료로 숨겨지는 이슈가 있으면 토스트로 알린다(WP-606). */
   closedHiding?: ClosedHidingNotice;
+  /** 바 요소의 ref — 목록이 useBulkBarFocusReturn 으로 만든다. 바가 사라질 때 초점을 목록에 남긴다(WP-3663). */
+  barRef: Ref<HTMLDivElement>;
 }) {
   const isMobile = useIsMobile();
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -175,7 +178,7 @@ export function IssueBulkActions({
         </DropdownMenuTrigger>
         {/* 범주별 묶음(제목 = 범주 라벨) 아래 그 범주의 상태. 30자 이름도 메뉴가 화면을 넘지 않게 폭을 묶고 말줄임(title 로 전체).
             상태가 많아 길어지면 화면 끝에 붙지 않게 8px 띄운다(available-height 도 그만큼 줄어 안에서 스크롤, WP-809). */}
-        <DropdownMenuContent align="start" collisionPadding={8} className="max-w-72">
+        <DropdownMenuContent data-bulk-overlay align="start" collisionPadding={8} className="max-w-72">
           {ISSUE_STATUSES.filter((c) => byCategory[c].length > 0).map((c, i) => (
             <Fragment key={c}>
               {i > 0 && <DropdownMenuSeparator />}
@@ -205,7 +208,7 @@ export function IssueBulkActions({
             담당자 지정
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start">
+        <DropdownMenuContent data-bulk-overlay align="start">
           <DropdownMenuItem data-testid="bulk-assignee-option-unassign" onClick={() => onBulkAssign([])}>
             <UserPlus className="h-4 w-4" />
             미지정
@@ -248,6 +251,7 @@ export function IssueBulkActions({
       />
       {selected.size > 0 && (
         <div
+          ref={barRef}
           // WP-2065: 이름 있는 묶음 — toolbar 는 화살표 키 이동을 약속하는데 이 바는 Tab 으로 옮겨 다녀 group 을 쓴다.
           role="group"
           aria-label="일괄 작업"
@@ -363,7 +367,7 @@ export function IssueBulkActions({
 
       {/* #606: 벌크 삭제 확인 — IssueDetailPage 단건 삭제와 동일한 제어형 AlertDialog 패턴. */}
       <AlertDialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
-        <AlertDialogContent data-testid="issue-bulk-delete-dialog">
+        <AlertDialogContent data-bulk-overlay data-testid="issue-bulk-delete-dialog">
           <AlertDialogHeader>
             <AlertDialogTitle>이슈 일괄 삭제</AlertDialogTitle>
             <AlertDialogDescription>
