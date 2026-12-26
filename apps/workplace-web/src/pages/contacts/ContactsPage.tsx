@@ -1,5 +1,5 @@
-import { ChevronDown, ChevronRight, Plus, SearchX, Star, Users, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ChevronDown, ChevronLeft, ChevronRight, Plus, SearchX, Star, Users, X } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
 import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAiScreenContext'
@@ -26,7 +26,8 @@ import { useHistoryParam } from '@/hooks/useHistoryParam'
 import { useIsCoarsePointer } from '@/hooks/useIsCoarsePointer'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useLatest } from '@/hooks/useLatest'
-import { useListFocusRescue } from '@/hooks/useListFocusRescue'
+import { TRANSIENT_OVERLAY_SELECTOR, useListFocusRescue } from '@/hooks/useListFocusRescue'
+import { useNarrowWidth } from '@/hooks/useNarrowWidth'
 import { focusLostOrDetached } from '@/hooks/useRestoreFocusOnExit'
 import { useSearchDraft } from '@/hooks/useSearchDraft'
 import { buildContactsContext } from '@/lib/aiScreenContext/builders/contacts'
@@ -57,6 +58,9 @@ const SORT_OPTIONS: { value: ContactSort; label: string }[] = [
   { value: 'organization', label: '소속별' },
 ]
 const ORGANIZATION_CHIPS = ['organization'] as const
+
+// 목록+상세를 감싼 요소가 이 폭 미만이면 한 칸만 보인다(WP-3661) — 1280px 창 + 도움말(약 641)은 이름이 잘리지 않아 두 칸으로 둔다.
+const CONTACTS_ONE_PANE_WIDTH = 600
 
 /**
  * 소속 칩 정의(WP-3320) — 옵션은 소속 이름 + 인원 수, 「소속 없음」은 고를 수 없어 뺀다.
@@ -375,6 +379,12 @@ const emptyActionButton = () => document.querySelector<HTMLElement>('[data-testi
 // 첫 소속 제목 단추(WP-3567) — 소속별 보기에서 모두 접어 두면 연락처가 있어도 행이 없다.
 const groupHeadingButton = () => document.querySelector<HTMLElement>('[data-testid="contact-list"] h3 button')
 
+// 목록에서 처음 초점을 받을 자리 — 첫 행의 이름 단추, 0건이면 빈 안내의 단추, 소속을 모두 접어 두었으면 첫 소속 제목.
+const firstListTarget = () => {
+  const row = document.querySelector<HTMLElement>('[data-contact-row]')
+  return row ? contactRowName(row) : (emptyActionButton() ?? groupHeadingButton())
+}
+
 // 지금 목록이 무엇의 목록인지(WP-3567) — 보기·검색어·소속·직책·그룹. 열린 상세와 보기 방식은 같은 목록이라 넣지 않는다.
 const contactListScope = (groupId: number | null, type: ContactTypeFilter, search: string, organizations: string[], title: string) =>
   JSON.stringify([groupId, type, search.trim(), organizations, title])
@@ -404,13 +414,106 @@ function useFirstRowFocus(listScope: string, data: unknown): () => void {
     reserved.current = null
     // 그사이 사용자가 초점을 옮겼으면 빼앗지 않는다.
     if (!focusLostOrDetached()) return
-    const row = document.querySelector<HTMLElement>('[data-contact-row]')
-    const target = row ? contactRowName(row) : (emptyActionButton() ?? groupHeadingButton())
-    target?.focus()
+    firstListTarget()?.focus()
   }, [listScope, data])
   return () => {
     reserved.current = { from: listScope, to: null }
   }
+}
+
+// 방금 본 연락처의 행 단추, 목록에 없으면 첫 행 단추, 행이 없으면 빈 안내의 단추·첫 소속 제목(WP-3661) — 통합 목록 행과 그룹 보기의 구성원 행은 표식이 다르다.
+function returnRowTarget(panes: HTMLElement, last: ContactSelection | null): HTMLElement | null {
+  const find = (selector: string) => panes.querySelector<HTMLElement>(selector)
+  if (last) {
+    const row = find(`[data-testid="contact-row-${last.type}-${last.id}"]`)
+    const target = row ? contactRowName(row) : find(`[data-testid="group-member-${last.type}-${last.id}"]`)
+    if (target) return target
+  }
+  return find('[data-testid^="group-member-MEMBER-"], [data-testid^="group-member-EXTERNAL-"]') ?? firstListTarget()
+}
+
+/**
+ * 한 칸 배치에서 칸이 바뀔 때 키보드 초점을 잇는다(WP-3661) — 숨거나 사라지는 칸에 있던 초점은 body 로 떨어져 다음 Tab 이 화면 처음부터 시작한다.
+ * 목록이 숨으면 「목록으로」로, 상세가 닫히면 방금 본 행으로 옮기고, 초점이 그 칸에 없었으면(주소로 바로 들어온 때 포함) 손대지 않는다.
+ * 상세를 연 채 두 칸으로 넓어져 「목록으로」가 사라지며 초점을 잃으면 선택한 연락처의 행으로 옮긴다.
+ * 돌려주는 두 함수에는 닫기 결과(close 의 반환값)를 넘긴다 — markReturn 은 「목록으로」로 닫은 것, skipNextReturn 은 삭제로 닫은 것
+ * (그 초점은 handleContactDeleted 가 맡아 건너뛴다).
+ */
+function useOnePaneFocus(panes: HTMLElement | null, onePane: boolean, selected: ContactSelection | null) {
+  // 닫히는 커밋에서는 「목록으로」·상세 내용이 이미 DOM 에서 빠져 activeElement 로는 알 수 없어, 초점이 상세에 있었는지를 미리 적어 둔다.
+  const detailHadFocus = useRef(false)
+  const skipReturn = useRef(false)
+  const coarse = useIsCoarsePointer()
+  const prev = useRef<{ listHidden: boolean; detailHidden: boolean; selected: ContactSelection | null }>({
+    listHidden: false,
+    detailHidden: false,
+    selected: null,
+  })
+
+  useEffect(() => {
+    if (!panes) return
+    const onFocusIn = (e: FocusEvent) => {
+      const target = e.target as HTMLElement
+      const inDetail = panes.querySelector('[data-testid="contact-detail"]')?.contains(target) ?? false
+      // 상세에서 연 수정·삭제 창에 머무는 동안은 기억을 둔다 — 창이 뜬 채 뒤로 가면 상세와 창이 함께 사라진다.
+      if (!inDetail && target.closest(TRANSIENT_OVERLAY_SELECTOR)) return
+      detailHadFocus.current = inDetail
+    }
+    // 빈 곳을 눌러 떠난 것은 잊는다 — 요소가 지워져 떠난 것(연결 끊김)은 이어야 해 남긴다(useListFocusRescue 와 같은 가름).
+    const onFocusOut = (e: FocusEvent) => {
+      if (e.relatedTarget) return
+      const el = e.target as HTMLElement
+      queueMicrotask(() => {
+        if (el.isConnected && document.activeElement !== el) detailHadFocus.current = false
+      })
+    }
+    // 문서에 단다 — 도움말·사이드바처럼 두 칸 밖으로 옮겨 간 초점도 알아야 한다.
+    document.addEventListener('focusin', onFocusIn)
+    document.addEventListener('focusout', onFocusOut)
+    return () => {
+      document.removeEventListener('focusin', onFocusIn)
+      document.removeEventListener('focusout', onFocusOut)
+    }
+  }, [panes])
+
+  // 커밋 직후(그리기 전)라야 숨은 목록의 요소가 아직 activeElement 다.
+  useLayoutEffect(() => {
+    const before = prev.current
+    const listHidden = onePane && selected != null
+    const detailHidden = onePane && selected == null
+    prev.current = { listHidden, detailHidden, selected }
+    if (panes && listHidden && !before.listHidden) {
+      // 없는 연락처 안내의 「목록으로」도 좁아지면 빠진다 — 거기 있던 초점도 같은 이름의 위 단추로 잇는다.
+      const listHadFocus = panes.querySelector('[data-testid="contact-list"]')?.contains(document.activeElement)
+      if (listHadFocus || (detailHadFocus.current && focusLostOrDetached()))
+        panes.querySelector<HTMLElement>('[data-testid="contact-back-to-list"]')?.focus()
+    }
+    if (panes && detailHidden && !before.detailHidden && detailHadFocus.current && !skipReturn.current) {
+      // 닫히기를 기다리는 사이(popstate) 사용자가 다른 곳으로 옮겼으면 빼앗지 않는다.
+      const detail = panes.querySelector('[data-testid="contact-detail"]')
+      if (focusLostOrDetached() || detail?.contains(document.activeElement)) {
+        // 행도 단추도 없는 목록(빈 그룹·불러오는 중·오류)이면 늘 있는 검색 칸으로. 터치 기기는 화면 키보드가 목록을 가려 두지 않는다.
+        const searchBox = coarse ? null : document.querySelector<HTMLElement>('[data-testid="contact-search"]')
+        const target = returnRowTarget(panes, before.selected) ?? searchBox
+        target?.focus()
+      }
+    }
+    // 넓어지면 「목록으로」가 빠진다 — 도움말 닫기(?·Esc·⌘K)는 초점을 옮기지 않고도 폭을 넓힌다. 상세에 초점이 살아 있으면 그대로 둔다.
+    if (panes && !onePane && before.listHidden && selected != null && detailHadFocus.current && focusLostOrDetached())
+      returnRowTarget(panes, selected)?.focus()
+    // 선택이 닫히거나 바뀌면 건너뛰기 표시를 버린다 — 남으면 나중의 상관없는 닫힘을 삼킨다.
+    if (selected == null || selected.type !== before.selected?.type || selected.id !== before.selected?.id) skipReturn.current = false
+    if (selected == null) detailHadFocus.current = false
+  })
+
+  // Safari 는 눌러도 단추에 초점을 주지 않아(있던 초점만 뗀다) 위의 추적으로는 알 수 없다 — 누른 사실을 직접 적는다.
+  const markReturn = useCallback((closed: boolean) => {
+    if (closed) detailHadFocus.current = true
+  }, [])
+  const skipNextReturn = useCallback((closed: boolean) => {
+    skipReturn.current = closed
+  }, [])
+  return { markReturn, skipNextReturn }
 }
 
 export function ContactsPage() {
@@ -443,10 +546,18 @@ export function ContactsPage() {
     [facets.data, filterValue],
   )
 
+  const isMobile = useIsMobile()
+  // 데스크톱에서 도움말·AI 패널로 본문이 좁으면 목록·상세 중 한 칸만 보인다(WP-3661). 창 폭이 아닌 두 칸을 감싼 요소를 잰다 —
+  // 칸 자체를 재면 배치가 바뀔 때 폭도 바뀌어 왔다 갔다 한다. 아직 못 쟀으면 두 칸, 휴대폰 배치는 그대로 둔다.
+  const [panesEl, setPanesEl] = useState<HTMLDivElement | null>(null)
+  const narrowPanes = useNarrowWidth(panesEl, CONTACTS_ONE_PANE_WIDTH)
+  const onePane = !isMobile && narrowPanes === true
+
   // 열린 연락처 = URL ?contact(상태의 단일 원천, WP-206). 행 클릭은 push → 시스템 뒤로가기가 상세만 닫는다.
   // 필터(q·type·소속·직책·그룹) 변경은 그 navigate(ContactSidebar.patch·writeQuery·leaveGroup)가 contact 를 함께 지운다 —
   // 같은 히스토리 항목에서 처리해 리셋 이펙트 경합·이중 항목이 없다. 그룹 보기의 검색어 변경만 예외로 상세를 둔다(WP-999 — writeQuery).
-  const contactParam = useHistoryParam('contact')
+  // 한 칸 배치에서는 목록이 숨어 있어, 이슈의 사람 카드·전체 검색으로 바로 들어온 상세도 닫으면 출발 화면이 아니라 목록이 보여야 한다(WP-3661).
+  const contactParam = useHistoryParam('contact', { unmarkedClose: onePane ? 'replace' : 'back' })
   const selected = decodeContactParam(contactParam.value)
   // 행을 고르는 순간 남은 검색 debounce 를 접는 신호(WP-1948) — 300ms 안에 고르면 예약돼 있던 q 쓰기가
   // writeQuery 로 방금 연 상세(?contact)를 지운다. 접으면 입력칸 draft 도 URL q 로 되돌아간다.
@@ -462,7 +573,7 @@ export function ContactsPage() {
   // 모바일: 상세가 열려 있으면 하단 탭바를 숨긴다(WP-125).
   useHideTabBar(selected != null)
   const [createOpen, setCreateOpen] = useState(false)
-  const isMobile = useIsMobile()
+  const paneFocus = useOnePaneFocus(panesEl, onePane, selected)
   // 모바일에서 상세가 열리면 목록 헤더("연락처"·＋·☰·🔔) 대신 상세 헤더 한 줄만 둔다(U1-1).
   const showListChrome = !(isMobile && selected != null)
 
@@ -590,7 +701,8 @@ export function ContactsPage() {
       (c) => !grouped || !collapsed.has(organizationOf(c)) || (c.type === deleted?.type && c.id === deleted.id),
     )
     const next = deleted ? pickContactAfterDelete(reachable, deleted) : null
-    contactParam.close()
+    // 삭제로 닫힐 때 초점은 아래에서 인접 행으로 보낸다 — 한 칸 배치의 「방금 본 행」 복귀는 건너뛴다(WP-3661).
+    paneFocus.skipNextReturn(contactParam.close())
     if (deleteFocusTimer.current != null) clearTimeout(deleteFocusTimer.current)
     let waits = 0
     let tries = 0
@@ -801,164 +913,179 @@ export function ContactsPage() {
             hasNextPage={!!hasNextPage}
             listReady={contactsQuery.isSuccess && !contactsQuery.isFetching}
           />
-          {/* 목록 (마스터) — 좁은 화면 + 선택 시 숨김 */}
-          <div
-            // 0건이 돼도 남는 칸에 단다 — 행만 담은 목록에 달면 마지막 행과 함께 사라진다(WP-3567).
-            ref={setRescueList}
-            className={cn(
-              // 우측 구분선은 목록·상세가 나란히 있는 데스크톱(lg+)에서만 — 모바일 전체폭 목록 끝에 선이 남지 않게(U3-R14).
-              'flex min-w-0 flex-1 flex-col lg:border-r',
-              selected != null && 'hidden lg:flex',
-            )}
-            data-testid="contact-list"
-          >
-            {/* 스크린리더 헤딩 탐색용 숨은 구역 제목(WP-1889) — 목록 칸을 h2 로 알린다(보이는 제목은 따로 없음). */}
-            <h2 className="sr-only">연락처 목록</h2>
-            {/* 목록 위 필터 줄(WP-1355) — 키워드(→ q) 다음에 그룹 범위 칩. 데스크톱·모바일 같은 줄이 폭에 맞춰 한 줄/두 줄로 바뀐다(돋보기 없음).
-                실제 찾는 범위(WP-3320): 외부 보기는 이름·이메일·소속·직책, 멤버 보기는 이름·이메일. 전체·즐겨찾기는 이름·이메일에 더해
-                외부 연락처 행만 소속·직책도 맞는다(자리표시는 「이름·이메일」). 그룹 보기는 서버의 그룹 구성원 검색이라
-                이름·이메일·직책(외부 연락처는 소속까지)을 찾는다. */}
-            {/* 모바일에서 상세가 열려도 필터 줄은 내리지 않는다(WP-1948) — 목록 칸 전체가 hidden 이라 보이지 않고,
-                내리면 검색 draft 가 사라져 상세를 열기 직전 친 글자가 입력칸에서 증발한다. 행을 고르면 남은 debounce 를
-                접어(searchCancel) 예약된 q 쓰기가 방금 연 상세를 닫지 않게 한다. */}
-            <FilterLine
-              data-testid="contact-filter-line"
-              className="border-b px-4 py-2"
-              keyword={
-                <ContactSearchInput
-                  search={search}
-                  groupId={groupId}
-                  scopeName={scopeName}
-                  onWrite={writeQuery}
-                  cancelKey={searchCancel}
-                  placeholder={externalView ? '이름·이메일·소속·직책' : '이름·이메일'}
-                  inputRef={searchInputRef}
-                />
-              }
-              chips={
-                groupId != null ? (
-                  <SearchScopeChip name={scopeName} onClear={leaveGroup} className="max-w-48" />
-                ) : showOrganizationChip ? (
-                  <QuickFilterBar
-                    facets={organizationFacets}
-                    value={filterValue}
-                    onChange={changeOrganizations}
-                    defaultChips={ORGANIZATION_CHIPS}
+          {/* 두 칸을 감싼 요소 — 이 폭으로 한 칸 배치를 정한다(WP-3661). */}
+          <div ref={setPanesEl} data-testid="contact-panes" className="flex min-h-0 min-w-0 flex-1">
+            {/* 목록 (마스터) — 좁은 화면 + 선택 시 숨김 */}
+            <div
+              // 0건이 돼도 남는 칸에 단다 — 행만 담은 목록에 달면 마지막 행과 함께 사라진다(WP-3567).
+              ref={setRescueList}
+              className={cn(
+                // 우측 구분선은 목록·상세가 나란히 있는 데스크톱(lg+)에서만 — 모바일 전체폭 목록 끝에 선이 남지 않게(U3-R14).
+                'flex min-w-0 flex-1 flex-col',
+                // 한 칸일 때는 옆 칸이 없어 구분선을 두지 않는다(WP-3661).
+                !onePane && 'lg:border-r',
+                selected != null && (onePane ? 'hidden' : 'hidden lg:flex'),
+              )}
+              data-testid="contact-list"
+            >
+              {/* 스크린리더 헤딩 탐색용 숨은 구역 제목(WP-1889) — 목록 칸을 h2 로 알린다(보이는 제목은 따로 없음). */}
+              <h2 className="sr-only">연락처 목록</h2>
+              {/* 목록 위 필터 줄(WP-1355) — 키워드(→ q) 다음에 그룹 범위 칩. 데스크톱·모바일 같은 줄이 폭에 맞춰 한 줄/두 줄로 바뀐다(돋보기 없음).
+                  실제 찾는 범위(WP-3320): 외부 보기는 이름·이메일·소속·직책, 멤버 보기는 이름·이메일. 전체·즐겨찾기는 이름·이메일에 더해
+                  외부 연락처 행만 소속·직책도 맞는다(자리표시는 「이름·이메일」). 그룹 보기는 서버의 그룹 구성원 검색이라
+                  이름·이메일·직책(외부 연락처는 소속까지)을 찾는다. */}
+              {/* 모바일에서 상세가 열려도 필터 줄은 내리지 않는다(WP-1948) — 목록 칸 전체가 hidden 이라 보이지 않고,
+                  내리면 검색 draft 가 사라져 상세를 열기 직전 친 글자가 입력칸에서 증발한다. 행을 고르면 남은 debounce 를
+                  접어(searchCancel) 예약된 q 쓰기가 방금 연 상세를 닫지 않게 한다. */}
+              <FilterLine
+                data-testid="contact-filter-line"
+                className="border-b px-4 py-2"
+                keyword={
+                  <ContactSearchInput
+                    search={search}
+                    groupId={groupId}
+                    scopeName={scopeName}
+                    onWrite={writeQuery}
+                    cancelKey={searchCancel}
+                    placeholder={externalView ? '이름·이메일·소속·직책' : '이름·이메일'}
+                    inputRef={searchInputRef}
                   />
-                ) : undefined
-              }
-              end={
-                externalView ? (
-                  <PeriodToggle aria-label="보기 방식" options={SORT_OPTIONS} value={sort} onChange={changeSort} />
-                ) : undefined
-              }
-              clear={
-                groupId == null && hasFilter ? (
-                  <Button variant="ghost" size="sm" data-testid="contact-filter-clear" onClick={clearFilters}>
-                    필터 지우기
-                  </Button>
-                ) : undefined
-              }
-            />
-            {groupId != null ? (
-              <GroupContactView
-                groupId={groupId}
-                selected={selected}
-                onSelect={selectContact}
-                search={search}
-                onSearchAll={leaveGroup}
-                // WP-1937 — 삭제된 그룹 주소(404) 안내의 「전체 연락처 보기」: 그룹 범위를 풀어 통합 목록으로 돌아간다.
-                onLeaveGroup={leaveGroup}
-              />
-            ) : failedWithoutData(contactsQuery) ? (
-              // 실패 먼저 — 다시 시도하면 status 가 pending 으로 돌아가 안내·초점을 잃는다(WP-881·WP-1820, lib/queryFailure).
-              <LoadErrorState variant="inline" title="연락처를 불러오지 못했습니다" queries={[contactsQuery]} testId="contact-list-error" className="m-4" />
-            ) : isLoading ? (
-              <div className="p-6 text-sm text-muted-foreground">불러오는 중…</div>
-            ) : items.length === 0 ? (
-              // 빈 상태 — 검색·소속·직책 조건이 있으면 「검색 결과 없음」(연락처가 사라진 것처럼 읽히던 문제, WP-1869),
-              // 없으면 첫 사용 빈 목록(즐겨찾기 모드는 전용 문구). design.md 2.2·2.5(empty vs no results).
-              // 이 분기는 그룹 보기가 아닐 때만 렌더되므로 그룹 조건은 보지 않는다.
-              // 목록 칸은 좌우 여백이 없어(Page.Body padded=false) 긴 검색어·버튼이 칸 끝에 붙지 않게 px-4 를 준다.
-              <ListEmptyState
-                icon={searching ? SearchX : type === 'FAVORITE' ? Star : Users}
-                title={searching ? '검색 결과가 없습니다' : type === 'FAVORITE' ? '즐겨찾기한 연락처가 없습니다' : '연락처가 없습니다'}
-                description={
-                  !searching
-                    ? plainEmptyDescription
-                    : shownQuery
-                      ? `「${shownQuery}」에 맞는 연락처가 없습니다`
-                      : '선택한 소속·직책 조건에 맞는 연락처가 없습니다'
                 }
-                action={searching ? (clearAction ?? resetAction) : plainEmptyAction}
-                secondaryAction={clearAction && resetAction}
-                testId="contact-empty"
-                className="px-4"
+                chips={
+                  groupId != null ? (
+                    <SearchScopeChip name={scopeName} onClear={leaveGroup} className="max-w-48" />
+                  ) : showOrganizationChip ? (
+                    <QuickFilterBar
+                      facets={organizationFacets}
+                      value={filterValue}
+                      onChange={changeOrganizations}
+                      defaultChips={ORGANIZATION_CHIPS}
+                    />
+                  ) : undefined
+                }
+                end={
+                  externalView ? (
+                    <PeriodToggle aria-label="보기 방식" options={SORT_OPTIONS} value={sort} onChange={changeSort} />
+                  ) : undefined
+                }
+                clear={
+                  groupId == null && hasFilter ? (
+                    <Button variant="ghost" size="sm" data-testid="contact-filter-clear" onClick={clearFilters}>
+                      필터 지우기
+                    </Button>
+                  ) : undefined
+                }
               />
-            ) : (
-              <div ref={setListScrollEl} className="flex-1 overflow-y-auto">
-                {/* WP-3179: 행만 담은 목록(role=list) — 더 불러오기 줄은 연락처가 아니라 항목 수에 섞이지 않게 목록 밖 형제로 둔다.
-                    소속별 보기는 제목 줄(h3) + 소속마다 목록 하나(WP-3320). */}
-                {grouped ? (
-                  groups.map((g) => {
-                    const label = g.organization ?? '소속 없음'
-                    const open = !collapsed.has(g.organization)
-                    const Chevron = open ? ChevronDown : ChevronRight
-                    const count = showGroupCount
-                      ? facets.data?.organizationCounts?.find((o) => o.organization === g.organization)?.count
-                      : undefined
-                    return (
-                      <div key={JSON.stringify(g.organization)}>
-                        <h3>
-                          <button
-                            type="button"
-                            aria-expanded={open}
-                            onClick={() => toggleCollapsed(g.organization)}
-                            className="flex w-full min-w-0 items-center gap-2 border-b px-4 py-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/50"
-                          >
-                            <Chevron aria-hidden="true" className="size-3.5 shrink-0" />
-                            <span className="min-w-0 truncate" title={label}>{label}</span>
-                            {count != null && <span className="shrink-0 tabular-nums">{count}</span>}
-                          </button>
-                        </h3>
-                        {open && (
-                          <div role="list" aria-label={label}>
-                            {g.items.map(renderRow)}
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })
-                ) : (
-                  <div role="list" aria-label="연락처 목록">
-                    {items.map(renderRow)}
-                  </div>
-                )}
-                {/* WP-182: 끝에 닿으면 자동 로드 — 실패했을 때만 다시 시도 버튼. 소속을 모두 접어도 뒤 소속의 제목까지 닿게 계속 받는다. */}
-                <LoadMoreFooter query={contactsQuery} root={listScrollEl} data-testid="contact-load-more" />
-              </div>
-            )}
-          </div>
+              {groupId != null ? (
+                <GroupContactView
+                  groupId={groupId}
+                  selected={selected}
+                  onSelect={selectContact}
+                  search={search}
+                  onSearchAll={leaveGroup}
+                  // WP-1937 — 삭제된 그룹 주소(404) 안내의 「전체 연락처 보기」: 그룹 범위를 풀어 통합 목록으로 돌아간다.
+                  onLeaveGroup={leaveGroup}
+                />
+              ) : failedWithoutData(contactsQuery) ? (
+                // 실패 먼저 — 다시 시도하면 status 가 pending 으로 돌아가 안내·초점을 잃는다(WP-881·WP-1820, lib/queryFailure).
+                <LoadErrorState variant="inline" title="연락처를 불러오지 못했습니다" queries={[contactsQuery]} testId="contact-list-error" className="m-4" />
+              ) : isLoading ? (
+                <div className="p-6 text-sm text-muted-foreground">불러오는 중…</div>
+              ) : items.length === 0 ? (
+                // 빈 상태 — 검색·소속·직책 조건이 있으면 「검색 결과 없음」(연락처가 사라진 것처럼 읽히던 문제, WP-1869),
+                // 없으면 첫 사용 빈 목록(즐겨찾기 모드는 전용 문구). design.md 2.2·2.5(empty vs no results).
+                // 이 분기는 그룹 보기가 아닐 때만 렌더되므로 그룹 조건은 보지 않는다.
+                // 목록 칸은 좌우 여백이 없어(Page.Body padded=false) 긴 검색어·버튼이 칸 끝에 붙지 않게 px-4 를 준다.
+                <ListEmptyState
+                  icon={searching ? SearchX : type === 'FAVORITE' ? Star : Users}
+                  title={searching ? '검색 결과가 없습니다' : type === 'FAVORITE' ? '즐겨찾기한 연락처가 없습니다' : '연락처가 없습니다'}
+                  description={
+                    !searching
+                      ? plainEmptyDescription
+                      : shownQuery
+                        ? `「${shownQuery}」에 맞는 연락처가 없습니다`
+                        : '선택한 소속·직책 조건에 맞는 연락처가 없습니다'
+                  }
+                  action={searching ? (clearAction ?? resetAction) : plainEmptyAction}
+                  secondaryAction={clearAction && resetAction}
+                  testId="contact-empty"
+                  className="px-4"
+                />
+              ) : (
+                <div ref={setListScrollEl} className="flex-1 overflow-y-auto">
+                  {/* WP-3179: 행만 담은 목록(role=list) — 더 불러오기 줄은 연락처가 아니라 항목 수에 섞이지 않게 목록 밖 형제로 둔다.
+                      소속별 보기는 제목 줄(h3) + 소속마다 목록 하나(WP-3320). */}
+                  {grouped ? (
+                    groups.map((g) => {
+                      const label = g.organization ?? '소속 없음'
+                      const open = !collapsed.has(g.organization)
+                      const Chevron = open ? ChevronDown : ChevronRight
+                      const count = showGroupCount
+                        ? facets.data?.organizationCounts?.find((o) => o.organization === g.organization)?.count
+                        : undefined
+                      return (
+                        <div key={JSON.stringify(g.organization)}>
+                          <h3>
+                            <button
+                              type="button"
+                              aria-expanded={open}
+                              onClick={() => toggleCollapsed(g.organization)}
+                              className="flex w-full min-w-0 items-center gap-2 border-b px-4 py-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/50"
+                            >
+                              <Chevron aria-hidden="true" className="size-3.5 shrink-0" />
+                              <span className="min-w-0 truncate" title={label}>{label}</span>
+                              {count != null && <span className="shrink-0 tabular-nums">{count}</span>}
+                            </button>
+                          </h3>
+                          {open && (
+                            <div role="list" aria-label={label}>
+                              {g.items.map(renderRow)}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })
+                  ) : (
+                    <div role="list" aria-label="연락처 목록">
+                      {items.map(renderRow)}
+                    </div>
+                  )}
+                  {/* WP-182: 끝에 닿으면 자동 로드 — 실패했을 때만 다시 시도 버튼. 소속을 모두 접어도 뒤 소속의 제목까지 닿게 계속 받는다. */}
+                  <LoadMoreFooter query={contactsQuery} root={listScrollEl} data-testid="contact-load-more" />
+                </div>
+              )}
+            </div>
 
-          {/* 상세 (디테일) — 좁은 화면은 선택 시 전체폭. 상단 바는 고정하고 본문 래퍼만 스크롤되도록 flex-col + min-h-0 을 준다(WP-3088). */}
-          <div
-            className={cn(
-              'flex min-h-0 min-w-0 flex-1 flex-col',
-              selected == null && 'hidden lg:flex',
-            )}
-            data-testid="contact-detail"
-          >
-            {/* 모바일 상세 헤더 — ‹·연락처 이름·✦ 한 줄(탭바가 숨으므로 ✦ 포함). URL 이 탭 루트라 레이아웃 상세 분기 대신 직접 그린다. */}
-            {/* 상세가 열렸을 때만 그린다 — 숨긴 채 늘 두면 그룹 보기 헤더의 ‹(mobile-back)와 testid 가 겹친다(WP-977). */}
-            {/* 본문 상세 카드에 같은 이름 제목(h2)이 있고 그 제목이 화면에 있는 동안만 상단 제목을 감춘다 — 화면·보조기술에서 한 번만 읽히게(WP-3070).
-                본문 제목이 아직·더는 없으면(불러오는 중·오류·없음) 상단 제목이 그대로 보인다(리뷰 1), 스크롤로 본문 제목이 화면 밖에 나가면 다시 보인다(리뷰 2). */}
-            {isMobile && selected != null && (
-              <MobileDetailBar data-testid="contact-back" title={detailName} titleVisible={!hideBarTitle} onBack={contactParam.close} />
-            )}
-            {/* 좁은 폭·긴 메모 등에서 상세 본문만 스크롤되도록 독립 스크롤 컨테이너를 둔다(MobileDetailBar 는 상단 고정).
-                overflow-y-auto 를 가진 이 요소가 findScrollRoot 가 찾는 가장 가까운 스크롤 조상이 되어 본문 제목 교차 판정(useDetailTitleInView)과도 연동된다(WP-3088). */}
-            <div data-testid="contact-detail-scroll" className="min-h-0 flex-1 overflow-y-auto">
-              <ContactDetailPanel selected={selected} onDeleted={handleContactDeleted} onClose={contactParam.close} titleRef={setDetailTitleEl} />
+            {/* 상세 (디테일) — 좁은 화면은 선택 시 전체폭. 상단 바는 고정하고 본문 래퍼만 스크롤되도록 flex-col + min-h-0 을 준다(WP-3088). */}
+            <div
+              className={cn(
+                'flex min-h-0 min-w-0 flex-1 flex-col',
+                selected == null && (onePane ? 'hidden' : 'hidden lg:flex'),
+              )}
+              data-testid="contact-detail"
+            >
+              {/* 모바일 상세 헤더 — ‹·연락처 이름·✦ 한 줄(탭바가 숨으므로 ✦ 포함). URL 이 탭 루트라 레이아웃 상세 분기 대신 직접 그린다. */}
+              {/* 상세가 열렸을 때만 그린다 — 숨긴 채 늘 두면 그룹 보기 헤더의 ‹(mobile-back)와 testid 가 겹친다(WP-977). */}
+              {/* 본문 상세 카드에 같은 이름 제목(h2)이 있고 그 제목이 화면에 있는 동안만 상단 제목을 감춘다 — 화면·보조기술에서 한 번만 읽히게(WP-3070).
+                  본문 제목이 아직·더는 없으면(불러오는 중·오류·없음) 상단 제목이 그대로 보인다(리뷰 1), 스크롤로 본문 제목이 화면 밖에 나가면 다시 보인다(리뷰 2). */}
+              {isMobile && selected != null && (
+                <MobileDetailBar data-testid="contact-back" title={detailName} titleVisible={!hideBarTitle} onBack={contactParam.close} />
+              )}
+              {/* 한 칸 배치에서는 목록이 숨어 있어 돌아갈 단추를 둔다(WP-3661) — 휴대폰의 상세 헤더와 따로다. */}
+              {onePane && selected != null && (
+                <div className="shrink-0 border-b px-2 py-1">
+                  <Button variant="ghost" size="sm" data-testid="contact-back-to-list" onClick={() => paneFocus.markReturn(contactParam.close())}>
+                    <ChevronLeft />
+                    목록으로
+                  </Button>
+                </div>
+              )}
+              {/* 좁은 폭·긴 메모 등에서 상세 본문만 스크롤되도록 독립 스크롤 컨테이너를 둔다(MobileDetailBar 는 상단 고정).
+                  overflow-y-auto 를 가진 이 요소가 findScrollRoot 가 찾는 가장 가까운 스크롤 조상이 되어 본문 제목 교차 판정(useDetailTitleInView)과도 연동된다(WP-3088). */}
+              <div data-testid="contact-detail-scroll" className="min-h-0 flex-1 overflow-y-auto">
+                {/* 한 칸에서는 위의 「목록으로」가 있어 없는 연락처 안내의 같은 단추는 두지 않는다(WP-3661). */}
+                <ContactDetailPanel selected={selected} onDeleted={handleContactDeleted} onClose={onePane ? undefined : contactParam.close} titleRef={setDetailTitleEl} />
+              </div>
             </div>
           </div>
         </Page.Body>
