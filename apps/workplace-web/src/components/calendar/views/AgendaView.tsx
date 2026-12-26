@@ -8,7 +8,7 @@ import { DeclinedTitle } from '@/components/calendar/declinedEvent'
 import { EmptyState } from '@/components/layout/EmptyState'
 import { Button } from '@/components/ui/button'
 import { eventDisplayColor } from '@/lib/calendar'
-import { agendaStartIndex, eventDate } from '@/lib/calendarAgenda'
+import { agendaStartRows, eventDate, eventEndDate } from '@/lib/calendarAgenda'
 import { isDeclinedByMe, showAsLabel } from '@/lib/calendarEventView'
 import { resolvePalette } from '@/lib/calendarPalette'
 import { formatLocalClockTime24 } from '@/lib/formatters'
@@ -16,14 +16,15 @@ import type { CalendarEvent, IssueDueMarker } from '@/types/calendar'
 
 import type { ViewProps } from './TimeGrid'
 
-// 정렬용 통합 행 — 일정(event) 또는 이슈 마감(due)을 시각(sortKey)으로 묶는다.
+// 통합 행 — 일정(event) 또는 이슈 마감(due)을 시작 시각(start)으로 정렬한다. end 는 끝(배타) — 기준일까지 이어지는 일정을 가린다.
 type Row =
-  | { kind: 'event'; sortKey: number; event: CalendarEvent }
-  | { kind: 'due'; sortKey: number; marker: IssueDueMarker }
+  | { kind: 'event'; start: number; end: number; event: CalendarEvent }
+  | { kind: 'due'; start: number; end: number; marker: IssueDueMarker }
 
 // 목록 뷰 컴포넌트 — onCreate 는 빈 상태의 「새 일정」 단추용(WP-2466). 없으면 단추를 그리지 않는다.
 // loaded 는 「0건」을 믿어도 되는지 — 불러오는 중·실패에 빈 상태와 「새 일정」을 보이면 일정이 없다고 잘못 알린다(WP-2466). 기본 true.
 // loading 은 아직 받는 중인지 — 0건을 믿을 수 없는 동안 빈 칸 대신 스피너를 보인다(‹ › 로 새 기간을 열 때). 첫 조회 실패면 false(띠가 알린다).
+// complete 는 행이 더 늘지 않는지(일정·마감·캘린더 목록을 모두 받음) — 그 전에는 행이 늘 때마다 기준일 자리를 다시 맞춘다(WP-3699). 기본 true.
 export function AgendaView({
   anchor,
   events,
@@ -33,34 +34,46 @@ export function AgendaView({
   onCreate,
   loaded = true,
   loading = false,
-}: ViewProps & { onCreate?: () => void; loaded?: boolean; loading?: boolean }) {
+  complete = true,
+}: ViewProps & { onCreate?: () => void; loaded?: boolean; loading?: boolean; complete?: boolean }) {
   // 일정은 startsAt(종일은 복원 날짜), 마감은 dueDate(자정) 기준으로 한데 모아 오름차순 정렬.
   const rows: Row[] = [
-    ...events.map<Row>((e) => ({ kind: 'event', sortKey: eventDate(e).getTime(), event: e })),
-    ...issueDues.map<Row>((m) => ({
-      kind: 'due',
-      sortKey: new Date(`${m.dueDate.slice(0, 10)}T00:00:00`).getTime(),
-      marker: m,
-    })),
-  ].sort((a, b) => a.sortKey - b.sortKey)
+    ...events.map<Row>((e) => ({ kind: 'event', start: eventDate(e).getTime(), end: eventEndDate(e).getTime(), event: e })),
+    ...issueDues.map<Row>((m) => {
+      const day = new Date(`${m.dueDate.slice(0, 10)}T00:00:00`).getTime()
+      return { kind: 'due', start: day, end: day, marker: m }
+    }),
+  ].sort((a, b) => a.start - b.start)
 
   // 기준일이 바뀔 때마다 그 날 행을 맨 위로 옮긴다(WP-3699). 같은 날을 다시 골라도(「오늘」) anchor 는 새 객체라 다시 옮긴다.
-  // 다 받은 뒤 한 번만 — 다시 받거나 일정이 바뀌어 그려질 때는 읽던 자리를 그대로 둔다.
+  // 일정·마감·캘린더 목록은 따로 오고 일부는 실패할 수도 있어, 행이 갖춰질 때까지는(실패한 조회를 다시 받아 늦게 채워질 때도) 다시 맞춘다.
+  // 다 갖춰졌거나 그사이 사람이 스크롤했으면 끝 — 그 뒤로 다시 받거나 일정이 바뀌어도 읽던 자리를 그대로 둔다.
   const rootRef = useRef<HTMLDivElement>(null)
-  const scrolledFor = useRef<Date | null>(null)
+  // top 은 우리가 맞춰 둔 스크롤 위치 — 스크롤 이벤트 때 이 값과 다르면 사람이 움직인 것이다.
+  const placed = useRef<{ anchor: Date | null; top: number; done: boolean }>({ anchor: null, top: 0, done: false })
   useLayoutEffect(() => {
     const root = rootRef.current
-    if (!root || !loaded || scrolledFor.current === anchor) return
-    scrolledFor.current = anchor
-    const row = root.children[agendaStartIndex(rows.map((r) => r.sortKey), anchor)]
-    if (row) root.scrollTop += row.getBoundingClientRect().top - root.getBoundingClientRect().top
+    if (!root) return
+    if (placed.current.anchor === anchor && placed.current.done) return
+    const spot = agendaStartRows(rows, anchor)
+    if (spot) {
+      const rect = (i: number) => root.children[i].getBoundingClientRect()
+      const lastBottom = rect(spot.last).bottom
+      const start = spot.starts.find((i) => lastBottom - rect(i).top <= root.clientHeight) ?? spot.starts[spot.starts.length - 1]
+      root.scrollTop += rect(start).top - root.getBoundingClientRect().top
+    }
+    placed.current = { anchor, top: root.scrollTop, done: complete && rows.length > 0 }
   })
+  const onScroll = () => {
+    const root = rootRef.current
+    if (root && Math.abs(root.scrollTop - placed.current.top) > 1) placed.current.done = true
+  }
 
   return (
     // 루트가 스스로 세로 스크롤한다(WP-1662) — 부모(페이지 본문)가 고정 높이에 overflow-hidden 으로 잘라 내므로,
     // 높이 제한 없이 행 전체만큼 늘어나면 화면 아래 일정에 닿을 수 없다. 모바일 목록(MobileAgendaView) 루트와 같은 방식 —
     // flex-1 로 남은 높이만 차지해(오류 띠가 위에 떠도) min-h-0 로 줄어들 수 있게 하고 넘치는 만큼 스스로 스크롤한다.
-    <div ref={rootRef} data-testid="calendar-view-agenda" data-opener-area="list" className="flex min-h-0 flex-1 flex-col divide-y overflow-y-auto">
+    <div ref={rootRef} onScroll={onScroll} data-testid="calendar-view-agenda" data-opener-area="list" className="flex min-h-0 flex-1 flex-col divide-y overflow-y-auto">
       {rows.length === 0 && !loaded && loading ? (
         // 아직 받는 중 — 빈 칸으로 두면 일정이 없는지 오는 중인지 알 수 없다(06 §A 위젯 스피너)
         <div data-testid="calendar-agenda-loading" role="status" aria-busy="true" className="flex flex-1 items-center justify-center py-16">

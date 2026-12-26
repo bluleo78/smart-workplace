@@ -44,6 +44,7 @@ function renderMini(kind: 'panel' | 'sidebar', month: Date, holidays: ReturnType
       onNew={noop}
       anchor={selected}
       onSelectDate={noop}
+      onMonthChange={noop}
       layers={{ hiddenCalendarIds: [], issueDues: true, invited: true }}
       onToggleLayer={noop}
       calendars={[]}

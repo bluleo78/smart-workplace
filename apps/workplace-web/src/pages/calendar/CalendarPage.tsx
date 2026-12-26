@@ -342,6 +342,8 @@ export function CalendarPage() {
   // 데스크톱 ‹ › 는 폭이 29.6px 로 모자라 w-8(32px)로 맞춘다(WP-3142, 높이는 sm 단추의 32px 그대로).
   const arrowBtnClass = isMobile ? 'h-11 w-11 px-0 text-lg' : 'w-8 px-0'
   const [anchor, setAnchor] = useState(() => startOfDay(new Date()))
+  // 사이드바 작은 달력에서 고른 날 — 지금 anchor 와 같은 객체일 때만 「사람이 고른 날」이다. 달을 넘기거나 「오늘」을 누르면 anchor 가 바뀌어 저절로 풀린다(WP-3699, changeView).
+  const [pickedAnchor, setPickedAnchor] = useState<Date | null>(null)
   // 모바일 목록 보기 = 일정 목록(MobileAgendaView, 무한 불러오기). 데스크톱 목록은 기존 AgendaView 그대로.
   const mobileAgenda = isMobile && view === 'agenda'
   // 지금 시각 — 목록은 지금 선·흐림 때문에 분 단위, 다른 모바일 보기는 헤더 연도 라벨만 쓰므로 날짜 단위(새해 경계 갱신), 데스크톱은 멈춤.
@@ -630,7 +632,8 @@ export function CalendarPage() {
   const [layers, setLayers] = useState<CalendarLayers>(() => loadLayers(storageOwner))
 
   // 내 캘린더 목록.
-  const { data: calendars = [] } = useCalendars()
+  const calendarsQuery = useCalendars()
+  const { data: calendars = [] } = calendarsQuery
   // 내 캘린더 id 집합 — filterByCalendar 에서 "내 캘린더인지" 판별.
   const myCalendarIds = useMemo(() => new Set(calendars.map((c) => c.id)), [calendars])
   // 캘린더 삭제 확인 창에 「어디로 옮겨지는지」를 이름으로 보인다.
@@ -829,11 +832,12 @@ export function CalendarPage() {
 
   // 보기 전환. 모바일은 목록으로 들어오면 청크를 1개로 되돌린다(불러 둔 뒤 청크를 다시 받지 않게).
   // 월 보기에서 들어오면 그 달 기준(이번 달이면 오늘, 아니면 1일 — anchor 그대로면 그 달 앞부분이 숨는다), 주·일에선 anchor 그대로.
+  // 사이드바 작은 달력에서 고른 날은 월 보기에서 들어와도 지킨다(WP-3699).
   const changeView = (next: CalendarViewType) => {
     setView(next)
     // 목록에서 나갈 땐 헤더가 보여 주던 날(맨 위 묶음) 기준 — 목록 시작을 쓰면 헤더 「12월」인데 월 보기가 10월로 뜬다.
     if (mobileAgenda && next !== 'agenda') setAnchor(startOfDay(headerMonth))
-    if (view === 'month' && next === 'agenda') {
+    if (view === 'month' && next === 'agenda' && pickedAnchor !== anchor) {
       const today = startOfDay(new Date())
       setAnchor(isSameMonth(anchor, today) ? today : startOfMonth(anchor))
     }
@@ -857,7 +861,13 @@ export function CalendarPage() {
   }
 
   // 사이드바 미니 달력에서 날짜 선택 — 본문 anchor 만 옮긴다(시트 접기 없음). 사이드바 prop 이라 참조를 고정한다(WP-2799).
-  const selectSidebarDate = useCallback((d: Date) => setAnchor(startOfDay(d)), [])
+  const selectSidebarDate = useCallback((d: Date) => {
+    const day = startOfDay(d)
+    setAnchor(day)
+    setPickedAnchor(day)
+  }, [])
+  // 사이드바 미니 달력의 ‹ › — 달만 넘긴 것이라 고른 날로 적지 않는다.
+  const changeSidebarMonth = useCallback((d: Date) => setAnchor(startOfDay(d)), [])
 
   // 새 일정 시작 시각 기본값 — 작업주에서 주말이면 보이는 평일로 연다(workWeekNewStart, WP-1815).
   const newStartDefault = useCallback(
@@ -1607,6 +1617,7 @@ export function CalendarPage() {
             onNew={openNewEvent}
             anchor={anchor}
             onSelectDate={selectSidebarDate}
+            onMonthChange={changeSidebarMonth}
             layers={layers}
             onToggleLayer={toggleLayer}
             calendars={calendars}
@@ -1709,7 +1720,7 @@ export function CalendarPage() {
               </div>
             )}
             {mobileAgenda && <MobileAgendaView agenda={agenda} now={now} holidays={holidays} onSelectEvent={openEdit} onSelectIssue={openIssue} />}
-            {view === 'agenda' && !isMobile && <AgendaView {...viewProps} onCreate={() => openNew()} loaded={rangeLoaded} loading={!rangeLoaded && failedRange.length === 0} />}
+            {view === 'agenda' && !isMobile && <AgendaView {...viewProps} onCreate={() => openNew()} loaded={rangeLoaded} loading={!rangeLoaded && failedRange.length === 0} complete={rangeLoaded && calendarsQuery.data !== undefined} />}
           </Page.Body>
         </Page>
       </MobileSidebarSheet>

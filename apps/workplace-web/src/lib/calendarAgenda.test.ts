@@ -9,7 +9,7 @@ import {
   type AgendaItem,
   agendaNowState,
   agendaProgress,
-  agendaStartIndex,
+  agendaStartRows,
   agendaTimeLabels,
   agendaTitle,
   duesWithinLoaded,
@@ -356,18 +356,32 @@ describe('duesWithinLoaded', () => {
 })
 
 // WP-3699 — 달 전체가 한 목록인 데스크톱 목록에서 기준일을 맨 위에 둔다.
-describe('agendaStartIndex', () => {
-  const times = [new Date(2026, 4, 30, 9), new Date(2026, 5, 3, 9), new Date(2026, 5, 20), new Date(2026, 5, 20, 9)].map((d) => d.getTime())
+describe('agendaStartRows', () => {
+  const row = (start: Date, end = start) => ({ start: start.getTime(), end: end.getTime() })
+  // 5/30 09시 · 6/3~6/20 종일(끝은 배타 6/21) · 6/10~6/19 종일 · 6/20 종일 · 6/20 09시
+  const rows = [
+    row(new Date(2026, 4, 30, 9)),
+    row(new Date(2026, 5, 3), new Date(2026, 5, 21)),
+    row(new Date(2026, 5, 10), new Date(2026, 5, 20)),
+    row(new Date(2026, 5, 20), new Date(2026, 5, 21)),
+    row(new Date(2026, 5, 20, 9)),
+  ]
 
-  it('기준일 이후 첫 행 — 그날 종일(자정)도 든다', () => {
-    expect(agendaStartIndex(times, new Date(2026, 5, 20))).toBe(2)
-    expect(agendaStartIndex(times, new Date(2026, 5, 4))).toBe(2)
+  it('기준일까지 이어지는 행들 다음에 기준일 첫 행, 함께 보일 끝은 그날 마지막 행 — 전날 끝난 일정은 빠진다', () => {
+    expect(agendaStartRows(rows, new Date(2026, 5, 20))).toEqual({ starts: [1, 3], last: 4 })
+    expect(agendaStartRows(rows, new Date(2026, 5, 3))).toEqual({ starts: [1], last: 1 })
+  })
+  it('그날 시작한 행이 없으면 이어지는 행까지만', () => {
+    expect(agendaStartRows(rows, new Date(2026, 5, 19))).toEqual({ starts: [1, 2], last: 2 })
+    // 뒤에 끝난 일정만 있어도 아직 이어지는 행을 고른다
+    expect(agendaStartRows([row(new Date(2026, 5, 20), new Date(2026, 6, 1)), row(new Date(2026, 5, 21, 9))], new Date(2026, 5, 25))).toEqual({ starts: [0], last: 0 })
+  })
+  it('걸친 행이 없으면 다음 행, 뒤에 행이 없으면 마지막 행, 행이 없으면 null', () => {
+    expect(agendaStartRows(rows, new Date(2026, 5, 2))).toEqual({ starts: [1], last: 1 })
+    expect(agendaStartRows(rows, new Date(2026, 5, 25))).toEqual({ starts: [4], last: 4 })
+    expect(agendaStartRows([], new Date(2026, 5, 25))).toBeNull()
   })
   it('1일이면 전달에서 이어지는 행까지 보이게 맨 앞', () => {
-    expect(agendaStartIndex(times, new Date(2026, 5, 1))).toBe(0)
-  })
-  it('기준일 뒤에 행이 없으면 마지막 행, 행이 없으면 -1', () => {
-    expect(agendaStartIndex(times, new Date(2026, 5, 25))).toBe(3)
-    expect(agendaStartIndex([], new Date(2026, 5, 25))).toBe(-1)
+    expect(agendaStartRows(rows, new Date(2026, 5, 1))).toEqual({ starts: [0], last: 0 })
   })
 })
