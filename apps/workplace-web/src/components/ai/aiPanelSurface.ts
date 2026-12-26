@@ -38,6 +38,12 @@ export const TOP_CENTER_FRAME_SELECTOR = '[data-ai-chip]';
 /** 앱 셸의 페이지 영역 컨테이너 표식 — 자식 중 AI 패널이 아닌 것(AppRail·main)이 inert 대상. */
 export const AI_PAGE_ROOT_SELECTOR = '[data-ai-page-root]';
 
+/**
+ * 앱 셸 밖에 떠 있는 창(메일 쓰기 창·드라이브 업로드 패널)을 감싼 칸 표식 — 늘 그려 두는 칸이라 나중에 열린 창도 함께 막힌다.
+ * 페이지 영역 밖이라 위 표식으로는 막히지 않는다. 막힌 동안 보이지 않게 하는 것은 칸의 `inert:invisible` 클래스가 한다.
+ */
+export const SHELL_FLOATING_SELECTOR = '[data-shell-floating]';
+
 // 사이드 패널 React 트리 안에서 발생한 네이티브 이벤트 모음.
 // 왜: 패널에서 연 Tooltip/DropdownMenu/AlertDialog 등은 body 로 포털돼 DOM 상 패널 밖이지만,
 // React 합성 이벤트는 포털을 넘어 React 트리(=패널)로 전파된다. 패널 루트가 capture 단계에서 원본 이벤트를
@@ -71,6 +77,7 @@ const INERT_SKIP_SELECTOR = `${AI_PANEL_SELECTOR}, ${TOP_CENTER_FRAME_SELECTOR}`
 /** 살아 있는 inert 잠금 하나 — 도킹 칸 안에서 고른 대상(dockTargets)은 keepDock 동안 풀어야 해서 따로 기억한다. */
 interface InertLock {
   keepDock: boolean;
+  blockFloating: boolean;
   targets: HTMLElement[];
   dockTargets: HTMLElement[];
 }
@@ -78,7 +85,12 @@ interface InertLock {
 /** 모듈 전체의 살아 있는 잠금 — 겹친 대화상자(바깥 창의 보통 잠금 + 안쪽 창의 keepDock)가 서로를 알아야 한다. */
 const inertLocks = new Set<InertLock>();
 
-const hasKeepDockLock = () => Array.from(inertLocks).some((lock) => lock.keepDock);
+/** 살아 있는 잠금 중 이 표시를 켠 것이 하나라도 있는가. */
+const hasLock = (flag: 'keepDock' | 'blockFloating') => Array.from(inertLocks).some((lock) => lock[flag]);
+
+/** 떠 있는 창 칸을 살아 있는 잠금에 맞춘다 — 막는 잠금이 하나라도 있으면 막고, 마지막 것이 풀리면 푼다. */
+const syncFloating = () =>
+  setInert(Array.from(document.querySelectorAll<HTMLElement>(SHELL_FLOATING_SELECTOR)), hasLock('blockFloating'));
 
 /** 도움말 패널(포털 메뉴 포함)·도킹 칸. */
 const HELP_SURFACE_SELECTOR = `${HELP_PANEL_SELECTOR}, ${AI_DOCK_SELECTOR}`;
@@ -110,9 +122,11 @@ const setInert = (elements: HTMLElement[], inert: boolean) =>
  *
  * keepDock(WP-3507, 도움말 옆으로 비켜서는 창): 도킹 칸을 통째로 건너뛰고, 전체 화면 AI 는 창에 덮여 있으므로 그것을 품은 본문을 통째로 막는다.
  * keepDock 잠금이 하나라도 살아 있으면 다른 잠금이 도킹 칸 안에 건 inert 도 풀고, 마지막 keepDock 잠금이 풀리면 되돌린다.
+ *
+ * blockFloating(WP-3630): 셸 밖에 떠 있는 창(SHELL_FLOATING_SELECTOR)도 막는다 — 쓰기 창이 도움말을 가리거나 포커스가 덮인 창으로 새지 않게.
  */
-export function inertPageArea({ keepDock = false }: { keepDock?: boolean } = {}): () => void {
-  const lock: InertLock = { keepDock, targets: [], dockTargets: [] };
+export function inertPageArea({ keepDock = false, blockFloating = false }: { keepDock?: boolean; blockFloating?: boolean } = {}): () => void {
+  const lock: InertLock = { keepDock, blockFloating, targets: [], dockTargets: [] };
   // AI 표면을 품은 자식(모바일 셸 → 셸 루트의 AI 시트 레이어, WP-191)은 통째로 inert 하면 AI 까지 막히므로
   // 그 안으로 내려가 AI 표면이 아닌 형제만 inert 한다. 데스크톱은 AI 패널이 root 직속이라 기존과 같다.
   const collect = (parent: Element, inDock: boolean) => {
@@ -130,12 +144,14 @@ export function inertPageArea({ keepDock = false }: { keepDock?: boolean } = {})
   if (keepDock) document.addEventListener('pointerdown', recordKeptDockPress, true);
   setInert(lock.targets, true);
   if (keepDock) inertLocks.forEach((other) => setInert(other.dockTargets, false));
-  else if (!hasKeepDockLock()) setInert(lock.dockTargets, true);
+  else if (!hasLock('keepDock')) setInert(lock.dockTargets, true);
+  if (blockFloating) syncFloating();
   return () => {
     // 먼저 집합에서 빼고 자기 대상을 푼다 — 두 번 불려도 다른 잠금을 건드리지 않는다.
     if (!inertLocks.delete(lock)) return;
     setInert([...lock.targets, ...lock.dockTargets], false);
-    if (keepDock && !hasKeepDockLock()) {
+    if (blockFloating) syncFloating();
+    if (keepDock && !hasLock('keepDock')) {
       document.removeEventListener('pointerdown', recordKeptDockPress, true);
       inertLocks.forEach((other) => setInert(other.dockTargets, true));
     }
@@ -144,7 +160,7 @@ export function inertPageArea({ keepDock = false }: { keepDock?: boolean } = {})
 
 /** 도움말 옆으로 비켜서는 창(keepDock)이 있는 동안, 이 바깥 상호작용이 도킹 칸·도움말·「?」에서 왔는지 — 어떤 창도 닫지 않는다. */
 export function isKeptDockInteraction(e: Event): boolean {
-  if (!hasKeepDockLock()) return false;
+  if (!hasLock('keepDock')) return false;
   // originalEvent 는 터치에서도 처음의 pointerdown 이다. 포커스 이동(focusin)은 미루지 않고 바로 판정해 대상이 붙어 있다.
   const original = originalEventOf(e);
   return (original !== undefined && keptDockPresses.has(original)) || isInKeptDock(e.target);

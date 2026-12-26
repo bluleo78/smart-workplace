@@ -113,6 +113,21 @@ describe('inertPageArea keepDock', () => {
     expect(el('help').inert).toBe(false)
   })
 
+  it('blockFloating 잠금이 하나라도 있으면 셸 밖 떠 있는 창을 막고, 마지막 잠금이 풀리면 푼다', () => {
+    mount()
+    document.body.insertAdjacentHTML('beforeend', '<div id="floating" data-shell-floating></div>')
+    const releaseNormal = inertPageArea()
+    expect(el('floating').inert).not.toBe(true)
+    const releaseA = inertPageArea({ blockFloating: true })
+    const releaseB = inertPageArea({ blockFloating: true })
+    expect(el('floating').inert).toBe(true)
+    releaseA()
+    expect(el('floating').inert).toBe(true)
+    releaseB()
+    expect(el('floating').inert).toBe(false)
+    releaseNormal()
+  })
+
   it('isKeptDockInteraction 은 keepDock 잠금이 있을 때만 도킹 칸·「?」를 참으로 본다', () => {
     mount('<button id="page"></button><button id="trigger" data-help-trigger></button>')
     const hit = (id: string) => {

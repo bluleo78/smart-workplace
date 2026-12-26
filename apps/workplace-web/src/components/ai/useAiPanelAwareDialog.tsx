@@ -139,7 +139,7 @@ export function useAiPanelAwareDialog({ open, size = 'default', handlers, avoidH
   // WP-1468: 셸이 바뀌어도 다이얼로그가 남으므로 isMobile 이 바뀌면 새 셸 DOM 에 inert 를 다시 건다(MailComposeDock 과 같은 처리).
   useEffect(() => {
     if (!open || modal) return;
-    return inertPageArea({ keepDock: coexist && !isMobile });
+    return inertPageArea({ keepDock: coexist && !isMobile, blockFloating: coexist });
   }, [open, modal, isMobile, coexist]);
 
   // 옆 패널을 닫거나 「?」가 헤더로 옮겨져 포커스가 body 로 떨어지면 창으로 돌린다 — 패널 열림·AI 모드가 실제로 바뀐 때만.

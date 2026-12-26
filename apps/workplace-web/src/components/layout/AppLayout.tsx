@@ -1,6 +1,6 @@
 // src/components/layout/AppLayout.tsx
 // 전역 셸 — 좌측 앱 런처 LNB + 모듈 콘텐츠 + AI 어시스턴트(칩/사이드/풀스크린). 상단 GNB 없음.
-import { Suspense, useEffect, useMemo } from 'react'
+import { type ReactNode, Suspense, useEffect, useMemo } from 'react'
 import { Outlet, useNavigate } from 'react-router-dom'
 
 import { AIAssistantProvider } from '@/components/ai/AIAssistantContext'
@@ -50,6 +50,18 @@ import { useIssueOriginTracker } from '@/hooks/useIssueOrigin'
 import { usePushSyncOnLogin } from '@/hooks/usePushSyncOnLogin'
 import { openPushTarget, takePendingPushTarget } from '@/lib/push/openTarget'
 import { GlobalPersonCardAssignHost } from '@/pages/projects/components/PersonCardAssignHost'
+
+/**
+ * 셸 밖에 떠 있는 창(메일 쓰기 창·업로드 패널)의 칸 — 도움말 옆으로 비켜서는 미리 보기가 열린 동안 막고 감춘다(inertPageArea 의 blockFloating, WP-3630).
+ * 창이 없을 때도 늘 그려 두어 나중에 열린 창도 함께 막힌다. 막는 동안에도 언마운트하지 않아 쓰던 내용이 남는다.
+ */
+function ShellFloating({ children }: { children: ReactNode }) {
+  return (
+    <div data-shell-floating className="contents inert:invisible">
+      {children}
+    </div>
+  )
+}
 
 export function AppLayout() {
   const { user, activeTenant, selectTenant } = useAuth()
@@ -189,7 +201,9 @@ export function AppLayout() {
             {/* WP-1356·WP-1354: 모바일은 상단 🔍 트리거 대신 탭 첫 화면 헤더 🔍·다른 화면이 openSearchPalette 로 열고, 전체 화면 검색은 이 호스트 하나가 그린다(뒤로 가기로 닫힘). */}
             {isMobile && <SearchPaletteHost />}
             {/* 메일 작성 도크 — fixed, 앱 전역. 처음 작성을 열 때 불러온다(WP-970). draft 없으면 null. AI 모드(전체화면이면 우측 하단으로 접는다)를 읽으므로 AI 공급자 안. */}
-            <LazyMailComposeDock />
+            <ShellFloating>
+              <LazyMailComposeDock />
+            </ShellFloating>
             {/* WP-1535: 메일 작성 새 창이 보내거나 닫으면 이 창의 보낸편지함·임시보관함을 다시 받는다. */}
             <MailComposeWindowSync />
             {/* WP-1786: 메일 보내기 실패 알림이 보낸 /mail?draftId=N 을 받아 그 임시보관을 작성 창으로 연다. */}
@@ -197,7 +211,9 @@ export function AppLayout() {
             {/* WP-1235 「채팅·이슈로 보내기」 — 🔗 토스트·⋯·⬆︎ 시트가 openSendToChat 으로 연다. 셸 분기(isMobile) 밖에 둬 어느 화면에서나 뜬다. */}
             <SendToChatHost />
             {/* WP-1534 드라이브 업로드 패널 — 셸 분기 밖이라 lg 경계로 셸이 바뀌어도 접힘 상태가 유지되고, 어느 메뉴에서나 보인다. */}
-            <DriveUploadPanelHost />
+            <ShellFloating>
+              <DriveUploadPanelHost />
+            </ShellFloating>
             {/* M365 연결 사용자에게 새 일정 기본 캘린더를 Outlook 으로 할지 한 번 묻는다(WP-2171) */}
             <OutlookDefaultPrompt />
             </HeaderDensityProvider>
