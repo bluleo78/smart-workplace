@@ -6,6 +6,7 @@ import type { Locator, Page } from '@playwright/test'
 import { type DriveStubFile, stubDriveFiles } from '../../fixtures/drive-mock'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { mockHelpBundle, openHelpPanel } from '../../fixtures/help-bundle-mock'
+import { stubMailWithAttachments } from '../../fixtures/mail-viewer-mock'
 import { expectOnTop } from '../../fixtures/mobile.fixture'
 import { expectPdfPageVisible } from '../../fixtures/pdf'
 import { stableBox } from '../../fixtures/wait'
@@ -160,6 +161,57 @@ test.describe('도움말 옆의 첨부 미리 보기 조작(WP-3507)', { tag: '@
     await expect.poll(() => viewer(page).evaluate((el) => el.contains(document.activeElement))).toBe(true)
     await page.keyboard.press('ArrowRight')
     await expect(page.getByTestId('preview-body')).toContainText('둘째 파일')
+  })
+})
+
+test.describe('메일 쓰기 창을 연 채 보는 첨부 미리 보기(WP-3630)', () => {
+  const dock = (page: Page) => page.getByTestId('mail-compose-dock')
+
+  /** 메일 상세 옆에 쓰기 창을 띄워 제목을 쓴 뒤 첨부를 연다. */
+  async function openWhileComposing(page: Page) {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await stubMailWithAttachments(page)
+    await mockHelpBundle(page)
+    await page.goto('/mail/1')
+    await page.getByTestId('mail-row-10').click()
+    await expect(page.getByTestId('mail-attachment-open-7')).toBeVisible()
+    await page.getByTestId('mail-compose-new').click()
+    await dock(page).getByPlaceholder('제목').fill('쓰던 메일')
+    await page.getByTestId('mail-attachment-open-7').press('Enter')
+    await expect(viewer(page)).toBeVisible()
+    await settleTopCenter(page)
+  }
+
+  test('도움말을 열어도 쓰기 창이 도움말을 가리지 않고, 닫으면 쓰던 내용 그대로 돌아온다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+    await openWhileComposing(page)
+    await openHelpPanel(page)
+    await expectBeside(page)
+    // 쓰기 창이 있던 자리(도움말 아래쪽)의 맨 위가 도움말이다.
+    const help = await stableBox(page.getByTestId('help-panel'))
+    const hit = await page.evaluate(
+      ([x, y]) => document.elementFromPoint(x, y)?.closest('[data-testid="help-panel"], [data-testid="mail-compose-dock"]')?.getAttribute('data-testid'),
+      [help.x + help.width / 2, help.y + help.height - 60] as const,
+    )
+    expect(hit).toBe('help-panel')
+    await expect(dock(page)).toBeHidden()
+    await page.mouse.click(help.x + help.width / 2, help.y + help.height - 60)
+    await expect(viewer(page)).toBeVisible()
+
+    await closeHelp(page)
+    await page.keyboard.press('Escape')
+    await expect(viewer(page)).toBeHidden()
+    await expect(dock(page)).toBeVisible()
+    await expect(dock(page).getByPlaceholder('제목')).toHaveValue('쓰던 메일')
+  })
+
+  test('미리 보기를 막 연 뒤 Shift+Tab 을 눌러도 가려진 쓰기 창으로 초점이 가지 않는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    await openWhileComposing(page)
+    // 쓰기 창의 조작 요소 수보다 넉넉히 눌러 한 바퀴를 돈다.
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.press('Shift+Tab')
+      expect(await dock(page).evaluate((el) => el.contains(document.activeElement)), `Shift+Tab ${i + 1}번째`).toBe(false)
+    }
+    await expect(viewer(page)).toBeVisible()
   })
 })
 

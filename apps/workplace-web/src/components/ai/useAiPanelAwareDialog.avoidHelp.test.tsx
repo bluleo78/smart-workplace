@@ -104,27 +104,30 @@ function VanishingHelpItem() {
   ) : null
 }
 
-/** 앱 셸 흉내 — 본문, 「?」, 도킹 칸의 도움말. */
+/** 앱 셸 흉내 — 본문, 「?」, 도킹 칸의 도움말, 떠 있는 창 칸(페이지 영역 밖 형제). */
 function Shell({ children }: { children: ReactNode }) {
   return (
-    <div data-ai-page-root="">
-      <main id="main">
-        <button type="button">페이지 단추</button>
-      </main>
-      <div data-ai-chip="">
-        <button type="button" data-help-trigger="">
-          ?
-        </button>
+    <>
+      <div data-ai-page-root="">
+        <main id="main">
+          <button type="button">페이지 단추</button>
+        </main>
+        <div data-ai-chip="">
+          <button type="button" data-help-trigger="">
+            ?
+          </button>
+        </div>
+        <div data-ai-dock="">
+          <aside id="help" data-help-panel="">
+            <input aria-label="도움말 검색" />
+            <VanishingHelpItem />
+            {env.help?.open && <ReturningHelpBody />}
+          </aside>
+        </div>
+        {children}
       </div>
-      <div data-ai-dock="">
-        <aside id="help" data-help-panel="">
-          <input aria-label="도움말 검색" />
-          <VanishingHelpItem />
-          {env.help?.open && <ReturningHelpBody />}
-        </aside>
-      </div>
-      {children}
-    </div>
+      <div id="floating" data-shell-floating="" />
+    </>
   )
 }
 
@@ -261,6 +264,20 @@ describe('avoidHelp — 덮음과 막기', () => {
     expect(content().hasAttribute('aria-modal')).toBe(false)
     expect(state().covers).toBe('false')
     expect(content().className).toContain('var(--right-dock-width)')
+  })
+
+  it('열려 있는 동안 셸 밖에 떠 있는 창을 막는다 — 도움말을 여닫거나 모바일 폭이 되어도 그대로, 닫으면 푼다', async () => {
+    const { rerender } = await setup()
+    const floating = document.getElementById('floating') as HTMLElement
+    expect(floating.inert).toBe(true)
+    setHelp({ open: true })
+    rerender()
+    expect(floating.inert).toBe(true)
+    env.isMobile = true
+    rerender()
+    expect(floating.inert).toBe(true)
+    rerender({ open: false })
+    expect(floating.inert).toBe(false)
   })
 
   it.each([
