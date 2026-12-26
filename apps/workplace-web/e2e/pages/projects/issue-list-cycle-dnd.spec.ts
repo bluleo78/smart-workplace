@@ -11,7 +11,7 @@ import { createIssue, createIssueSearchResponse } from '../../factories/issue.fa
 import { createMember, createProject } from '../../factories/project.factory';
 import { expect, test } from '../../fixtures/auth.fixture';
 import { bodyOf, trackRequests } from '../../fixtures/requests';
-import { dropDnd, expectStays } from '../../fixtures/wait';
+import { dropDnd, expectStays, startKeyboardDrag } from '../../fixtures/wait';
 
 const KEY = 'WP';
 const ISSUES_PATH = `/api/v1/projects/${KEY}/issues`;
@@ -157,6 +157,15 @@ const rowOrder = (page: Page, key: string) =>
     .getByTestId(/^issue-row-\d+$/)
     .evaluateAll((els) => els.map((el) => Number(el.getAttribute('data-testid')!.replace('issue-row-', ''))));
 
+// 목록을 열고 펼쳐진 구간의 행이 모두 그려질 때까지 기다린다. 구간마다 따로 조회해 한 구간의 행만 기다리면, 늦게 온
+// 다른 구간이 그려지며 아래 행·놓을 자리가 밀려 잰 좌표가 어긋난다(WP-3677).
+async function openList(page: Page) {
+  await page.goto(`/projects/${KEY}`);
+  await expect.poll(() => rowOrder(page, 'cycle-1')).toEqual([11, 12]);
+  await expect.poll(() => rowOrder(page, 'cycle-2')).toEqual([11, 21]);
+  await expect.poll(() => rowOrder(page, 'backlog')).toEqual([41, 51]);
+}
+
 // 행을 대상 구간 헤더로 드래그 — PointerSensor distance:5 를 넘기도록 조금 움직인 뒤 헤더 중앙으로. beforeDrop 에서 드래그 중 상태를 단언한다.
 async function dragRowTo(page: Page, source: Locator, targetKey: string, beforeDrop?: () => Promise<void>) {
   const box = (await source.boundingBox())!;
@@ -197,8 +206,7 @@ test.describe('이슈 목록 사이클 구간 드래그 (#881)', { tag: '@input'
     { tag: '@smoke' },
     async ({ authenticatedPage: page }) => {
       const { moves } = await setup(page);
-      await page.goto(`/projects/${KEY}`);
-      await expect(row(page, 'cycle-1', 12)).toBeVisible();
+      await openList(page);
       await expect(page.getByTestId('list-cycle-toggle-cycle-3')).toHaveAttribute('aria-expanded', 'false');
 
       // 같은 구간에 먼저 놓아 본다 — 요청이 나가지 않고 행도 그대로다(같은 setup·goto 로 이어 본다, WP-2431).
@@ -229,8 +237,7 @@ test.describe('이슈 목록 사이클 구간 드래그 (#881)', { tag: '@input'
 
   test('두 사이클 공유 이슈 — 되돌리기는 뒤집기가 아닌 역차분(떼어낸 출발 사이클만 재연결)', async ({ authenticatedPage: page }) => {
     const { moves, membership } = await setup(page);
-    await page.goto(`/projects/${KEY}`);
-    await expect(row(page, 'cycle-2', 11)).toBeVisible();
+    await openList(page);
 
     // 스프린트 12 → 핫픽스 주간(이미 연결) — 결과는 {핫픽스 주간}.
     await dragRowTo(page, row(page, 'cycle-1', 11), 'cycle-2');
@@ -248,8 +255,7 @@ test.describe('이슈 목록 사이클 구간 드래그 (#881)', { tag: '@input'
 
   test('백로그 → 사이클, 사이클 → 백로그', async ({ authenticatedPage: page }) => {
     const { moves } = await setup(page);
-    await page.goto(`/projects/${KEY}`);
-    await expect(row(page, 'backlog', 41)).toBeVisible();
+    await openList(page);
 
     await dragRowTo(page, row(page, 'backlog', 41), 'cycle-1');
     await expect.poll(moves).toEqual([{ issue: 41, fromCycleId: null, toCycleId: 1 }]);
@@ -267,8 +273,7 @@ test.describe('이슈 목록 사이클 구간 드래그 (#881)', { tag: '@input'
 
   test('다른 진행 중 사이클에도 속한 이슈를 백로그로 — 출발 사이클만 빠지고 백로그엔 안 보인다는 안내', async ({ authenticatedPage: page }) => {
     const { moves } = await setup(page);
-    await page.goto(`/projects/${KEY}`);
-    await expect(row(page, 'cycle-1', 11)).toBeVisible();
+    await openList(page);
 
     await dragRowTo(page, row(page, 'cycle-1', 11), 'backlog');
     await expect.poll(moves).toEqual([{ issue: 11, fromCycleId: 1, toCycleId: null }]);
@@ -307,8 +312,7 @@ test.describe('이슈 목록 사이클 구간 드래그 (#881)', { tag: '@input'
 
   test('이동 실패 시 원위치 복원 + 에러 토스트', async ({ authenticatedPage: page }) => {
     const { moves } = await setup(page, { failMove: true });
-    await page.goto(`/projects/${KEY}`);
-    await expect(row(page, 'cycle-1', 12)).toBeVisible();
+    await openList(page);
 
     await dragRowTo(page, row(page, 'cycle-1', 12), 'cycle-2');
     await expect.poll(moves).toEqual([{ issue: 12, fromCycleId: 1, toCycleId: 2 }]);
@@ -319,13 +323,9 @@ test.describe('이슈 목록 사이클 구간 드래그 (#881)', { tag: '@input'
 
   test('키보드 — Space 로 집고 방향키로 사이클 구간을 골라 Space 로 놓기, 제목 링크 Enter 는 상세 이동', async ({ authenticatedPage: page }) => {
     const { moves } = await setup(page);
-    await page.goto(`/projects/${KEY}`);
-    const r = row(page, 'cycle-1', 12);
-    await expect(r).toBeVisible();
+    await openList(page);
 
-    await r.focus();
-    await page.keyboard.press('Space');
-    await expect(page.getByTestId('issue-row-drag-overlay')).toBeVisible();
+    await startKeyboardDrag(row(page, 'cycle-1', 12), () => expect(page.getByTestId('issue-row-drag-overlay')).toBeVisible());
     // 대상(백로그)에 닿을 때까지 아래로 — 에픽 항목·구간 수에 따라 필요한 횟수가 달라 조건으로 멈춘다.
     for (let i = 0; i < 20; i++) {
       if ((await section(page, 'backlog').getAttribute('data-drop-target')) === 'true') break;
