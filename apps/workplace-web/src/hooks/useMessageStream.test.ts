@@ -1,9 +1,9 @@
-import { QueryClient } from '@tanstack/react-query'
-import { describe, expect, it, vi } from 'vitest'
+import { QueryClient, QueryObserver } from '@tanstack/react-query'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { MessageResponse } from '../types/messaging'
 import { messagingKeys } from './queries/messagingKeys'
-import { handleMessagingEvent } from './useMessageStream'
+import { handleMessagingEvent, SUMMARY_REFRESH_INTERVAL_MS, SUMMARY_REFRESH_MAX_WAIT_MS } from './useMessageStream'
 
 // WP-135: 목록 행이 마지막 메시지 미리보기를 보여 주므로, 수정·삭제도 목록을 다시 불러와야 한다.
 // 여기서는 받아 둔 목록이 없어 어느 대화인지 모르는 경우 — 두 목록을 모두 다시 받는다(종류별로 고르는 것은 WP-1663 묶음).
@@ -221,4 +221,106 @@ describe('handleMessagingEvent — 홈 대화 요약(WP-3632)', () => {
       expect(run(eventName, data)).not.toHaveBeenCalledWith(summary)
     })
   }
+})
+
+// WP-3632 리뷰 후속: 메시지가 몰려도 요약 요청은 모으고, 받던 요청을 취소하지 않아 위젯이 멈추지 않는다.
+// 홈 위젯처럼 요약을 보고 있는 구독자를 두고, 응답에 걸리는 시간을 정해 요청 수와 화면이 받는 값을 센다.
+describe('handleMessagingEvent — 몰려 오는 이벤트의 홈 요약 다시 받기(WP-3632)', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+
+  /** 요약을 구독한 화면. 응답은 요청을 받은 때의 서버 메시지 수를 responseMs 뒤에 준다. */
+  function subscribe(responseMs: number) {
+    const { qc } = setup()
+    const server = { messages: 0, requests: 0, responseMs }
+    const observer = new QueryObserver(qc, {
+      queryKey: ['messaging-summary'],
+      queryFn: async () => {
+        server.requests += 1
+        const seen = server.messages
+        await new Promise((resolve) => setTimeout(resolve, server.responseMs))
+        return seen
+      },
+    })
+    const unsubscribe = observer.subscribe(() => {})
+    const receive = () => {
+      server.messages += 1
+      handleMessagingEvent(qc, 'messaging.message.created', created(3), 1)
+    }
+    return { server, receive, shown: () => observer.getCurrentResult().data, unsubscribe }
+  }
+  /** 첫 조회까지 마친 화면 — 이벤트가 만든 요청만 센다. */
+  async function openHome(responseMs: number) {
+    const home = subscribe(responseMs)
+    await vi.advanceTimersByTimeAsync(responseMs)
+    home.server.requests = 0
+    return home
+  }
+
+  it('메시지가 하나만 오면 바로 한 번만 다시 받는다', async () => {
+    const { server, receive, shown, unsubscribe } = await openHome(100)
+    receive()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(shown()).toBe(1)
+    await vi.advanceTimersByTimeAsync(SUMMARY_REFRESH_INTERVAL_MS * 5)
+    expect(server.requests).toBe(1)
+    unsubscribe()
+  })
+
+  it('잇달아 온 메시지는 첫 요청과 마지막 뒤 한 번으로 모으고 마지막 메시지까지 보인다', async () => {
+    const { server, receive, shown, unsubscribe } = await openHome(100)
+    for (let i = 0; i < 10; i++) {
+      receive()
+      await vi.advanceTimersByTimeAsync(50)
+    }
+    await vi.advanceTimersByTimeAsync(SUMMARY_REFRESH_INTERVAL_MS * 5)
+    expect(server.requests).toBe(2)
+    expect(shown()).toBe(10)
+    unsubscribe()
+  })
+
+  it('응답이 최소 간격보다 느려도 메시지가 이어지는 동안 위젯이 바뀐다', async () => {
+    const responseMs = SUMMARY_REFRESH_INTERVAL_MS * 2
+    const { server, receive, shown, unsubscribe } = await openHome(responseMs)
+    for (let i = 0; i < 30; i++) {
+      receive()
+      await vi.advanceTimersByTimeAsync(200)
+    }
+    expect(shown()).toBeGreaterThan(1) // 아직 메시지가 이어지는 중이다.
+    await vi.advanceTimersByTimeAsync(responseMs * 3)
+    expect(shown()).toBe(30)
+    expect(server.requests).toBeLessThanOrEqual(4)
+    unsubscribe()
+  })
+
+  it('모으기가 끝난 뒤 온 메시지는 다시 바로 받는다', async () => {
+    const { receive, shown, unsubscribe } = await openHome(100)
+    receive()
+    await vi.advanceTimersByTimeAsync(SUMMARY_REFRESH_INTERVAL_MS * 2)
+    receive()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(shown()).toBe(2)
+    unsubscribe()
+  })
+
+  it('첫 조회가 끝나기 전에 온 메시지도 빠지지 않는다', async () => {
+    const { receive, shown, unsubscribe } = subscribe(500)
+    await vi.advanceTimersByTimeAsync(100)
+    receive()
+    await vi.advanceTimersByTimeAsync(SUMMARY_REFRESH_INTERVAL_MS * 3)
+    expect(shown()).toBe(1)
+    unsubscribe()
+  })
+
+  it('응답 없이 멈춘 요청이 있어도 한도가 지나면 뒤에 온 메시지를 받는다', async () => {
+    const { server, receive, shown, unsubscribe } = await openHome(100)
+    server.responseMs = SUMMARY_REFRESH_MAX_WAIT_MS * 100
+    receive()
+    await vi.advanceTimersByTimeAsync(500)
+    server.responseMs = 100
+    receive()
+    await vi.advanceTimersByTimeAsync(SUMMARY_REFRESH_MAX_WAIT_MS)
+    expect(shown()).toBe(2)
+    unsubscribe()
+  })
 })

@@ -5,9 +5,11 @@
 
 import { type InfiniteData, type QueryClient } from '@tanstack/react-query';
 
+import { sleep } from '../lib/abortableWait';
 import { keyedSubscribe } from '../lib/aiWorkingProgress';
 import { applyReaction } from '../lib/reactions';
 import { applyReadEvent } from '../lib/readReceipts';
+import { withTimeout } from '../lib/withTimeout';
 import type { ChannelReadState, ChannelResponse, DmResponse, LinkPreview, MessageAttachment, MessagePage, MessageResponse } from '../types/messaging';
 import { messagingKeys } from './queries/messagingKeys';
 import { bumpReplyCount, bumpUnreadReplyCount, isParentFollowed } from './queries/useCreateReply';
@@ -80,13 +82,46 @@ export function patchMessage(
   qc.setQueriesData<InfiniteData<MessagePage>>({ queryKey: messagingKeys.threads() }, apply);
 }
 
+/** 홈 「대화」 요약을 다시 받는 최소 간격(ms) — 대화가 활발해도 요약 계산을 이보다 자주 시키지 않는다. */
+export const SUMMARY_REFRESH_INTERVAL_MS = 1000;
+/** 응답을 기다리는 한도(ms) — 응답 없이 멈춘 요청이 뒤에 온 이벤트까지 막지 않게, 지나면 새로 받는다(앞 요청은 취소된다). */
+export const SUMMARY_REFRESH_MAX_WAIT_MS = 10_000;
+// 다시 받는 중인 클라이언트와, 그동안 이벤트가 더 왔는지.
+const summaryRefreshes = new WeakMap<QueryClient, { again: boolean }>();
+
+/**
+ * 홈 「대화」 요약을 무효화하되 몰려 오는 이벤트를 모은다(WP-3632 리뷰 후속).
+ * 이벤트마다 무효화하면 받던 요청이 취소되고 새로 시작해, 메시지가 응답보다 빠르게 이어지는 동안 위젯이 바뀌지 않는다.
+ * 첫 이벤트는 바로 다시 받고, 응답이 오고 최소 간격이 지날 때까지 온 이벤트는 그 뒤 한 번으로 모은다 — 마지막 이벤트 뒤에는 꼭 한 번 다시 받는다.
+ */
+async function refreshSummary(qc: QueryClient) {
+  const running = summaryRefreshes.get(qc);
+  if (running) {
+    running.again = true;
+    return;
+  }
+  const state = { again: false };
+  summaryRefreshes.set(qc, state);
+  try {
+    do {
+      // 첫 조회 중(받아 둔 값 없음)이면 무효화가 새 요청 대신 받던 요청에 얹힌다 — 이 이벤트가 빠진 응답일 수 있어 한 번 더 받는다.
+      const summary = qc.getQueryState(['messaging-summary']);
+      state.again = summary?.fetchStatus === 'fetching' && summary.data === undefined;
+      const refetched = qc.invalidateQueries({ queryKey: ['messaging-summary'], exact: true });
+      await Promise.all([withTimeout(refetched, SUMMARY_REFRESH_MAX_WAIT_MS), sleep(SUMMARY_REFRESH_INTERVAL_MS)]);
+    } while (state.again);
+  } finally {
+    summaryRefreshes.delete(qc);
+  }
+}
+
 // 사이드바 unread 배지는 서버 재계산이 진실원 — created/read 이벤트에 채널·DM 목록 키를
 // invalidate 하면 REST 가 최신 unreadCount 를 다시 가져온다(낙관적 ±1 금지, 스펙 결정).
 // 다만 그 대화가 속한 목록만 다시 받는다(WP-1663) — 메시지마다 채널·DM 목록을 모두 다시 받으면 활발한 대화에서
 // 요청이 이벤트 수만큼 두 배로 는다. 이벤트에는 대화 종류가 없어 받아 둔 목록에서 그 id 를 찾는다. 어느 목록에도 없으면
 // (새 DM·막 들어간 채널·목록을 아직 안 받음) 어느 쪽인지 모르므로 둘 다 다시 받는다.
 // 홈 「대화」 요약(WP-3632)은 채널·DM 을 함께 담으므로 종류를 가리지 않고 늘 무효화한다. 요약을 쓰는 곳은 홈 위젯뿐이라
-// 홈이 열려 있을 때만 다시 받고, 그 밖의 화면에서는 낡음 표시만 남아 요청이 늘지 않는다.
+// 홈이 열려 있을 때만 다시 받고, 그 밖의 화면에서는 낡음 표시만 남아 요청이 늘지 않는다. 몰려 오는 이벤트는 refreshSummary 가 모은다.
 function invalidateLists(qc: QueryClient, channelId: number) {
   const inChannels = qc.getQueryData<ChannelResponse[]>(messagingKeys.channels())?.some((c) => c.id === channelId) ?? false;
   // 채널 목록에서 찾았으면 DM 목록은 볼 필요가 없다(흔한 경우).
@@ -94,7 +129,7 @@ function invalidateLists(qc: QueryClient, channelId: number) {
   // DM 이라고 확인된 때만 채널 목록을, 채널이라고 확인된 때만 DM 목록을 건너뛴다.
   if (!inDms) qc.invalidateQueries({ queryKey: messagingKeys.channels() });
   if (!inChannels) qc.invalidateQueries({ queryKey: messagingKeys.dms() });
-  qc.invalidateQueries({ queryKey: ['messaging-summary'], exact: true });
+  void refreshSummary(qc);
 }
 
 // 스레드 답글을 thread 캐시 끝(ASC)에 append. 미오픈 스레드면 no-op(열 때 refetch).
