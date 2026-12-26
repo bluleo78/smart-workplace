@@ -18,6 +18,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -32,6 +33,17 @@ public final class WorkflowValidator {
 
   /** members 사용 경고 문구(WP-2230 — 웹·MCP 가 같은 글을 보인다). */
   public static final String MEMBERS_DEPRECATED_MESSAGE = "members 는 더 쓰지 않습니다 — 담당 지정으로 옮겨졌습니다";
+
+  /** 고를 수 있는 노드 종류 목록 문구 — 화면 이름을 앞세우고 YAML 값은 괄호에만 둔다(WP-3682). */
+  private static final String TYPE_CHOICES =
+      Stream.of(
+              NodeTypes.START,
+              NodeTypes.END,
+              NodeTypes.DECISION,
+              NodeTypes.AGENT_TASK,
+              NodeTypes.HUMAN_TASK)
+          .map(type -> WorkflowDisplayNames.nodeType(type) + "(" + type + ")")
+          .collect(Collectors.joining("·"));
 
   /** 알려진 능력은 하나뿐이다. 다른 값은 오타일 수 있어 경고한다. */
   private static final String CAP_LOCAL_REPO = "local-repo";
@@ -495,7 +507,9 @@ public final class WorkflowValidator {
           () ->
               "노드 종류 "
                   + q(n.type())
-                  + " 은(는) 아직 지원하지 않음 — 지금은 쓸 수 없습니다. start·end·decision·agent_task·human_task 중에서 골라 주세요.",
+                  + " 은(는) 아직 지원하지 않음 — 지금은 쓸 수 없습니다. "
+                  + TYPE_CHOICES
+                  + " 중에서 골라 주세요.",
           path("nodes", k, "type"),
           k);
     } else if (kind == Kind.UNKNOWN) {
@@ -503,10 +517,8 @@ public final class WorkflowValidator {
           "NODE_TYPE_UNKNOWN",
           () ->
               n.type() == null
-                  ? "노드 종류(type)가 없습니다. start·end·decision·agent_task·human_task 중에서 골라 주세요."
-                  : "노드 종류 "
-                      + q(n.type())
-                      + " 을(를) 알 수 없습니다. start·end·decision·agent_task·human_task 중에서 골라 주세요.",
+                  ? "노드 종류(type)가 없습니다. " + TYPE_CHOICES + " 중에서 골라 주세요."
+                  : "노드 종류 " + q(n.type()) + " 을(를) 알 수 없습니다. " + TYPE_CHOICES + " 중에서 골라 주세요.",
           path("nodes", k, "type"),
           k);
     } else {
@@ -595,7 +607,7 @@ public final class WorkflowValidator {
       if (kind != Kind.AGENT) {
         error(
             "OUTCOME_REVIEW_NOT_ALLOWED",
-            () -> "review 는 에이전트 노드(agent_task)의 결과에만 쓸 수 있습니다.",
+            () -> "review 는 AI 작업(agent_task) 노드의 결과에만 쓸 수 있습니다.",
             at,
             k);
       } else if (review.isBlank() || review.codePointCount(0, review.length()) > 40) {
@@ -642,7 +654,11 @@ public final class WorkflowValidator {
       }
       error(
           "NODE_FIELD_NOT_ALLOWED",
-          () -> q(n.type()) + " 노드에는 '" + field + "' 를 쓸 수 없습니다. 이 필드를 지워 주세요.",
+          () ->
+              WorkflowDisplayNames.nodeType(n.type())
+                  + " 노드에는 '"
+                  + field
+                  + "' 를 쓸 수 없습니다. 이 필드를 지워 주세요.",
           path("nodes", k, field),
           k);
     }
@@ -663,7 +679,8 @@ public final class WorkflowValidator {
         error(
             "UNRESPONSIVE_NOT_AGENT_TASK",
             () ->
-                q(n.type()) + " 노드에는 'unresponsive' 를 쓸 수 없습니다. AI 작업(agent_task) 노드에만 적을 수 있습니다.",
+                WorkflowDisplayNames.nodeType(n.type())
+                    + " 노드에는 'unresponsive' 를 쓸 수 없습니다. AI 작업(agent_task) 노드에만 적을 수 있습니다.",
             path("nodes", k, "unresponsive"),
             k);
       } else {
@@ -673,7 +690,9 @@ public final class WorkflowValidator {
     if (n.irreversible() && !"agent_task".equals(n.type()) && !"human_task".equals(n.type())) {
       error(
           "IRREVERSIBLE_NOT_TASK",
-          () -> q(n.type()) + " 노드에는 'irreversible' 을 쓸 수 없습니다. 작업(task) 노드에만 적을 수 있습니다.",
+          () ->
+              WorkflowDisplayNames.nodeType(n.type())
+                  + " 노드에는 'irreversible' 을 쓸 수 없습니다. AI 작업·사람 차례 노드에만 적을 수 있습니다.",
           path("nodes", k, "irreversible"),
           k);
     }
@@ -692,7 +711,9 @@ public final class WorkflowValidator {
     if (!"agent_task".equals(n.type())) {
       error(
           "REBALANCE_NOT_AGENT_TASK",
-          () -> q(n.type()) + " 노드에는 'rebalance' 를 쓸 수 없습니다. AI 작업(agent_task) 노드에만 적을 수 있습니다.",
+          () ->
+              WorkflowDisplayNames.nodeType(n.type())
+                  + " 노드에는 'rebalance' 를 쓸 수 없습니다. AI 작업(agent_task) 노드에만 적을 수 있습니다.",
           path("nodes", k, "rebalance"),
           k);
     } else if (n.rebalance().after() != null
@@ -861,11 +882,13 @@ public final class WorkflowValidator {
         "ASSIGNEE_OUTSIDE_TARGET_ROLE",
         () ->
             "역할 "
-                + q(assignRole)
-                + " 의 구성원 중 도착 노드 "
-                + q(to)
-                + (targetRole == null ? " 의 직접 지정 담당(assign: direct)" : " 의 담당 역할 " + q(targetRole))
-                + " 에 속한 사람이 없어 이 이동은 항상 거절됩니다.",
+                + roleLabel(assignRole)
+                + "의 구성원 중 도착 노드 "
+                + nodeLabel(target)
+                + (targetRole == null
+                    ? "의 직접 지정 담당(assign: direct)"
+                    : "의 담당 역할 " + roleLabel(targetRole))
+                + "에 속한 사람이 없어 이 이동은 항상 거절됩니다.",
         path,
         nodeKey);
   }
@@ -1228,13 +1251,46 @@ public final class WorkflowValidator {
     }
   }
 
-  /** 노드를 문구에서 부르는 말: name 이 있으면 「이름」(80자까지), 비면 키를 따옴표로 감싼다. */
-  private static String nodeLabel(WorkflowModel.Node node) {
-    String name = node.name();
-    if (name == null || name.isBlank()) {
-      return q(node.key());
+  /** 역할을 문구에서 부르는 말 — {@link #label} 규칙(WP-3682). */
+  private String roleLabel(String roleKey) {
+    return label(roleKey, roleName(roleKey), model.roles().keySet().stream().map(this::roleName));
+  }
+
+  /** 역할 말 뒤에 은/는까지 붙인 것 — 따옴표·괄호가 아니라 보이는 이름(없으면 키)의 끝 글자로 조사를 고른다. */
+  private String roleTopic(String roleKey) {
+    String name = roleName(roleKey);
+    return roleLabel(roleKey) + KoreanParticles.topic(name == null ? roleKey : name);
+  }
+
+  /** 문구에 보일 역할 이름 — 역할이 없거나 이름이 비었으면 null. */
+  private String roleName(String roleKey) {
+    WorkflowModel.Role role = model.roles().get(roleKey);
+    return role == null ? null : shownName(role.name());
+  }
+
+  /** 노드를 문구에서 부르는 말 — {@link #label} 규칙. */
+  private String nodeLabel(WorkflowModel.Node node) {
+    return label(
+        node.key(), shownName(node.name()), nodes.stream().map(other -> shownName(other.name())));
+  }
+
+  /** 문구에 보일 이름(앞뒤 공백을 빼고 80자까지) — 비었으면 null. */
+  private static String shownName(String name) {
+    return name == null || name.isBlank() ? null : ParseSession.clip(name.strip());
+  }
+
+  /**
+   * 역할·노드를 문구에서 부르는 말: 이름이 있으면 「이름」, 없으면 키를 따옴표로 감싼다. 보이는 이름이 같은 것이 둘 이상이면 어느 것인지 알 수 있게 키를 괄호로
+   * 덧붙인다 — 화면에서 새로 더한 역할·노드는 기본 이름이 같아 흔하다(WP-3682).
+   */
+  private static String label(String key, String name, Stream<String> sameKindNames) {
+    if (name == null) {
+      return q(key);
     }
-    return "「" + ParseSession.clip(name.strip()) + "」";
+    String quoted = "「" + name + "」";
+    return sameKindNames.filter(name::equals).count() > 1
+        ? quoted + "(" + ParseSession.clip(key) + ")"
+        : quoted;
   }
 
   /**
@@ -1329,7 +1385,7 @@ public final class WorkflowValidator {
       } else if (kinds[e.toIdx()] == Kind.START) {
         error(
             "START_INCOMING",
-            () -> "start 노드로 들어오는 연결은 쓸 수 없습니다. start 는 흐름의 처음에만 있습니다.",
+            () -> "시작 노드로 들어오는 연결은 쓸 수 없습니다. 시작은 흐름의 처음에만 있습니다.",
             e.path(),
             e.nodeKey());
       }
@@ -1829,7 +1885,7 @@ public final class WorkflowValidator {
       if (!usedRoles.contains(roleKey)) {
         warning(
             "ROLE_UNUSED",
-            () -> "역할 " + q(roleKey) + " 은(는) 어디에도 쓰이지 않습니다.",
+            () -> "역할 " + roleTopic(roleKey) + " 어디에도 쓰이지 않습니다.",
             path("roles", roleKey),
             null);
       }
@@ -1852,8 +1908,8 @@ public final class WorkflowValidator {
         assignmentMissing(
             () ->
                 "역할 "
-                    + q(roleKey)
-                    + (byNode ? " 은(는) 노드가 쓰는데" : " 은(는) 시작 조건이나 담당 바꾸기(assignTo)에 쓰는데")
+                    + roleTopic(roleKey)
+                    + (byNode ? " 노드가 쓰는데" : " 시작 조건이나 담당 바꾸기(assignTo)에 쓰는데")
                     + " 담당 지정이 한 명도 없습니다. 담당 지정에서 이 역할을 맡을 사람을 정해 주세요.",
             path("roles", roleKey),
             byNode ? firstUser.get(roleKey) : moveUser.get(roleKey));
@@ -1861,7 +1917,10 @@ public final class WorkflowValidator {
     } else if (runMembers.ids(roleKey).isEmpty() && usedRoles.contains(roleKey)) {
       warning(
           "ASSIGNMENT_NO_ACTIVE",
-          () -> "역할 " + q(roleKey) + " 에 지정된 사람이 모두 지금 활성 구성원이 아닙니다. 이 역할의 단계는 맡을 사람이 없어 막힙니다.",
+          () ->
+              "역할 "
+                  + roleLabel(roleKey)
+                  + "에 지정된 사람이 모두 지금 활성 구성원이 아닙니다. 이 역할의 단계는 맡을 사람이 없어 막힙니다.",
           path("roles", roleKey),
           firstUser.get(roleKey));
     }
@@ -1948,7 +2007,7 @@ public final class WorkflowValidator {
       int extra = starts.size() > 1 ? starts.get(1) : -1;
       error(
           "START_COUNT",
-          () -> "start 노드는 정확히 하나여야 합니다(지금 " + starts.size() + "개).",
+          () -> "시작 노드는 정확히 하나여야 합니다(지금 " + starts.size() + "개).",
           extra < 0 ? path("nodes") : path("nodes", keys.get(extra)),
           extra < 0 ? null : keys.get(extra));
     }
@@ -1958,12 +2017,12 @@ public final class WorkflowValidator {
       }
       error(
           "START_CONDITIONS_EMPTY",
-          () -> "start 조건 목록이 비어 있습니다. 시작할 길을 하나 이상 적어 주세요.",
+          () -> "시작 조건 목록이 비어 있습니다. 시작할 길을 하나 이상 적어 주세요.",
           path("start"),
           null);
     }
     if (ends.isEmpty()) {
-      error("END_MISSING", () -> "end 노드가 없습니다. 흐름이 끝나는 곳이 필요합니다.", path("nodes"), null);
+      error("END_MISSING", () -> "종료 노드가 없습니다. 흐름이 끝나는 곳이 필요합니다.", path("nodes"), null);
     }
 
     WorkflowGraph g = buildGraph(starts);
@@ -2010,7 +2069,7 @@ public final class WorkflowValidator {
     for (int i = 0; i < reach.length; i++) {
       if (!reach[i]) {
         String k = keys.get(i);
-        error("NODE_UNREACHABLE", () -> "start 에서 이 노드로 닿는 길이 없습니다.", path("nodes", k), k);
+        error("NODE_UNREACHABLE", () -> "시작에서 이 노드로 닿는 길이 없습니다.", path("nodes", k), k);
       }
     }
   }
@@ -2033,7 +2092,7 @@ public final class WorkflowValidator {
       String k = keys.get(i);
       error(
           "NODE_DEAD_END",
-          () -> "이 노드에서 end 로 가는 길이 없습니다(onError 는 사람 조치라 세지 않습니다).",
+          () -> "이 노드에서 종료로 가는 길이 없습니다. 「조치 필요 시」(onError) 이동은 사람 조치라 세지 않습니다.",
           path("nodes", k),
           k);
     }
@@ -2051,7 +2110,7 @@ public final class WorkflowValidator {
       String k = keys.get(comp[0]);
       error(
           "AUTO_LOOP",
-          () -> "start·decision 끼리만 도는 고리입니다. 사람이나 AI가 끼지 않으면 끝나지 않습니다.",
+          () -> "시작·분기 노드끼리만 도는 고리입니다. 사람이나 AI가 끼지 않으면 끝나지 않습니다.",
           path("nodes", k),
           k);
     }
@@ -2066,7 +2125,7 @@ public final class WorkflowValidator {
       String k = keys.get(comp[0]);
       warning(
           "LOOP_WITHOUT_MAX_VISITS",
-          () -> "되돌아가는 고리에 maxVisits 가 있는 노드가 없어 끝없이 돌 수 있습니다. 고리 안 한 노드에 maxVisits 를 적어 주세요.",
+          () -> "되돌아가는 고리에 「반복 알림」(maxVisits)을 정한 노드가 없어 끝없이 돌 수 있습니다. 고리 안 한 노드에 「반복 알림」을 정해 주세요.",
           path("nodes", k),
           k);
     }
