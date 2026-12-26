@@ -26,9 +26,11 @@ export function useIssueTemplates(projectKey: string, opts?: { enabled?: boolean
 // 템플릿이 바뀌면 목록과, 유형 삭제 확인에 쓰는 유형 목록(templateCount)을 함께 다시 받는다.
 function useInvalidate(projectKey: string) {
   const qc = useQueryClient();
+  // 목록 재조회가 끝나는 때를 돌려준다 — 순서 바꾸기는 새 순서가 화면에 올 때까지 처리 중으로 둔다.
+  // 그 전에 다시 누르면 옛 순서로 계산해 앞 이동이 되풀이된다(WP-3664).
   return () => {
-    qc.invalidateQueries({ queryKey: ['issueTemplates', projectKey] });
-    qc.invalidateQueries({ queryKey: ['issueTypes', projectKey] });
+    void qc.invalidateQueries({ queryKey: ['issueTypes', projectKey] });
+    return qc.invalidateQueries({ queryKey: ['issueTemplates', projectKey] });
   };
 }
 
@@ -76,7 +78,7 @@ export function useReorderIssueTemplates(projectKey: string) {
   return useMutation({
     mutationFn: (v: { typeId: number; ids: number[] }) =>
       reorderIssueTemplates(projectKey, v.typeId, v.ids),
-    onSuccess: invalidate,
+    onSuccess: invalidate, // 재조회까지 처리 중
     onError: (e) => handleApiError(e, '순서를 바꾸지 못했습니다'),
   });
 }

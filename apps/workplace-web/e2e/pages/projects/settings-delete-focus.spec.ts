@@ -1,8 +1,9 @@
-// 프로젝트 설정의 상태·이슈 유형·구성요소 — 키보드로 지우거나 보관한 뒤 초점이 목록 가까이에 남는다(WP-3664).
+// 프로젝트 설정의 상태·이슈 유형·구성요소 — 키보드로 지우거나 보관한 뒤, 이슈 템플릿 — 순서를 바꾼 뒤 초점이 목록 가까이에 남는다(WP-3664).
 // @input: 사라진 단추의 초점이 body 로 떨어지는 것, 메뉴·확인 창이 닫히며 초점을 되돌리는 순서는 실제 브라우저에서만 끝까지 확인된다.
 // 범주의 끝·남은 줄 없음·취소·반복 Enter 분기는 vitest(settingsStatuses·issueComponents 등)가 지킨다.
 import type { Page } from '@playwright/test'
 
+import type { IssueTemplateResponse } from '../../../src/types/issueTemplate'
 import { createComponent } from '../../factories/component.factory'
 import { makeIssueType } from '../../factories/issueType.factory'
 import { withCustomStatuses } from '../../factories/projectStatus.factory'
@@ -106,4 +107,31 @@ test('키보드로 구성요소를 보관하면 초점이 다음 구성요소의
 
   await expect(page.getByRole('button', { name: 'A 보관' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'B 보관' })).toBeFocused()
+})
+
+test('키보드로 템플릿을 내리면 줄이 옮겨 가도 초점이 누른 단추에 남고, 끝에 닿아도 그대로다(WP-3664)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  let templates = ['A', 'B', 'C'].map((name, i): IssueTemplateResponse => ({
+    id: i + 1, projectId: 1, typeId: 1, name, body: '', defaultPriority: null, isDefault: false, position: i, labels: [], createdBy: null, viewerCanManage: true,
+  }))
+  await openTypes(page)
+  await page.route((u) => u.pathname.startsWith('/api/v1/projects/WP/issue-templates'), async (route) => {
+    const request = route.request()
+    if (request.method() === 'PUT') {
+      const { ids } = request.postDataJSON() as { ids: number[] }
+      templates = ids.map((id, position) => ({ ...templates.find((t) => t.id === id)!, position }))
+    }
+    return route.fulfill({ json: templates })
+  })
+  await page.goto('/projects/WP/settings')
+
+  const down = page.getByRole('button', { name: 'A 아래로' })
+  const rows = page.locator('[data-issue-template-row]')
+  await down.focus()
+  for (const at of [1, 2]) {
+    await page.keyboard.press('Enter')
+    await expect(rows.nth(at)).toHaveAttribute('data-testid', 'issue-template-row-1')
+    await expect(down).not.toHaveAttribute('aria-busy')
+    await expect(down).toBeFocused()
+  }
+  await expect(down).toHaveAttribute('aria-disabled', 'true')
 })

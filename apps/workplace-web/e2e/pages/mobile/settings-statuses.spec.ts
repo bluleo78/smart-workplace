@@ -1,5 +1,5 @@
 // 프로젝트 설정 「상태」 섹션 — 모바일(WP-809). 손잡이 대신 ⋯ 시트의 위로/아래로 이동, 삭제 창·긴 이름의 가로 넘침.
-// 여기엔 삭제 창·긴 이름 행의 기하(@layout)만 남긴다 — ⋯ 시트 이동 payload·순서 반영과 범주 경계 비활성은
+// 여기엔 삭제 창·긴 이름 행의 기하(@layout)와 삭제 창을 닫은 뒤의 초점(@input)만 남긴다 — ⋯ 시트 이동 payload·순서 반영과 범주 경계 비활성은
 // src/pages/mobile/settingsStatuses.test.tsx 가 지킨다(WP-981).
 import type { Page } from '@playwright/test'
 
@@ -60,6 +60,21 @@ test('삭제 창이 모바일 폭에서 넘치지 않는다', { tag: '@layout' }
   const inner = await dialog.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }))
   expect(inner.sw).toBeLessThanOrEqual(inner.cw + 1)
   await expectNoHorizontalOverflow(page)
+})
+
+// 행 시트가 닫히며 이어 열린 시트라, 닫힐 때 초점이 돌아갈 곳은 실제 브라우저에서 끝까지 확인한다.
+test('삭제 창을 키보드로 취소하면 초점이 그 상태의 ⋯ 로 돌아온다(WP-3664)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await setup(page)
+  const menu = page.getByTestId('status-menu-12')
+  const dialog = page.getByTestId('status-delete-dialog')
+  await menu.focus()
+  await page.keyboard.press('Enter')
+  await page.getByTestId('mobile-action-status-delete').focus()
+  await page.keyboard.press('Enter')
+  await dialog.getByRole('button', { name: '취소' }).focus()
+  await page.keyboard.press('Enter')
+  await expect(dialog).toHaveCount(0)
+  await expect(menu).toBeFocused()
 })
 
 test('30자 이름 행이 가로로 넘치지 않는다', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
