@@ -219,9 +219,9 @@ export function useUpdateAssignment(id: number) {
   return useMutation({
     mutationKey: workflowKeys.assignmentUpdate(id),
     mutationFn: (body: UpdateAssignmentBody) => workflowApi.updateAssignments(id, body),
-    // 도는 중인 지정표 조회를 거둔다 — 저장 전에 읽은 응답이 늦게 와 저장 결과를 덮으면, 다음 저장이 낡은 담당을 기준으로 보내 409 가 난다(WP-3639)
-    onMutate: () => qc.cancelQueries({ queryKey: workflowKeys.assignments(id) }),
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
+      // 저장 전·저장 중에 시작한 조회를 거둔다 — 저장 전 값이 늦게 와 저장 결과를 덮으면, 다음 저장이 낡은 담당을 기준으로 보내 409 가 난다(WP-3639)
+      await qc.cancelQueries({ queryKey: workflowKeys.assignments(id) })
       qc.setQueryData(workflowKeys.assignments(id), data)
       // 담당 지정 변화는 서버의 「담당 지정 없음」 검사 결과(상세의 draftProblems)를 바꾼다(WP-2473) — 상세를 다시 받아 문제 목록·배지를 갱신.
       // exact: 같은 접두의 지정표·버전 쿼리까지 건드리지 않는다. 반환하지 않아 저장 성공 판정이 상세 재조회를 기다리지 않는다.
@@ -234,7 +234,34 @@ export function useUpdateAssignment(id: number) {
   })
 }
 
-/** 어느 화면의 지정 저장이든 도는 중인가 — 낡은 지정표로 겹쳐 저장하지 않게 고르기·옮기기를 끌 때 쓴다. */
+/**
+ * 지정표를 다시 읽는다 — 새로 받은 지정표만 돌려주고, 실패했거나 도중에 거둬졌으면 undefined.
+ * 거둔 조회는 오류 없이 옛 값으로 되돌아가므로, 값이 새로 들어왔는지를 받은 횟수로 가린다(WP-3639).
+ */
+export function useRefreshAssignments(id: number): () => Promise<WorkflowAssignments | undefined> {
+  const qc = useQueryClient()
+  return async () => {
+    const queryKey = workflowKeys.assignments(id)
+    const received = () => qc.getQueryState<WorkflowAssignments>(queryKey)?.dataUpdateCount ?? 0
+    const before = received()
+    await qc.refetchQueries({ queryKey, exact: true })
+    const state = qc.getQueryState<WorkflowAssignments>(queryKey)
+    return state?.status === 'success' && received() > before ? state.data : undefined
+  }
+}
+
+/**
+ * 지정표 읽기와 저장 여러 번을 한 작업으로 돌린다 — 지정 저장과 같은 키(접두)라, 시작부터 끝까지 useIsAssignmentSaving 이 참이 되어
+ * 다른 줄·다른 화면의 지정 편집도 꺼진다(WP-3639).
+ */
+export function useAssignmentTask(id: number) {
+  return useMutation({
+    mutationKey: [...workflowKeys.assignmentUpdate(id), 'task'],
+    mutationFn: (task: () => Promise<void>) => task(),
+  })
+}
+
+/** 어느 화면의 지정 저장·옮기기든 도는 중인가 — 낡은 지정표로 겹쳐 저장하지 않게 고르기·옮기기를 끌 때 쓴다. */
 export function useIsAssignmentSaving(id: number): boolean {
   return useIsMutating({ mutationKey: workflowKeys.assignmentUpdate(id) }) > 0
 }

@@ -366,6 +366,14 @@ class WorkflowAssignmentApiTest extends IntegrationTestBase {
     assertThat(cleared.get("roles")).hasSize(1);
     assertThat(cleared.get("roles").get(0).get("key").asString()).isEqualTo("lead");
     assertThat(warnings(cleared)).doesNotContain("UNUSED:owner");
+
+    // 다른 사람이 먼저 비운 것을 낡은 화면에서 또 비워도 400 이 아니라 지금 지정표를 준다(WP-3639).
+    JsonNode again = ok(putAssignSeen(id, "ROLE", "owner", List.of(), List.of(memberId)), ownerId);
+    assertThat(again).isEqualTo(cleared);
+    // 사람을 넣는 것은 여전히 초안에 없는 키라 거절한다.
+    expect(putAssign(id, "ROLE", "owner", List.of(memberId)), ownerId, 400);
+    // 비우는 요청이라도 잘못된 kind 는 거절한다.
+    expect(putAssign(id, "TEAM", "owner", List.of()), ownerId, 400);
   }
 
   @Test

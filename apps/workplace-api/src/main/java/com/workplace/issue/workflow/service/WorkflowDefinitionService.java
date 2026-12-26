@@ -269,6 +269,8 @@ public class WorkflowDefinitionService {
    * <p>통째 교체라, 화면을 연 뒤 다른 사람이 넣거나 뺀 담당이 말없이 덮일 수 있다(WP-3639). 그래서 {@code expectedUserIds}(화면이 본
    * 담당)를 보내면, 정의를 잠근 뒤 지금 담당이 그와도 요청 값과도 다를 때 409 로 거절한다. 요청 값과 같으면 덮어도 잃는 것이 없어 통과한다(응답을 잃고 다시 보낸
    * 요청).
+   *
+   * <p>남은 지정이 없는 키를 비우는 요청은 초안에 없는 키여도 그대로 성공한다 — 다른 사람이 먼저 비운 「쓰이지 않는 지정」을 또 비운 것이다.
    */
   public WorkflowAssignmentsView updateAssignments(
       long workflowId, UpdateAssignmentsRequest req, long actorId) {
@@ -279,11 +281,12 @@ public class WorkflowDefinitionService {
     WorkflowModel model = WorkflowYamlParser.parse(locked.draftYaml()).model();
     List<WorkflowAssignmentRepository.Row> rows = assignmentRepository.listAll(locked.id());
     assertAssignmentNotChanged(rows, req);
-    boolean known =
-        yamlKeyNames(model, req.kind()).containsKey(req.key())
-            || rows.stream()
-                .anyMatch(r -> r.kind().equals(req.kind()) && r.key().equals(req.key()));
-    if (!known) {
+    boolean assigned =
+        rows.stream().anyMatch(r -> r.kind().equals(req.kind()) && r.key().equals(req.key()));
+    if (req.userIds().isEmpty() && !assigned) {
+      return assignmentsView(locked, model, rows);
+    }
+    if (!assigned && !yamlKeyNames(model, req.kind()).containsKey(req.key())) {
       throw WorkflowException.assignmentInvalid("초안에 없는 키이고 남은 지정도 없어 지정할 수 없습니다.");
     }
     if (!activeIdsOf(locked.projectId()).containsAll(req.userIds())) {

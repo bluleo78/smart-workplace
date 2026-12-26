@@ -349,6 +349,31 @@ it('저장 전에 시작한 느린 지정표 조회가 늦게 와도 저장 결�
   expect(screen.getByRole('button', { name: '한디자인 빼기' })).toBeInTheDocument()
 })
 
+it('저장 중에 시작한 느린 지정표 조회가 늦게 와도 저장 결과를 되돌리지 않는다(WP-3639)', async () => {
+  const { user, queryClient } = setup()
+  await user.click(await findHead(/안 씀/))
+  let slowDone = false
+  server.use(
+    http.get('/api/v1/workflows/42/assignments', async () => {
+      await delay(400)
+      slowDone = true
+      return HttpResponse.json(baseView())
+    }),
+    http.put('/api/v1/workflows/42/assignments', async () => {
+      // 저장이 도는 사이 다른 까닭으로 조회가 시작된다
+      void queryClient.invalidateQueries({ queryKey: workflowKeys.assignments(42) })
+      await delay(50)
+      return HttpResponse.json({ ...baseView(), roles: [entry('idle', [u(7, '한디자인')])] })
+    }),
+  )
+  await user.click(screen.getByRole('button', { name: '+ 구성원' }))
+  await user.click(within(screen.getByRole('listbox')).getByText('한디자인'))
+  expect(await screen.findByRole('button', { name: '한디자인 빼기' })).toBeInTheDocument()
+  await waitFor(() => expect(slowDone).toBe(true))
+  await delay(50)
+  expect(screen.getByRole('button', { name: '한디자인 빼기' })).toBeInTheDocument()
+})
+
 it('저장된 초안에 없는 새 역할은 「초안 저장 뒤 지정」 안내와 함께 고르기·빼기가 꺼진다', async () => {
   const yaml = YAML.replace('roles:\n', 'roles:\n  fresh: { name: 새로운 }\n')
   const { user } = setup({ yaml })
@@ -458,6 +483,74 @@ it('쓰이지 않는 지정 — 대상에 옮긴 뒤 옛 지정을 비우지 못
   await user.selectOptions(within(row).getByRole('combobox', { name: 'old 옮길 역할' }), 'dev')
   await user.click(within(row).getByRole('button', { name: 'old 옮기기' }))
   expect(await screen.findByText('개발자 역할에는 이미 옮겼습니다 — old 지정은 남아 있습니다')).toBeInTheDocument()
+})
+
+it('쓰이지 않는 지정 — 옛 지정 비우기가 실패해도 남은 사람이 없으면 남아 있다고 하지 않고 나간 사람은 안내한다(WP-3639)', async () => {
+  view.roles = [entry('dev', []), entry('old', [u(1, '김개발'), u(3, '박', false)], true)]
+  const { user } = setup()
+  server.use(http.put('/api/v1/workflows/42/assignments', async ({ request }) => {
+    puts.push((await request.json()) as (typeof puts)[number])
+    if (puts.length === 1) return HttpResponse.json(view)
+    // 비우기는 됐는데 응답만 잃었다
+    view = { ...view, roles: [entry('dev', [u(1, '김개발')])] }
+    return new HttpResponse(null, { status: 502 })
+  }))
+  const row = (await screen.findByText('old')).closest('li')!
+  await user.selectOptions(within(row).getByRole('combobox', { name: 'old 옮길 역할' }), 'dev')
+  await user.click(within(row).getByRole('button', { name: 'old 옮기기' }))
+  expect(await screen.findByText('개발자 역할에는 이미 옮겼습니다')).toBeInTheDocument()
+  expect(await screen.findByText('1명(박)은 프로젝트를 나가 옮기지 않았습니다')).toBeInTheDocument()
+  expect(screen.queryByText(/지정은 남아 있습니다/)).not.toBeInTheDocument()
+})
+
+it('쓰이지 않는 지정 — 옛 지정 비우기도 다시 읽기도 실패하면 확인하지 못했다고 알린다(WP-3639)', async () => {
+  view.roles = [entry('dev', []), entry('old', [u(1, '김개발')], true)]
+  const { user } = setup()
+  server.use(http.put('/api/v1/workflows/42/assignments', async ({ request }) => {
+    puts.push((await request.json()) as (typeof puts)[number])
+    if (puts.length === 1) return HttpResponse.json(view)
+    server.use(http.get('/api/v1/workflows/42/assignments', () => new HttpResponse(null, { status: 500 })))
+    return new HttpResponse(null, { status: 500 })
+  }))
+  const row = (await screen.findByText('old')).closest('li')!
+  await user.selectOptions(within(row).getByRole('combobox', { name: 'old 옮길 역할' }), 'dev')
+  await user.click(within(row).getByRole('button', { name: 'old 옮기기' }))
+  expect(await screen.findByText('개발자 역할에는 이미 옮겼습니다 — old 지정이 남았는지는 확인하지 못했습니다')).toBeInTheDocument()
+})
+
+/** 옮기기를 눌러 지정표를 다시 읽는 중에 멈춘 화면 — release 로 응답을 보낸다. */
+const moveWhileReading = async () => {
+  view.roles = [entry('dev', [u(2, '리뷰봇')]), entry('old', [u(1, '김개발')], true)]
+  view.nodes = [entry('build', [u(3, '이기획')], true)]
+  const r = setup()
+  await r.user.click(await findHead(/개발자/))
+  const row = (await screen.findByText('old')).closest('li')!
+  await r.user.selectOptions(within(row).getByRole('combobox', { name: 'old 옮길 역할' }), 'dev')
+  let release = () => {}
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  server.use(http.get('/api/v1/workflows/42/assignments', async () => { await gate; return HttpResponse.json(view) }))
+  await r.user.click(within(row).getByRole('button', { name: 'old 옮기기' }))
+  return { ...r, release }
+}
+
+it('쓰이지 않는 지정 — 옮기기가 지정표를 다시 읽는 동안에도 지정 편집이 모두 꺼지고 끝나면 켜진다(WP-3639)', async () => {
+  const { release } = await moveWhileReading()
+  const names = ['old 지우기', 'old 옮기기', '개발 노드 지정 지우기', '리뷰봇 빼기', '+ 구성원']
+  await waitFor(() => expect(screen.getByRole('button', { name: 'old 지우기' })).toBeDisabled())
+  for (const name of names) expect(screen.getByRole('button', { name })).toBeDisabled()
+  expect(puts).toEqual([])
+  release()
+  await waitFor(() => expect(puts).toHaveLength(2))
+  await waitFor(() => { for (const name of names) expect(screen.getByRole('button', { name })).toBeEnabled() })
+})
+
+it('쓰이지 않는 지정 — 옮기기 전에 다시 읽던 조회가 거둬지면 읽지 못한 것으로 보고 저장하지 않는다(WP-3639)', async () => {
+  const { release, queryClient } = await moveWhileReading()
+  await waitFor(() => expect(queryClient.isFetching({ queryKey: workflowKeys.assignments(42) })).toBe(1))
+  await queryClient.cancelQueries({ queryKey: workflowKeys.assignments(42) })
+  expect(await screen.findByText('지정을 불러오지 못했습니다')).toBeInTheDocument()
+  expect(puts).toEqual([])
+  release()
 })
 
 it('쓰이지 않는 지정 — 지우기는 옛 키를 빈 목록으로 한 번 저장한다', async () => {
