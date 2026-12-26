@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { wikiApi } from '../../api/wiki'
-import type { WikiPageDetail, WikiProjectSpace } from '../../types/wiki'
-import { wikiKeys } from './wikiKeys'
+import type { WikiProjectSpace } from '../../types/wiki'
+import { wikiKeys, wikiPagesOfSpace } from './wikiKeys'
 
 /**
  * 프로젝트의 노트 공간 요약(WP-1480) — 프로젝트 설정의 「노트 공간」 영역이 지금 연결된 공간 이름을 보인다.
@@ -34,10 +34,7 @@ export function useLinkWikiProjectSpace(projectKey: string) {
       if (previousId === undefined) {
         void qc.invalidateQueries({ queryKey: ['wiki', 'page'] })
       } else if (previousId !== data.id) {
-        qc.removeQueries({
-          queryKey: ['wiki', 'page'],
-          predicate: (q) => (q.state.data as Pick<WikiPageDetail, 'spaceId'> | undefined)?.spaceId === previousId,
-        })
+        qc.removeQueries(wikiPagesOfSpace(previousId))
       }
       // 요약은 응답으로 바로 바꾸고, 서버 상태와 맞추려 한 번 더 받는다.
       void qc.invalidateQueries({ queryKey: wikiKeys.projectSpace(projectKey) })

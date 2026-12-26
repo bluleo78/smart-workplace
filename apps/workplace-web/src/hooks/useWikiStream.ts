@@ -17,7 +17,7 @@ import type {
   WikiStarredItem,
   WikiStarredPage,
 } from '../types/wiki';
-import { dropInactiveWikiPage, invalidateWikiLists, wikiKeys } from './queries/wikiKeys';
+import { dropInactiveWikiPage, invalidateWikiLists, wikiKeys, wikiPagesOfSpace } from './queries/wikiKeys';
 
 interface WikiPagePayload {
   spaceId?: number;
@@ -207,6 +207,16 @@ export function invalidateSubtreeDetails(qc: QueryClient, pageId: number) {
   descendants.delete(pageId); // 루트는 아래 공통 무효화가 한다.
   if (descendants.size === 0) return;
   qc.invalidateQueries({ queryKey: ['wiki', 'page'], predicate: (q) => descendants.has(q.queryKey[2] as number) });
+}
+
+/**
+ * 지워진 스페이스의 노트 상세를 다시 받는다(WP-3636) — 스페이스 삭제는 그 안의 노트를 하나씩 알리지 않아, 보던 HTML 문서와 단추가 그대로 남았다.
+ * 보는 화면이 없는 상세는 버린다 — 나중에 돌아왔을 때 낡은 문서를 잠깐이라도 그리지 않게(dropInactiveWikiPage 와 같은 까닭).
+ */
+export function invalidateSpacePageDetails(qc: QueryClient, spaceId: number) {
+  const filters = wikiPagesOfSpace(spaceId);
+  qc.removeQueries({ ...filters, type: 'inactive' });
+  void qc.invalidateQueries(filters);
 }
 
 /** wiki.page.lock payload(백엔드 WikiSseDispatcher.onHtmlLockChanged) — 바뀐 뒤의 잠금. 풀렸으면 locked=false·holder 없음. */

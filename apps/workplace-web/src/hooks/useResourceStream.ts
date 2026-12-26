@@ -12,6 +12,7 @@ import {
   type ResourceChangedPayload,
 } from '../lib/resourceInvalidation';
 import { enqueueDriveLinkRefresh } from './messageDriveLinkRefresh';
+import { invalidateSpacePageDetails } from './useWikiStream';
 
 // QueryClient 는 앱에 하나 — 배처도 qc 당 하나를 재사용해 이벤트 간 중복을 합친다.
 const batchers = new WeakMap<QueryClient, ReturnType<typeof createInvalidationBatcher>>();
@@ -27,6 +28,8 @@ export function handleResourceEvent(qc: QueryClient, data: unknown) {
     // 요청을 보낸 탭은 HTTP 성공 콜백이 조회한다 — 동일 변경의 SSE 반향을 건너뛴다(WP-2618).
     if (p.favorite && p.favoriteOriginId === getContactFavoriteOriginId()) return;
   }
+  // 노트 상세 키에는 스페이스가 없어 규칙(키 목록)으로 좁힐 수 없다 — 지워진 스페이스의 상세만 캐시에서 찾아 다시 받는다(WP-3636).
+  if (p.resource === 'wiki-space' && p.op === 'deleted' && p.spaceId != null) invalidateSpacePageDetails(qc, p.spaceId);
   let b = batchers.get(qc);
   if (!b) {
     b = createInvalidationBatcher(qc);
