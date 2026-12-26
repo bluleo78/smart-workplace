@@ -1,5 +1,5 @@
 // useDriveRowWindow — 드라이브 폴더 목록 창 렌더링(WP-3278). 이슈·프로젝트 목록의 창 렌더링(lib/rowWindow·useRowWindow·useScrollAnchor)을
-// 드라이브에 잇는다. 파일 1,000건에서 모든 행을 한 번에 그려 첫 렌더가 1초 가까이 막히던 것을, 첫 커밋부터 화면 근처 행만 그린다.
+// 드라이브에 잇는다. 휴지통 목록(DriveTrashList, WP-3676)도 쓴다. 파일 1,000건에서 모든 행을 한 번에 그려 첫 렌더가 1초 가까이 막히던 것을, 첫 커밋부터 화면 근처 행만 그린다.
 import { useLayoutEffect, useMemo, useState } from 'react'
 
 import { useOverflowAnchorOff } from '@/hooks/useOverflowAnchorOff'
@@ -16,12 +16,12 @@ import {
   windowedSegments,
 } from '@/lib/rowWindow'
 
-/** 행 기본 높이(px) — 실제로 재기 전(첫 커밋·jsdom)에 쓴다. 내용 + py-2 + divide-y 1px 이며 폴더·파일이 같다. */
+/** 폴더 목록 행의 기본 높이(px) — 실제로 재기 전(첫 커밋·jsdom)에 쓴다. 내용 + py-2 + divide-y 1px 이며 폴더·파일이 같다. */
 const DEFAULT_ROW_H_DESKTOP = 49
 const DEFAULT_ROW_H_MOBILE = 57
 
 type Options = {
-  /** 화면 순서의 행 키(`folder-<id>`·`file-<id>`). */
+  /** 화면 순서의 행 키(폴더 목록 `folder-<id>`·`file-<id>`, 휴지통 `trash-<종류>-<id>`). */
   keys: readonly string[]
   /** 스크롤 요소 — 상태로 받아 붙는 즉시 구독이 걸린다. */
   scrollEl: HTMLElement | null
@@ -30,14 +30,16 @@ type Options = {
   isMobile: boolean
   /** 범위 밖이어도 늘 그릴 행(도착 강조·끌기). 초점 행과 그 앞·뒤 행은 이 훅이 더한다. */
   pinnedKeys: readonly string[]
-  /** 지금 보는 위치(`공간:폴더`) — 바뀌고 새 목록이 그려지면 맨 위로 간다(WP-3293). */
+  /** 지금 보는 위치(`공간:폴더`, 휴지통은 `공간:trash`) — 바뀌고 새 목록이 그려지면 맨 위로 간다(WP-3293). */
   location: string
   /** 새 위치의 행이 아직 안 그려졌는가 — 그동안은 앞 목록의 스크롤을 움직이지 않는다. */
   refreshing: boolean
+  /** 재기 전에 쓸 행 높이(px) — 폴더 목록과 행 높이가 다른 목록만 준다. 어긋나면 창이 켜지는 순간 보던 행이 떨어져 초점을 잃는다. */
+  estimatedRowH?: number
 }
 
 /** 드라이브 목록의 창 렌더링 조각을 계산한다. segments 가 null 이면 창이 꺼진 것(100행 이하)이라 전부 그린다. */
-export function useDriveRowWindow({ keys, scrollEl, listEl, isMobile, pinnedKeys, location, refreshing }: Options) {
+export function useDriveRowWindow({ keys, scrollEl, listEl, isMobile, pinnedKeys, location, refreshing, estimatedRowH }: Options) {
   // 다른 폴더·공간의 목록은 맨 위부터(WP-3293). 아래 레이아웃 효과들이 올라간 scrollTop 을 읽도록 가장 먼저 부르고,
   // 창이 꺼진 100행 이하 폴더도 스크롤되므로 늘 부른다.
   const topKey = useScrollTopWhenSettled(scrollEl, location, refreshing, { pendingOnMount: true })
@@ -47,7 +49,8 @@ export function useDriveRowWindow({ keys, scrollEl, listEl, isMobile, pinnedKeys
   const [headOffset, setHeadOffset] = useState(0)
   // 높이를 실제로 재 봤는지 — 기본 높이 좌표로 앵커를 기록하면 잰 뒤 튀므로, 잰 뒤부터 기록한다(IssueListView 와 같다).
   const [measured, setMeasured] = useState(false)
-  const rowH = measuredRow && measuredRow.mobile === isMobile ? measuredRow.h : isMobile ? DEFAULT_ROW_H_MOBILE : DEFAULT_ROW_H_DESKTOP
+  const defaultRowH = estimatedRowH ?? (isMobile ? DEFAULT_ROW_H_MOBILE : DEFAULT_ROW_H_DESKTOP)
+  const rowH = measuredRow && measuredRow.mobile === isMobile ? measuredRow.h : defaultRowH
 
   const offsets = useMemo(() => prefixOffsets(new Array<number>(keys.length).fill(rowH)), [keys.length, rowH])
   // 앵커용 오프셋은 스크롤 내용 좌표로 옮긴다 — 목록 위 막대·배너는 sticky 가 아니라 headOffset 으로 넘기면 앵커 행이 어긋난다(useProjectListWindow 와 같다).

@@ -4,8 +4,6 @@ import {
   ArrowLeft,
   Copy,
   Download,
-  FileText,
-  Folder,
   FolderInput,
   FolderOpen,
   FolderPlus,
@@ -54,6 +52,7 @@ import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
 import { useIsCoarsePointer } from '@/hooks/useIsCoarsePointer'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { useLatestLayout } from '@/hooks/useLatest'
 import { useListUnavailable } from '@/hooks/useListUnavailable'
 import { focusLost } from '@/hooks/useRestoreFocusOnExit'
 import { buildDriveContext } from '@/lib/aiScreenContext/builders/drive'
@@ -81,7 +80,6 @@ import {
 } from '@/lib/driveRowActions'
 import { isDriveSpaceReadOnly, spaceDisplayName, transferTargetSpaces } from '@/lib/driveSpaces'
 import { fileStemLength } from '@/lib/fileName'
-import { formatDateShort } from '@/lib/formatters'
 import { parseId } from '@/lib/historyParam'
 import { failedWithoutData, showsLoadError, useFailureKindWithoutData, useInterruptedWithoutData } from '@/lib/queryFailure'
 import type { ShareTarget } from '@/lib/shareTarget'
@@ -116,6 +114,7 @@ import type { BulkMoveBody, BulkSelection, DriveFile, DriveFolderPathSegment, Dr
 import { DriveHeaderButton } from './DriveHeaderButton'
 import type { DriveRowEnv, RowTarget } from './DriveListRows'
 import { DriveRowList } from './DriveRowList'
+import { DriveTrashList } from './DriveTrashList'
 import { readDroppedTree } from './folderUpload'
 import { notifyUploadBusy } from './uploadBusyToast'
 import { DRIVE_UPLOAD_LIMIT_TEXT } from './uploadLimit'
@@ -466,13 +465,6 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   // 목록 스크롤 영역 — 창 렌더링(DriveRowList)이 붙는 즉시 스크롤을 구독하게 상태로 든다(WP-3278).
   // 도착 강조도 이것을 기다린다: 캐시된 폴더로 새로 들어오면 첫 커밋에 강조 스크롤이 나고, 영역이 붙은 뒤의 「맨 위로」가 덮는다(WP-3293).
   const [listScrollEl, setListScrollEl] = useState<HTMLDivElement | null>(null)
-  // 휴지통은 폴더 목록과 같은 스크롤 영역에 그려지므로 붙을 때 맨 위로 올린다(WP-3350). 안정적인 콜백이라 휴지통 재조회에는 움직이지 않는다. 공간별 key 로 다시 붙여 다른 공간의 휴지통으로 바로 가도 올라간다.
-  const scrollTrashToTop = useCallback(
-    (node: HTMLDivElement | null) => {
-      if (node) listScrollEl?.scrollTo({ top: 0 })
-    },
-    [listScrollEl],
-  )
   // 「드라이브에서 열기」 도착 강조(WP-1732) — ?highlight=<파일 id> 행을 잠시 강조하고 스크롤한 뒤 주소에서 지운다(뷰어는 열지 않는다).
   // 판정은 화면에 실제로 그린 행(거르기 뒤)으로, 캐시된 목록이면 재조회가 끝난 뒤에 한다(낡은 목록에 방금 옮긴 파일이 없을 수 있다).
   // 임베드(채널 파일 드로워)는 주소 규칙이 달라 판정하지 않는다(ready 거짓).
@@ -1428,6 +1420,11 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
       },
     })
   }
+  // WP-3676: 휴지통 행 단추도 rowLive 와 같은 방식의 다리를 쓴다 — 메모한 휴지통 목록(DriveTrashList)에 넘길 콜백은 참조가 고정이어야 하고,
+  // 누를 때는 지금 공간의 함수를 불러야 한다(다른 공간의 휴지통으로 옮긴 뒤 복원하면 그 공간을 다시 불러온다).
+  const trashActionsRef = useLatestLayout({ onRestore, onPurge })
+  const restoreTrashItem = useCallback((it: DriveTrashItem) => void trashActionsRef.current.onRestore(it), [trashActionsRef])
+  const purgeTrashItem = useCallback((it: DriveTrashItem) => trashActionsRef.current.onPurge(it), [trashActionsRef])
   function onEmptyTrash() {
     askConfirm({
       title: '휴지통 비우기',
@@ -1810,7 +1807,7 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           </div>
         )}
         {trash != null ? (
-          <div ref={scrollTrashToTop} key={validSid} data-testid="trash-view">
+          <div data-testid="trash-view">
             <div className="mb-2 flex items-center justify-between">
               {/* 구역 머리는 level 2 헤딩 — 화면 낭독기의 제목 이동으로 찾게 한다(WP-3258). 전역 h2 스타일은 없어(preflight 초기화) 모양은 className 그대로다. */}
               <h2 className="text-sm text-muted-foreground">휴지통 ({trash.length})</h2>
@@ -1827,54 +1824,16 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
                 </button>
               )}
             </div>
-            <ul className="divide-y divide-border">
-              {trash.map((it) => (
-                <li key={`trash-${it.type}-${it.id}`} className="flex items-center gap-2 py-2">
-                  <span className="flex flex-1 items-center gap-1.5 truncate text-sm">
-                    {it.type === 'FOLDER' ? (
-                      <Folder className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    ) : (
-                      <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    )}
-                    {it.name}
-                    {it.originalPath && (
-                      <span className="ml-2 text-xs text-muted-foreground">{it.originalPath}</span>
-                    )}
-                    {/* autoPurgeAt이 null이면 날짜 표시 생략(서버가 미설정한 경우) */}
-                    {it.autoPurgeAt && (
-                      <span className="ml-2 text-xs text-muted-foreground">
-                        {formatDateShort(it.autoPurgeAt)} 삭제 예정
-                      </span>
-                    )}
-                  </span>
-                  {/* 복원·영구삭제는 EDITOR 이상(WP-602) — VIEWER 는 목록만 본다. */}
-                  {!readOnlyRole && (
-                    <>
-                      {/* 보관 공간(편집자)은 보이되 막는다(WP-582) — 서버도 거부한다. */}
-                      <button
-                        type="button"
-                        onClick={() => onRestore(it)}
-                        disabled={readOnly}
-                        className="text-xs text-primary disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        복원
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onPurge(it)}
-                        disabled={readOnly}
-                        className="text-xs text-destructive disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        영구삭제
-                      </button>
-                    </>
-                  )}
-                </li>
-              ))}
-              {trash.length === 0 && (
-                <li className="py-8 text-center text-sm text-muted-foreground">휴지통이 비어 있습니다</li>
-              )}
-            </ul>
+            <DriveTrashList
+              items={trash}
+              canEdit={!readOnlyRole}
+              readOnly={readOnly}
+              isMobile={isMobile}
+              scrollEl={listScrollEl}
+              location={`${validSid}:trash`}
+              onRestore={restoreTrashItem}
+              onPurge={purgeTrashItem}
+            />
           </div>
         ) : (
           <>

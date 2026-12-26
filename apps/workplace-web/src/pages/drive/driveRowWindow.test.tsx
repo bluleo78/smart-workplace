@@ -5,6 +5,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, type HttpHandler, HttpResponse } from 'msw'
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
 
+import { driveKeys } from '@/hooks/queries/driveKeys'
 import { API, driveBaseHandlers, renderDrivePage, spyScrollIntoView } from '@/test/kits/drive/testkit-b6'
 import { PAGE_LOAD_TIMEOUT } from '@/test/renderPage'
 import type { DriveTrashItem } from '@/types/drive'
@@ -24,10 +25,25 @@ vi.mock('@/components/drive/DrivePressRow', async (importOriginal) => {
   }
 })
 
+// 휴지통 행 렌더 횟수 — 휴지통 행은 그릴 때마다 삭제 예정 날짜를 한 번 포맷하므로 포매터 호출로 센다(WP-3676).
+const dateFormats = vi.hoisted(() => ({ count: 0 }))
+vi.mock('@/lib/formatters', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/formatters')>()
+  return {
+    ...actual,
+    formatDateShort: (...args: Parameters<typeof actual.formatDateShort>) => {
+      dateFormats.count++
+      return actual.formatDateShort(...args)
+    },
+  }
+})
+
 const SPACE_ID = 1
 // driveBaseHandlers 의 내 드라이브 공간
 const OTHER_SPACE_ID = 99
 const ROW_H = 49
+/** 휴지통 행의 어림 높이(DriveTrashList 의 TRASH_ROW_H). */
+const TRASH_ROW_H = 37
 const VIEWPORT_H = 800
 
 const folders = Array.from({ length: 12 }, (_, i) => createFolder({ id: i + 1, name: `폴더-${String(i + 1).padStart(2, '0')}` }))
@@ -55,6 +71,7 @@ afterAll(() => {
 })
 afterEach(() => {
   rowRenders.count = 0
+  dateFormats.count = 0
   vi.restoreAllMocks()
 })
 
@@ -235,6 +252,13 @@ describe('드라이브 행 창 렌더링', () => {
   })
 })
 
+/** 새로 고침 없이 앱 안에서 주소를 옮긴다. */
+const go = (url: string) =>
+  act(async () => {
+    window.history.pushState(null, '', url)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
+
 describe('폴더를 옮길 때 스크롤', () => {
   // 하위 폴더(id 1) — 처음 폴더와 행 수가 같고 id 만 다르다.
   const subFolders = folders.map((f) => createFolder({ id: 100 + f.id, name: `하위-${f.name}` }))
@@ -275,13 +299,6 @@ describe('폴더를 옮길 때 스크롤', () => {
     await scrollTo(ROW_H * 500)
     return { ...view, zone, release: () => release() }
   }
-
-  /** 새로 고침 없이 앱 안에서 주소를 옮긴다. */
-  const go = (url: string) =>
-    act(async () => {
-      window.history.pushState(null, '', url)
-      window.dispatchEvent(new PopStateEvent('popstate'))
-    })
 
   test('내린 채 행 수가 같은 다른 폴더를 열면 맨 위로 가고 첫 행이 바로 그려진다', async () => {
     const { user, zone } = await openScrolledSubFolder()
@@ -395,5 +412,116 @@ describe('폴더를 옮길 때 스크롤', () => {
     await act(() => queryClient.invalidateQueries())
     await waitFor(() => expect(screen.getByTestId(`drive-row-file-${5000 + 488}`)).toHaveAttribute('aria-setsize', '912'))
     expect(zone.scrollTop).toBe(ROW_H * 500)
+  })
+})
+
+describe('휴지통 창 렌더링(WP-3676)', () => {
+  const trashItems = Array.from({ length: 1000 }, (_, i): DriveTrashItem => ({
+    type: 'FILE',
+    id: 3000 + i,
+    name: `버린파일-${String(i + 1).padStart(4, '0')}.txt`,
+    originalPath: '',
+    trashedAt: '2026-06-04T00:00:00Z',
+    autoPurgeAt: '2026-07-04T00:00:00Z',
+    sizeBytes: 5,
+  }))
+
+  /** 1,000건 휴지통을 ?view=trash 로 열고 조회가 모두 끝날 때까지 기다린다. trashGets 는 공간별 휴지통 조회 수, otherItems 는 다른 공간의 휴지통. */
+  async function openTrashView({ otherItems = trashItems } = {}) {
+    const trashGets: Record<string, number> = {}
+    const view = renderDrivePage(SPACE_ID, {
+      search: '?view=trash',
+      handlers: [
+        http.get(`${API}/spaces/:id/trash`, ({ params }) => {
+          const id = String(params.id)
+          trashGets[id] = (trashGets[id] ?? 0) + 1
+          return HttpResponse.json(makeTrashList({ items: id === String(OTHER_SPACE_ID) ? otherItems : trashItems }))
+        }),
+        http.post(`${API}/files/:id/restore`, () => new HttpResponse(null, { status: 204 })),
+        ...driveBaseHandlers(),
+      ],
+    })
+    const trashView = await screen.findByTestId('trash-view', {}, { timeout: PAGE_LOAD_TIMEOUT })
+    await waitFor(() => expect(view.queryClient.isFetching()).toBe(0))
+    return { ...view, trashView, trashGets }
+  }
+
+  /** n 번째 휴지통 행의 단추. */
+  const rowButton = (n: number, name: '복원' | '영구삭제') => {
+    const label = screen.getByText(`버린파일-${String(n).padStart(4, '0')}.txt`)
+    return within(label.closest('li')!).getByRole('button', { name })
+  }
+
+  const dialogClosed = () => waitFor(() => expect(screen.queryByTestId('drive-confirm-dialog')).toBeNull())
+
+  test('휴지통이 100건을 넘으면 화면 근처 행만 그린다', async () => {
+    const { trashView } = await openTrashView()
+    expect(trashView.querySelectorAll('li:not([aria-hidden])').length).toBeGreaterThan(0)
+    expect(trashView.querySelectorAll('li:not([aria-hidden])').length).toBeLessThan(60)
+    expect(within(trashView).getByRole('heading', { level: 2 })).toHaveTextContent('휴지통 (1000)')
+  })
+
+  test('비우기·영구삭제 확인 창을 여닫아도 행을 다시 그리지 않는다', async () => {
+    const { user } = await openTrashView()
+    expect(dateFormats.count).toBeGreaterThan(0)
+
+    let before = dateFormats.count
+    await user.click(screen.getByTestId('empty-trash'))
+    await screen.findByTestId('drive-confirm-dialog')
+    expect(dateFormats.count).toBe(before)
+    await user.keyboard('{Escape}')
+    await dialogClosed()
+    expect(dateFormats.count).toBe(before)
+
+    // 행 단추에 초점이 들어오면 초점 행을 고정하느라 목록이 한 번 다시 그린다 — 그 뒤부터 센다.
+    const purge = rowButton(1, '영구삭제')
+    act(() => purge.focus())
+    before = dateFormats.count
+    await user.click(purge)
+    await screen.findByTestId('drive-confirm-dialog')
+    expect(dateFormats.count).toBe(before)
+    await user.keyboard('{Escape}')
+    await dialogClosed()
+    expect(dateFormats.count).toBe(before)
+  })
+
+  test('내려간 자리에서 영구삭제 확인 창을 닫으면 자리와 초점이 그대로다', async () => {
+    const { user } = await openTrashView()
+    const zone = screen.getByTestId('drive-dropzone')
+    await scrollTo(TRASH_ROW_H * 500)
+    const purge = rowButton(501, '영구삭제')
+    await user.click(purge)
+    await screen.findByTestId('drive-confirm-dialog')
+    await user.keyboard('{Escape}')
+    await dialogClosed()
+    await waitFor(() => expect(document.activeElement).toBe(purge))
+    expect(zone.scrollTop).toBe(TRASH_ROW_H * 500)
+  })
+
+  // 캐시된 휴지통으로 옮기면 목록이 다시 붙지 않고 위치 키만 바뀐다 — 키에 공간이 빠지면 앞 공간의 스크롤이 그대로 남는다.
+  test('내려간 채 다른 공간의 휴지통으로 바로 가면 맨 위로 간다(WP-3350)', async () => {
+    const otherItems = trashItems.slice(0, 200).map((item) => ({ ...item, name: `다른 공간-${item.name}` }))
+    const { queryClient } = await openTrashView({ otherItems })
+    queryClient.setQueryData(driveKeys.trash(OTHER_SPACE_ID), makeTrashList({ items: otherItems }))
+    const zone = screen.getByTestId('drive-dropzone')
+    stubScrollTo(zone)
+    await scrollTo(TRASH_ROW_H * 500)
+
+    await go(`/drive/spaces/${OTHER_SPACE_ID}?view=trash`)
+    expect(within(screen.getByTestId('trash-view')).getByRole('heading', { level: 2 })).toHaveTextContent('휴지통 (200)')
+    expect(zone.scrollTop).toBe(0)
+  })
+
+  test('다른 공간의 휴지통으로 옮겨 복원하면 그 공간의 휴지통을 다시 불러온다', async () => {
+    const { user, queryClient, trashGets } = await openTrashView()
+    await go(`/drive/spaces/${OTHER_SPACE_ID}?view=trash`)
+    await waitFor(() => expect(trashGets[OTHER_SPACE_ID]).toBe(1))
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+    const before = { ...trashGets }
+
+    await user.click(rowButton(1, '복원'))
+    await waitFor(() => expect(trashGets[OTHER_SPACE_ID]).toBe(before[OTHER_SPACE_ID] + 1))
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+    expect(trashGets[SPACE_ID]).toBe(before[SPACE_ID])
   })
 })
