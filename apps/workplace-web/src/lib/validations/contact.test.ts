@@ -251,3 +251,52 @@ describe('255자를 넘는 이메일 (WP-2869)', () => {
     expect(result.success).toBe(true)
   })
 })
+
+// 2,000자를 넘는 옛 메모를 고치지 않았으면 다른 칸을 저장할 수 있어야 한다(WP-3660).
+describe('저장된 긴 메모를 그대로 둔 수정 (WP-3660)', () => {
+  const LONG = '가'.repeat(2001)
+  const TOO_LONG_MESSAGE = '메모는 2000자 이하여야 합니다'
+  // 나머지 칸은 정상이고 메모만 바꾼 폼 값
+  const form = (notes: string): ExternalContactFormData => ({
+    name: '박외부',
+    email: '',
+    phone: '010-1',
+    organization: '',
+    title: '',
+    notes,
+    visibility: 'SHARED',
+  })
+  // notes 칸에 난 오류 문구만 모은다
+  const noteErrors = (result: ReturnType<typeof externalContactSchema.safeParse>) =>
+    result.error?.issues.filter((issue) => issue.path[0] === 'notes').map((issue) => issue.message) ?? []
+
+  it('저장된 2,001자 메모 그대로면 통과한다', () => {
+    expect(buildExternalContactSchema(null, LONG).safeParse(form(LONG)).success).toBe(true)
+  })
+
+  it('줄바꿈 표기만 다르거나 앞뒤 공백만 덧붙인 긴 메모도 그대로로 본다', () => {
+    expect(buildExternalContactSchema(null, 'a\r\n' + LONG).safeParse(form('a\n' + LONG)).success).toBe(true)
+    expect(buildExternalContactSchema(null, LONG).safeParse(form(LONG + '\n')).success).toBe(true)
+  })
+
+  it('저장된 값 앞뒤의 빈 줄은 그대로 두면 통과하고, 빈 줄만 지우면 고친 메모라 길이를 본다', () => {
+    const stored = '\n' + LONG + '\n\n'
+    expect(buildExternalContactSchema(null, stored).safeParse(form(stored)).success).toBe(true)
+    expect(noteErrors(buildExternalContactSchema(null, stored).safeParse(form(LONG)))).toEqual([TOO_LONG_MESSAGE])
+  })
+
+  it('긴 메모를 다른 긴 메모로 고치면 길이 안내 하나를 낸다', () => {
+    expect(noteErrors(buildExternalContactSchema(null, LONG).safeParse(form(LONG + '나')))).toEqual([TOO_LONG_MESSAGE])
+  })
+
+  it('만들기는 2,001자 메모를 거절하고, 다듬어 2,000자인 메모는 받는다', () => {
+    expect(noteErrors(externalContactSchema.safeParse(form(LONG)))).toEqual([TOO_LONG_MESSAGE])
+    expect(externalContactSchema.safeParse(form(' ' + '가'.repeat(2000) + ' ')).success).toBe(true)
+  })
+
+  it('통과시킨 긴 메모는 PATCH 바디에 넣지 않는다', () => {
+    const base = form(LONG)
+    const next = { ...base, phone: '010-2' }
+    expect(toUpdateContactBody(next, base, next)).toEqual({ phone: '010-2' })
+  })
+})

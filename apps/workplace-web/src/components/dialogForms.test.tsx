@@ -435,6 +435,50 @@ describe('외부 연락처 수정 — 편집 중 다른 곳의 저장 (WP-3637)'
     expect(screen.queryByTestId('contact-duplicate-dialog')).not.toBeInTheDocument()
     expect(otherBodies).toEqual([])
   })
+
+  // 저장 상한(2,000자)을 넘긴 채 남은 옛 메모 — 고치지 않았으면 다른 칸의 저장을 막지 않아야 한다(WP-3660).
+  const LONG_NOTES = '가'.repeat(2001)
+  const NOTES_ERROR = '메모는 2000자 이하여야 합니다'
+
+  test('2,000자를 넘는 옛 메모를 두고 전화만 고치면 전화만 보내 저장한다(WP-3660)', async () => {
+    const { user, bodies } = renderLive({ initial: { ...base, notes: LONG_NOTES } })
+    await screen.findByTestId('c-notes')
+    fill('c-phone', '010-2')
+    await user.click(screen.getByTestId('c-save'))
+    await waitFor(() => expect(bodies).toEqual([{ phone: '010-2' }]))
+    expect(screen.queryByText(NOTES_ERROR)).not.toBeInTheDocument()
+  })
+
+  test('긴 옛 메모를 다른 긴 메모로 고치면 안내하고 요청하지 않는다(WP-3660)', async () => {
+    const { user, bodies } = renderLive({ initial: { ...base, notes: LONG_NOTES } })
+    await screen.findByTestId('c-notes')
+    fill('c-notes', LONG_NOTES + '나')
+    await user.click(screen.getByTestId('c-save'))
+    expect(await screen.findByText(NOTES_ERROR)).toBeInTheDocument()
+    expect(bodies).toEqual([])
+  })
+
+  test('긴 옛 메모를 고쳤다가 되돌리면 안내가 사라지고 저장된다(WP-3660)', async () => {
+    const { user, bodies } = renderLive({ initial: { ...base, notes: LONG_NOTES } })
+    await screen.findByTestId('c-notes')
+    fill('c-notes', LONG_NOTES + '나')
+    await user.click(screen.getByTestId('c-save'))
+    expect(await screen.findByText(NOTES_ERROR)).toBeInTheDocument()
+    fill('c-notes', LONG_NOTES)
+    await waitFor(() => expect(screen.queryByText(NOTES_ERROR)).not.toBeInTheDocument())
+    fill('c-phone', '010-2')
+    await user.click(screen.getByTestId('c-save'))
+    await waitFor(() => expect(bodies).toEqual([{ phone: '010-2' }]))
+  })
+
+  test('창을 연 동안 메모가 긴 값으로 바뀌어도 손대지 않았으면 저장된다(WP-3660)', async () => {
+    const { user, bodies, refetch } = renderLive()
+    await screen.findByTestId('c-notes')
+    fill('c-phone', '010-2')
+    refetch({ notes: LONG_NOTES })
+    await user.click(screen.getByTestId('c-save'))
+    await waitFor(() => expect(bodies).toEqual([{ phone: '010-2' }]))
+  })
 })
 
 describe('채널 대화상자 — 제출 중 표시 (#131)', () => {

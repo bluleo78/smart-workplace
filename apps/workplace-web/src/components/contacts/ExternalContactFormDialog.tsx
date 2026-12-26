@@ -105,7 +105,11 @@ export function ExternalContactFormDialog({ open, onOpenChange, contact }: Props
   const [remoteChange, setRemoteChange] = useState<RemoteChange>({})
 
   // 수정이면 저장된 이메일을 넘겨, 그대로 둔 옛 형식 이메일(`"a"@x.com`)이 칸 오류로 저장을 막지 않게 한다(WP-2837 리뷰 후속).
-  const schema = useMemo(() => buildExternalContactSchema(contact?.email), [contact?.email])
+  // 저장된 메모도 넘긴다 — 고치지 않은 2,000자 초과 옛 메모가 다른 칸의 저장을 막지 않게(WP-3660).
+  const schema = useMemo(
+    () => buildExternalContactSchema(contact?.email, contact?.notes),
+    [contact?.email, contact?.notes],
+  )
   const form = useForm<ExternalContactFormData>({
     resolver: zodResolver(schema),
     defaultValues: EMPTY,
