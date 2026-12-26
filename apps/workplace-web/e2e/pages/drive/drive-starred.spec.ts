@@ -1,11 +1,13 @@
 // 드라이브 「별표」(WP-1698) — 사이드바 입구 → /drive/starred → 별표 목록 API → 행으로 이어지는 배선 한 건(@wiring).
 // 목록 칸·빈 화면·빼기 토스트·되돌리기·폴더 이동 주소·보기 창·행 메뉴·공간 화면 메뉴 「별표」는 src/pages/drive/driveStarred.test.tsx 가 지킨다.
 // 목록 끝 200px 앞에서 다음 묶음을 미리 요청하는 것(WP-3407, @layout)은 실제 스크롤·교차 판정이라 여기서 지킨다.
+// 별표를 뺀 뒤 초점 이어 주기(WP-3666, @input) — 초점을 가진 요소가 지워지고 메뉴·보기 창이 닫힐 때의 동작은 실제 브라우저로 본다.
 // 휴대폰 폭의 세 줄 행·누름 영역은 e2e/pages/mobile/drive-starred-layout.spec.ts(@layout).
 import type { Route } from '@playwright/test'
 
 import { personalSpace } from '../../factories/drive.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
+import { stubDriveFiles } from '../../fixtures/drive-mock'
 import { expectPrefetchBeforeEnd } from '../../fixtures/infinite-scroll'
 import { trackRequests } from '../../fixtures/requests'
 import { gate } from '../../fixtures/wait'
@@ -93,4 +95,59 @@ test('별표 목록은 끝 200px 앞에서 다음 묶음을 요청한다 (WP-340
   second.release()
   await expect(page.getByTestId('drive-starred-row-file-1003')).toBeAttached()
   expect(nextRequests).toBe(1)
+})
+
+test('별표 — 키보드로 별을 빼면(별 단추·⋯ 메뉴·보기 창) 초점이 다음 행의 이름으로, 마지막이면 빈 안내로 간다 (WP-3666)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  const files: DriveStarredItem[] = [1, 2, 3, 4].map((id) => ({ ...starred, id, fileId: 900 + id, name: `메모${id}.txt`, mimeType: 'text/plain', category: 'TEXT' }))
+  const ids = new Set(files.map((f) => f.id))
+  await stubDriveFiles(page, files.map((f) => ({ id: f.id, name: f.name, mimeType: 'text/plain', body: '본문' })), { spaceId: SPACE_ID })
+  await page.route((u) => u.pathname === '/api/v1/drive/shared-with-me', getJson([]))
+  await page.route(
+    (u) => u.pathname === '/api/v1/drive/starred',
+    (r) => r.fulfill({ json: { items: files.filter((f) => ids.has(f.id)), nextCursor: null } satisfies DriveStarredPage }),
+  )
+  await page.route(
+    (u) => u.pathname === '/api/v1/drive/stars',
+    (r) => {
+      if (r.request().method() !== 'DELETE') return r.fallback()
+      ids.delete((r.request().postDataJSON() as { id: number }).id)
+      return r.fulfill({ status: 204, body: '' })
+    },
+  )
+  await page.goto('/drive/starred')
+
+  const row = (id: number) => page.getByTestId(`drive-starred-row-file-${id}`)
+  const name = (id: number) => page.getByTestId(`drive-starred-open-file-${id}`)
+
+  // 별 단추
+  await page.getByTestId('drive-starred-star-file-1').focus()
+  await page.keyboard.press('Enter')
+  await expect(row(1)).toHaveCount(0)
+  await expect(name(2)).toBeFocused()
+
+  // ⋯ 메뉴 「별표 빼기」
+  await page.getByTestId('drive-starred-menu-file-2').focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('menu')).toBeVisible()
+  await page.keyboard.press('End')
+  await expect(page.getByRole('menuitem', { name: '별표 빼기' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(row(2)).toHaveCount(0)
+  await expect(name(3)).toBeFocused()
+
+  // 보기 창에서 빼고 닫기
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('preview-body')).toBeVisible()
+  await page.getByTestId('viewer-star').focus()
+  await page.keyboard.press('Enter')
+  await expect(row(3)).toHaveCount(0)
+  await expect(page.getByTestId('viewer-star')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('attachment-viewer')).toHaveCount(0)
+  await expect(name(4)).toBeFocused()
+
+  // 마지막 하나
+  await page.getByTestId('drive-starred-star-file-4').focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('drive-starred-empty')).toBeFocused()
 })

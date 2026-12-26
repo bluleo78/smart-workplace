@@ -30,7 +30,8 @@ function useWikiEmptyNextAction(testIdPrefix: string): EmptyStateAction {
   const { create, isPending } = useCreateWikiPageAndOpen(spaceId)
 
   if (spaceId == null) {
-    return { label: '노트로 가기', onClick: () => navigate(routes.homePath()), testId: `${testIdPrefix}-go-notes` }
+    // WP-3666: busy 를 주어야 반복 Enter 막기가 붙는다 — 별을 빼고 초점이 이 단추로 온 뒤 누르고 있던 Enter 가 누르지 않게.
+    return { label: '노트로 가기', onClick: () => navigate(routes.homePath()), testId: `${testIdPrefix}-go-notes`, busy: false }
   }
   return {
     label: '새 페이지 만들기',

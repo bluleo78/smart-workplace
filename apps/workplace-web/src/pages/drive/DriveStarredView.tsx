@@ -4,7 +4,7 @@
 // 원본이 유실된 파일(available=false)은 공간 화면과 같이 「원본 유실」 배지를 달고, 열기 대신 안내하며 다운로드를 막는다.
 
 import { Download, Folder, FolderOpen, MoreHorizontal, Star, StarOff } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 
@@ -30,8 +30,10 @@ import type { ViewerStar } from '@/components/viewer/ViewerStarButton'
 import { useSetDriveStar, useStarredDriveItems } from '@/hooks/queries/useDriveStars'
 import { useFetchAllPages } from '@/hooks/queries/useFetchAllPages'
 import { useHistoryParam } from '@/hooks/useHistoryParam'
+import { focusRow, useListFocusRescue } from '@/hooks/useListFocusRescue'
 import { useListUnavailable } from '@/hooks/useListUnavailable'
 import { appUrl, driveFolderPath } from '@/lib/appUrl'
+import { preventHeldEnter } from '@/lib/busyControl'
 import { DRIVE_MISSING_ORIGINAL_MESSAGE } from '@/lib/driveRowActions'
 import { sharedOpenedLabel } from '@/lib/driveSharedWithMe'
 import { isStarredMissing, starredLocationPath, starredMetaLine, starredViewerFile } from '@/lib/driveStarred'
@@ -60,6 +62,23 @@ function rowKey(item: DriveStarredItem): string {
   return `${item.kind === 'FOLDER' ? 'folder' : 'file'}-${item.id}`
 }
 
+// WP-3666: 별을 빼면 행이 사라진다 — 초점은 이웃 행의 이름 단추(행의 첫 단추)로 옮긴다. 별로 옮기면 Enter 를 한 번 더 눌렀을 때 그 행까지 빠진다.
+// 아래 두 함수는 useListFocusRescue 의 효과 의존성이라 모듈 수준에 둔다.
+const rowName = (row: HTMLElement) => row.querySelector<HTMLElement>('button')
+
+/** 갈 행이 없을 때의 자리(WP-3666) — 빈 안내, 빼기가 실패해 빈 안내가 사라진 것이면 돌아온 첫 행의 이름 단추. */
+function starredFallback(lost: HTMLElement): HTMLElement | null {
+  // 실패 안내의 「다시 시도」는 안내(LoadErrorState)가 스스로 옮긴다.
+  if (lost.matches('[data-load-error-retry]')) return null
+  const empty = document.querySelector<HTMLElement>('[data-testid="drive-starred-empty"]')
+  if (empty) {
+    // 빈 안내에는 단추가 없어 안내 자체로 간다 — 탭 순서에 없는 요소라 focusRow 로 잠시 tabindex 를 단다.
+    focusRow(empty)
+    return null
+  }
+  return lost.closest('[data-testid="drive-starred-empty"]') ? document.querySelector<HTMLElement>('[data-drive-starred-row] button') : null
+}
+
 /** 드라이브 「별표」 화면(/drive/starred). */
 export function DriveStarredView() {
   const query = useStarredDriveItems()
@@ -75,6 +94,19 @@ export function DriveStarredView() {
   // 보기 창 = URL ?preview=<드라이브 파일 id>(시스템 뒤로가기로 닫힘) — 드라이브 공간 화면과 같은 값 모양.
   const previewParam = useHistoryParam('preview')
   const previewId = parseId(previewParam.value)
+  // WP-3666: 초점 이어 주기를 다시 돌릴 계기 — 보기 창에서 별을 빼면 행은 창이 열린 동안 빠지고, 닫을 때는 목록이 안 바뀐다.
+  // 파일 id 가 아니라 여닫힘만 본다 — 창 안에서 다음 파일로 넘길 때 다시 돌면 창 뒤의 행으로 초점을 끌어갈 수 있다.
+  const previewOpen = previewId != null
+  const rescueItems = useMemo(() => ({ items, previewOpen }), [items, previewOpen])
+  // 본문 전체를 지켜본다(빈 안내까지 담는다). ⋯ 메뉴·보기 창을 거쳐 빼는 목록이라 forgetOnLeave 는 켜지 않는다(훅 설명 참고).
+  const setRescueList = useListFocusRescue(rescueItems, starredFallback, '[data-drive-starred-row]', rowName)
+  const setBody = useCallback(
+    (el: HTMLDivElement | null) => {
+      setScrollEl(el)
+      setRescueList(el)
+    },
+    [setRescueList],
+  )
   // 목록의 파일 행(id → 행) — 보기 창 별표 단추가 렌더마다 목록을 훑지 않고 한 번에 찾는다.
   const listedFiles = useMemo(
     () => new Map(items.filter((it) => it.kind === 'FILE').map((it) => [it.id, it] as const)),
@@ -179,7 +211,8 @@ export function DriveStarredView() {
     body = <div className="flex items-center justify-center py-16 text-sm text-muted-foreground">불러오는 중…</div>
   } else if (items.length === 0) {
     body = (
-      <div data-testid="drive-starred-empty">
+      // WP-3666: key 가 없으면 React 가 이 div 를 목록 표로 다시 써, 빈 안내에 둔 초점이 표에 남고 돌아온 행으로 가지 못한다.
+      <div key="empty" data-testid="drive-starred-empty">
         <ChatEmptyState
           icon={<Star className={emptyStateIconClass} />}
           title="별표한 항목이 없습니다"
@@ -221,7 +254,7 @@ export function DriveStarredView() {
       {/* 끊김 안내 읽기 — 본문이 바뀌어도 남는 자리(WP-3513). */}
       <ListPausedStatus paused={paused} />
       <Page.Header title="별표" meta={<span className="hidden text-xs text-muted-foreground sm:inline">별표한 파일과 폴더</span>} />
-      <Page.Body inset={false} scrollRef={setScrollEl}>
+      <Page.Body inset={false} scrollRef={setBody}>
         {body}
       </Page.Body>
       {viewer.bundle && (
@@ -261,7 +294,13 @@ function StarredRow({
   const foldedLine = [item.spaceName, starredOn].filter(Boolean).join(' · ')
   const missing = isStarredMissing(item)
   return (
-    <div role="row" data-testid={`drive-starred-row-${key}`} className={cn(ROW_GRID, 'border-b py-2 text-sm hover:bg-accent/40', pageGutterClass)}>
+    <div
+      role="row"
+      data-testid={`drive-starred-row-${key}`}
+      // WP-3666: 초점 이어 주기의 행 표식.
+      data-drive-starred-row
+      className={cn(ROW_GRID, 'border-b py-2 text-sm hover:bg-accent/40', pageGutterClass)}
+    >
       <div role="cell" className="flex min-w-0 items-center gap-3">
         {item.kind === 'FOLDER' ? (
           <Folder aria-hidden className={cn(COLLECTED_ROW_ICON, 'text-muted-foreground')} />
@@ -274,6 +313,8 @@ function StarredRow({
             <button
               type="button"
               onClick={onOpen}
+              // WP-3666: 별을 뺀 Enter 를 누르고 있으면 초점을 받은 옆 행이 열린다 — 반복 입력은 무시한다.
+              onKeyDown={preventHeldEnter}
               // WP-2739: 말줄임으로 잘린 이름을 호버 title 로 전체 읽게 한다(WP-2727·2728·2731·2736 과 같은 방식).
               title={item.name}
               data-testid={`drive-starred-open-${key}`}

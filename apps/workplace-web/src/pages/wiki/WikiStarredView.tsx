@@ -3,7 +3,7 @@
 // 제목을 눌러 열면 기존 노트 화면이 서버에서 다시 판정하고, 볼 수 없게 된 페이지는 서버가 목록에서 뺀다.
 
 import { ExternalLink, FileText, Link as LinkIcon, MoreHorizontal, Star } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { ActionMenuItems } from '@/components/ActionMenuItems'
@@ -16,7 +16,9 @@ import { LoadMoreFooter } from '@/components/ui/load-more-footer'
 import { WikiListEmptyState } from '@/components/wiki/WikiListEmptyState'
 import { WikiStarButton } from '@/components/wiki/WikiStarButton'
 import { useWikiStarred, useWikiStarredIdSet } from '@/hooks/queries/useWikiStars'
+import { useListFocusRescue } from '@/hooks/useListFocusRescue'
 import { wikiSpacePagePath } from '@/lib/appUrl'
+import { preventHeldEnter } from '@/lib/busyControl'
 import { ROW_ICON_BUTTON } from '@/lib/driveRecent'
 import { formatRelativeTime } from '@/lib/formatters'
 import { failedWithoutData } from '@/lib/queryFailure'
@@ -28,6 +30,19 @@ import { WIKI_NARROW_ONLY, WIKI_ROW_GRID, WIKI_WIDE_CELL, WIKI_WIDE_HEADER } fro
 
 /** 아직 받은 줄이 없을 때의 목록 — 매 렌더 같은 배열이라 memo 가 깨지지 않는다. */
 const NO_ITEMS: WikiStarredItem[] = []
+
+// WP-3666: 별을 빼면 행이 사라진다 — 초점은 이웃 행의 제목 링크로 옮긴다. 별로 옮기면 Enter 를 한 번 더 눌렀을 때 그 행까지 빠진다.
+// 아래 두 함수는 useListFocusRescue 의 효과 의존성이라 모듈 수준에 둔다.
+const rowTitle = (row: HTMLElement) => row.querySelector<HTMLElement>('a')
+
+/** 갈 행이 없을 때의 자리(WP-3666) — 빈 안내의 단추, 빼기가 실패해 빈 안내가 사라진 것이면 돌아온 첫 행의 제목. */
+function starredFallback(lost: HTMLElement): HTMLElement | null {
+  // 실패 안내의 「다시 시도」는 안내(LoadErrorState)가 스스로 옮긴다.
+  if (lost.matches('[data-load-error-retry]')) return null
+  const emptyButton = document.querySelector<HTMLElement>('[data-testid="wiki-starred-empty"] button')
+  if (emptyButton) return emptyButton
+  return lost.closest('[data-testid="wiki-starred-empty"]') ? document.querySelector<HTMLElement>('[data-wiki-starred-row] a') : null
+}
 
 /** 노트 「즐겨찾기」 화면(/wiki/starred). */
 export function WikiStarredView() {
@@ -47,6 +62,15 @@ export function WikiStarredView() {
   const now = useMemo(() => new Date(), [query.dataUpdatedAt])
   // 본문 스크롤 요소 — 무한 스크롤 센티널의 root. 콜백 ref 라 마운트 뒤 다시 붙는다.
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null)
+  // WP-3666: 본문 전체를 지켜본다(빈 안내까지 담는다). 빈 곳을 눌러 떠난 초점은 잊는다 — 그 뒤 다시 받기로 행이 빠져도 끌어오지 않는다.
+  const setRescueList = useListFocusRescue(items, starredFallback, '[data-wiki-starred-row]', rowTitle, true)
+  const setBody = useCallback(
+    (el: HTMLDivElement | null) => {
+      setScrollEl(el)
+      setRescueList(el)
+    },
+    [setRescueList],
+  )
 
   let body
   // 실패 먼저 — 다시 시도하면 status 가 pending 으로 돌아가 안내·초점을 잃는다(WP-881·WP-1788, lib/queryFailure).
@@ -96,7 +120,7 @@ export function WikiStarredView() {
     <Page data-testid="wiki-starred-view">
       {/* WP-2459: 드라이브 별표와 같이 헤더에 무엇을 모으는 화면인지 meta 로 밝힌다(좁은 폭은 숨김). */}
       <Page.Header title="즐겨찾기" meta={<span className="hidden text-xs text-muted-foreground sm:inline">별표한 페이지</span>} />
-      <Page.Body inset={false} scrollRef={setScrollEl}>
+      <Page.Body inset={false} scrollRef={setBody}>
         {body}
       </Page.Body>
     </Page>
@@ -128,6 +152,8 @@ function StarredRow({ item, now }: { item: WikiStarredItem; now: Date }) {
     <div
       role="row"
       data-testid={`wiki-starred-row-${item.pageId}`}
+      // WP-3666: 초점 이어 주기의 행 표식.
+      data-wiki-starred-row
       className={cn(WIKI_ROW_GRID, 'border-b py-2 text-sm hover:bg-accent/40', pageGutterClass)}
     >
       <div role="cell" className="flex min-w-0 items-center gap-3">
@@ -137,6 +163,8 @@ function StarredRow({ item, now }: { item: WikiStarredItem; now: Date }) {
             to={wikiSpacePagePath(item.spaceId, item.pageId)}
             className="block max-w-full truncate font-medium hover:underline"
             title={title}
+            // WP-3666: 별을 뺀 Enter 를 누르고 있으면 초점을 받은 옆 행이 열린다 — 반복 입력은 무시한다.
+            onKeyDown={preventHeldEnter}
           >
             {title}
           </Link>
