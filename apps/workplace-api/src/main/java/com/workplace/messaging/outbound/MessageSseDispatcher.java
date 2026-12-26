@@ -2,6 +2,7 @@ package com.workplace.messaging.outbound;
 
 import com.workplace.global.realtime.SseRegistry;
 import com.workplace.global.util.AfterCommit;
+import com.workplace.messaging.outbound.MessagingDomainEvents.AttentionChangedEvent;
 import com.workplace.messaging.outbound.MessagingDomainEvents.LinkPreviewsChangedEvent;
 import com.workplace.messaging.outbound.MessagingDomainEvents.MessageCreatedEvent;
 import com.workplace.messaging.outbound.MessagingDomainEvents.MessageDeletedEvent;
@@ -10,9 +11,11 @@ import com.workplace.messaging.outbound.MessagingDomainEvents.MessageUpdatedEven
 import com.workplace.messaging.outbound.MessagingDomainEvents.MessagingChannelProgressEvent;
 import com.workplace.messaging.outbound.MessagingDomainEvents.ReactionAddedEvent;
 import com.workplace.messaging.outbound.MessagingDomainEvents.ReactionRemovedEvent;
+import com.workplace.messaging.outbound.MessagingDomainEvents.ThreadReadEvent;
 import com.workplace.messaging.repository.ChannelMemberRepository;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.event.EventListener;
@@ -107,6 +110,20 @@ public class MessageSseDispatcher {
     p.put("readAt", e.readAt() == null ? null : e.readAt().toString());
     Collection<Long> to = memberRepo.findMemberIds(e.channelId());
     AfterCommit.run(() -> registry.fanOut(to, "messaging.message.read", p));
+  }
+
+  /** AI 「확인 필요」 표시가 붙은 사람에게만 알린다(WP-3658) — 판정 사유와 대상 목록은 싣지 않는다. */
+  @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
+  public void onAttentionChanged(AttentionChangedEvent e) {
+    Map<String, Object> p = Map.of("channelId", e.channelId());
+    AfterCommit.run(() -> registry.fanOut(e.userIds(), "messaging.attention.changed", p));
+  }
+
+  /** 스레드 읽음을 읽은 본인에게만 알린다(WP-3658) — 다른 기기의 「새 답글」 표시를 지운다. */
+  @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
+  public void onThreadRead(ThreadReadEvent e) {
+    Map<String, Object> p = Map.of("channelId", e.channelId(), "rootId", e.rootId());
+    AfterCommit.run(() -> registry.fanOut(List.of(e.userId()), "messaging.thread.read", p));
   }
 
   /** 리액션 추가 이벤트를 채널 전 멤버에게 fan-out. */

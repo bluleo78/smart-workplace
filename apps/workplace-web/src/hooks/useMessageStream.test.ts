@@ -204,6 +204,8 @@ describe('handleMessagingEvent — 홈 대화 요약(WP-3632)', () => {
     ['본인 읽음', 'messaging.message.read', { channelId: 3, userId: 1, lastReadMessageId: 5 }],
     ['DM 목록에 있는 대화의 생성', 'messaging.message.created', created(9)],
     ['어느 목록에도 없는 대화의 생성', 'messaging.message.created', created(42)],
+    ['AI 「확인 필요」 판정 변경', 'messaging.attention.changed', { channelId: 3 }],
+    ['스레드 읽음', 'messaging.thread.read', { channelId: 3, rootId: 50 }],
   ]
   for (const [name, eventName, data] of invalidates) {
     it(`${name} — 요약을 무효화한다`, () => {
@@ -580,5 +582,39 @@ describe('답글 실시간 추가 (WP-3678)', () => {
       await vi.waitFor(() => expect(likes(qc)?.count).toBe(6))
       unsubscribe()
     })
+  })
+})
+
+// WP-3658: 서버가 저장만 하던 AI 「확인 필요」 판정과 스레드 읽음도 당사자에게 신호로 온다.
+describe('handleMessagingEvent — AI 판정·스레드 읽음 신호(WP-3658)', () => {
+  const summary = { queryKey: ['messaging-summary'], exact: true }
+  const root = (id: number, unreadReplyCount: number) => ({ id, channelId: 3, unreadReplyCount }) as unknown as MessageResponse
+  const read = (qc: QueryClient) => handleMessagingEvent(qc, 'messaging.thread.read', { channelId: 3, rootId: 50 }, 1)
+
+  it('attention.changed 는 홈 요약만 다시 받는다', () => {
+    const { qc, spy } = setup()
+    handleMessagingEvent(qc, 'messaging.attention.changed', { channelId: 3 }, 1)
+    expect(spy.mock.calls.map((c) => c[0])).toEqual([summary])
+  })
+
+  it('thread.read 는 그 루트의 미읽음 답글 수만 0 으로 하고 채널 목록·스레드 인박스를 다시 받는다', () => {
+    const { qc, invalidated } = setup()
+    qc.setQueryData(messagingKeys.messages(3), {
+      pages: [{ items: [root(50, 3), root(51, 2)], nextCursor: null, hasMore: false }],
+      pageParams: [undefined],
+    })
+    read(qc)
+    const items = qc.getQueryData<InfiniteData<MessagePage>>(messagingKeys.messages(3))!.pages[0].items
+    expect(items.map((m) => m.unreadReplyCount)).toEqual([0, 2])
+    expect(invalidated()).toContain(JSON.stringify(messagingKeys.channels()))
+    expect(invalidated()).toContain(JSON.stringify(messagingKeys.threadsInbox()))
+    expect(invalidated()).toContain(JSON.stringify(messagingKeys.threadsInboxUnreadCount()))
+  })
+
+  it('메시지를 받아 둔 적 없는 채널의 thread.read 는 빈 캐시를 만들지 않고 목록·요약을 다시 받게 한다', () => {
+    const { qc, spy } = setup()
+    expect(() => read(qc)).not.toThrow()
+    expect(qc.getQueryData(messagingKeys.messages(3))).toBeUndefined()
+    expect(spy).toHaveBeenCalledWith(summary)
   })
 })

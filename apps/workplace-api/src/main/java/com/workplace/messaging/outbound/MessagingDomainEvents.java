@@ -41,6 +41,15 @@ public final class MessagingDomainEvents {
   public record MessageReadEvent(
       long channelId, long userId, long lastReadMessageId, Instant readAt) {}
 
+  /**
+   * AI 「확인 필요」 판정이 채널 멤버에게 표시를 붙인 직후(WP-3658). SSE fan-out 용 — userIds 는 표시가 붙은 채널 멤버(받는 사람)이며
+   * payload 에는 싣지 않는다.
+   */
+  public record AttentionChangedEvent(long channelId, List<Long> userIds) {}
+
+  /** 스레드를 읽어 미읽음이 사라진 직후(WP-3658). SSE fan-out 용 — 읽은 본인의 다른 화면만 받는다. */
+  public record ThreadReadEvent(long channelId, long rootId, long userId) {}
+
   /** 리액션 추가 직후. SSE fan-out 용. */
   public record ReactionAddedEvent(long channelId, long messageId, String emoji, long userId) {}
 
