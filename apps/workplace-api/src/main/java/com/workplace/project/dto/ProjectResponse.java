@@ -17,7 +17,8 @@ public record ProjectResponse(
     int issueTotal, // 분모(전체 − CANCELED)
     int issueDone, // DONE 개수
     int memberCount, // 멤버 수(멤버 없으면 소유자 1명으로 폴백)
-    List<String> memberNames, // 상위 3명 이름(프론트가 이니셜·해시색 도출)
+    List<String> memberNames, // 상위 3명 이름(프론트가 이니셜 도출)
+    List<Long> memberIds, // memberNames 와 같은 길이·순서의 user id — 화면이 사람 색·프로필 이미지를 정한다(WP-3643)
     boolean viewerIsMember, // 현재 요청자가 멤버(MEMBER/OWNER) 또는 ADMIN 인지 — 보드 DnD·생성 버튼 게이트
     String
         viewerRole, // 현재 요청자의 실제 멤버 역할(OWNER/MEMBER, 아니면 null) — ADMIN 우회 없이 「내가 속한 프로젝트」(WP-1011)
@@ -34,7 +35,8 @@ public record ProjectResponse(
    */
   public static ProjectResponse from(
       ProjectRow row, boolean viewerIsMember, String viewerRole, boolean viewerCanManageVersions) {
-    return from(row, 0, 0, 0, List.of(), viewerIsMember, viewerRole, viewerCanManageVersions);
+    return from(
+        row, 0, 0, 0, List.of(), List.of(), viewerIsMember, viewerRole, viewerCanManageVersions);
   }
 
   /** 목록 응답 — 이슈 진행률/멤버 집계 포함. */
@@ -44,6 +46,7 @@ public record ProjectResponse(
       int issueDone,
       int memberCount,
       List<String> memberNames,
+      List<Long> memberIds,
       boolean viewerIsMember,
       String viewerRole,
       boolean viewerCanManageVersions) {
@@ -61,6 +64,7 @@ public record ProjectResponse(
         issueDone,
         memberCount,
         memberNames,
+        memberIds,
         viewerIsMember,
         viewerRole,
         row.repositoryUrl(),

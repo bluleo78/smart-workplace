@@ -9,9 +9,9 @@ import { boxOf } from '../../fixtures/layout'
 import { createProject } from '../../factories/project.factory'
 
 const projects = [
-  createProject({ key: 'EX', name: '예제', type: 'TEAM', issueTotal: 18, issueDone: 11, memberCount: 4, memberNames: ['김하나', '이둘', '박셋'] }),
-  createProject({ key: 'EMP', name: '빈 프로젝트', type: 'TEAM', issueTotal: 0, issueDone: 0, memberCount: 1, memberNames: ['최멤버'] }),
-  createProject({ key: 'DONE1', name: '완료 프로젝트', type: 'TEAM', issueTotal: 12, issueDone: 12, memberCount: 2, memberNames: ['한', '서'] }),
+  createProject({ key: 'EX', name: '예제', type: 'TEAM', issueTotal: 18, issueDone: 11, memberCount: 4, memberIds: [1, 2, 3], memberNames: ['김하나', '이둘', '박셋'] }),
+  createProject({ key: 'EMP', name: '빈 프로젝트', type: 'TEAM', issueTotal: 0, issueDone: 0, memberCount: 1, memberIds: [4], memberNames: ['최멤버'] }),
+  createProject({ key: 'DONE1', name: '완료 프로젝트', type: 'TEAM', issueTotal: 12, issueDone: 12, memberCount: 2, memberIds: [5, 6], memberNames: ['한', '서'] }),
 ]
 
 test.beforeEach(async ({ authenticatedPage: page }) => {
@@ -37,8 +37,8 @@ test.describe('최근 활동 시각 (WP-2458)', { tag: ['@layout'] }, () => {
       '/api/v1/projects',
       createPageResponse([
         // 아바타 3개 + 「+2」 — 가장 긴 시각(23시간 전)과 같은 행에서 겹치지 않는지 본다.
-        createProject({ key: 'HRS', name: '23시간 프로젝트', type: 'TEAM', memberCount: 5, memberNames: ['김하나', '이둘', '박셋'], updatedAt: hoursAgo }),
-        createProject({ key: 'MIN', name: '11분 프로젝트', type: 'TEAM', memberCount: 1, memberNames: ['최멤버'], updatedAt: minsAgo }),
+        createProject({ key: 'HRS', name: '23시간 프로젝트', type: 'TEAM', memberCount: 5, memberIds: [1, 2, 3], memberNames: ['김하나', '이둘', '박셋'], updatedAt: hoursAgo }),
+        createProject({ key: 'MIN', name: '11분 프로젝트', type: 'TEAM', memberCount: 1, memberIds: [4], memberNames: ['최멤버'], updatedAt: minsAgo }),
       ]),
     )
   })
@@ -67,6 +67,15 @@ test.describe('최근 활동 시각 (WP-2458)', { tag: ['@layout'] }, () => {
       const mRow = await boxOf(page.getByTestId('project-row-MIN'))
       expect(hRow.height).toBeCloseTo(mRow.height, 0)
 
+      // 「+2」 원이 세 번째 아바타 위에 칠해진다 — 겹치는 왼쪽 부분의 맨 위 요소가 「+2」 자신이어야 한다(WP-3643).
+      // 어느 것이 위에 칠해지는지는 jsdom 이 판정할 수 없어 E2E.
+      const more = page.getByTestId('project-row-HRS').getByText('+2')
+      const onTop = await more.evaluate((el) => {
+        const b = el.getBoundingClientRect()
+        return el.contains(document.elementFromPoint(b.left + 4, b.top + b.height / 2))
+      })
+      expect(onTop).toBe(true)
+
       // (c) 글자가 시각 칸(w-14) 밖으로 넘치지 않는다 — Chromium 은 오른쪽 정렬 글자가 넘치면 왼쪽으로 삐져나와 scrollWidth 로는 못 잡는다
       // (w-12 + nowrap 으로 깨 overLeft 에서 실패 확인). 넘치는 방향은 엔진마다 달라 글자 자체(Range) 상자를 양쪽 모두 스팬 상자와 비교한다.
       // 웹 글꼴이 바뀐 뒤 재야 폭이 맞다.
@@ -81,7 +90,7 @@ test.describe('최근 활동 시각 (WP-2458)', { tag: ['@layout'] }, () => {
       expect(text.overLeft).toBeLessThanOrEqual(0.5)
       expect(text.overRight).toBeLessThanOrEqual(0.5)
       // 칸(justify-end)이 넘쳐 아바타가 왼쪽 이웃 칸으로 밀리지도 않는다.
-      const stack = await boxOf(hours.locator('xpath=preceding-sibling::span[1]'))
+      const stack = await boxOf(hours.locator('xpath=preceding-sibling::*[1]'))
       const parent = await boxOf(hours.locator('xpath=..'))
       expect(stack.x).toBeGreaterThanOrEqual(parent.x - 0.5)
     })

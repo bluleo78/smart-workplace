@@ -17,6 +17,7 @@ export function createProject(overrides: Partial<ProjectResponse> = {}): Project
     issueTotal: 0,
     issueDone: 0,
     memberCount: 0,
+    memberIds: [],
     memberNames: [],
     // 기본값: 멤버 — 기존 스펙 회귀 방지. 비멤버 시나리오는 overrides 로 지정.
     viewerIsMember: true,

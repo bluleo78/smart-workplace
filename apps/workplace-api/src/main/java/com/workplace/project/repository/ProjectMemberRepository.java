@@ -546,14 +546,18 @@ public class ProjectMemberRepository {
     return out;
   }
 
-  /** 프로젝트 카드의 멤버 미리보기 — 실효 멤버 수와 앞에서부터 보일 이름(최대 {@code limit}명). */
-  public record MemberPreview(int count, List<String> topNames) {}
+  /** 프로젝트 카드의 멤버 미리보기 — 실효 멤버 수와 앞에서부터 보일 사람(최대 {@code limit}명). */
+  public record MemberPreview(int count, List<Member> top) {
+
+    /** 미리보기의 한 사람 — id 와 이름을 한 짝으로 둔다. 화면이 사람 색·프로필 이미지를 id 로 정한다(WP-3643). */
+    public record Member(long id, String name) {}
+  }
 
   /**
-   * 여러 프로젝트의 <b>실효</b> 멤버 수와 앞 이름을 한 번에 모은다(N+1 회피) — 직접 멤버(created_at asc) 뒤에 멤버로 둔 조직도 부서로만 들어온
-   * 사람(이름순, WP-1057). 목록 카드의 「멤버 N명」과 이름 미리보기가 접근 판정과 같은 명단을 보이게.
+   * 여러 프로젝트의 <b>실효</b> 멤버 수와 앞 사람(id·이름)을 한 번에 모은다(N+1 회피) — 직접 멤버(created_at asc) 뒤에 멤버로 둔 조직도
+   * 부서로만 들어온 사람(이름순, WP-1057). 목록 카드의 「멤버 N명」과 멤버 미리보기가 접근 판정과 같은 명단을 보이게.
    *
-   * <p>부서 쪽은 부서 행이 있는 프로젝트만 보고, 사람마다 이름을 다 받지 않고 프로젝트별 인원 수와 앞 {@code limit}명만 받는다(WP-1129) — 큰 부서를
+   * <p>부서 쪽은 부서 행이 있는 프로젝트만 보고, 사람마다 행을 다 받지 않고 프로젝트별 인원 수와 앞 {@code limit}명만 받는다(WP-1129) — 큰 부서를
    * 둔 프로젝트가 목록에 있어도 받는 행이 부서 크기에 비례하지 않게. 직접·부서 양쪽에 걸린 사람은 직접 쪽으로만 센다.
    *
    * @return projectId → 멤버 미리보기(멤버가 없는 프로젝트는 없다)
@@ -561,8 +565,8 @@ public class ProjectMemberRepository {
   public Map<Long, MemberPreview> findMemberPreviewsByProjects(List<Long> projectIds, int limit) {
     Map<Long, MemberPreview> result = new LinkedHashMap<>();
     if (projectIds.isEmpty()) return result;
-    Map<Long, List<String>> direct = new LinkedHashMap<>();
-    dsl.select(PROJECT_MEMBER.PROJECT_ID, USER.NAME)
+    Map<Long, List<MemberPreview.Member>> direct = new LinkedHashMap<>();
+    dsl.select(PROJECT_MEMBER.PROJECT_ID, USER.ID, USER.NAME)
         .from(PROJECT_MEMBER)
         .join(USER)
         .on(USER.ID.eq(PROJECT_MEMBER.USER_ID))
@@ -573,10 +577,15 @@ public class ProjectMemberRepository {
             PROJECT_MEMBER.CREATED_AT.asc(),
             PROJECT_MEMBER.USER_ID.asc())
         .fetch()
-        .forEach(r -> direct.computeIfAbsent(r.value1(), k -> new ArrayList<>()).add(r.value2()));
+        .forEach(
+            r ->
+                direct
+                    .computeIfAbsent(r.value1(), k -> new ArrayList<>())
+                    .add(new MemberPreview.Member(r.value2(), r.value3())));
     direct.forEach(
-        (pid, names) ->
-            result.put(pid, new MemberPreview(names.size(), names.stream().limit(limit).toList())));
+        (pid, people) ->
+            result.put(
+                pid, new MemberPreview(people.size(), people.stream().limit(limit).toList())));
     // 부서 행이 있는 프로젝트만 부서 쪽을 본다 — 부서를 쓰지 않는 목록이면 부서 트리 조회를 아예 하지 않는다.
     List<Long> withGroups =
         dsl.selectDistinct(PROJECT_MEMBER_GROUP.PROJECT_ID)
@@ -605,6 +614,7 @@ public class ProjectMemberRepository {
     Table<?> ranked =
         dsl.select(
                 pid,
+                uid,
                 name,
                 DSL.rowNumber()
                     .over(DSL.partitionBy(pid).orderBy(NameOrder.key(name).asc(), uid.asc()))
@@ -613,26 +623,29 @@ public class ProjectMemberRepository {
             .from(people)
             .asTable("pmr_nm_r");
     Field<Long> rPid = ranked.field("pid", Long.class);
+    Field<Long> rUid = ranked.field("uid", Long.class);
     Field<String> rName = ranked.field("name", String.class);
     Field<Integer> rn = ranked.field("rn", Integer.class);
     Field<Integer> cnt = ranked.field("cnt", Integer.class);
     Map<Long, Integer> deptCount = new HashMap<>();
-    Map<Long, List<String>> deptNames = new HashMap<>();
-    dsl.select(rPid, rName, cnt)
+    Map<Long, List<MemberPreview.Member>> deptPeople = new HashMap<>();
+    dsl.select(rPid, rUid, rName, cnt)
         .from(ranked)
         .where(rn.le(limit))
         .orderBy(rPid.asc(), rn.asc())
         .fetch()
         .forEach(
             r -> {
-              deptCount.put(r.value1(), r.value3());
-              deptNames.computeIfAbsent(r.value1(), k -> new ArrayList<>()).add(r.value2());
+              deptCount.put(r.value1(), r.value4());
+              deptPeople
+                  .computeIfAbsent(r.value1(), k -> new ArrayList<>())
+                  .add(new MemberPreview.Member(r.value2(), r.value3()));
             });
     deptCount.forEach(
         (p, n) -> {
           MemberPreview d = result.get(p);
-          List<String> top = new ArrayList<>(d == null ? List.of() : d.topNames());
-          deptNames.get(p).stream().limit(Math.max(0, limit - top.size())).forEach(top::add);
+          List<MemberPreview.Member> top = new ArrayList<>(d == null ? List.of() : d.top());
+          deptPeople.get(p).stream().limit(Math.max(0, limit - top.size())).forEach(top::add);
           result.put(p, new MemberPreview((d == null ? 0 : d.count()) + n, List.copyOf(top)));
         });
     return result;

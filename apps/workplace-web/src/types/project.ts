@@ -21,6 +21,9 @@ export interface ProjectResponse {
   issueTotal: number;
   issueDone: number;
   memberCount: number;
+  // 멤버 미리보기의 user id — memberNames 와 길이·순서가 같다. 아바타 사람 색·프로필 이미지에 쓴다(WP-3643).
+  // 구버전 서버는 undefined → 아바타 없이 인원수만 보인다.
+  memberIds?: number[];
   memberNames: string[];
   // 현재 로그인 사용자가 이 프로젝트의 멤버(MEMBER/OWNER) 또는 ADMIN 인지 — 서버 계산 플래그.
   // 보드 drag-to-change-status, 이슈 생성 버튼 노출 게이트에 사용. 재파생 금지.

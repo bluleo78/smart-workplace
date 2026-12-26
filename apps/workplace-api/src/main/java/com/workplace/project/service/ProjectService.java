@@ -32,6 +32,7 @@ import com.workplace.project.exception.ProjectNotFoundException;
 import com.workplace.project.outbound.ProjectChangeNotifier;
 import com.workplace.project.repository.ProjectIssueSequenceRepository;
 import com.workplace.project.repository.ProjectMemberRepository;
+import com.workplace.project.repository.ProjectMemberRepository.MemberPreview;
 import com.workplace.project.repository.ProjectRepository;
 import com.workplace.user.dto.UserKind;
 import com.workplace.user.exception.UserNotFoundException;
@@ -249,17 +250,19 @@ public class ProjectService {
                   int issueTotal = all - canceled; // 취소는 진행률 분모에서 제외
 
                   var preview = memberPreviews.get(row.id());
-                  int memberCount;
-                  List<String> topNames;
                   if (preview == null) {
                     // 멤버 행이 없으면 소유자로 폴백(개인 프로젝트 등)
                     String owner = ownerNames.get(row.ownerId());
-                    topNames = owner == null ? List.of() : List.of(owner);
-                    memberCount = owner == null ? 0 : 1;
-                  } else {
-                    memberCount = preview.count();
-                    topNames = preview.topNames();
+                    preview =
+                        owner == null
+                            ? new MemberPreview(0, List.of())
+                            : new MemberPreview(
+                                1, List.of(new MemberPreview.Member(row.ownerId(), owner)));
                   }
+                  // 이름과 id 는 같은 명단에서 꺼내 순서가 같다(WP-3643)
+                  List<String> topNames =
+                      preview.top().stream().map(MemberPreview.Member::name).toList();
+                  List<Long> topIds = preview.top().stream().map(MemberPreview.Member::id).toList();
                   // 목록은 findAllForUser 가 이미 "멤버이거나 OPEN" 행만 반환.
                   // OPEN 비멤버는 목록에는 노출되지 않으므로 여기 도달한 행은 멤버로 간주해도 무방.
                   // role 은 실효 멤버 역할(직접·부서)만이다 — ADMIN 의 비멤버 프로젝트는 null 이고, ADMIN 열람은 viewerIsMember
@@ -269,8 +272,9 @@ public class ProjectService {
                       row,
                       issueTotal,
                       done,
-                      memberCount,
+                      preview.count(),
                       topNames,
+                      topIds,
                       viewerIsMember(row, role, isAdmin),
                       role,
                       ProjectAccessGuard.viewerCanManageVersions(

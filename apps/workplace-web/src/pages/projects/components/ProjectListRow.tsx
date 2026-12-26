@@ -3,10 +3,12 @@ import { Star } from 'lucide-react'
 import { memo } from 'react'
 import { Link } from 'react-router-dom'
 
+import { AvatarGroup, AvatarGroupCount } from '@/components/ui/avatar'
+import { UserAvatar } from '@/components/users/UserAvatar'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { formatRelativeTime } from '@/lib/formatters'
 import { completionPct } from '@/lib/progress'
-import { nameColor, nameInitial, projectColor, projectInitial } from '@/lib/project-color'
+import { projectColor, projectInitial } from '@/lib/project-color'
 import { PROJECT_TYPE_LABEL } from '@/lib/projectType'
 import { cn } from '@/lib/utils'
 import type { ProjectResponse } from '@/types/project'
@@ -54,8 +56,10 @@ export const ProjectListRow = memo(function ProjectListRow(props: RowProps) {
 
   const { project: p, fav, onToggleFav, setSize, posInSet, windowed } = props
   const { c, pct, isPersonal } = rowBasics(p)
-  // 표시한 아바타 수를 넘는 잔여 멤버 수 — 음수 방지(방어적).
-  const extra = Math.max(0, p.memberCount - p.memberNames.length)
+  // 아바타로 보일 멤버 id(최대 3명). 구버전 서버는 memberIds 가 없어 아바타 없이 「+인원수」만 보인다(WP-3643).
+  const ids = (p.memberIds ?? []).slice(0, 3)
+  // 아바타로 보인 수를 넘는 잔여 멤버 수 — 음수 방지(방어적).
+  const extra = Math.max(0, p.memberCount - ids.length)
 
   // 넷째 칸 140px = 아바타 최대 72px(3개 + 「+N」) + gap 8px + 시각 56px(w-14) + 여유 4px(WP-2458).
   // 아바타 수·크기나 시각 폭을 늘리면 이 칸도 함께 늘린다 — 넘치면 justify-end 라 아바타가 왼쪽 진행률 칸으로 밀린다.
@@ -116,29 +120,15 @@ export const ProjectListRow = memo(function ProjectListRow(props: RowProps) {
 
       {/* 멤버 아바타 스택 + 최근 활동 시각 */}
       <div className="flex items-center justify-end gap-2 max-lg:hidden">
-        <span className="flex">
-          {p.memberNames.slice(0, 3).map((n, i) => {
-            const ac = nameColor(n)
-            return (
-              <span
-                key={i}
-                title={n}
-                className={cn(
-                  'flex h-6 w-6 items-center justify-center rounded-full border-2 border-background text-[9.5px] font-bold',
-                  i > 0 && '-ml-2',
-                )}
-                style={{ backgroundColor: ac.bg, color: ac.fg }}
-              >
-                {nameInitial(n)}
-              </span>
-            )
-          })}
-          {extra > 0 && (
-            <span className="-ml-2 flex h-6 w-6 items-center justify-center rounded-full border-2 border-background bg-muted text-[9.5px] font-bold text-muted-foreground">
-              +{extra}
-            </span>
-          )}
-        </span>
+        {/* 사람 색·프로필 이미지는 다른 화면과 같은 UserAvatar — 색은 이름이 아니라 user id 로 정해진다(WP-3643).
+            memberIds 는 memberNames 와 같은 순서·길이다. 겹침은 AvatarGroup 이 준다. */}
+        <AvatarGroup>
+          {ids.map((id, i) => (
+            <UserAvatar key={id} user={{ id, username: p.memberNames[i], name: p.memberNames[i] }} size="sm" ring />
+          ))}
+          {/* AvatarGroupCount 는 relative 라 앞의 아바타(relative) 위에 칠해진다 — 「+N」 이 가려지지 않는다. */}
+          {extra > 0 && <AvatarGroupCount className="size-6 text-[9.5px] font-bold">+{extra}</AvatarGroupCount>}
+        </AvatarGroup>
         {/* 「12~23시간 전」이 w-12(48px) 에서 두 줄로 접히던 문제(WP-2458) — 폭을 w-14 로 늘리고 줄바꿈을 막는다. */}
         <span data-testid={`project-updated-${p.key}`} className="w-14 shrink-0 whitespace-nowrap text-right text-xs text-muted-foreground">
           {formatRelativeTime(p.updatedAt)}

@@ -3,6 +3,7 @@ package com.workplace.project.service;
 import static com.workplace.jooq.Tables.ISSUE;
 import static com.workplace.jooq.Tables.ISSUE_TYPE_DEF;
 import static com.workplace.jooq.Tables.MEMBERSHIP;
+import static com.workplace.jooq.Tables.PROJECT_MEMBER;
 import static com.workplace.jooq.Tables.ROLE;
 import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_ROLE;
@@ -247,7 +248,9 @@ class ProjectProvisioningTest extends IntegrationTestBase {
     assertThat(agg.issueTotal()).isEqualTo(4);
     assertThat(agg.issueDone()).isEqualTo(2);
     assertThat(agg.memberCount()).isEqualTo(2);
-    assertThat(agg.memberNames()).hasSize(2);
+    assertThat(agg.memberNames()).containsExactly("owner", "other"); // id 와 같은 순서
+    // WP-3643: 이름과 같은 순서(가입순)의 user id 를 함께 낸다 — 화면이 사람 색을 id 로 정한다.
+    assertThat(agg.memberIds()).containsExactly(ownerId, otherId);
   }
 
   /**
@@ -263,6 +266,30 @@ class ProjectProvisioningTest extends IntegrationTestBase {
         page.content().stream().filter(p -> p.type().equals("PERSONAL")).findFirst().orElseThrow();
     assertThat(personal.memberCount()).isEqualTo(1);
     assertThat(personal.memberNames()).containsExactly("soloowner");
+    assertThat(personal.memberIds()).containsExactly(human); // WP-3643
+  }
+
+  /** 멤버 행이 하나도 없는 프로젝트는 소유자 한 사람으로 폴백한다 — id 와 이름이 같은 짝으로 나간다(WP-3643). */
+  @Test
+  void list_멤버행이_없으면_소유자로_폴백한다() {
+    Long ownerId = createUser("fallbackowner");
+    Long admin = createUser("admin");
+    grantRole(admin, "ADMIN"); // 멤버 행이 없어도 목록에 보이는 요청자
+    String key = uniqueKey("FB");
+    ProjectResponse proj =
+        projectService.create(ownerId, new CreateProjectRequest(key, "No Members", null, "TEAM"));
+    int deleted =
+        dsl.deleteFrom(PROJECT_MEMBER).where(PROJECT_MEMBER.PROJECT_ID.eq(proj.id())).execute();
+    assertThat(deleted).isEqualTo(1); // OWNER 행을 실제로 지워야 폴백 분기를 지난다
+
+    var row =
+        projectService.queryProjects(admin, 0, 100).content().stream()
+            .filter(p -> p.key().equals(key))
+            .findFirst()
+            .orElseThrow();
+    assertThat(row.memberCount()).isEqualTo(1);
+    assertThat(row.memberIds()).containsExactly(ownerId);
+    assertThat(row.memberNames()).containsExactly("fallbackowner");
   }
 
   /** 이슈가 없는 프로젝트는 issueTotal=0, issueDone=0 */

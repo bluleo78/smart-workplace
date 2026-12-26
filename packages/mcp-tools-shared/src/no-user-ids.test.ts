@@ -23,6 +23,8 @@ const USER_ID_KEYS = new Set([
   'uploadedBy',
   // WP-3197: 결재 문서의 기안자(ApprovalDocument·ApprovalDocumentSummary).
   'drafterId',
+  // WP-3643: 프로젝트 목록의 멤버 id 목록(ProjectResponse.memberIds).
+  'memberIds',
 ]);
 
 /** 본문 문자열에 남은 멘션 토큰 `<@123>` — 숫자 사용자 ID 가 문자열 안에 숨은 모양이다. */
@@ -438,7 +440,7 @@ describe('프로젝트', () => {
   // 서버 ProjectResponse.
   const project = {
     id: 3, key: 'WP', name: '워크플레이스', description: null, ownerId: 9, type: 'TEAM', isDefault: false, createdAt: 't', updatedAt: 't',
-    issueTotal: 1, issueDone: 0, memberCount: 2, memberNames: ['앨리스'], viewerIsMember: true,
+    issueTotal: 1, issueDone: 0, memberCount: 2, memberNames: ['앨리스'], memberIds: [9], viewerIsMember: true,
   };
   const client = {
     listProjects: vi.fn().mockResolvedValue({ items: [project], total: 1, hasMore: false, page: 0 }),
