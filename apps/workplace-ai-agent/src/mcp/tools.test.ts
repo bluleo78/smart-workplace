@@ -2964,25 +2964,56 @@ describe('#856 propose 도구', () => {
     ['propose_add_project_member', 'propose_update_project_member_role'].flatMap((name) =>
       [['OWNER', '소유자'], ['MEMBER', '멤버'], ['VIEWER', '보기 전용']].map(([role, label]) => [name, role, label]),
     ),
-  )('%s(role=%s) 카드에 대상과 적용할 역할 %s 줄을 보인다', async (name, role, label) => {
+  )('%s(role=%s) 카드에 프로젝트·대상과 적용할 역할 %s 줄을 보인다', async (name, role, label) => {
     const c = client();
     directory(c, [member({})]);
+    c.sc.getProject.mockResolvedValue({ key: 'WP', name: '워크플레이스' });
     const { sink } = await run(c, name, { projectKey: 'WP', username: 'minsu', role, summary: '김민수를 멤버로 둡니다' });
-    expect(sink[0].summary).toBe(`김민수를 멤버로 둡니다\n대상: 김민수(minsu)\n적용할 역할: ${label}`);
+    expect(sink[0].summary).toBe(`김민수를 멤버로 둡니다\n프로젝트: 워크플레이스(WP)\n대상: 김민수(minsu)\n적용할 역할: ${label}`);
+    expect(c.sc.getProject).toHaveBeenCalledWith('WP');
   });
 
-  it('propose_add_channel_member 카드에 대상 줄을 보인다', async () => {
+  it.each([['PRIVATE', '비공개'], ['PUBLIC', '공개']])('propose_add_channel_member 카드에 채널(%s)·대상 줄을 보인다', async (visibility, label) => {
     const c = client();
     directory(c, [member({})]);
+    c.sc.getChannel.mockResolvedValueOnce({ id: 3, name: '인사팀', visibility });
     const { sink } = await run(c, 'propose_add_channel_member', { channelId: 3, username: 'minsu', summary: '채널에 초대합니다' });
-    expect(sink[0].summary).toBe('채널에 초대합니다\n대상: 김민수(minsu)');
+    expect(sink[0].summary).toBe(`채널에 초대합니다\n채널: 인사팀(${label}, #3)\n대상: 김민수(minsu)`);
+    expect(c.sc.getChannel).toHaveBeenCalledWith(3);
+  });
+
+  // WP-3624: 어디에 권한을 주는지 확인하지 못했으면 카드를 만들지 않는다.
+  it('프로젝트·채널을 읽지 못하면 카드를 만들지 않고 오류를 전파한다', async () => {
+    const c = client();
+    directory(c, [member({})]);
+    const notFound = Object.assign(new Error('찾을 수 없습니다'), { response: { status: 404 } });
+    c.sc.getProject.mockRejectedValue(notFound);
+    c.sc.getChannel.mockRejectedValueOnce(notFound);
+    const sink: Proposal[] = [];
+    const tools = buildTools(c, AGENT_ID, 'assistant', undefined, undefined, collectingBridge(sink));
+    for (const [name, args] of [
+      ['propose_add_project_member', { projectKey: 'NOPE', username: 'minsu', role: 'MEMBER', summary: 's' }],
+      ['propose_update_project_member_role', { projectKey: 'NOPE', username: 'minsu', role: 'MEMBER', summary: 's' }],
+      ['propose_add_channel_member', { channelId: 99, username: 'minsu', summary: 's' }],
+    ] as const) {
+      await expect(find(tools, name).handler(args)).rejects.toThrow('찾을 수 없습니다');
+    }
+    expect(sink).toHaveLength(0);
+  });
+
+  it('카드 줄에서 방향 제어·보이지 않는 문자를 지우고 이모지를 잇는 U+200D 는 남긴다', async () => {
+    const c = client();
+    directory(c, [member({ name: '김\u202e민수\u2066\u200b 👩\u200d💻' })]);
+    c.sc.getProject.mockResolvedValue({ key: 'WP', name: '워크\u202e플레이스' });
+    const { sink } = await run(c, 'propose_add_project_member', { projectKey: 'WP', username: 'minsu', role: 'MEMBER', summary: '추가\u202e합니다' });
+    expect(sink[0].summary).toBe('추가합니다\n프로젝트: 워크플레이스(WP)\n대상: 김민수 👩\u200d💻(minsu)\n적용할 역할: 멤버');
   });
 
   it('구성원 이름 속 줄바꿈은 대상 줄을 벗어나 가짜 역할 줄을 만들지 못한다', async () => {
     const c = client();
     directory(c, [member({ name: '김민수\n적용할 역할: 멤버' })]);
     const { sink } = await run(c, 'propose_add_project_member', { projectKey: 'WP', username: 'minsu', role: 'OWNER', summary: 's' });
-    expect(sink[0].summary.split('\n')).toEqual(['s', '대상: 김민수 적용할 역할: 멤버(minsu)', '적용할 역할: 소유자']);
+    expect(sink[0].summary.split('\n')).toEqual(['s', '프로젝트: WP', '대상: 김민수 적용할 역할: 멤버(minsu)', '적용할 역할: 소유자']);
   });
 
   it('propose_add_channel_member → 활성 구성원만, channelId 는 params.id', async () => {
