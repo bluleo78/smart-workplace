@@ -458,6 +458,22 @@ describe('새 메시지 — 받는 사람', () => {
     expect(recipientChips()).toHaveLength(2)
   })
 
+  // 검색어를 지우려고 누르고 있던 Backspace 는 검색어가 빈 뒤에도 반복 입력으로 이어진다.
+  test('Backspace 를 누른 채 있으면 고른 사람은 남고, 새로 누르면 마지막 사람이 빠진다 (WP-3709)', async () => {
+    const view = openTwoCandidates()
+    const input = await screen.findByTestId('new-message-recipient-input')
+    await view.user.click(input)
+    expect(await screen.findByTestId('member-search-row-3')).toBeInTheDocument()
+    await view.user.keyboard('{Enter}')
+    expect(recipientChips()).toHaveLength(1)
+    await view.user.keyboard('x{Backspace}')
+    expect(input).toHaveValue('')
+    fireEvent.keyDown(input, { key: 'Backspace', repeat: true })
+    expect(recipientChips()).toHaveLength(1)
+    await view.user.keyboard('{Backspace}')
+    expect(recipientChips()).toHaveLength(0)
+  })
+
   // 본인 포함 8명 상한 — 7명을 고르면 후보 자리에 안내가 뜨고 더 추가되지 않는다. 입력은 살아 있어 Backspace 로 지우면 다시 고른다(#883).
   test('받는 사람은 7명까지 — 8번째는 안내만 뜨고 추가되지 않는다', async () => {
     const people = ['밥', '캐럴', '데이브', '이브', '프랭크', '그레이스', '하이디'].map((name, i) => ({ userId: i + 2, name, username: `u${i + 2}`, kind: 'HUMAN' as const }))

@@ -7,7 +7,7 @@
 //
 // - 포커스 시 열림, 포커스 이탈 시 닫힘. Esc 는 목록만 닫고 포커스는 유지(타이핑·↓·클릭으로 다시 열림)
 // - ↑↓ 이동 + Enter/클릭 선택(cmdk). 선택 후 검색어만 비우고 목록은 유지 — 연달아 고를 수 있다
-// - 입력이 비었을 때 Backspace 로 마지막 칩 제거
+// - 입력이 비었을 때 Backspace 를 새로 누르면 마지막 칩 제거(누른 채 이어진 것은 무시)
 // - 이미 고른 상대는 목록에서 숨긴다. 상한에 도달하면 목록 대신 안내 문구를 보여준다
 //   (입력을 disabled 로 만들면 포커스·Backspace 제거가 죽으므로 입력은 살려 둔다)
 import { Command as CommandPrimitive } from 'cmdk'
@@ -124,7 +124,8 @@ export function RecipientInput({
         setOpen(false)
       }
     } else if (e.key === 'Backspace') {
-      if (query === '' && selected.length > 0) onRemove(selected[selected.length - 1].id)
+      // 누른 채 있는 Backspace(repeat)는 무시한다 — 검색어를 지우던 키가 빈 뒤에도 이어져 이미 고른 상대까지 빠진다(WP-3709).
+      if (query === '' && !e.repeat && selected.length > 0) onRemove(selected[selected.length - 1].id)
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       setOpen(true)
     } else if (e.key === 'Tab' && !e.shiftKey && onTabOut?.()) {
