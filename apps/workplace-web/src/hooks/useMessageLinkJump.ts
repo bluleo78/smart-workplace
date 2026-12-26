@@ -25,8 +25,8 @@ interface OlderPages {
   loaded: boolean
 }
 
-/** 지금 링크가 가리키는 메시지 id(?message)와 스레드 루트(?thread). */
-function useMessageLinkTarget(): { messageId: number | null; threadRootId: number | null } {
+/** 지금 링크가 가리키는 메시지 id(?message)와 스레드 루트(?thread) — 스레드 칸도 찾는 답글까지 이어 받으려고 읽는다(WP-3678). */
+export function useMessageLinkTarget(): { messageId: number | null; threadRootId: number | null } {
   const [params] = useSearchParams()
   return { messageId: parseId(params.get('message')), threadRootId: parseId(params.get('thread')) }
 }

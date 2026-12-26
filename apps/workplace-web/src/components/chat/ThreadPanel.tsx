@@ -1,7 +1,8 @@
 // 우측 스레드 패널 — 부모 메시지 + 답글 목록 + 답글 컴포저. 부모는 채널 메시지 캐시에서 찾고,
 // 답글은 useThreadReplies. 답글 작성은 useCreateReply(낙관적).
+import { useIsMutating } from '@tanstack/react-query'
 import { MessageSquare, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { MessageComposer } from '@/components/chat/MessageComposer'
 import { MessageList } from '@/components/chat/MessageList'
@@ -10,13 +11,19 @@ import { LoadErrorState } from '@/components/LoadErrorState'
 import type { MentionCandidate } from '@/components/mentions/types'
 import { MobileDetailBar } from '@/components/mobile/MobileDetailBar'
 import { Button } from '@/components/ui/button'
+import { LoadMoreFooter } from '@/components/ui/load-more-footer'
+import { messagingKeys } from '@/hooks/queries/messagingKeys'
+import { optimisticSendKey } from '@/hooks/queries/optimisticRows'
 import { useCreateReply } from '@/hooks/queries/useCreateReply'
+import { useFetchAllPages } from '@/hooks/queries/useFetchAllPages'
 import { useMarkThreadRead } from '@/hooks/queries/useMarkThreadRead'
 import { useThreadReplies } from '@/hooks/queries/useThreadReplies'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { useMessageLinkTarget } from '@/hooks/useMessageLinkJump'
 import { channelHashName } from '@/lib/channelHashName'
 import { failedWithoutData } from '@/lib/queryFailure'
 import { isThreadParentRejected } from '@/lib/threadParentRejected'
+import { orderThreadReplies } from '@/lib/threadReplies'
 import { cn } from '@/lib/utils'
 import type { MessageResponse, UserKind } from '@/types/messaging'
 
@@ -48,8 +55,41 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
   const repliesQ = useThreadReplies(parent.id)
   const { data } = repliesQ
   const repliesFailed = failedWithoutData(repliesQ)
-  // 스레드 답글은 ASC 페이지. MessageList 가 내부에서 reverse 하므로 reverse 해서 넘긴다(원복).
-  const replies = (data?.pages.flatMap((p) => p.items) ?? []).slice().reverse()
+  // 여러 쪽을 오래된→최신으로 합친다(WP-3678). MessageList 가 내부에서 reverse 하므로 reverse 해서 넘긴다(원복).
+  const replies = useMemo(() => orderThreadReplies(data?.pages ?? []).reverse(), [data])
+
+  // WP-3678: 답글을 보내는 동안에는 다음 쪽을 받지 않는다 — 그때 시작한 조회는 「보내는 중」 행이 든 쪽을 바탕으로 써져,
+  // 전송이 끝난 뒤(성공·실패) 그 행이 되살아난다. 받던 다음 쪽은 전송이 시작할 때 취소된다(useCreateReply).
+  const sending = useIsMutating({ mutationKey: optimisticSendKey(messagingKeys.thread(parent.id)), exact: true }) > 0
+  const { hasNextPage } = repliesQ
+
+  // 스크롤 칸 — 목록 끝 감시의 기준이라 state 로 잡는다(붙는 순간 다시 그려 감시를 켠다).
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null)
+
+  // 답글을 보내면 보낸 답글까지(=끝까지) 이어 받는다. 뒤가 남았는지는 보내는 때에 알 수 없을 수 있어(첫 조회 전·실패) 가리지 않는다.
+  // 어느 스레드에서 보냈는지 id 로 들고, 스레드를 바꾸면 버린다(WP-3678).
+  const [catchUpRoot, setCatchUpRoot] = useState<number | null>(null)
+  if (catchUpRoot !== null && catchUpRoot !== parent.id) setCatchUpRoot(null)
+  const catchingUp = catchUpRoot === parent.id
+  // 지금 열린 스레드 — 앞 스레드의 전송이 늦게 끝나 지금 스레드의 이어 받기를 덮지 않게, 끝난 시점의 값을 본다.
+  const openRootRef = useRef(parent.id)
+  useLayoutEffect(() => {
+    openRootRef.current = parent.id
+  }, [parent.id])
+  // 답글 링크(?thread&message)로 열었는데 그 답글이 아직 없으면 보일 때까지 이어 받는다(WP-3678).
+  const link = useMessageLinkTarget()
+  const seeking = link.threadRootId === parent.id && link.messageId != null && !replies.some((m) => m.id === link.messageId)
+  useFetchAllPages(repliesQ, (catchingUp || seeking) && !sending)
+
+  // 끝까지 받았으면 맨 아래(보낸 답글)로 한 번 내리고 이어 받기를 끝낸다 — 뒤가 새로 생겨도 저절로 받지 않는다(WP-3678).
+  // isFetching 도 본다: 첫 조회 전에 보내면 합성 쪽(뒤 없음) 다음에 복구 재조회가 오므로, 그 전에 내려 버리면 안 된다. 그 재조회가 실패한 때(isError)도 같다.
+  const caughtUp = catchingUp && !sending && data !== undefined && !repliesQ.isFetching && !repliesQ.isError && !hasNextPage
+  useLayoutEffect(() => {
+    if (!caughtUp || !scrollEl) return
+    scrollEl.scrollTo({ top: scrollEl.scrollHeight })
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- 그려진 뒤에 내려야 해서, 내린 것을 여기서 끝낸다.
+    setCatchUpRoot(null)
+  }, [caughtUp, scrollEl])
   const reply = useCreateReply(channelId, parent.id, me)
   const markThreadRead = useMarkThreadRead(channelId)
   // 삭제된 루트에는 서버가 답글을 400 으로 거절하므로 작성기 대신 안내를 보인다. DM 정지 안내가 있으면 그쪽이 우선(WP-2716).
@@ -115,7 +155,7 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
           </Button>
         </div>
       )}
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={setScrollEl} className="min-h-0 flex-1 overflow-y-auto">
         {/* 부모 메시지(단건) — onOpenThread 미전달 → 답글/링크 비노출. disableMarkRead 로 채널 watermark 미전진. */}
         <MessageList
           messages={[parent]}
@@ -160,6 +200,17 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
                 </div>
           }
         />
+        {/* 답글 목록 끝 — 화면에 들어오면 다음 쪽, 실패하면 다시 시도(WP-3678). 첫 조회 실패는 아래 안내가 맡는다. */}
+        {!repliesFailed && (
+          <LoadMoreFooter
+            key={parent.id}
+            query={repliesQ}
+            root={scrollEl}
+            enabled={scrollEl !== null && !sending}
+            errorLabel="답글을 더 불러오지 못했습니다 — 다시 시도"
+            data-testid="thread-replies-more"
+          />
+        )}
       </div>
       {repliesFailed && (
         <div className="border-t px-1 py-1">
@@ -191,8 +242,10 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
         blockedNotice={composerNotice}
         // 거절된 루트엔 다시 보내도 같은 400 이라 보내기를 막는다. 입력한 글은 남아 복사할 수 있다.
         sendDisabled={serverRejectedRoot}
-        onSend={(body, fileIds, driveFileIds) =>
-          reply
+        onSend={(body, fileIds, driveFileIds) => {
+          // 앞 전송의 이어 받기는 버린다 — 이번 전송이 끝난 뒤 다시 켠다(WP-3678).
+          setCatchUpRoot(null)
+          return reply
             .mutateAsync({
               body,
               fileIds,
@@ -201,6 +254,8 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
             .then((r) => {
               // 목록이 실패한 채로 보냈으면 목록에 남지 않는다(합성 행 막기) — 보낸 사실만 알린다(WP-3064 리뷰).
               if (repliesFailed) setSentUnconfirmed(true)
+              // 보내기 실패(catch)에는 켜지 않는다 — 나머지를 받지도 스크롤을 옮기지도 않는다(WP-3678).
+              if (openRootRef.current === parent.id) setCatchUpRoot(parent.id)
               return r
             })
             .catch((err: unknown) => {
@@ -208,7 +263,7 @@ export function ThreadPanel({ channelId, channelName, isDm = false, parent, memb
               if (isThreadParentRejected(err)) setRejectedRootId(parent.id)
               throw err
             })
-        }
+        }}
       />
     </aside>
   )

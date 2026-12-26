@@ -3,10 +3,11 @@
 // 이벤트 버스(onMessagingProgress 등)와 타입 export 는 소비처 import 경로 보존을 위해 그대로 유지.
 // Phase 5: 스레드 답글 라우팅(parentMessageId) + 리액션 이벤트 패치.
 
-import { type InfiniteData, type QueryClient } from '@tanstack/react-query';
+import { type InfiniteData, type Query, type QueryClient, replaceEqualDeep } from '@tanstack/react-query';
 
 import { sleep } from '../lib/abortableWait';
 import { keyedSubscribe } from '../lib/aiWorkingProgress';
+import { isCachedQuery } from '../lib/queryCacheWrite';
 import { applyReaction } from '../lib/reactions';
 import { applyReadEvent } from '../lib/readReceipts';
 import { withTimeout } from '../lib/withTimeout';
@@ -79,7 +80,31 @@ export function patchMessage(
           })),
         };
   qc.setQueryData<InfiniteData<MessagePage>>(messagingKeys.messages(channelId), apply);
-  qc.setQueriesData<InfiniteData<MessagePage>>({ queryKey: messagingKeys.threads() }, apply);
+  for (const query of qc.getQueryCache().findAll({ queryKey: messagingKeys.threads() })) {
+    writeThread(qc, query, (old) => {
+      const next = replaceEqualDeep(old, apply(old));
+      return next === old ? undefined : next;
+    });
+  }
+}
+
+/**
+ * 스레드 캐시 하나를 고친다(WP-3678). 가져오는 중(첫 조회·다음 쪽)이면 그 결과가 시작할 때의 캐시로 덮으므로,
+ * 끝난 뒤(성공·실패 모두) 같은 고침을 온 순서대로 한 번 더 쓴다(again=true).
+ * 바꿀 것이 없으면 update 가 undefined 를 돌려 캐시를 건드리지 않는다 — 그대로 다시 써도 다음 쪽 실패 상태가 지워진다.
+ */
+function writeThread(
+  qc: QueryClient,
+  query: Query,
+  update: (old: InfiniteData<MessagePage>, again: boolean) => InfiniteData<MessagePage> | undefined,
+  again = false,
+) {
+  if (!isCachedQuery(qc, query)) return;
+  if (query.state.fetchStatus !== 'idle') {
+    const retry = () => writeThread(qc, query, update, true);
+    void query.promise?.then(retry, retry);
+  }
+  qc.setQueryData<InfiniteData<MessagePage>>(query.queryKey, (old) => old && update(old, again));
 }
 
 /** 홈 「대화」 요약을 다시 받는 최소 간격(ms) — 대화가 활발해도 요약 계산을 이보다 자주 시키지 않는다. */
@@ -132,25 +157,24 @@ function invalidateLists(qc: QueryClient, channelId: number) {
   void refreshSummary(qc);
 }
 
-// 스레드 답글을 thread 캐시 끝(ASC)에 append. 미오픈 스레드면 no-op(열 때 refetch).
+// 스레드 답글을 thread 캐시에 반영. 미오픈 스레드면 no-op(열 때 refetch).
 function upsertReply(qc: QueryClient, msg: MessageResponse) {
   if (msg.parentMessageId == null) return;
-  const key = messagingKeys.thread(msg.parentMessageId);
-  qc.setQueryData<InfiniteData<MessagePage>>(key, (old) => {
-    if (!old) return old;
-    const exists = old.pages.some((p) => p.items.some((m) => m.id === msg.id));
-    if (exists) {
+  const query = qc.getQueryCache().find({ queryKey: messagingKeys.thread(msg.parentMessageId), exact: true });
+  if (!query) return;
+  // 이미 있는 id 는 바꾸고, 없으면 끝까지 받은 때만 끝에 붙인다 — 뒤가 남았으면 다음 쪽이 순서대로 실어 온다(WP-3678).
+  // 다시 쓸 때(again)는 빠진 답글을 넣기만 한다 — 응답에 실려 온 값이 이 이벤트보다 새로울 수 있다.
+  writeThread(qc, query, (old, again) => {
+    if (old.pages.some((p) => p.items.some((m) => m.id === msg.id))) {
+      if (again) return undefined;
       return {
         ...old,
-        pages: old.pages.map((p) => ({
-          ...p,
-          items: p.items.map((m) => (m.id === msg.id ? msg : m)),
-        })),
+        pages: old.pages.map((p) => ({ ...p, items: p.items.map((m) => (m.id === msg.id ? msg : m)) })),
       };
     }
     const last = old.pages[old.pages.length - 1];
-    const head = old.pages.slice(0, -1);
-    return { ...old, pages: [...head, { ...last, items: [...last.items, msg] }] };
+    if (last.nextCursor != null) return undefined;
+    return { ...old, pages: [...old.pages.slice(0, -1), { ...last, items: [...last.items, msg] }] };
   });
 }
 

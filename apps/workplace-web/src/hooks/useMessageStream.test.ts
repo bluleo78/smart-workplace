@@ -1,7 +1,7 @@
-import { QueryClient, QueryObserver } from '@tanstack/react-query'
+import { type InfiniteData, InfiniteQueryObserver, QueryClient, QueryObserver } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { MessageResponse } from '../types/messaging'
+import type { MessagePage, MessageResponse } from '../types/messaging'
 import { messagingKeys } from './queries/messagingKeys'
 import { handleMessagingEvent, SUMMARY_REFRESH_INTERVAL_MS, SUMMARY_REFRESH_MAX_WAIT_MS } from './useMessageStream'
 
@@ -322,5 +322,149 @@ describe('handleMessagingEvent — 몰려 오는 이벤트의 홈 요약 다시 
     await vi.advanceTimersByTimeAsync(SUMMARY_REFRESH_MAX_WAIT_MS)
     expect(shown()).toBe(2)
     unsubscribe()
+  })
+})
+
+// WP-3678: 답글은 오래된 것부터 쪽으로 받는다 — 뒤가 남았으면 새 답글을 끝에 붙이지 않고,
+// 받는 중이면 조회가 시작할 때의 캐시로 덮으므로 끝난 뒤 다시 넣는다.
+describe('답글 실시간 추가 (WP-3678)', () => {
+  const PARENT = 50
+  const key = messagingKeys.thread(PARENT)
+  const reply = (id: number, body = 'r') =>
+    ({ id, channelId: 3, parentMessageId: PARENT, authorId: 2, body, createdAt: '2026-12-01T00:00:00Z' }) as unknown as MessageResponse
+  const page = (items: MessageResponse[], nextCursor: string | null): MessagePage => ({ items, nextCursor, hasMore: nextCursor != null })
+  const cache = (...pages: MessagePage[]): InfiniteData<MessagePage> => ({ pages, pageParams: pages.map((_, i) => (i ? `c${i}` : undefined)) })
+  const items = (qc: QueryClient) => qc.getQueryData<InfiniteData<MessagePage>>(key)!.pages.flatMap((p) => p.items)
+  const send = (qc: QueryClient, msg: MessageResponse) => handleMessagingEvent(qc, 'messaging.message.created', msg, 1)
+
+  it('마지막 쪽 뒤가 남았으면 새 답글을 붙이지 않고 부모 replyCount 만 올린다', () => {
+    const qc = new QueryClient()
+    qc.setQueryData(key, cache(page([reply(10)], 'c1')))
+    qc.setQueryData(messagingKeys.messages(3), cache(page([{ ...reply(PARENT), parentMessageId: null, replyCount: 1 }], null)))
+    const before = qc.getQueryData(key)
+    send(qc, reply(30))
+    expect(qc.getQueryData(key)).toBe(before)
+    expect(qc.getQueryData<InfiniteData<MessagePage>>(messagingKeys.messages(3))!.pages[0].items[0].replyCount).toBe(2)
+  })
+
+  it('끝까지 받았으면 끝에 붙인다', () => {
+    const qc = new QueryClient()
+    qc.setQueryData(key, cache(page([reply(10)], 'c1'), page([reply(20)], null)))
+    send(qc, reply(30))
+    expect(items(qc).map((m) => m.id)).toEqual([10, 20, 30])
+  })
+
+  it('뒤가 남았어도 이미 있는 id 는 새 값으로 바꾼다', () => {
+    const qc = new QueryClient()
+    qc.setQueryData(key, cache(page([reply(10, '옛')], 'c1')))
+    send(qc, reply(10, '새'))
+    expect(items(qc).map((m) => m.body)).toEqual(['새'])
+  })
+
+  /** 첫 쪽을 받아 둔 스레드에서 마지막 쪽을 받는 중인 상태 — respond 로 응답(또는 실패)을 정한다. */
+  function fetchingLastPage() {
+    const qc = new QueryClient()
+    qc.setQueryData(key, cache(page([reply(10)], 'c1')))
+    let resolve!: (p: MessagePage) => void
+    let reject!: (e: Error) => void
+    const observer = new InfiniteQueryObserver(qc, {
+      queryKey: key,
+      queryFn: () =>
+        new Promise<MessagePage>((ok, fail) => {
+          resolve = ok
+          reject = fail
+        }),
+      initialPageParam: undefined as string | undefined,
+      getNextPageParam: (last: MessagePage) => last.nextCursor ?? undefined,
+      staleTime: Infinity,
+      retry: false,
+    })
+    const unsubscribe = observer.subscribe(() => {})
+    const fetched = observer.fetchNextPage()
+    expect(qc.getQueryState(key)!.fetchStatus).toBe('fetching')
+    /** 조회가 끝나고 그 뒤의 다시 넣기까지 돈 상태가 되게 기다린다. */
+    const settle = async () => {
+      await fetched
+      await new Promise((r) => setTimeout(r, 0))
+      unsubscribe()
+    }
+    return { qc, resolve: (p: MessagePage) => resolve(p), reject: (e: Error) => reject(e), settle }
+  }
+
+  it('마지막 쪽을 받는 중에 온 답글이 응답에 없어도 끝난 뒤 한 번 있다', async () => {
+    const { qc, resolve, settle } = fetchingLastPage()
+    send(qc, reply(30))
+    resolve(page([reply(20)], null))
+    await settle()
+    expect(items(qc).map((m) => m.id)).toEqual([10, 20, 30])
+  })
+
+  it('응답에도 있으면 한 번만 있고, 응답의 더 새 값을 이벤트 값으로 덮지 않는다', async () => {
+    const { qc, resolve, settle } = fetchingLastPage()
+    send(qc, reply(30, '이벤트'))
+    resolve(page([reply(20), reply(30, '응답')], null))
+    await settle()
+    expect(items(qc).map((m) => m.id)).toEqual([10, 20, 30])
+    expect(items(qc)[2].body).toBe('응답')
+  })
+
+  it('다음 쪽 조회가 실패하면 붙이지 않고 실패 상태를 지우지 않는다', async () => {
+    const { qc, reject, settle } = fetchingLastPage()
+    send(qc, reply(30))
+    reject(new Error('boom'))
+    await settle()
+    expect(items(qc).map((m) => m.id)).toEqual([10])
+    expect(qc.getQueryState(key)!.status).toBe('error')
+    send(qc, reply(31))
+    expect(qc.getQueryState(key)!.status).toBe('error')
+  })
+
+  it('첫 조회 중에 온 답글도 응답 뒤에 한 번 있다', async () => {
+    const qc = new QueryClient()
+    let resolve!: (p: MessagePage) => void
+    const fetched = qc.fetchInfiniteQuery({
+      queryKey: key,
+      queryFn: () => new Promise<MessagePage>((ok) => (resolve = ok)),
+      initialPageParam: undefined as string | undefined,
+    })
+    send(qc, reply(30))
+    resolve(page([reply(20)], null))
+    await fetched
+    await new Promise((r) => setTimeout(r, 0))
+    expect(items(qc).map((m) => m.id)).toEqual([20, 30])
+  })
+
+  // 다음 쪽 결과는 조회가 시작할 때의 첫 쪽에 이어 붙는다 — 그 사이에 온 삭제·수정이 옛 글로 돌아가면 안 된다.
+  it.each([
+    ['messaging.message.deleted', { channelId: 3, id: 10 }, { deleted: true, body: '(삭제됨)' }],
+    ['messaging.message.updated', { channelId: 3, id: 10, body: '고친 글', mentions: [], editedAt: null }, { body: '고친 글' }],
+  ])('다음 쪽을 받는 중에 온 %s 는 응답 뒤에도 남는다', async (event, data, expected) => {
+    const { qc, resolve, settle } = fetchingLastPage()
+    handleMessagingEvent(qc, event, data, 1)
+    expect(items(qc)[0]).toMatchObject(expected)
+    resolve(page([reply(20)], null))
+    await settle()
+    expect(items(qc)[0]).toMatchObject(expected)
+  })
+
+  it('받는 중에 만들고 지운 답글은 응답에 없어도 지워진 채 보인다', async () => {
+    const { qc, resolve, settle } = fetchingLastPage()
+    send(qc, reply(30))
+    handleMessagingEvent(qc, 'messaging.message.deleted', { channelId: 3, id: 30 }, 1)
+    resolve(page([reply(20)], null))
+    await settle()
+    expect(items(qc).map((m) => m.id)).toEqual([10, 20, 30])
+    expect(items(qc)[2]).toMatchObject({ deleted: true, body: '(삭제됨)' })
+  })
+
+  it('바꿀 답글이 없거나 이미 같은 값이면 다음 쪽 실패 상태를 지우지 않는다', async () => {
+    const { qc, reject, settle } = fetchingLastPage()
+    handleMessagingEvent(qc, 'messaging.message.deleted', { channelId: 3, id: 10 }, 1)
+    reject(new Error('boom'))
+    await settle()
+    expect(qc.getQueryState(key)!.status).toBe('error')
+    handleMessagingEvent(qc, 'messaging.message.deleted', { channelId: 3, id: 10 }, 1)
+    handleMessagingEvent(qc, 'messaging.message.deleted', { channelId: 3, id: 999 }, 1)
+    expect(qc.getQueryState(key)!.status).toBe('error')
   })
 })
