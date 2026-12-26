@@ -31,6 +31,48 @@ describe('controlIntersection', () => {
     expect(seen).toEqual([])
   })
 
+  test('setUntil 은 같은 관찰자에 같은 상태를 두 번 알리지 않는다', async () => {
+    const io = controlIntersection()
+    const { seen, observer, el } = recorder()
+    observer.observe(el)
+    let calls = 0
+    await io.setUntil(() => expect((calls += 1)).toBeGreaterThan(3))
+    expect(seen).toEqual([true])
+  })
+
+  test('set 으로 알린 상태는, 같은 요소를 다시 지켜봐도 setUntil 이 되풀이하지 않는다', async () => {
+    const io = controlIntersection()
+    const { seen, observer, el } = recorder()
+    observer.observe(el)
+    io.set(() => true)
+    observer.observe(el)
+    let calls = 0
+    await io.setUntil(() => expect((calls += 1)).toBeGreaterThan(3))
+    expect(seen).toEqual([true])
+  })
+
+  test('새로 지켜보기 시작한 관찰자에는 같은 상태라도 알린다', async () => {
+    const io = controlIntersection()
+    const first = recorder()
+    first.observer.observe(first.el)
+    await io.setUntil(() => expect(first.seen).toEqual([true]))
+    first.observer.disconnect()
+    const second = recorder()
+    second.observer.observe(first.el)
+    await io.setUntil(() => expect(second.seen).toEqual([true]))
+  })
+
+  test('set 은 늘 알리고, 숨겼다 다시 보이면 setUntil 도 알린다', async () => {
+    const io = controlIntersection()
+    const { seen, observer, el } = recorder()
+    observer.observe(el)
+    io.set(() => true)
+    io.set(() => true)
+    expect(seen).toEqual([true, true])
+    io.set(() => false)
+    await io.setUntil(() => expect(seen).toEqual([true, true, false, true]))
+  })
+
   test('watching 은 지금 지켜보는 요소만 준다', () => {
     const io = controlIntersection()
     const { observer, el } = recorder()
