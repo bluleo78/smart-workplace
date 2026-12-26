@@ -68,7 +68,8 @@ export function PersonCardBody({
         <UserAvatar user={{ id: person.id, username: username ?? '', name: person.name }} size="lg" agent={isAgent} inactive={inactive} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            <span className="truncate text-sm font-semibold">{person.name}</span>
+            {/* 이름은 줄바꿈한다(WP-3698) — 메시지 헤더에서 말줄임된 긴 이름을 터치에서도 여기서 끝까지 읽어야 한다. */}
+            <span className="min-w-0 break-words text-sm font-semibold">{person.name}</span>
             {isAgent && (
               <span className="inline-flex shrink-0 items-center gap-1 rounded bg-ai-accent-subtle px-1 text-xs text-ai-accent">
                 <Bot className="h-3 w-3" aria-hidden />

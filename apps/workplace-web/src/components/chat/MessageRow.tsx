@@ -556,17 +556,24 @@ export function MessageRow({
               {/* 그룹 첫 줄에만 작성자 헤더(이름 + 시각). 타인·AGENT 만 해당. */}
               {!isOwn && startsGroup && (
                 <div className="flex items-baseline gap-2 text-xs text-muted-foreground">
-                  <span className="font-semibold text-foreground">
+                  {/* 긴 이름은 이름 글자만 말줄임한다(WP-3698). min-w-0 만 두고 overflow 는 안쪽 글자에만 — 조상에 두면 이름 단추의 focus 링이 잘린다. */}
+                  <span className="min-w-0 font-semibold text-foreground">
                     {/* 이름을 누르면 사람 카드(WP-1768). AGENT 는 Bot 아이콘이 접근 이름을 못 잇게 label 로 「이름 (에이전트)」를 준다. */}
-                    <PersonCardTrigger person={author} label={authorLabel} className="hover:underline">
-                      {m.authorName}
-                      {/* AI 에이전트 작성자 표시 — 이모지 대신 lucide Bot 아이콘(ai-accent 토큰). */}
+                    <PersonCardTrigger person={author} label={authorLabel} className="flex max-w-full items-baseline hover:underline">
+                      <span className="truncate" title={m.authorName}>
+                        {m.authorName}
+                      </span>
+                      {/* AI 에이전트 작성자 표시 — 이모지 대신 lucide Bot 아이콘(ai-accent 토큰). 말줄임에 눌리지 않게 shrink-0,
+                          flex 항목은 아래 끝이 baseline 에 놓여 0.125em 내려 글자에 맞춘다. */}
                       {m.authorKind === 'AGENT' && (
-                        <Bot className="ml-0.5 inline h-3 w-3 align-[-0.125em] text-ai-accent" aria-label="에이전트" />
+                        <Bot className="relative top-[0.125em] ml-0.5 h-3 w-3 shrink-0 text-ai-accent" aria-label="에이전트" />
                       )}
                     </PersonCardTrigger>
                   </span>
-                  <span data-testid={`message-time-${m.id}`}>{formatClockTime(m.createdAt)}</span>
+                  {/* 시각은 줄지도 꺾이지도 않는다 — 자리가 모자라면 이름이 줄어든다. */}
+                  <span data-testid={`message-time-${m.id}`} className="shrink-0 whitespace-nowrap">
+                    {formatClockTime(m.createdAt)}
+                  </span>
                 </div>
               )}
               {body}
