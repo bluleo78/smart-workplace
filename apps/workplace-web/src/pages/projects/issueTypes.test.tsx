@@ -9,8 +9,11 @@ import { describe, expect, test, vi } from 'vitest'
 
 import { IssueCreateDialog } from '@/pages/projects/components/IssueCreateDialog'
 import { IssueTypeManagement } from '@/pages/projects/components/IssueTypeManagement'
+import { expectHeldEnterIgnored } from '@/test/dialogSubmit'
+import { deleteByKeyboard, waitForDeleted } from '@/test/keyboardDelete'
 import { recordRequests } from '@/test/kits/projects/issueDetailStubs'
 import { editorOf } from '@/test/kits/richEditor'
+import { gate } from '@/test/loadErrorRetry'
 import type { ScreenUser } from '@/test/renderScreen'
 import { renderScreen } from '@/test/renderScreen'
 
@@ -231,5 +234,57 @@ describe('설정 — 이슈 유형 관리', () => {
     expect(within(screen.getByTestId('issue-type-row-92')).getByRole('button', { name: '리서치 삭제' })).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: '디자인 삭제' })).toHaveLength(1)
     expect(screen.getAllByRole('button', { name: '리서치 삭제' })).toHaveLength(1)
+  })
+
+  /**
+   * WP-3664 — 시스템 유형 뒤에 A·B·C 를 둔 목록. 삭제가 반영되는 목이며, holdRefetch 면 삭제 뒤 재조회를 release() 까지 붙잡는다.
+   */
+  function deletableTypes(holdRefetch = false) {
+    const types = [...systemTypes(), ...['A', 'B', 'C'].map((name, i) => makeIssueType({ id: 91 + i, name, position: 10 + i }))]
+    let deleted = false
+    const refetch = gate()
+    const view = renderTypes([
+      http.get(`/api/v1/projects/${KEY}/types`, async () => {
+        if (holdRefetch && deleted) await refetch.promise
+        return HttpResponse.json(types)
+      }),
+      http.delete(`/api/v1/projects/${KEY}/types/:id`, ({ params }) => {
+        deleted = true
+        types.splice(types.findIndex((t) => t.id === Number(params.id)), 1)
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ])
+    return { ...view, release: refetch.release }
+  }
+
+  test('삭제 — 키보드로 지우면 초점이 다음 유형의 삭제 단추로, 끝이면 앞 유형으로, 다 지우면 이름 칸으로 간다(WP-3664)', async () => {
+    const { user } = deletableTypes()
+
+    await deleteByKeyboard(user, 'B')
+    await waitForDeleted('B')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'C 삭제' })).toHaveFocus())
+    // 누르고 있던 Enter 가 확인 창을 열지 않는다.
+    expectHeldEnterIgnored(screen.getByRole('button', { name: 'C 삭제' }))
+
+    await deleteByKeyboard(user, 'C')
+    await waitForDeleted('C')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'A 삭제' })).toHaveFocus())
+
+    await deleteByKeyboard(user, 'A')
+    await waitForDeleted('A')
+    await waitFor(() => expect(screen.getByLabelText('이름')).toHaveFocus())
+  })
+
+  test('삭제 — 줄이 빠지기 전에 이름 칸으로 옮겼으면 빼앗지 않는다(WP-3664)', async () => {
+    const { user, release } = deletableTypes(true)
+
+    await deleteByKeyboard(user, 'B')
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'B 삭제' })).toHaveFocus())
+    screen.getByLabelText('이름').focus()
+    expect(screen.getByRole('button', { name: 'B 삭제' })).toBeInTheDocument()
+    release()
+    await waitForDeleted('B')
+    expect(screen.getByLabelText('이름')).toHaveFocus()
   })
 })

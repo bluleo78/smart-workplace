@@ -32,6 +32,7 @@ import {
   useUpdateProjectStatus,
 } from '@/hooks/queries/useProjectStatuses'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { useListFocusRescue } from '@/hooks/useListFocusRescue'
 import { ISSUE_STATUS_LABEL, ISSUE_STATUSES } from '@/lib/issueGrouping'
 import {
   CATEGORY_DEFAULT_COLOR,
@@ -60,6 +61,14 @@ const DESCRIPTION = '보드 컬럼과 이슈 상태에 쓰입니다. 범주는 �
 /** 손잡이 스크린리더 사용법(dnd-kit 기본 영어 문구 대체). */
 const SCREEN_READER_INSTRUCTIONS = {
   draggable: 'Space 키로 상태를 집고, 위아래 방향키로 같은 범주 안 자리를 고른 뒤 Space 키로 놓으세요. Esc 키를 누르면 취소됩니다.',
+}
+
+// 상태 줄 표식 — 삭제로 빠진 줄의 초점을 이어 주는 useListFocusRescue 가 찾는다(WP-3664).
+const STATUS_ROW_SELECTOR = '[data-status-row]'
+
+/** 줄의 ⋯ 단추 — 빠진 자리에 온 상태에서 초점이 갈 곳(WP-3664). */
+function statusRowMenu(row: HTMLElement): HTMLElement | null {
+  return row.querySelector<HTMLElement>('[data-status-menu]')
 }
 
 export function StatusManagement({ projectKey, canEdit }: { projectKey: string; canEdit: boolean }) {
@@ -103,6 +112,11 @@ export function StatusManagement({ projectKey, canEdit }: { projectKey: string; 
     pendingFocusRef.current = null
     categoriesRef.current?.querySelector<HTMLElement>(`[data-add-slot="${category}"]`)?.focus()
   }, [addingTo, addBlocked])
+
+  // 키보드로 상태를 지우면 초점을 그 자리에 온 상태의 ⋯ 로 옮긴다(WP-3664). 범주마다 하나는 남아 fallback 은 없다.
+  // 삭제는 재조회가 끝난 뒤에야 창이 닫혀 줄이 창보다 먼저 빠진다. 창이 열린 동안 옮기면 모달의 초점 가두기에 끌려가 기억을
+  // 잃으므로, 창이 열린 동안은 목록 대신 null 을 넘기고 창이 닫히는 커밋에서 본다(본문이 그 커밋에서 바로 사라져 초점을 잃은 상태다).
+  const rescueRef = useListFocusRescue(deleteTarget ? null : statuses, undefined, STATUS_ROW_SELECTOR, statusRowMenu, false, projectKey)
 
   // #statuses 로 들어오면(보드 「상태 관리」 등) 목록이 그려진 뒤 한 번만 섹션으로 스크롤 — 재조회마다 다시 끌어오지 않는다.
   const scrolledRef = useRef(false)
@@ -199,46 +213,48 @@ export function StatusManagement({ projectKey, canEdit }: { projectKey: string; 
           onDragEnd={handleDragEnd}
           accessibility={accessibility}
         >
-          <div ref={categoriesRef} className="space-y-5">
-            {ISSUE_STATUSES.map((category) => (
-              <div key={category} data-testid={`status-category-${category}`}>
-                <div className={cn('flex min-h-8 items-center gap-2 border-b-2 pb-1', CATEGORY_COLOR[category].band)}>
-                  <h3 className="text-sm font-semibold">{ISSUE_STATUS_LABEL[category]}</h3>
-                  <span className="text-xs text-muted-foreground tabular-nums">{byCategory[category].length}</span>
-                  {canEdit && (
-                    <AddButton
+          <div ref={rescueRef}>
+            <div ref={categoriesRef} className="space-y-5">
+              {ISSUE_STATUSES.map((category) => (
+                <div key={category} data-testid={`status-category-${category}`}>
+                  <div className={cn('flex min-h-8 items-center gap-2 border-b-2 pb-1', CATEGORY_COLOR[category].band)}>
+                    <h3 className="text-sm font-semibold">{ISSUE_STATUS_LABEL[category]}</h3>
+                    <span className="text-xs text-muted-foreground tabular-nums">{byCategory[category].length}</span>
+                    {canEdit && (
+                      <AddButton
+                        category={category}
+                        blockedReason={addBlocked}
+                        onClick={() => setAddingTo(category)}
+                      />
+                    )}
+                  </div>
+                  <SortableContext items={byCategory[category].map((s) => s.id)} strategy={verticalListSortingStrategy}>
+                    <ul className="mt-2 space-y-1">
+                      {byCategory[category].map((s) => (
+                        <StatusRow
+                          key={s.id}
+                          status={s}
+                          isDefault={isDefaultStatus(statuses, s)}
+                          count={counts && (counts[s.id] ?? 0)}
+                          canEdit={canEdit}
+                          isMobile={isMobile}
+                          actions={actionsFor(s)}
+                          onOpenSheet={() => setSheetTarget(s)}
+                        />
+                      ))}
+                    </ul>
+                  </SortableContext>
+                  {canEdit && addingTo === category && (
+                    <StatusAddForm
+                      projectKey={projectKey}
                       category={category}
-                      blockedReason={addBlocked}
-                      onClick={() => setAddingTo(category)}
+                      statuses={statuses}
+                      onDone={() => closeAddForm(category)}
                     />
                   )}
                 </div>
-                <SortableContext items={byCategory[category].map((s) => s.id)} strategy={verticalListSortingStrategy}>
-                  <ul className="mt-2 space-y-1">
-                    {byCategory[category].map((s) => (
-                      <StatusRow
-                        key={s.id}
-                        status={s}
-                        isDefault={isDefaultStatus(statuses, s)}
-                        count={counts && (counts[s.id] ?? 0)}
-                        canEdit={canEdit}
-                        isMobile={isMobile}
-                        actions={actionsFor(s)}
-                        onOpenSheet={() => setSheetTarget(s)}
-                      />
-                    ))}
-                  </ul>
-                </SortableContext>
-                {canEdit && addingTo === category && (
-                  <StatusAddForm
-                    projectKey={projectKey}
-                    category={category}
-                    statuses={statuses}
-                    onDone={() => closeAddForm(category)}
-                  />
-                )}
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         </DndContext>
       </ProjectStatusesGate>

@@ -5,6 +5,8 @@ import { describe, expect, test } from 'vitest'
 
 import { IssueTemplateManagement } from '@/pages/projects/components/IssueTemplateManagement'
 import { IssueTypeManagement } from '@/pages/projects/components/IssueTypeManagement'
+import { expectHeldEnterIgnored } from '@/test/dialogSubmit'
+import { deleteByKeyboard, waitForDeleted } from '@/test/keyboardDelete'
 import { renderScreen } from '@/test/renderScreen'
 import type { IssueTemplateResponse } from '@/types/issueTemplate'
 
@@ -225,5 +227,77 @@ describe('설정 — 이슈 템플릿', () => {
     await user.click(await screen.findByRole('button', { name: '메모 삭제' }))
     await screen.findByRole('alertdialog')
     expect(screen.queryByTestId('delete-impact')).not.toBeInTheDocument()
+  })
+})
+
+describe('설정 — 이슈 템플릿 삭제 뒤 초점(WP-3664)', () => {
+  const STORY = 3 // systemTypes() 에서 BUG 다음 유형
+
+  /** 삭제·추가가 목록에 반영되는 목. */
+  function renderDeletable(isOwner: boolean, templates: IssueTemplateResponse[]) {
+    return renderSection(isOwner, templates, [
+      http.delete(`${BASE}/issue-templates/:id`, ({ params }) => {
+        templates.splice(templates.findIndex((t) => t.id === Number(params.id)), 1)
+        return new HttpResponse(null, { status: 204 })
+      }),
+      http.post(`${BASE}/issue-templates`, () => {
+        const created = template({ id: 9, name: '새것' })
+        templates.push(created)
+        return HttpResponse.json(created)
+      }),
+    ])
+  }
+
+  test('삭제 — 키보드로 지우면 초점이 다음 템플릿, 끝이면 앞 템플릿, 다 지우면 「템플릿 추가」로 간다(WP-3664)', async () => {
+    const { user } = renderDeletable(true, [
+      template({ id: 1, name: 'A' }),
+      template({ id: 2, name: 'B', position: 1 }),
+      template({ id: 3, name: 'C', typeId: STORY }),
+    ])
+
+    await deleteByKeyboard(user, 'A')
+    await waitForDeleted('A')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'B 삭제' })).toHaveFocus())
+    // 누르고 있던 Enter 가 확인 창·추가 창을 열지 않는다.
+    expectHeldEnterIgnored(screen.getByRole('button', { name: 'B 삭제' }))
+
+    // 유형 묶음을 넘어 다음 템플릿으로 간다.
+    await deleteByKeyboard(user, 'B')
+    await waitForDeleted('B')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'C 삭제' })).toHaveFocus())
+
+    await deleteByKeyboard(user, 'C')
+    await waitForDeleted('C')
+    const add = screen.getByRole('button', { name: '템플릿 추가' })
+    await waitFor(() => expect(add).toHaveFocus())
+    expectHeldEnterIgnored(add)
+
+    // 지운 뒤에 새로 만든 줄로는 초점을 끌어가지 않는다.
+    await user.keyboard('{Enter}')
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText('이름'), { target: { value: '새것' } })
+    await user.click(within(dialog).getByRole('button', { name: '저장' }))
+    const created = await screen.findByRole('button', { name: '새것 삭제' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(created).not.toHaveFocus()
+  })
+
+  test('삭제 — 끝 템플릿을 지우면 앞 템플릿의 삭제 단추로 간다(WP-3664)', async () => {
+    const { user } = renderDeletable(true, [template({ id: 1, name: 'A' }), template({ id: 2, name: 'B', position: 1 })])
+
+    await deleteByKeyboard(user, 'B')
+    await waitForDeleted('B')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'A 삭제' })).toHaveFocus())
+  })
+
+  test('삭제 — 다음 템플릿을 손댈 수 없으면 그 줄로 간다(WP-3664)', async () => {
+    const { user } = renderDeletable(false, [
+      template({ id: 1, name: '내것' }),
+      template({ id: 2, name: '남의것', position: 1, viewerCanManage: false }),
+    ])
+
+    await deleteByKeyboard(user, '내것')
+    await waitForDeleted('내것')
+    await waitFor(() => expect(screen.getByTestId('issue-template-row-2')).toHaveFocus())
   })
 })

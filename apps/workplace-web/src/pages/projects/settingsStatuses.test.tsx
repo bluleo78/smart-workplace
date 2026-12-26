@@ -4,7 +4,7 @@
 // 끌기·키보드 집기·⋯ 메뉴 키보드 탐색(@input), #statuses 스크롤(@layout), 대표 목록 렌더(@wiring)는 E2E 에 남는다.
 // 범주 마지막 상태의 삭제 비활성은 StatusManagement.test.tsx 가 이미 지킨다.
 // 역할(멤버 목록)·개인 프로젝트에 따른 섹션 분기가 설정 화면에 있어 ProjectSettingsPage 만 renderScreen 으로 띄운다 — 앱 셸·인증 부팅은 건너뛴다(WP-1002).
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { describe, expect, test } from 'vitest'
 
@@ -355,5 +355,59 @@ describe('설정 상태 — 삭제 창', () => {
     await user.click(confirm)
     await waitFor(() => expect(calls.at(-1)?.url.searchParams.get('moveTo')).toBe('1'))
     await waitFor(() => expect(screen.queryByTestId('status-delete-dialog')).not.toBeInTheDocument())
+  })
+
+  /** WP-3664 — 키보드만으로 ⋯ → 「삭제」를 골라 삭제 창을 연다. */
+  async function openDeleteByKeyboard(user: ReturnType<typeof renderScreen>['user'], id: number) {
+    screen.getByTestId(`status-menu-${id}`).focus()
+    await user.keyboard('{Enter}')
+    ;(await screen.findByRole('menuitem', { name: '삭제' })).focus()
+    await user.keyboard('{Enter}')
+    const dialog = await screen.findByTestId('status-delete-dialog')
+    await waitFor(() => expect(within(dialog).getByTestId('status-delete-confirm')).toBeEnabled())
+    return dialog
+  }
+
+  /** 열린 삭제 창의 「삭제」를 키보드로 누르고, 그 상태 줄과 창이 사라질 때까지 기다린다. */
+  async function deleteByKeyboard(user: ReturnType<typeof renderScreen>['user'], id: number) {
+    const dialog = await openDeleteByKeyboard(user, id)
+    within(dialog).getByTestId('status-delete-confirm').focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.queryByTestId('status-delete-dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByTestId(`status-row-${id}`)).not.toBeInTheDocument())
+  }
+
+  test('키보드로 지우면 초점이 다음 상태의 ⋯ 로, 범주의 끝이면 이어지는 줄의 ⋯ 로 간다(WP-3664)', async () => {
+    const { user } = await open()
+    await deleteByKeyboard(user, 12)
+    await waitFor(() => expect(screen.getByTestId('status-menu-13')).toHaveFocus())
+
+    // 13 은 「진행 중」의 마지막 줄 — 다음 범주의 첫 상태로 간다.
+    await deleteByKeyboard(user, 13)
+    await waitFor(() => expect(screen.getByTestId('status-menu-3')).toHaveFocus())
+  })
+
+  test('⋯ — 초점이 옮겨 온 뒤의 반복 Enter 는 막아 메뉴가 열리지 않는다(WP-3664)', async () => {
+    await open()
+    fireEvent.keyDown(screen.getByTestId('status-menu-11'), { key: 'Enter', repeat: true })
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    // 새로 누른 Enter 는 그대로 연다.
+    fireEvent.keyDown(screen.getByTestId('status-menu-11'), { key: 'Enter' })
+    expect(await screen.findByRole('menu')).toBeInTheDocument()
+  })
+
+  test('삭제가 거절되고 취소하면 연 ⋯ 로 돌아온다(WP-3664)', async () => {
+    const { user } = await open({
+      extra: [http.delete(`${API}/statuses/11`, () => HttpResponse.json({ status: 409, message: '지울 수 없습니다' }, { status: 409 }))],
+    })
+    const dialog = await openDeleteByKeyboard(user, 11)
+    within(dialog).getByTestId('status-delete-confirm').focus()
+    await user.keyboard('{Enter}')
+    await within(dialog).findByRole('alert')
+
+    within(dialog).getByRole('button', { name: '취소' }).focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.queryByTestId('status-delete-dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('status-menu-11')).toHaveFocus())
   })
 })

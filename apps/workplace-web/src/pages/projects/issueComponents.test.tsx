@@ -7,13 +7,15 @@
 // 설정 섹션·상세 피커 칸·만들기 창은 renderScreen 으로 그 컴포넌트만 띄우고, 목록(필터 바·열 고르기·만들기 버튼이 한 화면)과
 // 상세의 칩 갱신(피커 저장 뒤 상세 재조회가 칸에 다시 내려온다)·속성 레일 배치는 화면 전체가 있어야 해서 그 화면만
 // renderProjectScreen·renderIssueDetailScreen 으로 띄운다(WP-1002 — App·인증 부팅·앱 셸 없이).
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
+import { useState } from 'react'
 import { describe, expect, test } from 'vitest'
 
 import { IssueComponentsField } from '@/components/components/IssueComponentsField'
 import { ComponentManagement } from '@/pages/projects/components/ComponentManagement'
 import { IssueCreateDialog } from '@/pages/projects/components/IssueCreateDialog'
+import { expectHeldEnterIgnored } from '@/test/dialogSubmit'
 import { renderIssueDetailScreen } from '@/test/kits/projects/issueDetailScreen'
 import { issueDetailHandlers } from '@/test/kits/projects/issueDetailStubs'
 import { renderProjectScreen } from '@/test/kits/projects/projectDetailScreen'
@@ -145,6 +147,114 @@ describe('설정 — 구성요소 관리', () => {
     expect(await screen.findByTestId('component-edit-error')).toHaveTextContent('같은 이름의 구성요소가 이미 있습니다')
     expect(screen.getByTestId('component-edit-dialog')).toBeInTheDocument()
     expect(screen.getByTestId('component-name-input')).toHaveValue('compute')
+  })
+
+  /** WP-3664 — 키보드로 단추를 누른다. */
+  async function pressByKeyboard(user: ReturnType<typeof renderSection>['user'], name: string) {
+    ;(await screen.findByRole('button', { name })).focus()
+    await user.keyboard('{Enter}')
+  }
+
+  test('보관 — 키보드로 보관하면 초점이 다음 구성요소의 보관 단추로, 다 보관하면 「구성요소 추가」로 간다(WP-3664)', async () => {
+    const { user } = renderSection([
+      createComponent({ id: 11, name: 'A' }),
+      createComponent({ id: 12, name: 'B' }),
+      createComponent({ id: 13, name: 'Z', archived: true }),
+    ])
+    // 보관한 목록을 펼친 채 — 보관한 줄의 「복원」으로 새지 않아야 한다.
+    await user.click(await screen.findByTestId('component-archived-toggle'))
+
+    await pressByKeyboard(user, 'A 보관')
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'A 보관' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'B 보관' })).toHaveFocus())
+    // 초점이 옮겨 온 단추마다 누르고 있던 Enter 는 막는다 — 다음 구성요소를 보관하거나 추가 창을 열거나 목록을 접지 않게.
+    expectHeldEnterIgnored(screen.getByRole('button', { name: 'B 보관' }))
+
+    await pressByKeyboard(user, 'B 보관')
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'B 보관' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('component-add')).toHaveFocus())
+    expectHeldEnterIgnored(screen.getByTestId('component-add'))
+  })
+
+  test('복원·삭제 — 보관한 줄이 빠지면 펼침 단추로, 보관한 것이 없으면 「구성요소 추가」로 간다(WP-3664)', async () => {
+    const { user } = renderSection([
+      createComponent({ id: 21, name: 'X', archived: true }),
+      createComponent({ id: 22, name: 'Y', archived: true }),
+    ])
+    await user.click(await screen.findByTestId('component-archived-toggle'))
+
+    expectHeldEnterIgnored(screen.getByRole('button', { name: 'X 복원' }))
+    await pressByKeyboard(user, 'X 복원')
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'X 복원' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('component-archived-toggle')).toHaveFocus())
+    expectHeldEnterIgnored(screen.getByTestId('component-archived-toggle'))
+
+    await pressByKeyboard(user, 'Y 삭제')
+    await screen.findByRole('alertdialog')
+    screen.getByTestId('component-delete-confirm').focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Y 삭제' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('component-add')).toHaveFocus())
+  })
+
+  // 「보관」은 확인 창 없이 바로 보관한다 — 키보드로 이어서 보관하는 때가 아니면 초점을 그 단추에 두지 않는다.
+  test('보관 — 마우스로 보관하면 초점이 다음 줄 자체에 있어 이어 누른 키가 그 줄을 보관하지 않는다(WP-3664)', async () => {
+    const { user } = renderSection([createComponent({ id: 71, name: 'A' }), createComponent({ id: 72, name: 'B' })])
+    await user.click(await screen.findByRole('button', { name: 'A 보관' }))
+    await waitFor(() => expect(screen.getByTestId('component-row-72')).toHaveFocus())
+  })
+
+  test('보관 — 「편집」에 초점이 있는데 줄이 빠지면 다음 줄의 「편집」으로 간다(WP-3664)', async () => {
+    renderSection([createComponent({ id: 81, name: 'A' }), createComponent({ id: 82, name: 'B' })])
+    ;(await screen.findByRole('button', { name: 'A 편집' })).focus()
+    // fireEvent.click 은 초점을 옮기지 않는다 — 다른 사람이 보관해 줄이 빠진 것과 같다.
+    fireEvent.click(screen.getByRole('button', { name: 'A 보관' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'B 편집' })).toHaveFocus())
+    expectHeldEnterIgnored(screen.getByRole('button', { name: 'B 편집' }))
+  })
+
+  test('보관 — 실패한 키보드 보관은 기억하지 않아, 뒤에 줄이 빠져도 이웃 「보관」이 아니라 줄로 간다(WP-3664)', async () => {
+    let fail = true
+    const { user, queryClient } = renderSection(
+      [createComponent({ id: 91, name: 'A' }), createComponent({ id: 92, name: 'B' })],
+      [
+        http.patch(`${BASE}/components/91`, () => {
+          if (!fail) return undefined // 다음 핸들러(componentServer)가 답한다.
+          fail = false
+          return HttpResponse.json({ status: 500, message: '보관 실패' }, { status: 500 })
+        }),
+      ],
+    )
+    await pressByKeyboard(user, 'A 보관')
+    expect(await screen.findByText('보관 실패')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'A 보관' })).toHaveFocus()
+
+    // 다른 사람이 보관한 것처럼 화면을 누르지 않고 서버에서만 바꾼 뒤 다시 읽는다.
+    await fetch(`${BASE}/components/91`, { method: 'PATCH', body: JSON.stringify({ archived: true }) })
+    await queryClient.invalidateQueries()
+    await waitFor(() => expect(screen.getByTestId('component-row-92')).toHaveFocus())
+  })
+
+  test('프로젝트를 바꿔 목록이 통째로 바뀌면 초점을 새 프로젝트로 끌어가지 않는다(WP-3664)', async () => {
+    const OTHER = '/api/v1/projects/OTHER'
+    function Switcher() {
+      const [projectKey, setProjectKey] = useState(KEY)
+      return (
+        <>
+          <button onClick={() => setProjectKey('OTHER')}>프로젝트 바꾸기</button>
+          <ComponentManagement projectKey={projectKey} canManage />
+        </>
+      )
+    }
+    const server = componentServer([createComponent({ id: 95, name: 'A' })])
+    renderScreen(<Switcher />, {
+      handlers: [...server.handlers, http.get(`${OTHER}/components`, () => HttpResponse.json([createComponent({ id: 96, name: 'B' })]))],
+    })
+    ;(await screen.findByRole('button', { name: 'A 보관' })).focus()
+    // fireEvent.click 은 초점을 옮기지 않는다 — 초점이 앞 프로젝트의 줄에 있는 채로 바뀐다.
+    fireEvent.click(screen.getByRole('button', { name: '프로젝트 바꾸기' }))
+    await screen.findByRole('button', { name: 'B 보관' })
+    expect(document.body).toHaveFocus()
   })
 })
 

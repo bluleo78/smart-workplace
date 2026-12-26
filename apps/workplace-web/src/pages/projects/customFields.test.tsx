@@ -8,6 +8,8 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
+import { expectHeldEnterIgnored } from '@/test/dialogSubmit'
+import { deleteByKeyboard, waitForDeleted } from '@/test/keyboardDelete'
 import { SCREEN_LOAD_TIMEOUT } from '@/test/kits/projects/routeScreen'
 import { server } from '@/test/msw/server'
 import { renderScreen } from '@/test/renderScreen'
@@ -227,6 +229,51 @@ describe('커스텀 필드 — 설정 화면', () => {
     await user.click(screen.getByTestId('custom-field-delete-confirm'))
     await waitFor(() => expect(deletes).toEqual(['DELETE']))
     await waitFor(() => expect(screen.queryByTestId('custom-field-row-200')).not.toBeInTheDocument())
+  })
+
+  /** WP-3664 — 삭제가 목록에 반영되는 목. status 가 500 이면 목록은 그대로 두고 실패한다. 요청한 id 는 deletes 에. */
+  async function openDeletable(names: string[], status = 204) {
+    const fields = { current: names.map((name, i) => fieldDef({ id: 801 + i, name, type: 'TEXT', position: i + 1 })) }
+    const deletes: number[] = []
+    const view = await openSettings(fields)
+    server.use(
+      http.delete(`${FIELDS}/:id`, ({ params }) => {
+        const id = Number(params.id)
+        deletes.push(id)
+        if (status !== 204) return HttpResponse.json({ status, message: '삭제 실패' }, { status })
+        fields.current = fields.current.filter((f) => f.id !== id)
+        return new HttpResponse(null, { status })
+      }),
+    )
+    return { ...view, deletes }
+  }
+
+  test('삭제 — 키보드로 지우면 초점이 다음 필드의 삭제 단추로, 끝이면 앞 필드로, 다 지우면 이름 칸으로 간다(WP-3664)', async () => {
+    const { user } = await openDeletable(['A', 'B', 'C'])
+
+    await deleteByKeyboard(user, 'B')
+    await waitForDeleted('B')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'C 삭제' })).toHaveFocus())
+    // 누르고 있던 Enter 가 확인 창을 열지 않는다.
+    expectHeldEnterIgnored(screen.getByRole('button', { name: 'C 삭제' }))
+
+    await deleteByKeyboard(user, 'C')
+    await waitForDeleted('C')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'A 삭제' })).toHaveFocus())
+
+    await deleteByKeyboard(user, 'A')
+    await waitForDeleted('A')
+    await waitFor(() => expect(document.getElementById('cf-name')).toHaveFocus())
+  })
+
+  test('삭제 — 실패(500)하면 그 필드의 삭제 단추에 초점이 남는다(WP-3664)', async () => {
+    const { user, deletes } = await openDeletable(['남는필드'], 500)
+
+    await deleteByKeyboard(user, '남는필드')
+    await waitFor(() => expect(deletes).toEqual([801]))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(screen.getByTestId('custom-field-row-801')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: '남는필드 삭제' })).toHaveFocus())
   })
 
   // WP-611 — 필드 이름·옵션을 고칠 방법이 없어 옵션 하나를 더하려면 필드를 지워 모든 이슈 값을 잃어야 했다.
