@@ -2,6 +2,7 @@ import type { LucideIcon } from 'lucide-react'
 
 import { EmptyState } from '@/components/layout/EmptyState'
 import { Button } from '@/components/ui/button'
+import { busyOutlineProps } from '@/lib/busyControl'
 import { cn } from '@/lib/utils'
 
 /** 빈 상태 다음 행동 버튼 하나. */
@@ -9,8 +10,11 @@ export type EmptyStateAction = {
   label: string
   onClick: () => void
   testId: string
-  /** 진행 중 등으로 누를 수 없을 때(예: 노트 빈 상태의 새 페이지 만들기, WP-3097). */
-  disabled?: boolean
+  /**
+   * 처리 중(예: 노트 빈 상태의 새 페이지 만들기, WP-3097) — 끄지 않고 알리기만 해 키보드 초점이 남는다(WP-3607).
+   * 누르기는 막지 않으므로 onClick 이 무시해야 한다.
+   */
+  busy?: boolean
 }
 
 /**
@@ -56,7 +60,7 @@ export function ListEmptyState({
             {[action, secondaryAction].map(
               (a) =>
                 a && (
-                  <Button key={a.testId} variant="outline" size="sm" onClick={a.onClick} disabled={a.disabled} data-testid={a.testId}>
+                  <Button key={a.testId} variant="outline" size="sm" onClick={a.onClick} data-testid={a.testId} {...(a.busy != null && busyOutlineProps(a.busy))}>
                     {a.label}
                   </Button>
                 ),

@@ -1074,7 +1074,7 @@ export function WikiSidebar({
       ) : showNoPages ? (
         <WikiNoPages
           className="flex-1"
-          onCreate={canEdit ? (withAiDraft) => createPage(null, withAiDraft) : undefined}
+          onCreate={canEdit ? (start) => createPage(null, start) : undefined}
           pending={createPending}
         />
       ) : (

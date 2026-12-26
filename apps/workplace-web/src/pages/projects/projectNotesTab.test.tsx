@@ -231,6 +231,31 @@ describe('프로젝트 노트 탭', () => {
     expect(button).toBeInTheDocument()
     expect(button).toHaveFocus()
   })
+
+  // 만든 페이지에서 시작할 자리로 초점이 가는지 본다. 첫 페이지로 옮기는 이동이 만들기의 이동을 덮는 순서는 jsdom 에서 나타나지 않아
+  // E2E(e2e/pages/projects/project-notes-tab.spec.ts)가 지킨다(WP-3607).
+  test.each([
+    { name: '새 페이지 만들기', target: '페이지 제목' },
+    { name: 'AI 초안으로 시작', target: '초안 주제' },
+  ])('빈 공간의 「$name」로 첫 페이지를 만들면 초점이 「$target」으로 간다(WP-3607)', async ({ name, target }) => {
+    let created = false
+    const { user, location } = open(`/projects/${KEY}/notes`, ok, [
+      http.get('/api/v1/wiki/spaces/:id/pages', () =>
+        HttpResponse.json(created ? [wikiPageSummary({ id: 31, parentId: null, position: 0, title: '' })] : []),
+      ),
+      http.post('/api/v1/wiki/spaces/:id/pages', () => {
+        created = true
+        return HttpResponse.json(wikiPageDetail({ id: 31, spaceId: SPACE_ID, title: '' }), { status: 201 })
+      }),
+      http.get('/api/v1/wiki/pages/31', () => HttpResponse.json(wikiPageDetail({ id: 31, spaceId: SPACE_ID, title: '', body: '' }))),
+    ])
+    const button = await screen.findByRole('button', { name }, { timeout: PAGE_LOAD_TIMEOUT })
+    button.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(location()).toBe(`/projects/${KEY}/notes/31`))
+    const input = await screen.findByRole('textbox', { name: target }, { timeout: PAGE_LOAD_TIMEOUT })
+    await waitFor(() => expect(input).toHaveFocus())
+  })
 })
 
 // 편집 중 프로젝트에서 빠지면 저장 안 한 입력이 있는 동안에는 화면을 지키고 알린다(WP-3477).

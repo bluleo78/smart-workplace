@@ -13,6 +13,7 @@ import { LoadErrorState } from '@/components/LoadErrorState'
 import { useRegisterShareTarget } from '@/components/share/useRegisterShareTarget'
 import { Button } from '@/components/ui/button'
 import { buildWikiContext } from '@/lib/aiScreenContext/builders/wiki'
+import { busyOutlineProps, busyPrimaryProps } from '@/lib/busyControl'
 import { useFailureKindWithoutData } from '@/lib/queryFailure'
 import { wikiSpaceShareTarget } from '@/lib/shareTarget'
 import { cn } from '@/lib/utils'
@@ -32,7 +33,7 @@ import {
 } from '../../lib/wikiLastVisited'
 import { isHtmlPage } from './html-document/wikiHtmlDocument'
 import { WikiHtmlDocumentView } from './html-document/WikiHtmlDocumentView'
-import { useCreateWikiPageAndOpen } from './useCreateWikiPageAndOpen'
+import { type NewWikiPageStart, useCreateWikiPageAndOpen } from './useCreateWikiPageAndOpen'
 import { WikiEditor } from './WikiEditor'
 import { WikiPageSkeleton } from './WikiPageSkeleton'
 import { type ConfirmedLoadState, holdEditorMount, type NetworkArrivalState, trackConfirmedLoad, trackNetworkArrival, wikiPageViewMode } from './wikiPageViewMode'
@@ -143,6 +144,10 @@ export function WikiPageView({
   if (mode === 'empty') {
     // 읽기 전용 공간(VIEWER)이면 만들기 버튼 대신 안내만 둔다(WP-602) — 눌러도 403 이다.
     const canCreate = canEditWikiSpace(spaces.data, spaceId)
+    // 만드는 중에도 단추를 끄지 않는다 — 끄면 키보드 초점이 본문으로 떨어진다. 알리기만 하고 누르기는 여기서 무시한다(WP-3607).
+    const create = (start: NewWikiPageStart) => {
+      if (!createPending) void createPage(null, start)
+    }
     // 읽기 전용이라는 말은 역할이 보기로 확인됐을 때만 — 공간 목록을 받는 중·실패면 역할을 몰라 그 말을 뺀다(소유자·편집자일 수 있다).
     const readOnly = isWikiSpaceReadOnly(spaces.data, spaceId)
     // WP-3535: 「없다」는 0개로 확인됐을 때만 — 받는 중·실패(data 없음)는 모름이라 고르라는 안내를 둔다.
@@ -166,14 +171,14 @@ export function WikiPageView({
         action={
           canCreate && (
             <div className="flex items-center gap-2">
-              <Button size="sm" onClick={() => createPage(null)} disabled={createPending}>
+              <Button size="sm" onClick={() => create('title')} {...busyPrimaryProps(createPending)}>
                 새 페이지 만들기
               </Button>
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => createPage(null, true)}
-                disabled={createPending}
+                onClick={() => create('aiDraft')}
+                {...busyOutlineProps(createPending)}
                 data-testid="wiki-empty-state-ai-draft"
               >
                 <AiLabel>AI 초안으로 시작</AiLabel>

@@ -135,6 +135,8 @@ test('페이지가 없는 공간은 빈 상태를 보이고, [새 페이지 만�
   await expect.poll(wiki.createBody).toEqual({ parentId: null, title: '' })
   await expect(page).toHaveURL(new RegExp(`/wiki/spaces/3/pages/${CREATED_PAGE_ID}$`))
   await expect(page.getByTestId('wiki-page-header')).toBeVisible()
+  // 누른 단추가 목록과 함께 사라지므로 초점은 새 페이지의 제목으로 간다(WP-3607).
+  await expect(page.getByRole('textbox', { name: '페이지 제목' })).toBeFocused()
 })
 
 test('빈 공간의 [AI 초안으로 시작]은 페이지를 만들고 초안 토픽 입력을 띄운다(WP-179)', { tag: '@platform' }, async ({ authenticatedPage: page }) => {

@@ -36,9 +36,9 @@ function useWikiEmptyNextAction(testIdPrefix: string): EmptyStateAction {
     label: '새 페이지 만들기',
     // 만들기 실패는 useCreatePage 의 onError 가 알린다 — 여기서는 미처리 거부만 삼킨다.
     onClick: () => {
-      void create(null).catch(() => undefined)
+      if (!isPending) void create(null, 'title').catch(() => undefined)
     },
     testId: `${testIdPrefix}-create`,
-    disabled: isPending,
+    busy: isPending,
   }
 }

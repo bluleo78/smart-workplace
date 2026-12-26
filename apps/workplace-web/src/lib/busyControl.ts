@@ -64,12 +64,17 @@ export function busyPrimaryProps(busy: boolean, unavailable = false) {
   return busyProps(busy, BUSY_PRIMARY_CLASS, unavailable)
 }
 
+/** outline 단추의 속성 — busyPrimaryProps 와 같고 모양만 다르다(WP-3607). */
+export function busyOutlineProps(busy: boolean) {
+  return busyProps(busy, BUSY_OUTLINE_CLASS)
+}
+
 /** 처리하는 동안의 빨간 채움 단추 속성 — busyPrimaryProps 와 같다(WP-3566). */
 export function busyDestructiveProps(busy: boolean) {
   return busyProps(busy, BUSY_DESTRUCTIVE_CLASS)
 }
 
-/** 채움 단추 공용 — 알림 속성과 반복 Enter 막기는 같고 옅은 색만 단추 종류마다 다르다. */
+/** 단추 공용 — 알림 속성과 반복 Enter 막기는 같고 옅은 색만 단추 종류마다 다르다. */
 function busyProps(busy: boolean, busyClass: string, unavailable = false) {
   return {
     'aria-disabled': busy || unavailable || undefined,
