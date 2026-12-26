@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button'
 import { useLatest, useLatestLayout } from '@/hooks/useLatest'
 import { useNarrowWidth } from '@/hooks/useNarrowWidth'
 import { useObservedHeight } from '@/hooks/useObservedHeight'
+import { focusLostOrDetached } from '@/hooks/useRestoreFocusOnExit'
 import { sleep } from '@/lib/abortableWait'
 import { afterNextPaint } from '@/lib/afterNextPaint'
 import { isEditableTarget } from '@/lib/escapeOverlay'
@@ -314,6 +315,8 @@ function Canvas({ yaml, readOnly, isLayoutHeld, onChange, graph, drawer, onDrawe
     const changed = wasDocked.current !== dockedSheet
     wasDocked.current = dockedSheet
     if (!changed || drawer === null) return
+    // 숨는 도구(배율·범례)에 있던 초점은 body 로 떨어진다 — 서랍으로 옮겨 Tab·Esc 가 서랍에서 이어지게 한다
+    if (dockedSheet && focusLostOrDetached()) drawerElRef.current?.focus({ preventScroll: true })
     if (viewTouched.current) {
       if (dockedSheet && selected) applyReveal(selected, undefined, 0)
     } else if (selected) refitReveal(selected)
@@ -378,11 +381,24 @@ function Canvas({ yaml, readOnly, isLayoutHeld, onChange, graph, drawer, onDrawe
     observer.observe(canvas)
     return () => observer.disconnect()
   }, [flow, applyReveal, refitReveal, drawerOpenRef, selectedRef, sheetOpenRef, fitNow, markInitialRefitDone])
-  // 바닥 시트(WP-3703)도 캔버스 위를 덮으므로 함께 본다. 좁은 폭의 아래 시트는 캔버스 위에 뜰 뿐 캔버스를 줄이지 않아 위 관찰자가 못 본다 — 시트 본문이 늦게 차 높이가 자라는 때도
-  // 같은 마감 안에서 노드를 다시 시트 위 띠로 맞춘다(WP-2178). 시트 요소는 서랍을 그린 커밋 뒤에 문서에 있다.
+  // 캔버스를 덮는 두 시트(좁은 폭의 아래 시트·바닥 시트)는 캔버스를 줄이지 않아 위 관찰자가 못 본다 — 시트 높이를 따로 본다. 시트 요소는 서랍을 그린 커밋 뒤에 문서에 있다.
+  // 1) 서랍을 연 직후 마감 안(두 시트): 본문이 늦게 차 높이가 바뀌면 그 노드를 다시 시트 위 띠로 맞춘다(WP-2178).
+  // 2) 바닥 시트가 자람(WP-3703): 모달이 아니라 띄워 둔 채 오래 쓰므로 마감 뒤에도, 줄을 펼치거나 탭을 바꿔 자라면 고른 노드를 드러낸다. 사용자가 시야를 만졌으면 그대로 둔다.
+  //    첫 관측(null 에서)은 자란 것이 아니다 — 시트가 된 순간은 위 전환 effect 가 맡는다.
+  // 3) 바닥 시트가 되었거나 낮아짐(WP-3703): 쓰던 칸이 보이는 범위 밖으로 밀리므로 초점이 서랍 안의 칸에 있으면 보일 만큼만 스크롤한다.
+  //    전환 순간 한 번으로는 모자란다 — 좁아진 탭 머리가 여러 줄로 접히며 시트가 곧이어 한 번 더 낮아진다.
+  const lastSheetHeight = useRef<number | null>(null)
   useObservedHeight(coveringSheet ? drawerEl : null, (height) => {
-    const late = lateReveal.current
-    if (height !== null && late && flow.getInternalNode(late.key)) applyReveal(late.key)
+    const previous = lastSheetHeight.current
+    lastSheetHeight.current = height
+    if (height === null) return
+    const grew = previous !== null && height > previous
+    // 폭만 바뀐 때(높이 같음)는 스크롤하지 않는다 — 초점을 둔 채 다른 곳을 읽으려고 내린 자리를 되돌리지 않게. 서랍 자신에 있는 초점은 칸이 아니다
+    const focused = document.activeElement
+    const lowered = previous === null || height < previous
+    if (dockedSheet && lowered && focused !== drawerEl && drawerEl?.contains(focused)) focused?.scrollIntoView({ block: 'nearest' })
+    const key = lateReveal.current?.key ?? (dockedSheet && grew && !viewTouched.current ? selected : null)
+    if (key && flow.getInternalNode(key)) applyReveal(key)
   })
   const canUndoLayout = undoLayout !== null && undoLayout.before !== undoLayout.after && yaml === undoLayout.after
   // YAML 에 실제로 있는 노드의 키(가상 노드 제외)
@@ -686,7 +702,8 @@ function Canvas({ yaml, readOnly, isLayoutHeld, onChange, graph, drawer, onDrawe
               {/* 켜짐은 디자인 시스템 「토글 켜짐」 클래스로 보인다 — aria-pressed 만으로는 색·테두리 변화가 없어 켠 상태를 알기 어렵다 */}
               <Button type="button" variant="outline" size="sm" aria-pressed={showAsk} className={cn(TOOL_BUTTON_CLASS, showAsk && ASK_ON_CLASS)} onClick={() => setShowAsk((v) => !v)}><MessageCircleQuestion aria-hidden="true" />질문 경로</Button>
             </FloatingPanel>
-            <ZoomControls onZoom={markViewTouched} onFit={fitFromButton} />
+            {/* 바닥 시트(WP-3703)가 캔버스 아래쪽을 덮는 동안에는 거기 있는 배율 도구·범례를 그리지 않는다 — Tab 초점이 가려진 단추로 가지 않게 */}
+            {!dockedSheet && <ZoomControls onZoom={markViewTouched} onFit={fitFromButton} />}
             {/* 미니맵은 편집기가 넓을 때(@3xl/editor 이상) 캔버스 오른쪽 아래 — 범례(왼쪽 아래)와 겹치지 않게 범례 폭을 미니맵만큼 줄여 둔다. 좁으면 숨긴다 */}
             <MiniMap
               position="bottom-right"
@@ -698,7 +715,7 @@ function Canvas({ yaml, readOnly, isLayoutHeld, onChange, graph, drawer, onDrawe
               maskColor="color-mix(in oklab, var(--background) 70%, transparent)"
             />
           </ReactFlow>
-          <GraphLegend commonRecoveryName={commonRecoveryName} />
+          {!dockedSheet && <GraphLegend commonRecoveryName={commonRecoveryName} />}
         </div>
         {/* 서랍은 화면 고정이 아니라 캔버스의 flex 형제 — 캔버스를 밀어 줄이고, 좁으면 아래 시트로 뜬다(WP-2091·WP-2178) */}
         {panelKey && nodeDrawer && (
