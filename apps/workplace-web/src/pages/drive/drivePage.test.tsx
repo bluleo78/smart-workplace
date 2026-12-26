@@ -1246,7 +1246,7 @@ describe('휴지통', () => {
     await user.click(screen.getByTestId('trash-toggle'))
     const trash = await screen.findByTestId('trash-view')
     expect(await within(trash).findByText('memo.txt')).toBeInTheDocument()
-    await user.click(within(trash).getByRole('button', { name: '복원' }))
+    await user.click(within(trash).getByRole('button', { name: 'memo.txt 복원' }))
     expect(await screen.findByText('휴지통이 비어 있습니다')).toBeInTheDocument()
     expect(restored).toBe(true)
   })
@@ -1317,7 +1317,7 @@ describe('휴지통', () => {
     })
     await user.click(screen.getByTestId('trash-toggle'))
     const trash = await screen.findByTestId('trash-view')
-    await user.click(await within(trash).getByRole('button', { name: '복원' }))
+    await user.click(await within(trash).getByRole('button', { name: 'memo.txt 복원' }))
     const message = await screen.findByText('memo.txt을(를) 휴지통에서 복원했습니다')
     expect(message.closest('[data-sonner-toaster]')).not.toBeNull()
     expect(await screen.findByText('휴지통이 비어 있습니다')).toBeInTheDocument()
@@ -1337,7 +1337,7 @@ describe('휴지통', () => {
     })
     await user.click(screen.getByTestId('trash-toggle'))
     const trash = await screen.findByTestId('trash-view')
-    await user.click(await within(trash).findByRole('button', { name: '영구삭제' }))
+    await user.click(await within(trash).findByRole('button', { name: 'memo.txt 영구삭제' }))
     await user.click(screen.getByTestId('drive-confirm-confirm'))
     const message = await screen.findByText('memo.txt을(를) 영구 삭제했습니다')
     expect(message.closest('[data-sonner-toaster]')).not.toBeNull()
@@ -1368,7 +1368,7 @@ describe('휴지통', () => {
 
   // WP-3466: 확인으로 닫히는 동안에도 제목·설명·단추가 그대로고, 닫히는 창의 확인은 요청을 또 보내지 않는다.
   test.each([
-    { what: '영구 삭제', path: '/files/901/purge', open: '영구삭제' },
+    { what: '영구 삭제', path: '/files/901/purge', open: 'memo.txt 영구삭제' },
     { what: '휴지통 비우기', path: `/spaces/${SPACE_ID}/trash`, open: '휴지통 비우기' },
   ])('$what 확인 창을 닫는 동안 문구가 그대로고, 다시 눌러도 요청은 한 번이다(WP-3466)', async ({ what, path, open }) => {
     keepClosingDialogContent()
@@ -1402,7 +1402,7 @@ describe('휴지통', () => {
     const { user } = await openDrive({ folders: [], files: [] }, { handlers: [trashHandler] })
     await user.click(screen.getByTestId('trash-toggle'))
     const trash = await screen.findByTestId('trash-view')
-    await user.click(await within(trash).findByRole('button', { name: '영구삭제' }))
+    await user.click(await within(trash).findByRole('button', { name: 'memo.txt 영구삭제' }))
     expect(await screen.findByText("'memo.txt'을(를) 영구 삭제할까요? 되돌릴 수 없습니다.")).toBeInTheDocument()
   })
 
@@ -1471,6 +1471,122 @@ describe('휴지통', () => {
     expect(screen.queryByTestId('drive-upload-panel-cancel')).not.toBeInTheDocument()
   })
 
+  // WP-3676: 휴지통이 100건을 넘으면 화면 밖 행이 DOM 에 없어 브라우저 찾기로 못 찾는다 — 폴더와 같은 거르기로 찾는다.
+  describe('휴지통 거르기 (WP-3676)', () => {
+    /** 이름만 다른 휴지통 항목. */
+    const trashed = (id: number, name: string) => ({ ...makeTrashList().items[0], id, name })
+    const mixed = () => [trashed(901, 'Memo.txt'), trashed(902, '회의록.txt'), trashed(903, 'memo-2.txt')]
+
+    /** 휴지통을 연다 — 폴더에는 memo-폴더.txt·다른.txt 가 있다. 복원하면 그 항목이 휴지통에서 빠진다. */
+    async function openTrash(before?: (user: ReturnType<typeof renderScreen>['user']) => Promise<void>) {
+      let items = mixed()
+      const { user, queryClient } = await openDrive(
+        { folders: [], files: [createFile({ id: 21, name: 'memo-폴더.txt' }), createFile({ id: 22, name: '다른.txt' })] },
+        {
+          handlers: [
+            http.get(`${API}/spaces/${SPACE_ID}/trash`, () => HttpResponse.json({ items })),
+            http.post(`${API}/files/:id/restore`, ({ params }) => {
+              items = items.filter((it) => it.id !== Number(params.id))
+              return new HttpResponse(null, { status: 204 })
+            }),
+            http.delete(`${API}/spaces/${SPACE_ID}/trash`, () => {
+              items = []
+              return new HttpResponse(null, { status: 204 })
+            }),
+          ],
+        },
+      )
+      await before?.(user)
+      await user.click(screen.getByTestId('trash-toggle'))
+      const trash = await screen.findByTestId('trash-view')
+      /** 다른 곳에서 항목을 버린 것처럼 서버 목록을 바꾸고 다시 읽는다. */
+      const refetchWith = async (next: typeof items) => {
+        items = next
+        await act(() => queryClient.invalidateQueries({ queryKey: driveKeys.trash(SPACE_ID) }))
+      }
+      return { user, trash, refetchWith }
+    }
+
+    test('이름이 맞는 항목만 남고 남은 수가 읽히며, 머리의 개수는 전체 그대로다', async () => {
+      const { user, trash } = await openTrash()
+      const input = screen.getByRole('textbox', { name: '휴지통 거르기' })
+      expect(screen.queryByTestId('drive-trash-filter-count')).toBeNull()
+      const status = screen.getByTestId('drive-trash-filter-status')
+      expect(status).toBeEmptyDOMElement()
+      await user.type(input, ' memo ')
+      expect(within(trash).getAllByRole('listitem').map((li) => within(li).getByTitle(/memo/i).textContent)).toEqual(['Memo.txt', 'memo-2.txt'])
+      expect(screen.getByTestId('drive-trash-filter-count')).toHaveTextContent('3개 중 2개')
+      // 낭독 영역은 거르기 전부터 떠 있어야 읽힌다 — 문구는 보이는 수와 같다.
+      await waitFor(() => expect(status).toHaveTextContent('3개 중 2개'))
+      expect(within(trash).getByRole('heading', { level: 2, name: '휴지통 (3)' })).toBeInTheDocument()
+    })
+
+    test('맞는 항목이 없으면 빈 휴지통과 다른 안내를 보이고, 필터를 지우면 모두 보이며 초점이 입력에 있다', async () => {
+      const { user, trash } = await openTrash()
+      await user.type(screen.getByTestId('drive-trash-filter-input'), '없는이름')
+      const empty = within(trash).getByTestId('drive-trash-filter-empty')
+      expect(empty).toHaveTextContent('조건에 맞는 항목이 없습니다')
+      expect(screen.queryByText('휴지통이 비어 있습니다')).toBeNull()
+      await user.click(within(empty).getByRole('button', { name: '필터 지우기' }))
+      expect(within(trash).getAllByRole('listitem')).toHaveLength(3)
+      expect(screen.getByTestId('drive-trash-filter-input')).toHaveValue('')
+      expect(screen.getByTestId('drive-trash-filter-input')).toHaveFocus()
+    })
+
+    test('거른 항목을 모두 복원하면 비었다고 하지 않고 맞는 항목이 없다고 알린다', async () => {
+      const { user, trash } = await openTrash()
+      await user.type(screen.getByTestId('drive-trash-filter-input'), '회의록')
+      await user.click(within(trash).getByRole('button', { name: '회의록.txt 복원' }))
+      expect(await within(trash).findByTestId('drive-trash-filter-empty')).toBeInTheDocument()
+      expect(screen.getByTestId('drive-trash-filter-count')).toHaveTextContent('2개 중 0개')
+      expect(screen.queryByText('휴지통이 비어 있습니다')).toBeNull()
+    })
+
+    // 거르는 중의 「휴지통 비우기」는 보이는 항목만 지우는 것으로 읽힐 수 있다.
+    test('거르는 중에 비우기를 누르면 휴지통의 모든 항목이 지워진다고 알리고, 비우고 나면 거르기도 비워진다', async () => {
+      const { user, refetchWith } = await openTrash()
+      await user.click(screen.getByTestId('empty-trash'))
+      expect(await screen.findByTestId('drive-confirm-dialog')).toHaveTextContent('모든 항목이 영구 삭제됩니다. 되돌릴 수 없습니다.')
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByTestId('drive-confirm-dialog')).toBeNull())
+      await user.type(screen.getByTestId('drive-trash-filter-input'), 'memo')
+      await user.click(screen.getByTestId('empty-trash'))
+      expect(await screen.findByTestId('drive-confirm-dialog')).toHaveTextContent(
+        '필터에 맞는 항목만이 아니라 휴지통의 모든 항목이 영구 삭제됩니다. 되돌릴 수 없습니다.',
+      )
+      await user.click(screen.getByTestId('drive-confirm-confirm'))
+      expect(await screen.findByText('휴지통이 비어 있습니다')).toBeInTheDocument()
+      // 거를 것이 없으면 입력 줄도 없다. 뒤에 버린 항목은 옛 거르기에 가려지지 않는다.
+      expect(screen.queryByTestId('drive-trash-filter-line')).toBeNull()
+      await refetchWith([trashed(904, '새로 버린.txt')])
+      expect(await screen.findByText('새로 버린.txt')).toBeInTheDocument()
+      expect(screen.getByTestId('drive-trash-filter-input')).toHaveValue('')
+    })
+
+    // macOS 에서 복사한 이름은 자모가 풀려 있다(NFD) — 서버의 이름(NFC)과 맞춘다.
+    test('자모가 풀린 한글을 붙여 넣어도 찾는다', async () => {
+      const { user, trash } = await openTrash()
+      await user.click(screen.getByTestId('drive-trash-filter-input'))
+      await user.paste('회의록'.normalize('NFD'))
+      expect(within(trash).getByText('회의록.txt')).toBeInTheDocument()
+      expect(within(trash).getAllByRole('listitem')).toHaveLength(1)
+    })
+
+    test('폴더 거르기와 섞이지 않는다 — 폴더에서 친 글자는 휴지통에 오지 않고 돌아오면 남아 있으며, 휴지통 글자는 나가면 비워진다', async () => {
+      const { user, trash } = await openTrash((u) => u.type(screen.getByTestId('drive-filter-input'), '다른'))
+      expect(screen.queryByTestId('drive-filter-input')).toBeNull()
+      expect(screen.getByTestId('drive-trash-filter-input')).toHaveValue('')
+      expect(within(trash).getAllByRole('listitem')).toHaveLength(3)
+      await user.type(screen.getByTestId('drive-trash-filter-input'), 'memo')
+      await user.click(screen.getByTestId('trash-toggle'))
+      expect(await screen.findByTestId('drive-filter-input')).toHaveValue('다른')
+      expect(screen.queryByTestId('drive-trash-filter-input')).toBeNull()
+      await user.click(screen.getByTestId('trash-toggle'))
+      expect(await screen.findByTestId('drive-trash-filter-input')).toHaveValue('')
+      expect(within(await screen.findByTestId('trash-view')).getAllByRole('listitem')).toHaveLength(3)
+    })
+  })
+
   // #143: 복원 500 이면 사유 토스트를 보이고 휴지통 목록은 그대로다.
   test('복원 실패(500) 시 사유 토스트를 보이고 목록은 남는다', async () => {
     const { user } = await openDrive({ folders: [], files: [] }, {
@@ -1483,7 +1599,7 @@ describe('휴지통', () => {
     })
     await user.click(screen.getByTestId('trash-toggle'))
     const trash = await screen.findByTestId('trash-view')
-    await user.click(await within(trash).findByRole('button', { name: '복원' }))
+    await user.click(await within(trash).findByRole('button', { name: 'memo.txt 복원' }))
     expect(await screen.findByText('복원하지 못했습니다.')).toBeInTheDocument()
     expect(within(trash).getByText('memo.txt')).toBeInTheDocument()
     // WP-2868: 실패는 오류 토스트만 — 완료 문구는 성공 분기에서만 뜬다.

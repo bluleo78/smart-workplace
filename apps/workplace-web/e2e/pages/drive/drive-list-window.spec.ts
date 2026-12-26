@@ -1,8 +1,8 @@
 // 드라이브 폴더 목록 창 렌더링(WP-3278) E2E — 파일 1,000건 폴더에서 실제 높이·스크롤·끌기를 브라우저로 지킨다.
-// 행 수·aria·초점 고정·거르기처럼 jsdom 으로 판정되는 것은 src/pages/drive/driveRowWindow.test.tsx 에 있다.
+// 휴지통 행의 기하(WP-3676)도 여기서 본다. 행 수·aria·초점 고정·거르기처럼 jsdom 으로 판정되는 것은 src/pages/drive/driveRowWindow.test.tsx 에 있다.
 import type { Page } from '@playwright/test'
 
-import { createFile, createFolder, createSpace, personalSpace } from '../../factories/drive.factory'
+import { createFile, createFolder, createSpace, makeTrashList, personalSpace } from '../../factories/drive.factory'
 import { mockApi } from '../../fixtures/api-mock'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { trackRequests } from '../../fixtures/requests'
@@ -297,4 +297,54 @@ test.describe('드라이브 목록 창 렌더링 — 폴더 이동', { tag: '@la
     await expect(row).toBeInViewport({ ratio: 1 })
     await expectNoGap(page)
   })
+})
+
+// WP-3676: 휴지통 행 — 이름이 길어도 말줄임되고 원래 경로·삭제 예정 날짜가 가려지지 않는다. 좁으면 이름 아래 줄로 내린다.
+test.describe('드라이브 휴지통 행 — 기하', { tag: '@layout' }, () => {
+  for (const { width, twoLines } of [{ width: 1280, twoLines: false }, { width: 390, twoLines: true }]) {
+    test(`폭 ${width}px 에서 긴 이름은 말줄임되고 경로·날짜가 단추 앞에 다 보이며 행 높이가 같다`, async ({ authenticatedPage: page }) => {
+      await page.setViewportSize({ width, height: 800 })
+      const space = `/api/v1/drive/spaces/${SPACE_ID}`
+      const base = makeTrashList().items[0]
+      const longName = `${'아주 긴 보고서 이름 '.repeat(20)}.pdf`
+      await mockApi(page, 'GET', '/api/v1/drive/spaces', [personalSpace(), createSpace()])
+      await mockApi(page, 'GET', space, createSpace())
+      await mockApi(page, 'GET', `${space}/items`, { folders, files: [] })
+      await mockApi(page, 'GET', `${space}/trash`, {
+        items: [
+          { ...base, id: 1, name: longName, originalPath: '기획 산출물' },
+          { ...base, id: 2, name: '짧은.txt', originalPath: '아주 긴 폴더 이름 '.repeat(20) },
+          { ...base, id: 3, name: '정보 없음.txt', originalPath: '', autoPurgeAt: null },
+        ],
+      })
+      await page.goto(`/drive/spaces/${SPACE_ID}?view=trash`)
+      const rows = page.getByTestId('trash-view').getByRole('listitem')
+      await expect(rows).toHaveCount(3)
+
+      const clipped = (el: HTMLElement) => el.scrollWidth > el.clientWidth
+      const name = rows.nth(0).getByTitle(longName)
+      const path = rows.nth(0).getByTitle('기획 산출물')
+      const date = rows.nth(0).getByText(/삭제 예정$/)
+      expect(await name.evaluate(clipped), '긴 이름은 말줄임').toBe(true)
+      expect(await path.evaluate(clipped), '경로는 다 보인다').toBe(false)
+      // 이름이 짧으면 경로가 아무리 길어도 이름은 잘리지 않고, 경로만 말줄임된다.
+      expect(await rows.nth(1).getByTitle('짧은.txt').evaluate(clipped)).toBe(false)
+      expect(await rows.nth(1).getByTitle(/아주 긴 폴더 이름/).evaluate(clipped)).toBe(true)
+
+      const [nameBox, dateBox, restoreBox, longPathDate, restore2] = await Promise.all([
+        stableBox(name),
+        stableBox(date),
+        stableBox(rows.nth(0).getByRole('button', { name: /복원$/ })),
+        stableBox(rows.nth(1).getByText(/삭제 예정$/)),
+        stableBox(rows.nth(1).getByRole('button', { name: /복원$/ })),
+      ])
+      expect(dateBox.x + dateBox.width).toBeLessThanOrEqual(restoreBox.x)
+      expect(longPathDate.x + longPathDate.width).toBeLessThanOrEqual(restore2.x)
+      expect(dateBox.y >= nameBox.y + nameBox.height, '좁으면 이름 아래 줄').toBe(twoLines)
+
+      // 창 렌더링은 모든 행의 높이가 같다고 본다 — 경로·날짜가 없는 행도 같아야 한다. 마지막 행은 divide-y 선(1px)이 없다.
+      const heights = await rows.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height - parseFloat(getComputedStyle(el).borderBottomWidth)))
+      expect(new Set(heights).size).toBe(1)
+    })
+  }
 })

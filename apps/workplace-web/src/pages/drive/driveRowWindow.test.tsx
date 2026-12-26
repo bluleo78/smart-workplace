@@ -384,7 +384,7 @@ describe('폴더를 옮길 때 스크롤', () => {
     expect(scroll).toHaveBeenCalledWith({ top: 0 })
     scroll.mockClear()
 
-    await user.click(await within(view).findByRole('button', { name: '복원' }))
+    await user.click(await within(view).findByRole('button', { name: 'memo.txt 복원' }))
     await screen.findByText('휴지통이 비어 있습니다')
     expect(scroll).not.toHaveBeenCalled()
   })
@@ -448,8 +448,8 @@ describe('휴지통 창 렌더링(WP-3676)', () => {
 
   /** n 번째 휴지통 행의 단추. */
   const rowButton = (n: number, name: '복원' | '영구삭제') => {
-    const label = screen.getByText(`버린파일-${String(n).padStart(4, '0')}.txt`)
-    return within(label.closest('li')!).getByRole('button', { name })
+    const file = `버린파일-${String(n).padStart(4, '0')}.txt`
+    return within(screen.getByText(file).closest('li')!).getByRole('button', { name: `${file} ${name}` })
   }
 
   const dialogClosed = () => waitFor(() => expect(screen.queryByTestId('drive-confirm-dialog')).toBeNull())
@@ -459,6 +459,24 @@ describe('휴지통 창 렌더링(WP-3676)', () => {
     expect(trashView.querySelectorAll('li:not([aria-hidden])').length).toBeGreaterThan(0)
     expect(trashView.querySelectorAll('li:not([aria-hidden])').length).toBeLessThan(60)
     expect(within(trashView).getByRole('heading', { level: 2 })).toHaveTextContent('휴지통 (1000)')
+  })
+
+  // WP-3676: 창 렌더링으로 화면 밖 행이 DOM 에 없어도 거르기로는 찾는다. 지우면 다시 화면 근처 행만 그린다.
+  test('아래로 내린 채 거르면 화면 밖에 있던 항목이 보이고, 지우면 다시 화면 근처 행만 그린다', async () => {
+    const { user, trashView } = await openTrashView()
+    const zone = screen.getByTestId('drive-dropzone')
+    stubScrollTo(zone)
+    await scrollTo(TRASH_ROW_H * 500)
+    expect(screen.queryByText('버린파일-0987.txt')).toBeNull()
+    await user.type(screen.getByTestId('drive-trash-filter-input'), '0987')
+    // 내려간 자리에 남으면 앞쪽 결과가 위에 가려진다 — 맨 위부터 보인다.
+    expect(zone.scrollTop).toBe(0)
+    expect(within(trashView).getAllByRole('listitem')).toHaveLength(1)
+    expect(screen.getByText('버린파일-0987.txt')).toBeInTheDocument()
+    await user.clear(screen.getByTestId('drive-trash-filter-input'))
+    const count = trashView.querySelectorAll('li:not([aria-hidden])').length
+    expect(count).toBeGreaterThan(0)
+    expect(count).toBeLessThan(60)
   })
 
   test('비우기·영구삭제 확인 창을 여닫아도 행을 다시 그리지 않는다', async () => {

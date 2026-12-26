@@ -24,6 +24,7 @@ import { toast } from 'sonner'
 
 import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAiScreenContext'
 import { emptyStateDescriptionClass, emptyStateIconClass, emptyStateTitleClass } from '@/components/layout/empty-state'
+import { EmptyState } from '@/components/layout/EmptyState'
 import { Page, pageGutterClass } from '@/components/layout/Page'
 import { type ResourceErrorAction, ResourceErrorState } from '@/components/layout/ResourceErrorState'
 import { ListPausedStatus } from '@/components/ListPausedStatus'
@@ -183,11 +184,14 @@ function keepListed(body: BulkSelection, listing: DriveItemList) {
 // WP-1356: 이 폴더 거르기 — 이름에 거르기 글자가 들어간 폴더·파일만 남긴다(대소문자 무시 부분 일치). 빈 글자면 그대로 돌려준다.
 function filterByName(list: DriveItemList, term: string): DriveItemList {
   if (!term) return list
+  return { folders: keepNamed(list.folders, term), files: keepNamed(list.files, term) }
+}
+
+// 이름에 거르기 글자가 들어간 항목만 남긴다 — 폴더 목록과 휴지통이 같은 기준을 쓴다. 빈 글자면 같은 배열을 돌려줘 행 목록의 메모가 깨지지 않는다.
+function keepNamed<T extends { name: string }>(items: T[], term: string): T[] {
+  if (!term) return items
   const t = term.toLowerCase()
-  return {
-    folders: list.folders.filter((f) => f.name.toLowerCase().includes(t)),
-    files: list.files.filter((f) => f.name.toLowerCase().includes(t)),
-  }
+  return items.filter((it) => it.name.toLowerCase().includes(t))
 }
 
 // 원소가 같으면 이전 Set 인스턴스를 그대로 돌려준다 — 거르기 입력마다 새 Set 이 만들어져 행 목록(DriveRowList)의 행 메모가 깨지는 것을 막는다.
@@ -336,7 +340,17 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   useDocumentTitle([trash != null ? '휴지통' : null, space?.name, '드라이브'])
   // 숨은 h1 의 위치 부분 — 「{공간}」, 휴지통 화면은 「{공간} 휴지통」(WP-3258).
   const srSuffix = [space?.name, trash != null && '휴지통'].filter(Boolean).join(' ')
-  // 폴더를 보고 있는지 — 휴지통 화면이 아니다. 경로 줄·거르기·만들기·놓기가 이 값 하나를 본다.
+  // 휴지통 거르기(WP-3676) — 100건을 넘으면 화면 밖 행이 DOM 에 없어 브라우저 찾기로 찾을 수 없다. 폴더 거르기와 값을 나눈다 —
+  // 폴더 거르기는 휴지통에 다녀와도 남고, 휴지통에서 친 글자가 폴더 목록·AI 화면 정보에 섞이지 않는다. 휴지통을 나가면 비운다(아래 viewLocation).
+  const [trashFilter, setTrashFilter] = useState('')
+  // 서버는 이름을 NFC 로 저장한다 — macOS 에서 복사한 이름(NFD)을 붙여 넣어도 맞게 한다.
+  const trashFilterTerm = trashFilter.trim().normalize('NFC')
+  const trashFilterRef = useRef<HTMLInputElement>(null)
+  // 휴지통이 비면(비우기·마지막 항목 복원·다른 곳에서 비움) 옛 거르기를 지운다 — 남으면 뒤에 버린 항목이 가려진다. 거를 것이 없으니 입력 줄도 그리지 않는다.
+  if (trash?.length === 0 && trashFilter !== '') setTrashFilter('')
+  const shownTrash = useMemo(() => keepNamed(trash ?? [], trashFilterTerm), [trash, trashFilterTerm])
+  const trashCountText = trash != null && trashFilterTerm ? `${trash.length}개 중 ${shownTrash.length}개` : ''
+  // 폴더를 보고 있는지 — 휴지통 화면이 아니다. 경로 줄·이 폴더 거르기·만들기·놓기가 이 값 하나를 본다.
   const browsing = trash == null
   // 새 폴더·업로드·파일 놓기는 폴더 보기에서만 — 휴지통 화면에선 만든 항목이 보이지 않는 지금 폴더에 알림 없이 생겼다(WP-1082, WP-1101).
   // 거르기 중에도 막지 않는다 — 같은 폴더라 올린 항목은 이름이 맞으면 보이고, 거르기를 지우면 보인다.
@@ -441,6 +455,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
     setPrevViewLocation(viewLocation)
     setConfirmOpen(false)
     setRowSheetOpen(false)
+    // 휴지통 거르기는 그 휴지통에 대한 것이라 나가거나 공간을 옮기면 비운다(WP-3676).
+    setTrashFilter('')
   }
 
   // 스페이스 전환은 사이드바 링크가 search 를 새로 써 ?view 가 함께 빠진다 — 휴지통이 다른 공간으로 따라가지 않는다(WP-208).
@@ -1428,7 +1444,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
   function onEmptyTrash() {
     askConfirm({
       title: '휴지통 비우기',
-      description: '모든 항목이 영구 삭제됩니다. 되돌릴 수 없습니다.',
+      // 거르는 중에는 보이는 항목만 지우는 것으로 읽힐 수 있어, 가려진 것까지 모두 지운다고 알린다(WP-3676).
+      description: `${trashFilterTerm ? '필터에 맞는 항목만이 아니라 휴지통의 ' : ''}모든 항목이 영구 삭제됩니다. 되돌릴 수 없습니다.`,
       actionLabel: '비우기',
       action: async () => {
         try {
@@ -1761,6 +1778,31 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
           }
         />
       )}
+      {/* 휴지통 거르기(WP-3676) — 폴더 거르기와 같은 자리·모양. 목록은 이미 모두 받아 두어 화면에서 거른다. */}
+      {trash != null && trash.length > 0 && (
+        <FilterLine
+          data-testid="drive-trash-filter-line"
+          className={cn('shrink-0 border-b py-2', pageGutterClass)}
+          keyword={
+            <FilterInput
+              placeholder="이름"
+              aria-label="휴지통 거르기"
+              value={trashFilter}
+              onChange={setTrashFilter}
+              inputRef={trashFilterRef}
+              inputTestId="drive-trash-filter-input"
+            />
+          }
+          end={
+            trashCountText ? (
+              // 낭독은 늘 떠 있는 아래 ResultStatus 가 맡는다 — 글자와 함께 생긴 live region 은 읽히지 않는다.
+              <span className="text-sm text-muted-foreground" data-testid="drive-trash-filter-count">
+                {trashCountText}
+              </span>
+            ) : undefined
+          }
+        />
+      )}
       <div
         ref={setListRegion}
         // 이동·복사·선택 해제 뒤 포커스를 돌려받는 자리(restoreFocusToList 가 그때만 tabindex 를 단다, WP-2517·WP-3557).
@@ -1824,16 +1866,43 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
                 </button>
               )}
             </div>
-            <DriveTrashList
-              items={trash}
-              canEdit={!readOnlyRole}
-              readOnly={readOnly}
-              isMobile={isMobile}
-              scrollEl={listScrollEl}
-              location={`${validSid}:trash`}
-              onRestore={restoreTrashItem}
-              onPurge={purgeTrashItem}
-            />
+            {trash.length > 0 && shownTrash.length === 0 ? (
+              // 거르기에 맞는 항목이 없음 — 휴지통은 비어 있지 않다. 상단 검색은 휴지통을 찾지 않아 「드라이브 전체에서 찾기」는 두지 않는다.
+              <EmptyState
+                icon={SearchX}
+                title="조건에 맞는 항목이 없습니다"
+                className="gap-2 px-4 py-12"
+                testId="drive-trash-filter-empty"
+                action={
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="mt-1"
+                    onClick={() => {
+                      setTrashFilter('')
+                      // 이 단추가 사라지며 초점이 body 로 떨어지지 않게 입력으로 잇는다(WP-2786 과 같은 규칙).
+                      trashFilterRef.current?.focus()
+                    }}
+                    data-testid="drive-trash-filter-clear"
+                  >
+                    필터 지우기
+                  </Button>
+                }
+              />
+            ) : (
+              <DriveTrashList
+                items={shownTrash}
+                canEdit={!readOnlyRole}
+                readOnly={readOnly}
+                // 채널 서랍은 데스크톱에서도 좁아 휴대폰처럼 두 줄로 그린다.
+                stacked={isMobile || embedded}
+                scrollEl={listScrollEl}
+                // 거르기 글자도 위치에 넣는다 — 내려간 채 거르면 앞쪽 결과가 위에 가려지므로 맨 위부터 보인다.
+                location={`${validSid}:trash:${trashFilterTerm}`}
+                onRestore={restoreTrashItem}
+                onPurge={purgeTrashItem}
+              />
+            )}
           </div>
         ) : (
           <>
@@ -2048,6 +2117,8 @@ export function DrivePage({ spaceId: spaceIdProp }: { spaceId?: number } = {}) {
       </DriveDndProvider>
       {/* WP-3161: 선택 개수 안내 — 바와 무관하게 늘 마운트(같이 생긴 live region 은 읽히지 않는다). 고른 항목이 바뀌면 읽고(WP-3417), 거르기로 보이는 수만 바뀌면 다시 읽지 않고 문구만 소리 없이 맞춘다(WP-3395). */}
       <ResultStatus conditionKey={pickedKey} ready text={bulkSelectionAnnouncement(selCount)} testId="drive-bulk-status" />
+      {/* 휴지통 거르기의 남은 수 안내(WP-3676) — 거르기 글자가 바뀌면 읽는다. */}
+      <ResultStatus conditionKey={trashFilterTerm} ready text={trashCountText} testId="drive-trash-filter-status" />
       {renderMobileBulkBar()}
 
       {/* 폴더 이름 입력 다이얼로그 — 상태는 컴포넌트 안에 둔다(WP-2537: 열고 입력할 때 목록을 다시 그리지 않게). */}
