@@ -45,7 +45,7 @@ import { hasOccurrence, isReadableOccurrence, occurrenceTime, takePermit, type R
 import { findThreadAttachmentMeta } from '../agent/attachment-source.js';
 import { fileKind } from '../agent/attachment-presenter.js';
 import { oneLine } from '../agent/memory-block.js';
-import { clip, formatEventRange, stripHiddenChars } from '../agent/text-format.js';
+import { clip, formatEventRange, formatKstShort, stripHiddenChars } from '../agent/text-format.js';
 import { buildReadChatAttachmentTool } from './home-attachment-tool.js';
 import { buildConversationSearchTool } from './conversation-search-tool.js';
 import { buildMemorySearchTool, buildMemoryTools } from './memory-tools.js';
@@ -1111,7 +1111,7 @@ export function buildTools(
       const turnsOffRecurrence = params.scope !== 'THIS' && (params.recurrenceRule === null || params.recurrenceRule?.trim() === '');
       const cardSummary = turnsOffRecurrence ? `${summary} (반복 일정이면 반복이 꺼집니다)` : summary;
       // WP-3638: AI 문구가 엉뚱한 일정을 가리켜도 승인자가 알 수 있게, 지금 서버에 있는 제목·시각을 덧붙인다(새 값이 아니다).
-      const lines = await eventLines(eventId, { timeLabel: '지금 시각', scope: params.scope, occurrenceDate: params.occurrenceDate });
+      const lines = await eventLines(eventId, { action: 'update', scope: params.scope, occurrenceDate: params.occurrenceDate });
       return await writeProposal('calendar.update_event', cardSummary, { id: eventId, ...params }, lines);
     },
   };
@@ -1127,7 +1127,7 @@ export function buildTools(
     async handler(args) {
       const { summary, eventId, ...params } = proposeDeleteEventInput.parse(args);
       // WP-3638: 지울 대상을 AI 문구와 다른 줄에 보인다(수정 제안과 같다).
-      const lines = await eventLines(eventId, { timeLabel: '시각', scope: params.scope, occurrenceDate: params.occurrenceDate });
+      const lines = await eventLines(eventId, { action: 'delete', scope: params.scope, occurrenceDate: params.occurrenceDate });
       return await writeProposal('calendar.delete_event', summary + DELETE_SCOPE_NOTICE[params.scope], { id: eventId, ...params }, lines);
     },
   };
@@ -1182,40 +1182,65 @@ export function buildTools(
     return `${kind}: ${shown ?? '이름을 확인하지 못했습니다'}(${detail ? `${detail}, ` : ''}#${id})`;
   };
 
-  /** WP-3638: 수정·삭제 카드의 일정 변경 — 시각 줄 머리말과, 실행기에 넘기는 범위·대상 회차. */
+  /** WP-3638: 수정·삭제 카드의 일정 변경 — 무엇을 하는지(시각 줄 머리말·안내가 갈린다)와, 실행기에 넘기는 범위·대상 회차. */
   interface EventChange {
-    timeLabel: '지금 시각' | '시각';
+    action: 'update' | 'delete';
     scope: 'THIS' | 'THIS_AND_FOLLOWING' | 'ALL';
     occurrenceDate?: string;
   }
 
   /**
+   * WP-3638: 따로 고친 회차(예외)도 없어진다는 안내 — 서버는 이후 전체를 손대면(수정·삭제 모두) 그 회차부터의 예외를, 시리즈를 지우면 모든 예외를 지운다.
+   * 이후 전체 수정은 취소 기록도 사라져 취소한 회차가 새 시리즈에 다시 생긴다.
+   */
+  const EXCEPTION_NOTICE = {
+    THIS_AND_FOLLOWING: { update: '뒤 회차를 따로 고치거나 취소한 것은 사라집니다', delete: '따로 고친 뒤 회차도 함께 지워집니다' },
+    ALL: { update: null, delete: '따로 고친 회차도 함께 지워집니다' },
+  } as const;
+
+  /** WP-3638: 카드의 보조 안내만 정하는 조회가 실패했을 때 — 카드는 만들되 원인을 추적할 수 있게 로그를 남기고 null 을 돌려준다. */
+  const noticeLookupFailed = (what: string) => (e: unknown): null => {
+    console.warn(`[proposal-card] ${what} 조회 실패`, e instanceof Error ? e.message : e);
+    return null;
+  };
+
+  /**
    * WP-3638: 수정·삭제 카드의 시각 범위와 반복 꼬리. 반복 일정의 한 회차부터 손대면 마스터(첫 회차)가 아니라 고른 회차의 시각을 보인다.
    * THIS·THIS_AND_FOLLOWING 인데 occurrenceDate 를 읽을 수 없으면 서버가 거절할 요청이라 마스터 시각만 보인다.
-   * 따로 고친 회차는 서버가 그 고친 일정을 바꾸는데 단건 조회로는 알 수 없어, 목록에 그 회차가 없으면 다를 수 있다고 알린다.
+   * 따로 고친 회차는 실제 제목·시각이 마스터와 다른데 단건 조회로는 알 수 없어, 회차를 확인한 안내(occurrenceNotice)를 붙인다.
+   * 이후 전체를 손대거나 시리즈를 지우면 서버가 따로 고친 회차도 없앤다 — 고친 회차는 남는다고 여기기 쉬워 늘 알린다.
    */
   const changedRange = async (
     eventId: number,
     { startsAt, endsAt, allDay, recurring }: { startsAt: string; endsAt: string; allDay: boolean; recurring: boolean },
-    { scope, occurrenceDate }: EventChange,
+    { action, scope, occurrenceDate }: EventChange,
   ): Promise<string> => {
     const master = formatEventRange(startsAt, endsAt, allDay);
     if (!recurring) return master;
-    if (scope === 'ALL') return `${master} (반복이 시작된 시각 — 시리즈 전체)`;
+    if (scope === 'ALL') return `${master} (반복이 시작된 시각 — ${['시리즈 전체', EXCEPTION_NOTICE.ALL[action]].filter(Boolean).join('. ')})`;
     const from = occurrenceTime(occurrenceDate);
     const length = Date.parse(endsAt) - Date.parse(startsAt);
     if (Number.isNaN(from) || Number.isNaN(length)) return `${master} (반복이 시작된 시각)`;
     const chosen = formatEventRange(new Date(from).toISOString(), new Date(from + length).toISOString(), allDay);
-    if (scope === 'THIS_AND_FOLLOWING') return `${chosen} (이 회차와 그 뒤 회차 모두)`;
-    const untouched = await isUntouchedOccurrence(eventId, from, length);
-    return `${chosen} (이 회차만${untouched ? '' : ' — 따로 고쳤거나 취소한 회차라 실제 제목·시각이 다를 수 있습니다'})`;
+    const following = scope === 'THIS_AND_FOLLOWING';
+    const notices = [
+      await occurrenceNotice(eventId, from, length),
+      following ? EXCEPTION_NOTICE.THIS_AND_FOLLOWING[action] : null,
+    ].filter(Boolean);
+    const range = following ? '이 회차와 그 뒤 회차 모두' : '이 회차만';
+    return `${chosen} (${range}${notices.length > 0 ? ` — ${notices.join('. ')}` : ''})`;
   };
 
-  /** WP-3638: 고른 회차가 마스터 그대로인가 — 서버 목록은 반복을 펼치며 따로 고친 회차와 취소한 회차를 뺀다. 길이 0 인 일정도 걸리게 구간은 1분 이상으로 둔다. */
-  const isUntouchedOccurrence = async (eventId: number, from: number, length: number): Promise<boolean> => {
+  /**
+   * WP-3638: 고른 회차가 마스터 그대로가 아닐 때의 안내(그대로면 null) — 서버 목록은 반복을 펼치며 따로 고친 회차와 취소한 회차를 뺀다.
+   * 길이 0 인 일정도 걸리게 구간은 1분 이상으로 둔다. 대상 일정은 이미 읽었고 이 조회는 안내만 정하므로, 실패해도 카드를 막지 않고 확인하지 못했다고 알린다.
+   */
+  const occurrenceNotice = async (eventId: number, from: number, length: number): Promise<string | null> => {
     const until = new Date(from + Math.max(length, 60_000)).toISOString();
-    const listed = await sc.listEvents(new Date(from).toISOString(), until);
-    return listed.some((e) => e.masterEventId === eventId && Date.parse(String(e.occurrenceDate)) === from);
+    const listed = await sc.listEvents(new Date(from).toISOString(), until).catch(noticeLookupFailed(`일정 ${eventId} 회차`));
+    if (!listed) return '따로 고친 회차인지 확인하지 못했습니다';
+    const untouched = listed.some((e) => e.masterEventId === eventId && Date.parse(String(e.occurrenceDate)) === from);
+    return untouched ? null : '따로 고쳤거나 취소한 회차라 실제 제목·시각이 다를 수 있습니다';
   };
 
   /**
@@ -1235,7 +1260,7 @@ export function buildTools(
     if (typeof startsAt === 'string' && typeof endsAt === 'string') {
       if (change) {
         const event = { startsAt, endsAt, allDay: allDay === true, recurring: Boolean(recurrenceRule) };
-        lines.push(`${change.timeLabel}: ${await changedRange(eventId, event, change)}`);
+        lines.push(`${change.action === 'update' ? '지금 시각' : '시각'}: ${await changedRange(eventId, event, change)}`);
       } else {
         const repeat = recurrenceRule ? ' (반복이 시작된 시각 — 모든 회차에 적용됩니다)' : '';
         lines.push(`시각: ${formatEventRange(startsAt, endsAt, allDay === true)}${repeat}`);
@@ -1534,18 +1559,19 @@ export function buildTools(
     },
   };
 
-  /** WP-3638: 코멘트 삭제 카드의 줄 — 이슈의 전체 코멘트에서 commentId 로 찾은 작성자와 본문 앞 80자(줄바꿈은 한 줄로). */
+  /** WP-3638: 코멘트 삭제 카드의 줄 — 이슈의 전체 코멘트에서 commentId 로 찾은 작성자·작성 시각·번호와 본문 앞 80자(줄바꿈은 한 줄로). 같은 사람이 비슷한 글을 여럿 남겨도 시각과 번호로 가린다. */
   const commentLines = async (issueKey: string, commentId: number): Promise<string[]> => {
     const { comments } = (await sc.getIssueDetail(issueKey)) as {
-      comments?: { id: number; body?: unknown; mentions?: unknown; authorName?: unknown; authorUsername?: unknown }[];
+      comments?: { id: number; body?: unknown; mentions?: unknown; authorName?: unknown; authorUsername?: unknown; createdAt?: unknown }[];
     };
     const comment = comments?.find((c) => c.id === commentId);
     if (!comment) return [`코멘트: ${issueKey} · 내용을 확인하지 못했습니다(#${commentId})`];
     const username = shownName(comment.authorUsername);
     // 본문의 멘션 토큰(<@id>)을 먼저 이름으로 푼다 — 자른 뒤에 풀면 토큰 토막이 남는다.
     const body = shownName(typeof comment.body === 'string' ? resolveMentionTokens(comment.body, comment.mentions) : '');
+    const writtenAt = typeof comment.createdAt === 'string' ? ` · ${formatKstShort(comment.createdAt)} KST` : '';
     return [
-      `코멘트: ${issueKey} · ${shownName(comment.authorName) ?? '이름 없음'}${username ? `(${username})` : ''}`,
+      `코멘트: ${issueKey} · ${shownName(comment.authorName) ?? '이름 없음'}${username ? `(${username})` : ''}${writtenAt}(#${commentId})`,
       `내용: ${body ? clip(body, 80) : '글자 없음'}`,
     ];
   };
@@ -1591,16 +1617,29 @@ export function buildTools(
     },
   };
 
-  /** WP-3638: 파일 삭제 카드의 파일 줄 — 단건 조회 API 가 없어 파일이 있는 위치의 목록에서 이름을 찾는다(folderId null 은 공간 루트). */
-  const fileLine = async (driveFileId: number): Promise<string> => {
-    const { spaceId, folderId } = await sc.getDriveFileLocation(driveFileId);
-    const { files } = (await sc.listDriveItems(spaceId, folderId ?? undefined)) as { files?: { id: number; name?: unknown }[] };
-    return namedLine('파일', files?.find((f) => f.id === driveFileId)?.name, driveFileId);
+  /** WP-3638: 파일·폴더 삭제 카드의 위치 줄 — 이름이 같은 항목을 있는 곳으로 가린다. folders 는 맨 위부터의 상위 폴더(빈 배열은 공간 맨 위), null 은 읽지 못함. */
+  const locationLine = (folders: { name?: unknown }[] | null): string => {
+    if (!folders) return '위치: 확인하지 못했습니다';
+    return `위치: ${folders.map((f) => shownName(f.name) ?? '이름 없음').join(' › ') || '공간 맨 위'}`;
   };
-  /** WP-3638: 폴더 삭제 카드의 폴더 줄 — 조상 경로에서 대상 폴더의 이름을 읽는다. */
-  const folderLine = async (folderId: number): Promise<string> => {
+  /**
+   * WP-3638: 파일 삭제 카드의 파일·위치 줄 — 단건 조회 API 가 없어 파일이 있는 위치의 목록에서 이름을 찾는다(folderId null 은 공간 루트).
+   * 위치는 대상을 가리는 보조 정보라, 폴더 경로만 읽지 못하면 카드는 만들고 확인하지 못했다고 보인다.
+   */
+  const fileLines = async (driveFileId: number): Promise<string[]> => {
+    const { spaceId, folderId } = await sc.getDriveFileLocation(driveFileId);
+    const [items, folders] = await Promise.all([
+      sc.listDriveItems(spaceId, folderId ?? undefined),
+      folderId == null ? [] : sc.getDriveFolderPath(folderId).catch(noticeLookupFailed(`폴더 ${folderId} 경로`)),
+    ]);
+    const { files } = items as { files?: { id: number; name?: unknown }[] };
+    return [namedLine('파일', files?.find((f) => f.id === driveFileId)?.name, driveFileId), locationLine(folders)];
+  };
+  /** WP-3638: 폴더 삭제 카드의 폴더·위치 줄 — 맨 위부터 대상까지의 경로에서 대상의 이름과 그 앞의 상위 폴더를 읽는다. */
+  const folderLines = async (folderId: number): Promise<string[]> => {
     const path = await sc.getDriveFolderPath(folderId);
-    return namedLine('폴더', path.find((f) => f.id === folderId)?.name, folderId);
+    const index = path.findIndex((f) => f.id === folderId);
+    return [namedLine('폴더', path[index]?.name, folderId), locationLine(index < 0 ? null : path.slice(0, index))];
   };
 
   // #333 M4: 드라이브 삭제 제안 도구 — 파일/폴더 삭제는 soft-delete 이나 비가역 작업으로 분류되어 confirm 필요.
@@ -1611,7 +1650,7 @@ export function buildTools(
     async handler(args) {
       const { summary, driveFileId } = proposeDeleteFileInput.parse(args);
       // 실행기(drive.delete_file)는 params.id 를 읽는다 — 도구 표면만 driveFileId 로 명시하고 여기서 매핑.
-      return await writeProposal('drive.delete_file', summary, { id: driveFileId }, [await fileLine(driveFileId)]);
+      return await writeProposal('drive.delete_file', summary, { id: driveFileId }, await fileLines(driveFileId));
     },
   };
   const proposeDeleteFolderTool: McpTool = {
@@ -1621,7 +1660,7 @@ export function buildTools(
     async handler(args) {
       const { summary, folderId } = proposeDeleteFolderInput.parse(args);
       // 실행기(drive.delete_folder)는 params.id 를 읽는다 — 도구 표면만 folderId 로 명시하고 여기서 매핑.
-      return await writeProposal('drive.delete_folder', summary, { id: folderId }, [await folderLine(folderId)]);
+      return await writeProposal('drive.delete_folder', summary, { id: folderId }, await folderLines(folderId));
     },
   };
 
