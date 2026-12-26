@@ -38,15 +38,19 @@ import { isClosedStatus } from '../../../lib/issueGrouping';
 import type { IssueResponse, ParentRef } from '../../../types/issue';
 import { useEpicFilter } from '../hooks/useEpicFilter';
 import { ClosedEpicsSection } from './ClosedEpicsSection';
-import { IssueCreateDialog } from './IssueCreateDialog';
 import { useIssueDnd } from './IssueDndProvider';
 
 // 패널 항목 공통 버튼 스타일.
 const ITEM_BASE = 'w-full rounded px-2 py-1.5 text-left text-sm transition-colors';
 
 export function EpicSidePanel({
-  projectKey, canCreateIssue = false, floating = false,
-}: { projectKey: string; canCreateIssue?: boolean; floating?: boolean }) {
+  projectKey, onCreateEpic, floating = false,
+}: {
+  projectKey: string;
+  /** 「에픽 만들기」 — 에픽 유형 id 로 새 이슈 창을 연다. 만들 권한이 없으면 주지 않는다(단추도 없다). */
+  onCreateEpic?: (epicTypeId: number) => void;
+  floating?: boolean;
+}) {
   // 떠 있는 패널 폭 — 고정 패널에서 저장한 폭(WP-1343)을 따르되, 뷰포트 기준 상한(sidebarMaxFor)으로 줄인다.
   // 떠 있는 패널은 드래그마다 새로 마운트되므로 마운트 때 한 번만 읽는다(렌더마다 저장소를 읽지 않게).
   const [floatingWidth] = useState(() =>
@@ -60,8 +64,6 @@ export function EpicSidePanel({
   // 「에픽 미할당」 = 부모 없는(topLevel) 비EPIC 이슈. 유형 필터와 독립.
   const unassignedActive = choice.kind === 'unassigned';
   const selectedEpic = choice.kind === 'epic' ? choice.number : null;
-  // 「＋ 에픽 만들기」 다이얼로그 열림 상태.
-  const [createOpen, setCreateOpen] = useState(false);
 
   // 진행 중 에픽 + 진행 중 사이클 소속 종료 에픽(WP-389, 뒤쪽). 종료 에픽은 드롭 대상이 아니다.
   const { epicType, epics, loading } = usePanelEpics(projectKey);
@@ -199,13 +201,14 @@ export function EpicSidePanel({
         />
       </div>
 
-      {/* 푸터 — 빈 상태의 "다음 행동"이자 상시 생성 진입점. 생성 권한 + EPIC 유형이 있을 때만. */}
-      {canCreateIssue && epicType && (
+      {/* 푸터 — 빈 상태의 "다음 행동"이자 상시 생성 진입점. 생성 권한 + EPIC 유형이 있을 때만.
+          창은 여기 두지 않는다 — 이 패널은 필터를 되살리는 동안 사라져 적던 내용이 함께 지워진다(WP-3640). */}
+      {onCreateEpic && epicType && (
         <div className="mt-2 border-t pt-2">
           <button
             type="button"
             data-testid="epic-create-button"
-            onClick={() => setCreateOpen(true)}
+            onClick={() => onCreateEpic(epicType.id)}
             className={cn(
               'flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted/50',
               activeIssue && 'opacity-50',
@@ -213,12 +216,6 @@ export function EpicSidePanel({
           >
             <Plus className="h-4 w-4" aria-hidden="true" /> 에픽 만들기
           </button>
-          <IssueCreateDialog
-            projectKey={projectKey}
-            open={createOpen}
-            onOpenChange={setCreateOpen}
-            initialTypeId={epicType.id}
-          />
         </div>
       )}
     </aside>

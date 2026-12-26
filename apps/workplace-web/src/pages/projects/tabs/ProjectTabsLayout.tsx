@@ -29,7 +29,7 @@ import { ProjectUnavailableState } from '../components/ProjectUnavailableState'
 import { useRememberedIssueQuery } from '../hooks/useRememberedIssueQuery'
 import { PersonalProjectDetail } from '../personal/PersonalProjectDetail'
 import { ProjectTabBar } from './ProjectTabBar'
-import { ISSUES_TAB_STATE, PROJECT_TABS, projectTabPath } from './projectTabs'
+import { ISSUES_TAB_STATE, keepsTabsFrame, PROJECT_TABS, projectTabPath, tabFromPath } from './projectTabs'
 import { ProjectTabsContext, type ProjectTabsValue } from './ProjectTabsContext'
 import { useRememberedProjectTab } from './useRememberedProjectTab'
 
@@ -111,29 +111,32 @@ export function ProjectTabsLayout() {
   // 개인·다른 탭에서 쓰이지 않을 요청이 붙는 것을 막는다.
   useCycles(key, { enabled: team && tab === 'issues' && !redirectTo && !waitingVisibility })
 
-  // 새 이슈 대화상자 — 머리줄 「+ 새 이슈」(기본 상태)와 이슈 탭 보드 컬럼 「이슈 추가」(그 컬럼 상태 id, WP-464·WP-808)가 같이 연다.
+  // 새 이슈 대화상자 — 머리줄 「+ 새 이슈」(기본 상태)와 이슈 탭 보드 컬럼 「이슈 추가」(그 컬럼 상태 id, WP-464·WP-808)·에픽 패널 「에픽 만들기」(에픽 유형 id)가 같이 연다.
   const [open, setOpen] = useState(false)
   const [createStatusId, setCreateStatusId] = useState<number | undefined>(undefined)
-  // 프로젝트 key 가 바뀌면(같은 레이아웃이 다른 프로젝트로 재사용) 열린 대화상자·고른 컬럼 상태를 버린다 —
+  const [createTypeId, setCreateTypeId] = useState<number | undefined>(undefined)
+  // 프로젝트 key 가 바뀌면(같은 레이아웃이 다른 프로젝트로 재사용) 열린 대화상자·고른 컬럼 상태·유형을 버린다 —
   // 렌더 중 이전 key 와 비교해 리셋(React 권장 "props 변경 시 state 조정" 패턴, effect 로 setState 하지 않는다).
   const [prevKey, setPrevKey] = useState(key)
   if (prevKey !== key) {
     setPrevKey(key)
     setOpen(false)
     setCreateStatusId(undefined)
+    setCreateTypeId(undefined)
   }
   // 탭 본문에 「저장 안 한 입력」이 있는 동안에는 프로젝트를 볼 수 없게 돼도 본문을 지킨다(WP-3477).
   const unavailable = showsUnavailable(project)
   const { register: registerHold, held } = useUnsavedHold(unavailable)
 
-  // 탭 화면에 넘기는 값 — 개인·팀 모든 분기에 같이 씌운다. 개인 프로젝트에는 대화상자를 두지 않아 openCreate 를 부르는 곳이 없다.
+  // 탭 화면에 넘기는 값 — 개인·팀 모든 분기에 같이 씌운다. 개인 프로젝트는 이슈 화면이 자기 대화상자를 두어(PersonalIssuesScreen) openCreate 를 부르는 곳이 없다.
   const context = useMemo<ProjectTabsValue | null>(
     () =>
       project.data
         ? {
             project: project.data,
-            openCreate: (statusId?: number) => {
+            openCreate: (statusId?: number, typeId?: number) => {
               setCreateStatusId(statusId)
+              setCreateTypeId(typeId)
               setOpen(true)
             },
           }
@@ -158,7 +161,8 @@ export function ProjectTabsLayout() {
     if (tab === 'overview' || tab === 'notes' || tab === 'workflow') return <Navigate replace to={projectTabPath(key, 'issues')} />
     let body: ReactNode
     if (tab === 'issues') {
-      body = <PersonalIssuesScreen projectKey={key} project={context.project} />
+      // key — 다른 개인 프로젝트로 옮기면(뒤로 가기 포함) 열린 새 이슈 창을 버린다. 남기면 적던 이슈가 옮겨 간 프로젝트에 만들어진다.
+      body = <PersonalIssuesScreen key={key} projectKey={key} project={context.project} />
     } else if (tab === null) body = <Outlet />
     else
       body = (
@@ -236,7 +240,15 @@ export function ProjectTabsLayout() {
           />
         }
       >
-        <IssueCreateDialog projectKey={key} open={open} onOpenChange={setOpen} initialStatusId={createStatusId} />
+        <IssueCreateDialog
+          projectKey={key}
+          open={open}
+          onOpenChange={setOpen}
+          initialStatusId={createStatusId}
+          initialTypeId={createTypeId}
+          // 탭 사이를 옮겨도 창이 남으므로 적던 이슈를 버릴지 묻지 않는다(WP-3640).
+          outlivesRoute={(to) => keepsTabsFrame(to, key, notesVisible === true, workflowVisible === true)}
+        />
       </ProjectScreenFrame>
     </ProjectTabsContext.Provider>
   )
@@ -307,6 +319,8 @@ function AccessLostNotice() {
 /**
  * 개인 프로젝트 이슈 화면 — 레이아웃이 개인 프로젝트의 이슈 길에서 바로 그린다(이슈 탭 ProjectDetailPage 는 팀 전용).
  * 필터·보기·그룹 기억(WP-1035)은 팀 이슈 탭과 같은 주소·같은 규칙이라 여기서도 되살린 뒤에 그린다. 탭 제목은 「이슈 · {프로젝트}」(WP-814).
+ * 새 이슈 창은 되살리는 동안 사라지는 본문이 아니라 여기 둔다 — 필터가 걸린 채 적다가 조건 없는 같은 화면으로 옮겨도 내용이 남는다(WP-3640).
+ * 레이아웃의 openCreate 를 함께 쓰지 않는다 — 뒤로 가기로 타임라인 등에 갔다 오면 열림 상태가 레이아웃에 남아 빈 창이 다시 뜬다.
  */
 function PersonalIssuesScreen({ projectKey, project }: {
   projectKey: string
@@ -314,6 +328,25 @@ function PersonalIssuesScreen({ projectKey, project }: {
 }) {
   const restoring = useRememberedIssueQuery(projectKey, true)
   useDocumentTitle(['이슈', project.name])
-  if (restoring) return tabFallback
-  return <PersonalProjectDetail project={project} />
+  const [createOpen, setCreateOpen] = useState(false)
+  // 새 이슈의 처음 상태(WP-464·WP-808) — 보드 컬럼의 「이슈 추가」가 그 컬럼 상태(id)로 만든다. 빠른 추가는 비운다(기본 상태).
+  const [createStatusId, setCreateStatusId] = useState<number | undefined>(undefined)
+  const openCreate = (statusId?: number) => {
+    setCreateStatusId(statusId)
+    setCreateOpen(true)
+  }
+  return (
+    <>
+      {restoring ? tabFallback : <PersonalProjectDetail project={project} onOpenCreate={openCreate} />}
+      {/* 개인 프로젝트 — TASK 단일 유형(#226): 유형 select 숨김 */}
+      <IssueCreateDialog
+        projectKey={projectKey}
+        personal
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        initialStatusId={createStatusId}
+        outlivesRoute={(to) => tabFromPath(to.pathname ?? '', projectKey) === 'issues'}
+      />
+    </>
+  )
 }

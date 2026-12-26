@@ -4,7 +4,7 @@
 //   hintProjectKey 가 있으면(프로젝트 화면 안) 그 프로젝트를 처음 값으로 고르되, 칸은 그대로 두어 바꿀 수 있다.
 // 창은 화면에 하나만 두고 처리기를 컨텍스트로 내려 준다 — 카드마다 창을 두면 카드가 닫힐 때 창도 함께 사라진다.
 import { Component, type ComponentType, lazy, type ReactNode, Suspense, useCallback, useState } from 'react';
-import { useMatch } from 'react-router-dom';
+import { type Path, useMatch } from 'react-router-dom';
 import { toast } from 'sonner';
 
 import { PersonCardAssignContext } from '@/components/users/personCard/PersonCardAssignContext';
@@ -83,12 +83,15 @@ class AssignDialogBoundary extends Component<
 export function PersonCardAssignHost({
   projectKey,
   hintProjectKey,
+  outlivesRoute,
   children,
 }: {
   /** 팀 프로젝트 키 — 개인 프로젝트 이슈는 상세 화면이 프로젝트 화면으로 돌려보내 여기 오지 않는다. 없으면 창 안에서 프로젝트를 고른다. */
   projectKey?: string;
   /** 프로젝트를 고르는 창(projectKey 없음)의 처음 값 — 지금 보고 있는 프로젝트. 고를 수 없는 프로젝트(개인 등)면 창이 목록 첫 프로젝트로 떨어진다. */
   hintProjectKey?: string;
+  /** 이 주소로 옮겨도 호스트가 남는가 — 남으면 창이 앱 안 이동을 붙들지 않는다(IssueCreateDialog 의 같은 값). */
+  outlivesRoute?: (to: Partial<Path>) => boolean;
   children: ReactNode;
 }) {
   // 열림과 맡길 AI 를 한 상태로 — 창의 훅은 열리는 순간의 initialAgentId 를 읽으므로 둘을 같은 갱신에서 바꾼다.
@@ -122,6 +125,7 @@ export function PersonCardAssignHost({
               // 닫을 때 agentId 는 남겨 둔다 — 닫힘 애니메이션 동안 창 내용이 바뀌지 않게. 다음에 열 때 새 값으로 덮는다.
               onOpenChange={(open) => setState((s) => ({ ...s, open }))}
               initialAgentId={state.agentId}
+              outlivesRoute={outlivesRoute}
             />
           </Suspense>
         </AssignDialogBoundary>
@@ -130,11 +134,16 @@ export function PersonCardAssignHost({
   );
 }
 
+/** 앱 셸은 어느 화면으로 가든 남는다. */
+const alwaysOutlives = () => true;
+
 /**
  * 앱 셸(AppLayout)의 전역 호스트(WP-1768) — 지금 프로젝트 화면(/projects/:key/...) 안이면 그 키를 창의 처음 값(힌트)으로 준다.
  * 고정(projectKey)이 아니라 힌트라 프로젝트 칸은 그대로 남아 바꿀 수 있다. 이슈 상세는 자기 호스트(고정)로 덮는다.
+ * outlivesRoute — 앱 셸은 라우트가 바뀌어도 남아 적던 새 이슈도 남는다. 여기서 이동을 붙들면 잃을 것이 없는데 묻게 된다(WP-3640).
+ * 라우트와 함께 사라지는 이슈 상세의 호스트는 이 값을 주지 않는다.
  */
 export function GlobalPersonCardAssignHost({ children }: { children: ReactNode }) {
   const currentProjectKey = useMatch('/projects/:key/*')?.params.key;
-  return <PersonCardAssignHost hintProjectKey={currentProjectKey}>{children}</PersonCardAssignHost>;
+  return <PersonCardAssignHost hintProjectKey={currentProjectKey} outlivesRoute={alwaysOutlives}>{children}</PersonCardAssignHost>;
 }

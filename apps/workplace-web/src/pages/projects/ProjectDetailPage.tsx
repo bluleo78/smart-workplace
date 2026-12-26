@@ -156,7 +156,7 @@ function ProjectIssuesSection({
   useProjectEpics(projectKey, canDragStatus);
 
   // WP-54: 필터 id → 이름 해석용 목록(IssueFilterBar 와 같은 쿼리 키 → 캐시 공유). 프로젝트(이름·유형)는 레이아웃 컨텍스트에서.
-  const { project } = useProjectTabs();
+  const { project, openCreate } = useProjectTabs();
   const members = useProjectMembers(projectKey);
   const labels = useLabels(projectKey);
   const types = useIssueTypes(projectKey);
@@ -267,7 +267,10 @@ function ProjectIssuesSection({
       {/* 폭은 경계선 끌기로 조절·기억(WP-1343) — 앱 목록과 같은 ResizableSidebar, 키만 따로(epic-panel). */}
       {epicPanelOpen && !isMobile && (
         <ResizableSidebar widthKey={EPIC_PANEL_WIDTH_KEY} testIdPrefix="epic-panel" label="에픽 패널 폭 조절" collapsible={false}>
-          <EpicSidePanel projectKey={projectKey} canCreateIssue={canCreateEpic} />
+          <EpicSidePanel
+            projectKey={projectKey}
+            onCreateEpic={canCreateEpic ? (typeId) => openCreate(undefined, typeId) : undefined}
+          />
         </ResizableSidebar>
       )}
       {/* 우측 영역: 뷰 칩바·필터바는 고정, 아래 콘텐츠 슬롯에서 목록/보드가 스스로 스크롤한다

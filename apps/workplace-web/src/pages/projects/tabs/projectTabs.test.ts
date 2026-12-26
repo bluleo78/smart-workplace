@@ -1,7 +1,7 @@
 // 프로젝트 탭 순수 함수 테스트(WP-1477) — 길 만들기·해석·저장값 파싱·되돌리기 판단·탭 목록.
 import { describe, expect, it } from 'vitest'
 
-import { DEFAULT_PROJECT_TAB, isProjectHomePath, parseTab, projectTabPath, shouldRememberTab, shouldRestoreTab, tabFromPath, visibleProjectTabs } from './projectTabs'
+import { DEFAULT_PROJECT_TAB, isProjectHomePath, keepsTabsFrame, parseTab, projectTabPath, shouldRememberTab, shouldRestoreTab, tabFromPath, visibleProjectTabs } from './projectTabs'
 
 describe('projectTabPath', () => {
   it('모든 탭이 /projects/:key/<탭> 하위 길(이슈 탭은 /issues)', () => {
@@ -18,6 +18,19 @@ describe('isProjectHomePath', () => {
     expect(isProjectHomePath('/projects/WP/issues', 'WP')).toBe(false)
     expect(isProjectHomePath('/projects/WP/overview', 'WP')).toBe(false)
     expect(isProjectHomePath('/projects/%ED%82%A4', '키')).toBe(true)
+  })
+})
+
+describe('keepsTabsFrame', () => {
+  it('지금 보이는 탭의 주소만 참 — 홈·숨긴 탭·탭이 아닌 화면·다른 프로젝트는 거짓', () => {
+    const keeps = (pathname: string, notes = true, workflow = true) => keepsTabsFrame({ pathname }, 'WP', notes, workflow)
+    for (const path of ['/projects/WP/issues', '/projects/WP/cycles', '/projects/WP/notes/3', '/projects/WP/workflow']) expect(keeps(path)).toBe(true)
+    // 조건 없는 홈은 기억한 탭으로 되돌려 보내는 사이 틀이 사라진다. 조건이 있으면 그대로 이슈 목록이다.
+    expect(keeps('/projects/WP')).toBe(false)
+    expect(keepsTabsFrame({ pathname: '/projects/WP', search: '?view=board' }, 'WP', true, true)).toBe(true)
+    expect(keeps('/projects/WP/notes', false)).toBe(false)
+    expect(keeps('/projects/WP/workflow', true, false)).toBe(false)
+    for (const path of ['/projects/WP/issues/12', '/projects/WP/settings', '/projects/WP/cycles/1', '/projects/AP/issues']) expect(keeps(path)).toBe(false)
   })
 })
 

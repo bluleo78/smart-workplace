@@ -64,7 +64,7 @@ async function openPanel() {
   const stub = stubVersioned()
   const view = renderScreen(
     <Routes>
-      <Route path="/projects/:key" element={<PersonalProjectDetail project={PROJECT} />} />
+      <Route path="/projects/:key" element={<PersonalProjectDetail project={PROJECT} onOpenCreate={() => {}} />} />
     </Routes>,
     { path: `/projects/${KEY}?task=1`, handlers: [...stub.handlers, ...shellHandlers] },
   )
@@ -109,7 +109,7 @@ test('열린 개인 작업에서 ⇧⌘, 를 누르면 이 작업의 링크를 �
     <>
       <ShareHotkeysHost />
       <Routes>
-        <Route path="/projects/:key" element={<PersonalProjectDetail project={PROJECT} />} />
+        <Route path="/projects/:key" element={<PersonalProjectDetail project={PROJECT} onOpenCreate={() => {}} />} />
       </Routes>
     </>,
     { path: `/projects/${KEY}?task=1`, handlers: [...stub.handlers, ...shellHandlers] },
@@ -151,7 +151,7 @@ test('작업을 못 찾으면(404) 링크 단추가 없다', async () => {
   const stub = stubVersioned()
   renderScreen(
     <Routes>
-      <Route path="/projects/:key" element={<PersonalProjectDetail project={PROJECT} />} />
+      <Route path="/projects/:key" element={<PersonalProjectDetail project={PROJECT} onOpenCreate={() => {}} />} />
     </Routes>,
     {
       path: `/projects/${KEY}?task=99`,
@@ -189,7 +189,7 @@ test('목록 줄 선택이 등록돼 있어도 열린 모달의 ⇧⌘, 는 이 
       <ShareHotkeysHost />
       <SelectionTargetHost />
       <Routes>
-        <Route path="/projects/:key" element={<PersonalProjectDetail project={PROJECT} />} />
+        <Route path="/projects/:key" element={<PersonalProjectDetail project={PROJECT} onOpenCreate={() => {}} />} />
       </Routes>
     </>,
     { path: `/projects/${KEY}?task=1`, handlers: [...stub.handlers, ...shellHandlers] },

@@ -15,6 +15,8 @@ export function SearchTrigger() {
       <button
         type="button"
         data-testid="global-search-toggle"
+        // 새 이슈 창처럼 검색 중에도 남는 창이 이 단추 누름을 알아보는 표식(lib/searchDismiss, WP-3640).
+        data-search-trigger
         aria-label="검색 (/)"
         title="검색 (/)"
         // 열린 채 다시 눌러도 팔레트의 「바깥 누름」으로 닫혔다가 click 으로 다시 열리지 않게(깜빡임·검색어 초기화) 누름 단계에서 막는다.

@@ -8,7 +8,7 @@ import { createPortal } from 'react-dom';
 
 import { BESIDE_PANELS_ATTR } from '@/components/ai/useAiPanelAwareDialog';
 import { HEADER_DOCK_SELECTOR } from '@/components/layout/headerDensity';
-import { useActiveDensityHeader, useHeaderDensity } from '@/components/layout/HeaderDensityContext';
+import { useActiveDensityHeader, useHeaderDensity, useTopCenterFloating } from '@/components/layout/HeaderDensityContext';
 import { useAiActionsWidth } from '@/components/layout/useAiActionsWidth';
 import { cn } from '@/lib/utils';
 
@@ -78,9 +78,11 @@ export function TopCenterSlot({ children, trailing, densityChip = false }: {
   useAiActionsWidth();
   const { docked } = useHeaderDensity();
   const header = useActiveDensityHeader();
+  // 새 이슈 창처럼 단추를 창 위에서 써야 하는 동안에는 헤더(흐린 막 아래)에 넣지 않는다(WP-3640).
+  const floating = useTopCenterFloating();
   // 헤더 넣기 단계에서만 헤더 안 자리를 찾는다. 자리는 헤더가 늘 그려 두므로(숨김) 같은 커밋에 이미 DOM 에 있다.
   // 못 찾으면(헤더가 막 바뀌는 중) 떠 있는 틀을 그대로 보인다 — 단추가 사라지는 프레임을 만들지 않는다.
-  const dock = docked ? header?.querySelector<HTMLElement>(HEADER_DOCK_SELECTOR) ?? null : null;
+  const dock = docked && !floating ? header?.querySelector<HTMLElement>(HEADER_DOCK_SELECTOR) ?? null : null;
 
   // 상자를 지금 자리(헤더 자리 또는 틀의 두 자리)로 옮긴다. 페인트 전에 끝내 단추가 빈 자리에 있는 프레임이 없다.
   useLayoutEffect(() => {

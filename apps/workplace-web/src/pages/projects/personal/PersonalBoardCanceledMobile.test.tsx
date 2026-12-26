@@ -22,7 +22,7 @@ function openBoard(query: string) {
     createIssue({ id: 1, projectKey: KEY, number: 1, title: '할일카드', status: 'TODO', statusId: 1 }),
     createIssue({ id: 4, projectKey: KEY, number: 4, title: '취소카드', status: 'CANCELED', statusId: 4 }),
   ]
-  return renderMobileRoute('/projects/:key', <PersonalProjectDetail project={PROJECT} />, {
+  return renderMobileRoute('/projects/:key', <PersonalProjectDetail project={PROJECT} onOpenCreate={() => {}} />, {
     path: `/projects/${KEY}?${query}`,
     handlers: [
       http.get(BASE, () => HttpResponse.json(PROJECT)),

@@ -10,6 +10,7 @@ import { hasLiveStateMark } from '@/lib/historyParam'
 import { settleHistory } from '@/test/history'
 import { controlIntersection } from '@/test/kits/layout'
 import { gate } from '@/test/loadErrorRetry'
+import { emptySearchHandlers } from '@/test/msw/searchHandlers'
 import { settleAbsence } from '@/test/nextFrames'
 import { controlOnline, pausedAnnounced, reachEnd } from '@/test/offline'
 import { renderScreen } from '@/test/renderScreen'
@@ -30,34 +31,6 @@ vi.mock('@/components/ai/AIAssistantContext', () => ({
 }))
 
 const API = '/api/v1'
-
-/** 모든 앱이 빈 결과를 주는 기본 핸들러 — 처리 안 된 요청은 테스트를 깨므로 「전체」 탭도 이것으로 안전하다. */
-function emptyApis() {
-  return [
-    http.get(`${API}/wiki/search`, () => HttpResponse.json([])),
-    http.get(`${API}/search/drive`, () => HttpResponse.json({ items: [], hasMore: false })),
-    http.get(`${API}/search/ai-conversations`, () => HttpResponse.json({ items: [], hasMore: false })),
-    http.get(`${API}/search/messages`, () => HttpResponse.json({ items: [], hasMore: false })),
-    http.get(`${API}/me/issues`, () => HttpResponse.json({ items: [], nextCursor: null, hasMore: false })),
-    http.get(`${API}/projects`, () =>
-      HttpResponse.json({
-        content: [],
-        page: 0,
-        size: 100,
-        totalElements: 0,
-        totalPages: 1,
-      }),
-    ),
-    http.get(`${API}/contacts`, () => HttpResponse.json({ items: [], nextCursor: null, hasMore: false })),
-    http.get(`${API}/search/mail`, () => HttpResponse.json({ items: [], hasMore: false })),
-    http.get(`${API}/search/board-posts`, () => HttpResponse.json({ items: [], hasMore: false })),
-    http.get(`${API}/messaging/channels/discover`, () => HttpResponse.json([])),
-    http.get(`${API}/messaging/channels`, () => HttpResponse.json([])),
-    http.get(`${API}/messaging/dms`, () => HttpResponse.json([])),
-    http.get(`${API}/calendar/events/search`, () => HttpResponse.json({ items: [], nextCursor: null, truncated: false })),
-    http.get(`${API}/auth/me`, () => HttpResponse.json({ id: 1, name: '나' })),
-  ]
-}
 
 const wikiRow = (id: number, title = `배포 문서 ${id}`, ancestorTitles?: string[]) => ({
   id,
@@ -106,7 +79,7 @@ async function openPalette(user: ReturnType<typeof renderScreen>['user']) {
 test('트리거를 누르면 가운데 팔레트가 열리고 노트 경로에서는 노트 탭이 골라진다', async () => {
   const { user } = renderScreen(<SearchTrigger />, {
     path: '/wiki/spaces/3',
-    handlers: emptyApis(),
+    handlers: emptySearchHandlers(),
   })
   const toggle = screen.getByTestId('global-search-toggle')
   expect(toggle).toHaveAttribute('aria-label', '검색 (/)')
@@ -131,7 +104,7 @@ test('openSearchPalette 로 열면 그 검색어가 입력되고 고른 앱 탭�
           hasMore: false,
         })
       }),
-      ...emptyApis(),
+      ...emptySearchHandlers(),
     ],
   })
   expect(screen.queryByTestId('global-search')).toBeNull()
@@ -153,7 +126,7 @@ test('openSearchPalette 로 열면 그 검색어가 입력되고 고른 앱 탭�
 
 // WP-1356: 모바일 셸에는 🔍 트리거가 없어 호스트가 팔레트만 그린다 — 바깥에서 열면 뜨고, 「/」 단축키는 걸지 않는다.
 test('트리거 없는 호스트는 openSearchPalette 로만 열리고 「/」 로는 열리지 않는다', async () => {
-  renderScreen(<SearchPaletteHost />, { path: '/drive/spaces/1', handlers: [http.get(`${API}/search/drive`, () => HttpResponse.json({ items: [], hasMore: false })), ...emptyApis()] })
+  renderScreen(<SearchPaletteHost />, { path: '/drive/spaces/1', handlers: [http.get(`${API}/search/drive`, () => HttpResponse.json({ items: [], hasMore: false })), ...emptySearchHandlers()] })
   fireEvent.keyDown(document.body, { key: '/' })
   expect(screen.queryByTestId('global-search')).toBeNull()
   act(() => openSearchPalette({ q: '회의록', app: 'drive' }))
@@ -166,7 +139,7 @@ test('트리거 없는 호스트는 openSearchPalette 로만 열리고 「/」 �
 test('홈에서는 전체 탭 — 묶음이 정해진 순서로, 묶음당 3건이고 「노트에서 더 보기」가 노트 탭으로 간다', async () => {
   const { user } = renderScreen(<SearchTrigger />, {
     path: '/',
-    handlers: [wikiHandler([1, 2, 3, 4, 5].map((i) => wikiRow(i))), issueHandler(), ...emptyApis()],
+    handlers: [wikiHandler([1, 2, 3, 4, 5].map((i) => wikiRow(i))), issueHandler(), ...emptySearchHandlers()],
   })
   const input = await openPalette(user)
   expect(screen.getByTestId('global-search-tab-all')).toHaveAttribute('aria-selected', 'true')
@@ -192,7 +165,7 @@ test('한 앱이 500 이면 그 묶음만 「불러오지 못했습니다」이�
     handlers: [
       issueHandler(),
       http.get(`${API}/wiki/search`, () => (fail ? new HttpResponse(null, { status: 500 }) : HttpResponse.json([wikiRow(1)]))),
-      ...emptyApis(),
+      ...emptySearchHandlers(),
     ],
   })
   const input = await openPalette(user)
@@ -211,7 +184,7 @@ test('한 앱이 500 이면 그 묶음만 「불러오지 못했습니다」이�
 test('↓↓ 뒤 Enter 는 두 번째 결과로 이동하고 팔레트가 닫힌다', async () => {
   const { user, location } = renderScreen(<SearchTrigger />, {
     path: '/wiki/spaces/3',
-    handlers: [wikiHandler([wikiRow(7), wikiRow(8), wikiRow(9)]), ...emptyApis()],
+    handlers: [wikiHandler([wikiRow(7), wikiRow(8), wikiRow(9)]), ...emptySearchHandlers()],
   })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '배포' } })
@@ -237,7 +210,7 @@ test('AI 대화 결과를 고르면 지금 경로를 유지한 채 aiChat 파라
           hasMore: false,
         }),
       ),
-      ...emptyApis(),
+      ...emptySearchHandlers(),
     ],
   })
   const input = await openPalette(user)
@@ -254,7 +227,7 @@ test('⌘+Enter 는 새 탭으로 열고 팔레트는 유지한다', async () =>
   const open = vi.spyOn(window, 'open').mockReturnValue(null)
   const { user, location } = renderScreen(<SearchTrigger />, {
     path: '/wiki',
-    handlers: [wikiHandler([wikiRow(7)]), ...emptyApis()],
+    handlers: [wikiHandler([wikiRow(7)]), ...emptySearchHandlers()],
   })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '배포' } })
@@ -269,7 +242,7 @@ test('⌘+Enter 는 새 탭으로 열고 팔레트는 유지한다', async () =>
 test('Tab 은 다음 탭으로, Shift+Tab 은 이전 탭으로 옮기고 입력 포커스를 유지한다', async () => {
   const { user } = renderScreen(<SearchTrigger />, {
     path: '/',
-    handlers: emptyApis(),
+    handlers: emptySearchHandlers(),
   })
   const input = await openPalette(user)
   fireEvent.keyDown(input, { key: 'Tab' })
@@ -289,7 +262,7 @@ test('검색어가 있어 AI 요청 버튼이 보여도 Shift+Tab 은 입력 포
     >
       <SearchTrigger />
     </ChatSessionContext.Provider>,
-    { path: '/wiki', handlers: [wikiHandler([wikiRow(7)]), ...emptyApis()] },
+    { path: '/wiki', handlers: [wikiHandler([wikiRow(7)]), ...emptySearchHandlers()] },
   )
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '배포' } })
@@ -320,7 +293,7 @@ test('검색어가 있어 AI 요청 버튼이 보여도 Shift+Tab 은 입력 포
 test('한글 조합 중 Enter·Tab 은 무시한다', async () => {
   const { user, location } = renderScreen(<SearchTrigger />, {
     path: '/wiki',
-    handlers: [wikiHandler([wikiRow(7)]), ...emptyApis()],
+    handlers: [wikiHandler([wikiRow(7)]), ...emptySearchHandlers()],
   })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '배포' } })
@@ -337,7 +310,7 @@ test('「/」 로 열리지만 다른 입력칸 안의 「/」 는 열지 않는
       <SearchTrigger />
       <input data-testid="other" />
     </>,
-    { handlers: emptyApis() },
+    { handlers: emptySearchHandlers() },
   )
   fireEvent.keyDown(screen.getByTestId('other'), { key: '/' })
   expect(screen.queryByTestId('global-search')).toBeNull()
@@ -349,7 +322,7 @@ test('최근 검색을 누르면 입력에 들어가고 바로 조회된다', as
   pushRecent('배포')
   const { user } = renderScreen(<SearchTrigger />, {
     path: '/wiki',
-    handlers: [wikiHandler([wikiRow(7)]), ...emptyApis()],
+    handlers: [wikiHandler([wikiRow(7)]), ...emptySearchHandlers()],
   })
   const input = await openPalette(user)
   expect(screen.getByText('최근 검색')).toBeInTheDocument()
@@ -367,7 +340,7 @@ test('「AI에게 검색 요청하기」는 팔레트를 닫고 새 대화로 �
     <ChatSessionContext.Provider value={{ newSession, submitQuery } as never}>
       <SearchTrigger />
     </ChatSessionContext.Provider>,
-    { path: '/wiki', handlers: [wikiHandler([wikiRow(7)]), ...emptyApis()] },
+    { path: '/wiki', handlers: [wikiHandler([wikiRow(7)]), ...emptySearchHandlers()] },
   )
   const input = await openPalette(user)
   // 검색어가 없으면 줄이 없다.
@@ -388,7 +361,7 @@ test('AI 를 쓸 수 없는 사용자에게는 「AI에게 검색 요청하기�
     <ChatSessionContext.Provider value={{ newSession: vi.fn(), submitQuery: vi.fn() } as never}>
       <SearchTrigger />
     </ChatSessionContext.Provider>,
-    { path: '/wiki', handlers: [wikiHandler([wikiRow(7)]), ...emptyApis()], auth: NO_AI_AUTH },
+    { path: '/wiki', handlers: [wikiHandler([wikiRow(7)]), ...emptySearchHandlers()], auth: NO_AI_AUTH },
   )
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '배포' } })
@@ -404,7 +377,7 @@ test('AI 를 쓸 수 없는 사용자는 Shift+Enter 로도 AI 에게 요청하�
     <ChatSessionContext.Provider value={{ newSession: vi.fn(), submitQuery } as never}>
       <SearchTrigger />
     </ChatSessionContext.Provider>,
-    { path: '/wiki', handlers: [wikiHandler([wikiRow(7)]), ...emptyApis()], auth: NO_AI_AUTH },
+    { path: '/wiki', handlers: [wikiHandler([wikiRow(7)]), ...emptySearchHandlers()], auth: NO_AI_AUTH },
   )
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '배포' } })
@@ -417,7 +390,7 @@ test('AI 를 쓸 수 없는 사용자는 Shift+Enter 로도 AI 에게 요청하�
 test('AI 공급자가 없으면 「AI에게 검색 요청하기」 줄을 숨긴다', async () => {
   const { user } = renderScreen(<SearchTrigger />, {
     path: '/wiki',
-    handlers: [wikiHandler([wikiRow(7)]), ...emptyApis()],
+    handlers: [wikiHandler([wikiRow(7)]), ...emptySearchHandlers()],
   })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '배포' } })
@@ -428,7 +401,7 @@ test('AI 공급자가 없으면 「AI에게 검색 요청하기」 줄을 숨긴
 test('결과가 없으면 빈 문구와 「모든 앱에서 찾기 → 전체」가 보이고 누르면 전체 탭으로 간다', async () => {
   const { user } = renderScreen(<SearchTrigger />, {
     path: '/wiki',
-    handlers: emptyApis(),
+    handlers: emptySearchHandlers(),
   })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '없는말' } })
@@ -440,7 +413,7 @@ test('결과가 없으면 빈 문구와 「모든 앱에서 찾기 → 전체」
 test('현재 앱 탭 목록 끝에는 「다른 앱에서도 찾기 → 전체」가 있다', async () => {
   const { user } = renderScreen(<SearchTrigger />, {
     path: '/wiki',
-    handlers: [wikiHandler([wikiRow(7)]), ...emptyApis()],
+    handlers: [wikiHandler([wikiRow(7)]), ...emptySearchHandlers()],
   })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '배포' } })
@@ -453,7 +426,7 @@ test('현재 앱 탭 목록 끝에는 「다른 앱에서도 찾기 → 전체�
 test('노트 결과는 상위 노트까지 경로로 보이고 같은 제목을 구분한다', async () => {
   const { user } = renderScreen(<SearchTrigger />, {
     path: '/wiki',
-    handlers: [wikiHandler([wikiRow(1, '회의록', ['주간 회의록 12월 4주']), wikiRow(2, '회의록', [])]), ...emptyApis()],
+    handlers: [wikiHandler([wikiRow(1, '회의록', ['주간 회의록 12월 4주']), wikiRow(2, '회의록', [])]), ...emptySearchHandlers()],
   })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '회의' } })
@@ -472,7 +445,7 @@ test('snippet 의 HTML 은 태그를 벗겨 글자로만 그린다', async () =>
   }
   const { user } = renderScreen(<SearchTrigger />, {
     path: '/wiki',
-    handlers: [wikiHandler([row]), ...emptyApis()],
+    handlers: [wikiHandler([row]), ...emptySearchHandlers()],
   })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '배포' } })
@@ -484,7 +457,7 @@ test('snippet 의 HTML 은 태그를 벗겨 글자로만 그린다', async () =>
 test('Esc 는 팔레트를 닫고 기본 동작을 막아 AI 패널의 Esc 처리까지 가지 않게 한다', async () => {
   const { user } = renderScreen(<SearchTrigger />, {
     path: '/',
-    handlers: emptyApis(),
+    handlers: emptySearchHandlers(),
   })
   const input = await openPalette(user)
   // fireEvent 는 preventDefault 가 불렸으면 false.
@@ -494,7 +467,7 @@ test('Esc 는 팔레트를 닫고 기본 동작을 막아 AI 패널의 Esc 처�
 
 // WP-1354: 뒤로 가기로 닫는 히스토리 항목은 휴대폰 전체 화면(SearchPaletteHost)만 넣는다 — 데스크톱 트리거는 히스토리를 건드리지 않는다.
 test('데스크톱 팔레트는 열고 닫아도 히스토리 항목을 넣거나 되돌리지 않는다', async () => {
-  const { user, location } = renderScreen(<SearchTrigger />, { path: '/chat', handlers: emptyApis() })
+  const { user, location } = renderScreen(<SearchTrigger />, { path: '/chat', handlers: emptySearchHandlers() })
   const idx = () => (window.history.state as { idx?: number } | null)?.idx
   const before = idx()
   const input = await openPalette(user)
@@ -515,7 +488,7 @@ test('Shift+Enter 는 AI 에게 검색을 요청한다', async () => {
     <ChatSessionContext.Provider value={{ newSession, submitQuery } as never}>
       <SearchTrigger />
     </ChatSessionContext.Provider>,
-    { path: '/wiki', handlers: [wikiHandler([wikiRow(7)]), ...emptyApis()] },
+    { path: '/wiki', handlers: [wikiHandler([wikiRow(7)]), ...emptySearchHandlers()] },
   )
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '배포' } })
@@ -530,7 +503,7 @@ test('AI 가 전체 화면이면 이동 전에 옆 패널로 내린다', async (
   ai.value = { mode: 'fullscreen', open: vi.fn(), dismiss }
   const { user, location } = renderScreen(<SearchTrigger />, {
     path: '/wiki',
-    handlers: [wikiHandler([wikiRow(7)]), ...emptyApis()],
+    handlers: [wikiHandler([wikiRow(7)]), ...emptySearchHandlers()],
   })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '배포' } })
@@ -548,7 +521,7 @@ test('한 글자 검색어는 어느 앱에도 요청을 보내지 않는다', a
   }
   const { user } = renderScreen(<SearchTrigger />, {
     path: '/',
-    handlers: [http.get(`${API}/wiki/search`, count), ...emptyApis()],
+    handlers: [http.get(`${API}/wiki/search`, count), ...emptySearchHandlers()],
   })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '가' } })
@@ -561,7 +534,7 @@ test('한 글자 검색어는 어느 앱에도 요청을 보내지 않는다', a
 test('결과를 열면 검색어가 최근 검색에 저장된다', async () => {
   const { user } = renderScreen(<SearchTrigger />, {
     path: '/wiki',
-    handlers: [wikiHandler([wikiRow(7)]), ...emptyApis()],
+    handlers: [wikiHandler([wikiRow(7)]), ...emptySearchHandlers()],
   })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '배포' } })
@@ -573,7 +546,7 @@ test('결과를 열면 검색어가 최근 검색에 저장된다', async () => 
 test('keyCode 229(조합 직후 Safari) Enter 는 무시한다', async () => {
   const { user, location } = renderScreen(<SearchTrigger />, {
     path: '/wiki',
-    handlers: [wikiHandler([wikiRow(7)]), ...emptyApis()],
+    handlers: [wikiHandler([wikiRow(7)]), ...emptySearchHandlers()],
   })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '배포' } })
@@ -588,7 +561,7 @@ test('열린 채 트리거를 다시 눌러도 팔레트가 닫혔다 다시 열
     <div style={{ pointerEvents: 'auto' }}>
       <SearchTrigger />
     </div>,
-    { path: '/', handlers: emptyApis() },
+    { path: '/', handlers: emptySearchHandlers() },
   )
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '배포' } })
@@ -599,7 +572,7 @@ test('열린 채 트리거를 다시 눌러도 팔레트가 닫혔다 다시 열
 })
 
 test('열린 팔레트는 body 를 잠그지 않는다(non-modal — 열기 비용 회귀 방지, WP-2534)', async () => {
-  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: emptyApis() })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: emptySearchHandlers() })
   await openPalette(user)
   // modal 이면 Radix 가 body 에 pointer-events:none·스크롤 잠금 속성을 달아 문서 전체 스타일을 무효화한다 — 열기 INP 회귀.
   expect(document.body.style.pointerEvents).not.toBe('none')
@@ -611,7 +584,7 @@ test('포커스가 팔레트 밖으로 옮겨 가도 팔레트는 닫히지 않�
     <div style={{ pointerEvents: 'auto' }}>
       <SearchTrigger />
     </div>,
-    { path: '/', handlers: emptyApis() },
+    { path: '/', handlers: emptySearchHandlers() },
   )
   await openPalette(user)
   // Tab 은 FocusScope loop 로 팔레트 안에서 돌고, 페이지 영역은 inert 라 못 간다. 그래도 body 직속 상단 틀(트리거)로는 프로그램 포커스가 갈 수 있다 — 그때 Radix 의 「포커스 바깥」 닫기가 걸리면 안 된다.
@@ -632,7 +605,7 @@ test('열린 동안 페이지 영역은 inert 이고 닫으면 풀린다(포커�
       </div>
       <SearchTrigger />
     </>,
-    { path: '/', handlers: emptyApis() },
+    { path: '/', handlers: emptySearchHandlers() },
   )
   const main = screen.getByTestId('page-main') as HTMLElement
   expect(main.inert).not.toBe(true)
@@ -646,7 +619,7 @@ test('열린 동안 페이지 영역은 inert 이고 닫으면 풀린다(포커�
 })
 
 test('팔레트는 aria-modal 이고 딤 배경을 그린다', async () => {
-  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: emptyApis() })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: emptySearchHandlers() })
   await openPalette(user)
   // non-modal 이어도 보조기술에는 모달로 알리고(aria-modal), 배경은 직접 그린 딤 레이어(PaletteBackdrop)가 맡는다.
   expect(screen.getByRole('dialog')).toHaveAttribute('aria-modal', 'true')
@@ -654,7 +627,7 @@ test('팔레트는 aria-modal 이고 딤 배경을 그린다', async () => {
 })
 
 test('딤 배경을 누르면 팔레트가 닫히고 배경이 사라진다', async () => {
-  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: emptyApis() })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: emptySearchHandlers() })
   await openPalette(user)
   const overlay = document.querySelector('[data-slot="dialog-overlay"]') as HTMLElement
   // 딤 배경은 팔레트 바깥이라 pointerdown 이 「바깥 누름」으로 잡혀 닫힌다.
@@ -690,7 +663,7 @@ test('다음 쪽이 500 이면 자동으로 다시 부르지 않고 「다시 �
   })
   const { user } = renderScreen(<SearchTrigger />, {
     path: '/wiki',
-    handlers: [handler, ...emptyApis()],
+    handlers: [handler, ...emptySearchHandlers()],
   })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '배포' } })
@@ -719,7 +692,7 @@ test('한 글자 번호(7)는 이슈만 조회하고 다른 앱은 보내지 않
           hasMore: false,
         })
       }),
-      ...emptyApis(),
+      ...emptySearchHandlers(),
     ],
   })
   const input = await openPalette(user)
@@ -764,7 +737,7 @@ const calendarHandler = () =>
 test('캘린더 탭 — 다가오는/지난 소제목, 반복 아이콘, 캘린더 이름, 장소 둘째 줄 강조, 지난 일정은 흐리게', async () => {
   const { user } = renderScreen(<SearchTrigger />, {
     path: '/calendar',
-    handlers: [calendarHandler(), ...emptyApis()],
+    handlers: [calendarHandler(), ...emptySearchHandlers()],
   })
   const input = await openPalette(user)
   expect(screen.getByTestId('global-search-tab-calendar')).toHaveAttribute('aria-selected', 'true')
@@ -788,7 +761,7 @@ test('캘린더 탭 — 다가오는/지난 소제목, 반복 아이콘, 캘린�
 test('전체 탭 묶음 — 캘린더 3건은 소제목·캘린더 이름 없이 짧은 날짜만', async () => {
   const { user } = renderScreen(<SearchTrigger />, {
     path: '/',
-    handlers: [calendarHandler(), ...emptyApis()],
+    handlers: [calendarHandler(), ...emptySearchHandlers()],
   })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '주간' } })
@@ -840,7 +813,7 @@ const chatHandlers = () => [
 test('대화 탭 — 「채널·DM」 다음 「메시지」 소제목, 메시지 줄은 보낸 사람·강조된 본문·# 채널/상대 이름', async () => {
   const { user } = renderScreen(<SearchTrigger />, {
     path: '/chat',
-    handlers: [...chatHandlers(), ...emptyApis()],
+    handlers: [...chatHandlers(), ...emptySearchHandlers()],
   })
   const input = await openPalette(user)
   expect(screen.getByTestId('global-search-tab-chat')).toHaveAttribute('aria-selected', 'true')
@@ -860,7 +833,7 @@ test('대화 탭 — 「채널·DM」 다음 「메시지」 소제목, 메시�
 test('전체 탭 대화 묶음 — 이름 2건 + 메시지 1건, 소제목 없이', async () => {
   const { user } = renderScreen(<SearchTrigger />, {
     path: '/',
-    handlers: [...chatHandlers(), ...emptyApis()],
+    handlers: [...chatHandlers(), ...emptySearchHandlers()],
   })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '보고' } })
@@ -878,7 +851,7 @@ test('전체 탭 대화 묶음 — 이름 2건 + 메시지 1건, 소제목 없�
 test('전체 탭 대화 묶음 — 메시지만 2건이면 1건만 보이고 「대화에서 더 보기」가 뜬다', async () => {
   const { user } = renderScreen(<SearchTrigger />, {
     path: '/',
-    handlers: [chatHandlers()[1], ...emptyApis()],
+    handlers: [chatHandlers()[1], ...emptySearchHandlers()],
   })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '보고' } })
@@ -890,7 +863,7 @@ test('전체 탭 대화 묶음 — 메시지만 2건이면 1건만 보이고 「
 
 // WP-1753: 입력은 자동완성 목록을 가진 combobox 로 읽히고, controls 는 실제로 그려진 listbox 만 가리킨다.
 test('입력은 aria-autocomplete="list" 이고 결과가 보이면 aria-controls 가 결과 listbox 를 가리킨다', async () => {
-  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: [wikiHandler([wikiRow(1), wikiRow(2)]), ...emptyApis()] })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: [wikiHandler([wikiRow(1), wikiRow(2)]), ...emptySearchHandlers()] })
   const input = await openPalette(user)
   expect(input).toHaveAttribute('aria-autocomplete', 'list')
   fireEvent.change(input, { target: { value: '배포' } })
@@ -904,7 +877,7 @@ test('입력은 aria-autocomplete="list" 이고 결과가 보이면 aria-control
 
 // WP-1753: 건수는 보이는 결과와 같은 말을 sr-only status 로 알린다. status 는 탭 전환에도 같은 노드라 새 탭 건수가 읽힌다.
 test('결과가 자리 잡으면 건수를 status 로 알리고 Tab 으로 탭을 바꾸면 새 탭 건수를 알린다', async () => {
-  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: [wikiHandler([wikiRow(1), wikiRow(2)]), ...emptyApis()] })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: [wikiHandler([wikiRow(1), wikiRow(2)]), ...emptySearchHandlers()] })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '배포' } })
   const status = screen.getByTestId('global-search-status')
@@ -917,7 +890,7 @@ test('결과가 자리 잡으면 건수를 status 로 알리고 Tab 으로 탭�
 })
 
 test('결과가 없으면 status 가 보이는 빈 문구와 같은 말을 알리고 controls 를 걸지 않는다', async () => {
-  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: emptyApis() })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: emptySearchHandlers() })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '없는말' } })
   expect(await screen.findByTestId('global-search-empty')).toHaveTextContent('모든 앱에 「없는말」과 맞는 것이 없습니다')
@@ -926,7 +899,7 @@ test('결과가 없으면 status 가 보이는 빈 문구와 같은 말을 알�
 })
 
 test('입력 직후 디바운스 전에는 이전 결과 건수를 알리지 않는다', async () => {
-  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: [wikiHandler([wikiRow(1)]), ...emptyApis()] })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: [wikiHandler([wikiRow(1)]), ...emptySearchHandlers()] })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '배포' } })
   const status = screen.getByTestId('global-search-status')
@@ -937,7 +910,7 @@ test('입력 직후 디바운스 전에는 이전 결과 건수를 알리지 않
 
 // WP-1753: 검색어를 채워 연(WP-1356) 팔레트는 결과가 캐시에 있으면 첫 렌더부터 건수가 나올 수 있어, status 가 마운트된 채 채워지면 읽히지 않는다 — 첫 렌더는 빈 문구.
 test('캐시된 결과가 있는 검색어를 채워 다시 열면 status 는 처음엔 비어 있다가 마운트 뒤 건수를 알린다', async () => {
-  renderScreen(<SearchPaletteHost />, { path: '/', handlers: [wikiHandler([wikiRow(1)]), ...emptyApis()] })
+  renderScreen(<SearchPaletteHost />, { path: '/', handlers: [wikiHandler([wikiRow(1)]), ...emptySearchHandlers()] })
   // 처음 열어 결과를 받아 캐시를 데운다.
   act(() => openSearchPalette({ q: '배포' }))
   const first = await screen.findByTestId('global-search-status')
@@ -952,7 +925,7 @@ test('캐시된 결과가 있는 검색어를 채워 다시 열면 status 는 �
 })
 
 test('AI 를 쓸 수 없는 사용자에게는 「AI 대화」 탭이 없고 Tab 순환도 건너뛴다(WP-1898)', async () => {
-  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: emptyApis(), auth: NO_AI_AUTH })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: emptySearchHandlers(), auth: NO_AI_AUTH })
   const input = await openPalette(user)
   expect(screen.queryByTestId('global-search-tab-ai')).toBeNull()
   fireEvent.keyDown(input, { key: 'Tab' })
@@ -971,7 +944,7 @@ function aiConversationsProbe() {
       return HttpResponse.json({ items: [], hasMore: false })
     }),
     wikiHandler([wikiRow(7)]),
-    ...emptyApis(),
+    ...emptySearchHandlers(),
   ]
   return { aiCalls, handlers }
 }
@@ -1035,7 +1008,7 @@ const boardHandler = (count: number) =>
   )
 
 test('게시판 화면에서 열면 「게시판」 탭이 골라지고 결과를 누르면 그 글로 간다', async () => {
-  const { user, location } = renderScreen(<SearchTrigger />, { path: '/board', handlers: [boardHandler(1), ...emptyApis()] })
+  const { user, location } = renderScreen(<SearchTrigger />, { path: '/board', handlers: [boardHandler(1), ...emptySearchHandlers()] })
   const input = await openPalette(user)
   expect(screen.getByTestId('global-search-tab-board')).toHaveAttribute('aria-selected', 'true')
   fireEvent.change(input, { target: { value: '주차장' } })
@@ -1044,7 +1017,7 @@ test('게시판 화면에서 열면 「게시판」 탭이 골라지고 결과�
 })
 
 test('게시판 탭에 맞는 글이 없으면 게시판을 가리켜 알린다', async () => {
-  const { user } = renderScreen(<SearchTrigger />, { path: '/board', handlers: emptyApis() })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/board', handlers: emptySearchHandlers() })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '주차장' } })
   expect(await screen.findByTestId('global-search-empty')).toHaveTextContent('게시판에 「주차장」과 맞는 것이 없습니다')
@@ -1053,7 +1026,7 @@ test('게시판 탭에 맞는 글이 없으면 게시판을 가리켜 알린다'
 test('게시판 검색이 500 이면 게시판 묶음만 다시 시도이고 다른 묶음은 나온다', async () => {
   const { user } = renderScreen(<SearchTrigger />, {
     path: '/',
-    handlers: [http.get(`${API}/search/board-posts`, () => new HttpResponse(null, { status: 500 })), issueHandler(), ...emptyApis()],
+    handlers: [http.get(`${API}/search/board-posts`, () => new HttpResponse(null, { status: 500 })), issueHandler(), ...emptySearchHandlers()],
   })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '배포' } })
@@ -1063,7 +1036,7 @@ test('게시판 검색이 500 이면 게시판 묶음만 다시 시도이고 다
 })
 
 test('전체 탭 — 게시글 4건이면 3건과 「게시판에서 더 보기」', async () => {
-  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: [boardHandler(4), ...emptyApis()] })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: [boardHandler(4), ...emptySearchHandlers()] })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '주차장' } })
   await screen.findByTestId('global-search-hit-board:1')
@@ -1096,7 +1069,7 @@ function pagedWiki({ failFirstNext = false, hold }: { failFirstNext?: boolean; h
 test('종류 탭에서 끊긴 채 끝에 닿으면 알리고, 다시 연결되면 다음 쪽을 받는다(WP-3401)', async () => {
   const io = controlIntersection()
   const wiki = pagedWiki()
-  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki.handler, ...emptyApis()] })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki.handler, ...emptySearchHandlers()] })
   fireEvent.change(await openPalette(user), { target: { value: '배포' } })
   await screen.findByTestId('global-search-hit-wiki:20')
 
@@ -1115,7 +1088,7 @@ test('종류 탭에서 끊긴 채 끝에 닿으면 알리고, 다시 연결되�
 test('종류 탭의 다음 쪽 다시 시도를 끊긴 채 누르면 같은 버튼이 남고 끊김을 알린다(WP-3401)', async () => {
   const io = controlIntersection()
   const wiki = pagedWiki({ failFirstNext: true })
-  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki.handler, ...emptyApis()] })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki.handler, ...emptySearchHandlers()] })
   fireEvent.change(await openPalette(user), { target: { value: '배포' } })
   await screen.findByTestId('global-search-hit-wiki:20')
   await reachEnd(io, 'global-search-scroll')
@@ -1145,7 +1118,7 @@ test('종류 탭의 첫 쪽 다시 시도를 끊긴 채 누르면 같은 버튼�
     calls++
     return calls === 1 ? new HttpResponse(null, { status: 500 }) : HttpResponse.json([wikiRow(1)])
   })
-  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki, ...emptyApis()] })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki, ...emptySearchHandlers()] })
   fireEvent.change(await openPalette(user), { target: { value: '배포' } })
   const retry = within(await screen.findByTestId('global-search-error')).getByRole('button', { name: '다시 시도' })
 
@@ -1167,7 +1140,7 @@ test('종류 탭의 첫 쪽 다시 시도를 끊긴 채 누르면 같은 버튼�
 
 test('끊긴 채 종류 탭에서 검색하면 없다고 말하지 않고 끊김을 알린다(WP-3401)', async () => {
   const wiki = pagedWiki()
-  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki.handler, ...emptyApis()] })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki.handler, ...emptySearchHandlers()] })
   const input = await openPalette(user)
   goOffline()
   fireEvent.change(input, { target: { value: '배포' } })
@@ -1185,7 +1158,7 @@ test('받은 결과를 다시 받다 실패한 뒤 끊긴 채 다시 시도해�
     calls++
     return calls === 2 ? new HttpResponse(null, { status: 500 }) : HttpResponse.json([wikiRow(1)])
   })
-  const { user, queryClient } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki, ...emptyApis()] })
+  const { user, queryClient } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki, ...emptySearchHandlers()] })
   fireEvent.change(await openPalette(user), { target: { value: '배포' } })
   await screen.findByTestId('global-search-hit-wiki:1')
   await act(() => queryClient.invalidateQueries({ queryKey: ['global-search', 'wiki'] }))
@@ -1213,7 +1186,7 @@ test('끊긴 채 끝에 닿은 뒤 다음 쪽이 있는 다른 탭으로 옮기�
       hasMore: true,
     }),
   )
-  const { user, queryClient } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki.handler, drive, ...emptyApis()] })
+  const { user, queryClient } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki.handler, drive, ...emptySearchHandlers()] })
   fireEvent.change(await openPalette(user), { target: { value: '배포' } })
   await screen.findByTestId('global-search-hit-wiki:20')
   await user.click(screen.getByTestId('global-search-tab-drive'))
@@ -1236,7 +1209,7 @@ test('다음 쪽 실패 뒤 끊긴 채 ↓ 를 누르면 끊김을 알리고, �
   const io = controlIntersection()
   const { promise, release } = gate()
   const wiki = pagedWiki({ failFirstNext: true, hold: promise })
-  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki.handler, ...emptyApis()] })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki.handler, ...emptySearchHandlers()] })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '배포' } })
   await screen.findByTestId('global-search-hit-wiki:20')
@@ -1276,7 +1249,7 @@ test('종류 탭 끝 감시가 잇달아 불려도 받는 중인 다음 쪽 요�
   })
   const { promise, release } = gate()
   const wiki = pagedWiki({ hold: promise })
-  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki.handler, ...emptyApis()] })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki.handler, ...emptySearchHandlers()] })
   fireEvent.change(await openPalette(user), { target: { value: '배포' } })
   await screen.findByTestId('global-search-hit-wiki:20')
 
@@ -1336,7 +1309,7 @@ test('낡은 탭으로 돌아와 다시 받는 중에 끝에 닿아도, 다시 �
     next += 1
     return HttpResponse.json([wikiRow(21)])
   })
-  const { user, queryClient } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki, ...emptyApis()] })
+  const { user, queryClient } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki, ...emptySearchHandlers()] })
   fireEvent.change(await openPalette(user), { target: { value: '배포' } })
   await screen.findByTestId('global-search-hit-wiki:20')
   await user.click(screen.getByTestId('global-search-tab-drive'))
@@ -1378,7 +1351,7 @@ async function expectRetryKept(testId: string, retry: HTMLElement) {
 }
 
 test('끊긴 채 「전체」 탭에서 찾으면 묶음마다 끊김을 알리고 「맞는 것이 없습니다」라고 읽지 않는다(WP-3473)', async () => {
-  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: [wikiHandler([wikiRow(1)]), ...emptyApis()] })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: [wikiHandler([wikiRow(1)]), ...emptySearchHandlers()] })
   const input = await openPalette(user)
   goOffline()
   fireEvent.change(input, { target: { value: '배포' } })
@@ -1399,7 +1372,7 @@ test('끊긴 채 「전체」 탭에서 찾으면 묶음마다 끊김을 알리�
 
 test('실패한 묶음을 끊긴 채 다시 시도해도 같은 단추와 초점이 남고, 받으면 초점이 검색 입력칸으로 간다(WP-3473)', async () => {
   const wiki = failThenHeldWiki()
-  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: [wiki.handler, ...emptyApis()] })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: [wiki.handler, ...emptySearchHandlers()] })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '배포' } })
   await screen.findByTestId('global-search-retry-wiki')
@@ -1428,7 +1401,7 @@ test('실패한 묶음을 끊긴 채 다시 시도해도 같은 단추와 초점
 
 test('일부 묶음만 멈추면 받은 결과와 끊김을 함께 알린다(WP-3473)', async () => {
   const wiki = failThenHeldWiki()
-  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: [issueHandler(), wiki.handler, ...emptyApis()] })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/', handlers: [issueHandler(), wiki.handler, ...emptySearchHandlers()] })
   fireEvent.change(await openPalette(user), { target: { value: '배포' } })
   await screen.findByTestId('global-search-retry-wiki')
   await screen.findByTestId('global-search-hit-issues:issue:1')
@@ -1443,7 +1416,7 @@ test('일부 묶음만 멈추면 받은 결과와 끊김을 함께 알린다(WP-
 
 test('종류 탭의 첫 결과를 실패 뒤 다시 받는 동안 같은 단추와 초점이 남고, 받으면 초점이 검색 입력칸으로 간다(WP-3473)', async () => {
   const wiki = failThenHeldWiki()
-  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki.handler, ...emptyApis()] })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki.handler, ...emptySearchHandlers()] })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '배포' } })
   await screen.findByTestId('global-search-error')
@@ -1464,7 +1437,7 @@ test('종류 탭의 첫 결과를 끊겼다 다시 받는 동안 같은 단추�
     await promise
     return HttpResponse.json([wikiRow(1)])
   })
-  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki, ...emptyApis()] })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki, ...emptySearchHandlers()] })
   const input = await openPalette(user)
   goOffline()
   fireEvent.change(input, { target: { value: '배포' } })
@@ -1498,7 +1471,7 @@ test('종류 탭의 다음 쪽을 다시 받는 동안 단추를 잠그고, 받�
     await promise
     return HttpResponse.json([wikiRow(21)])
   })
-  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki, ...emptyApis()] })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki, ...emptySearchHandlers()] })
   const input = await openPalette(user)
   fireEvent.change(input, { target: { value: '배포' } })
   await screen.findByTestId('global-search-hit-wiki:20')
@@ -1519,7 +1492,7 @@ test('종류 탭의 다음 쪽을 다시 받는 동안 단추를 잠그고, 받�
 
 test('받는 동안 다른 곳으로 옮긴 초점은 빼앗지 않는다(WP-3473)', async () => {
   const wiki = failThenHeldWiki()
-  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki.handler, ...emptyApis()] })
+  const { user } = renderScreen(<SearchTrigger />, { path: '/wiki', handlers: [wiki.handler, ...emptySearchHandlers()] })
   fireEvent.change(await openPalette(user), { target: { value: '배포' } })
   await screen.findByTestId('global-search-error')
   const retry = retryButton('global-search-error')

@@ -1,6 +1,6 @@
 // 포털 AI 칩과 페이지 헤더가 하나의 밀도 상태를 공유한다. 헤더 ref 등록으로 라우트 교체도 추적한다.
 // 마지막 단계(docked, WP-1611)에서도 떠 있는 틀은 숨긴 채(visibility) 마운트돼 있어 같은 측정으로 복귀 시점을 판정한다.
-import { createContext, type ReactNode, useContext, useEffect, useState } from 'react'
+import { createContext, type Dispatch, type ReactNode, type SetStateAction, useContext, useEffect, useLayoutEffect, useState } from 'react'
 
 import { TOP_CENTER_FRAME_SELECTOR } from '@/components/ai/aiPanelSurface'
 
@@ -20,11 +20,15 @@ const affectsDensity = (record: MutationRecord) =>
 const DensityContext = createContext(expanded)
 const HeaderContext = createContext<HTMLElement | null>(null)
 const RegisterContext = createContext<(header: HTMLElement | null) => void>(() => {})
+/** 상단 가운데 단추를 떠 있게 붙든 창의 수와, 그 수를 바꾸는 함수(WP-3640). */
+const FloatingCountContext = createContext(0)
+const SetFloatingCountContext = createContext<Dispatch<SetStateAction<number>>>(() => {})
 
 /** 공통 조상에서 헤더를 등록받아 문서 전체 subtree 관찰 없이 밀도를 계산한다. */
 export function HeaderDensityProvider({ children }: { children: ReactNode }) {
   const [header, setHeader] = useState<HTMLElement | null>(null)
   const [state, setState] = useState(expanded)
+  const [floatingCount, setFloatingCount] = useState(0)
 
   useEffect(() => {
     let current = expanded
@@ -217,7 +221,11 @@ export function HeaderDensityProvider({ children }: { children: ReactNode }) {
 
   return <RegisterContext.Provider value={setHeader}>
     <HeaderContext.Provider value={header}>
-      <DensityContext.Provider value={state}>{children}</DensityContext.Provider>
+      <SetFloatingCountContext.Provider value={setFloatingCount}>
+        <FloatingCountContext.Provider value={floatingCount}>
+          <DensityContext.Provider value={state}>{children}</DensityContext.Provider>
+        </FloatingCountContext.Provider>
+      </SetFloatingCountContext.Provider>
     </HeaderContext.Provider>
   </RegisterContext.Provider>
 }
@@ -231,3 +239,19 @@ export function useHeaderDensityHeader() { return useContext(RegisterContext) }
 /** 액션 폭 관찰도 현재 헤더 안에만 한정한다. */
 // eslint-disable-next-line react-refresh/only-export-components
 export function useActiveDensityHeader() { return useContext(HeaderContext) }
+/** 상단 가운데 단추를 헤더에 넣지 않고 띄워 둘지 — 붙든 창이 하나라도 있으면 참(TopCenterSlot 이 읽는다). */
+// eslint-disable-next-line react-refresh/only-export-components
+export function useTopCenterFloating() { return useContext(FloatingCountContext) > 0 }
+/**
+ * active 인 동안 검색·「?」를 헤더로 넣지 않고 떠 있게 둔다(WP-3640) — 페이지 헤더는 창의 흐린 막 아래라, 넣으면 누를 수 없다.
+ * 밀도 단계는 그대로 재므로 창이 닫히면 곧바로 제 단계로 돌아간다. 화면에 그리기 전에 옮기려 layout effect 다.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function useKeepTopCenterFloating(active: boolean) {
+  const setCount = useContext(SetFloatingCountContext)
+  useLayoutEffect(() => {
+    if (!active) return
+    setCount((n) => n + 1)
+    return () => setCount((n) => n - 1)
+  }, [active, setCount])
+}

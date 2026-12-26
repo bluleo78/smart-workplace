@@ -12,9 +12,12 @@ let pageHeader: HTMLElement | null = null
 let circle = false
 /** 헤더 넣기 단계 — TopCenterSlot 테스트가 켠다. */
 let docked = false
+/** 새 이슈 창이 단추를 띄워 두는 중인지(useTopCenterFloating). */
+let floating = false
 vi.mock('./HeaderDensityContext', () => ({
   useActiveDensityHeader: () => pageHeader,
   useHeaderDensity: () => ({ folded: false, circle, docked }),
+  useTopCenterFloating: () => floating,
 }))
 
 /** 틀과 훅을 거는 작은 테스트 컴포넌트. */
@@ -194,6 +197,7 @@ describe('TopCenterSlot 헤더 넣기 때의 포커스(WP-3507)', () => {
     mounted.splice(0).forEach((el) => el.remove())
     pageHeader = null
     docked = false
+    floating = false
     vi.unstubAllGlobals()
   })
 
@@ -226,6 +230,17 @@ describe('TopCenterSlot 헤더 넣기 때의 포커스(WP-3507)', () => {
     const { button, toDocked } = setup()
     toDocked()
     expect(document.activeElement).toBe(button)
+  })
+
+  it('띄워 두는 창이 열려 있으면 헤더 넣기 단계여도 떠 있는 틀에 둔다(WP-3640)', () => {
+    floating = true
+    const { button, toDocked } = setup()
+    toDocked()
+    expect(pageHeader!.contains(button)).toBe(false)
+    expect(document.querySelector('[data-ai-chip]')).not.toHaveAttribute('inert')
+    floating = false
+    toDocked()
+    expect(pageHeader!.contains(button)).toBe(true)
   })
 
   it('옮긴 단추가 포커스를 못 받으면(헤더 inert) 미리 보기가 받는다', () => {

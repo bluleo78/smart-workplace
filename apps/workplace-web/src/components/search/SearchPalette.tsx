@@ -124,6 +124,11 @@ export function SearchPalette({ open, onOpenChange, session, afterClose }: Props
       <DialogContent
         data-testid="global-search"
         showCloseButton={false}
+        // 새 이슈 창처럼 검색 중에도 남는 창이 팔레트 안 누름을 알아보는 표식(lib/searchDismiss, WP-3640).
+        data-search-palette
+        // 아래 모달 창(Dialog RemoveScroll)의 스크롤 잠금 리스너가 결과의 휠·터치 이동을 막지 않게 여기서 전파를 끊는다(WP-3640, WP-1380 과 같은 방식).
+        onWheel={(e) => e.stopPropagation()}
+        onTouchMove={(e) => e.stopPropagation()}
         // non-modal 은 Dialog 가 aria-modal 을 달지 않는다 — 호출부에서 직접 모달로 알린다.
         aria-modal="true"
         // 포커스가 바깥으로 옮겨 가도(트리거·딤 배경 등) 「바깥 상호작용」으로 닫지 않는다 — 포커스 트랩이 없는 대신 입력 포커스를 지킨다.
@@ -152,7 +157,10 @@ function PaletteBackdrop({ open }: { open: boolean }) {
         data-slot="dialog-overlay"
         data-state={open ? 'open' : 'closed'}
         aria-hidden
-        className="data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 z-50 bg-black/50"
+        // 딤 누름도 아래 창에는 팔레트에서 온 누름이다(WP-3640). pointer-events-auto — 아래 창이 모달이면 body 의
+        // pointer-events:none 을 물려받아 누름이 딤을 지나 아래 창으로 빠진다.
+        data-search-palette
+        className="pointer-events-auto data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 z-50 bg-black/50"
       />
     </DialogPortal>
   )
