@@ -13,10 +13,12 @@ import { http, HttpResponse } from 'msw'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { setAccessToken } from '@/api/client'
+import { HeaderDensityProvider } from '@/components/layout/HeaderDensityContext'
 import { useEventStream } from '@/hooks/useEventStream'
 import { CalendarPage } from '@/pages/calendar/CalendarPage'
 import { currentScreenContext, withScreenContextProbe } from '@/test/kits/ai/ScreenContextProbe'
 import { dueIssue, fixClock, renderCalendar } from '@/test/kits/calendar/calendarPageKit'
+import { stubHeaderResize } from '@/test/kits/calendar/headerResize'
 import { controllableEvents, resourceChangedFrame } from '@/test/kits/projects/issueDetailEvents'
 
 import { calendar, calendarEvent, recurringCalendarEvent } from '../../../e2e/factories/calendar.factory'
@@ -82,6 +84,64 @@ describe('헤더·보기·표기', () => {
     expect(screen.getByTestId('calendar-next')).toHaveAccessibleName('다음 날')
     expect(screen.getByTestId('calendar-view-day-btn')).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByTestId('calendar-view-month-btn')).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  // WP-3582 — 좁은 머리 줄에서는 보기 단추가 선택 상자로 접힌다. 고른 보기는 단추와 같은 길로 본문에 나오고 저장된다.
+  test('좁은 머리 줄의 선택 상자로 고른 보기가 본문에 나오고 다시 열어도 남는다 (WP-3582)', async () => {
+    const resize = stubHeaderResize()
+    // 머리 줄 요소는 앱 셸의 HeaderDensityProvider 에 등록된다 — 폭을 재는 이 테스트에서만 감싼다.
+    const page = () => (
+      <HeaderDensityProvider>
+        <CalendarPage />
+      </HeaderDensityProvider>
+    )
+    const first = await renderCalendar({}, {}, page())
+    resize(528)
+    await first.user.click(screen.getByRole('combobox', { name: '보기 전환' }))
+    await first.user.click(screen.getByRole('option', { name: '주' }))
+    expect(await screen.findByTestId('calendar-view-week')).toBeInTheDocument()
+    first.unmount()
+
+    await renderCalendar({}, {}, page())
+    expect(await screen.findByTestId('calendar-view-week')).toBeInTheDocument()
+    resize(528)
+    expect(screen.getByRole('combobox', { name: '보기 전환' })).toHaveTextContent('주')
+  })
+
+  // WP-3582 — 옆 패널이 여닫혀 배치가 바뀌어도(단추 ↔ 선택 상자) 보던 보기와 기간이 남고, 아래 줄의 이동 단추도 같은 일을 한다.
+  test('머리 줄이 좁아졌다 넓어져도 보기와 기간이 그대로고, 아래 줄에서도 기간을 옮긴다 (WP-3582)', async () => {
+    const resize = stubHeaderResize()
+    const { user } = await renderCalendar(
+      {},
+      {},
+      <HeaderDensityProvider>
+        <CalendarPage />
+      </HeaderDensityProvider>,
+    )
+    const title = () => within(screen.getByTestId('page-header')).getByRole('heading', { level: 1 })
+    expect(title()).toHaveTextContent('2026년 6월')
+    await user.click(screen.getByTestId('calendar-view-week-btn'))
+    // 제목은 연월뿐이라, 오늘로 되돌아가는 회귀가 드러나도록 달이 바뀔 때까지 옮긴다.
+    for (let i = 0; i < 4; i++) await user.click(screen.getByTestId('calendar-next'))
+    expect(title()).toHaveTextContent('2026년 7월')
+
+    resize(528)
+    expect(screen.getByTestId('calendar-header-view-select')).toHaveTextContent('주')
+    expect(title()).toHaveTextContent('2026년 7월')
+
+    resize(368)
+    const toolbar = within(screen.getByTestId('calendar-header-toolbar'))
+    await user.click(toolbar.getByTestId('calendar-today'))
+    expect(title()).toHaveTextContent('2026년 6월')
+    for (let i = 0; i < 4; i++) await user.click(toolbar.getByTestId('calendar-next'))
+    expect(title()).toHaveTextContent('2026년 7월')
+    for (let i = 0; i < 4; i++) await user.click(toolbar.getByTestId('calendar-prev'))
+    expect(title()).toHaveTextContent('2026년 6월')
+
+    resize(700)
+    expect(screen.getByTestId('calendar-view-week-btn')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByTestId('calendar-header-toolbar')).toBeNull()
+    expect(title()).toHaveTextContent('2026년 6월')
   })
 
   // WP-1909 — 캘린더 안 시각은 24시간 HH:mm 하나로. 일 보기 축·칩, 목록 행에 「오전/오후」·한 자리 시가 없다.

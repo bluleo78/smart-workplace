@@ -3,7 +3,7 @@ import { PanelLeftOpen } from 'lucide-react'
 import { type ReactNode, useContext, useLayoutEffect, useRef } from 'react'
 
 import { SidebarButton } from './SidebarButton'
-import { SidebarContext, type SidebarState } from './sidebarContext'
+import { SidebarContext, type SidebarState, useSidebarOpenerShown } from './sidebarContext'
 
 /** 여는 버튼 본체 — 떠 있는 동안 자신을 등록한다. 잠깐 연 동안에도 메뉴 뒤에 남아 닫힐 때 초점을 받는다. */
 export function OpenButton({ sidebar, fallback = false }: { sidebar: SidebarState; fallback?: boolean }) {
@@ -34,7 +34,8 @@ export function OpenButton({ sidebar, fallback = false }: { sidebar: SidebarStat
 /** 본문 헤더의 여는 버튼 — 메뉴가 고정돼 있거나, 모바일·메일 크게 보기·SidebarOpenerScope 안이면 없다. */
 export function SidebarOpenButton() {
   const sidebar = useContext(SidebarContext)
-  return sidebar && sidebar.mode !== 'pinned' ? <OpenButton sidebar={sidebar} /> : null
+  const shown = useSidebarOpenerShown()
+  return sidebar && shown ? <OpenButton sidebar={sidebar} /> : null
 }
 
 /** 한 화면에 헤더가 둘일 때 안쪽 헤더(프로젝트 노트 탭·파일 서랍)가 여는 버튼을 또 그리지 않게 문맥을 끊는다. */
