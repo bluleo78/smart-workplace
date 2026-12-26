@@ -780,7 +780,7 @@ export function ContactsPage() {
       reserveFirstRow()
     } else searchBox?.focus()
   }
-  // 범위 칩 ×·「전체에서 찾기」(WP-3669) — 누른 단추가 그룹 범위와 함께 사라져 초점이 body 로 떨어지므로 「검색어 지우기」와 같이 먼저 옮긴다.
+  // 범위 칩 ×·「전체에서 찾기」·없는 그룹(404) 안내의 「전체 연락처 보기」(WP-3669) — 누른 단추가 그룹 범위와 함께 사라져 초점이 body 로 떨어지므로 「검색어 지우기」와 같이 먼저 옮긴다.
   // 검색어는 남긴다 — debounce 중인 입력까지 바로 q 로 써서, 뒤늦은 쓰기는 같은 값이라 버려진다.
   const searchAllFromGroup = (): void => {
     const typed = document.querySelector<HTMLInputElement>('[data-testid="contact-search"]')?.value
@@ -999,7 +999,7 @@ export function ContactsPage() {
                   search={search}
                   onSearchAll={searchAllFromGroup}
                   // WP-1937 — 삭제된 그룹 주소(404) 안내의 「전체 연락처 보기」: 그룹 범위를 풀어 통합 목록으로 돌아간다.
-                  onLeaveGroup={() => leaveGroup()}
+                  onLeaveGroup={searchAllFromGroup}
                 />
               ) : failedWithoutData(contactsQuery) ? (
                 // 실패 먼저 — 다시 시도하면 status 가 pending 으로 돌아가 안내·초점을 잃는다(WP-881·WP-1820, lib/queryFailure).
