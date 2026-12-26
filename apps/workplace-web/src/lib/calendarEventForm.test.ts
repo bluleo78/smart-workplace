@@ -553,6 +553,13 @@ describe('시작을 옮길 때 길이 지키기 (WP-3688)', () => {
       expect(rangeLengthMs(s, e)).toBeNull()
   })
 
+  // 연도를 「26」까지만 넣은 값(0026년)과 온전한 연도의 간격은 사람이 고른 길이가 아니다.
+  it('한쪽만 앱이 받는 날짜 범위 밖이면 null, 둘 다 밖이면 그 차이를 센다', () => {
+    expect(rangeLengthMs('0026-12-28T01:00', '2026-12-28T02:00')).toBeNull()
+    expect(rangeLengthMs('1899-12-31T23:00', '1900-01-01T01:00')).toBeNull()
+    expect(rangeLengthMs('0026-12-28T01:00', '0026-12-28T02:00')).toBe(HOUR)
+  })
+
   it('시작에 길이를 더한 폼 값을 만든다', () => {
     expect(shiftByLength('2026-12-22T01:00', HOUR)).toBe('2026-12-22T02:00')
     expect(shiftByLength('2026-12-31T23:30', HOUR)).toBe('2027-01-01T00:30')
