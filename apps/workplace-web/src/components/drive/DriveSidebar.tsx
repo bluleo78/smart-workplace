@@ -393,11 +393,12 @@ export function DriveSidebar() {
               const hasMenu = hasDriveSpaceMembers(s)
               return (
                 <div key={s.id} className="group/space relative flex items-center">
-                  {/* 메뉴가 있는 행은 ⋯ 자리를 비운다 — 터치 기기(pointer: coarse)는 ⋯ 가 상시 44px 라 더 넓게(WP-237). */}
+                  {/* 메뉴가 있는 행은 ⋯ 자리를 비운다 — 터치 기기(pointer: coarse)는 ⋯ 가 상시 44px 라 더 넓게(WP-237).
+                      min-w-0 이 없으면 띄어쓰기 없는 긴 이름의 폭까지 링크가 넓어져 이름이 잘리고 ⋯ 와 겹친다(WP-3645). */}
                   <NavLink
                     to={`/drive/spaces/${s.id}`}
                     className={({ isActive }) =>
-                      cn(sidebarLinkClass({ isActive }), 'flex-1 pr-7', hasMenu && 'pointer-coarse:pr-12')
+                      cn(sidebarLinkClass({ isActive }), 'min-w-0 flex-1 pr-7', hasMenu && 'pointer-coarse:pr-12')
                     }
                   >
                     {/* 공간 아이콘(WP-3313) — 종류와 무관하게 드라이브 모양(채팅 링크 카드·노트 링크 칩과 같음). 첨부 모아보기(Paperclip)와 함께 모든 행이 아이콘을 갖는다(WP-143). */}
