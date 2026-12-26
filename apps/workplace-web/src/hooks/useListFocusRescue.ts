@@ -16,7 +16,7 @@ const DEFAULT_ROW_SELECTOR = '[data-message-id]';
  * 포커스가 목록 밖 이 오버레이들로 옮겨 가도 기억을 지우지 않는다 — 삭제 확인창·작업 시트·메뉴·실행 취소 토스트를 거쳐 다시 돌아오거나,
  * 그 사이 행이 지워진다.
  */
-const TRANSIENT_OVERLAY_SELECTOR =
+export const TRANSIENT_OVERLAY_SELECTOR =
   '[role="dialog"], [role="alertdialog"], [data-radix-popper-content-wrapper], [data-sonner-toaster]';
 
 /** 마지막에 포커스된 요소와 그 행, 행의 순번, 그때의 행 목록. */
