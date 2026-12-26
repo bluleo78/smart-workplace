@@ -54,16 +54,20 @@ describe('WidgetSettingsPopover', () => {
   ]
   const viewHandler = http.get('/api/v1/me/saved-views/accessible', () => HttpResponse.json(views))
 
-  function renderIssueList(params: Record<string, unknown>, label: string | null = null, handler = viewHandler, mobile = false) {
-    const catalogDef = allCatalogWidgets().find((w) => w.type === 'issue_list')!
+  function renderSettings(type: string, params: Record<string, unknown>, { label = null as string | null, handler = viewHandler, mobile = false } = {}) {
+    const catalogDef = allCatalogWidgets().find((w) => w.type === type)!
     const onApply = vi.fn()
     const view = renderScreen(
-      <WidgetSettingsPopover catalogDef={catalogDef} cfg={{ id: 'w1', type: 'issue_list', count: 0, hidden: false, params, label }} onApply={onApply} mobile={mobile}>
+      <WidgetSettingsPopover catalogDef={catalogDef} cfg={{ id: 'w1', type, count: 0, hidden: false, params, label }} onApply={onApply} mobile={mobile}>
         <button type="button">설정 열기</button>
       </WidgetSettingsPopover>,
       { handlers: [handler] },
     )
     return { onApply, user: view.user }
+  }
+
+  function renderIssueList(params: Record<string, unknown>, label: string | null = null, handler = viewHandler, mobile = false) {
+    return renderSettings('issue_list', params, { label, handler, mobile })
   }
 
   it('저장한 뷰 선택지에 없음·모든 이슈 뷰·프로젝트 뷰가 보인다', async () => {
@@ -278,6 +282,60 @@ describe('WidgetSettingsPopover', () => {
     await screen.findByTestId('widget-settings-field-savedViewId')
     await user.click(screen.getByTestId('widget-settings-apply'))
     expect(onApply).toHaveBeenCalledTimes(1)
+  })
+
+  // ── 빈 값 선택지(WP-3727) ──
+  // 활동 피드의 「전체」는 값이 빈 문자열이라, 그대로 Radix Select 에 넘기면 설정 창이 열리지 않는다.
+  it.each([['팝오버', false], ['모바일 시트', true]])('활동 피드 설정이 %s로 열리고 「AI만」을 고르면 조건에 담긴다', async (_name, mobile) => {
+    const { user, onApply } = renderSettings('activity', {}, { mobile })
+    await user.click(screen.getByRole('button', { name: '설정 열기' }))
+    const field = await screen.findByTestId('widget-settings-field-actorKind')
+    expect(field).toHaveTextContent('전체')
+    await user.click(field)
+    await user.click(await screen.findByRole('option', { name: 'AI만' }))
+    await user.click(screen.getByTestId('widget-settings-apply'))
+    expect(onApply.mock.calls[0][0].params).toEqual({ actorKind: 'AGENT' })
+  })
+
+  it('「전체」로 되돌리면 조건에서 작성자가 빠진다', async () => {
+    const { user, onApply } = renderSettings('activity', { actorKind: 'AGENT' })
+    await user.click(screen.getByRole('button', { name: '설정 열기' }))
+    const field = await screen.findByTestId('widget-settings-field-actorKind')
+    expect(field).toHaveTextContent('AI만')
+    await user.click(field)
+    await user.click(await screen.findByRole('option', { name: '전체' }))
+    expect(field).toHaveTextContent('전체')
+    await user.click(screen.getByTestId('widget-settings-apply'))
+    expect(onApply.mock.calls[0][0].params).toEqual({})
+  })
+
+  it.each([['없는', {}], ['빈 문자열인', { actorKind: '' }]])('저장된 값이 %s 작성자는 「전체」로 보이고, 바꾼 것 없이 적용하면 조건이 그대로다', async (_name, params) => {
+    const { user, onApply } = renderSettings('activity', params)
+    await user.click(screen.getByRole('button', { name: '설정 열기' }))
+    expect(await screen.findByTestId('widget-settings-field-actorKind')).toHaveTextContent('전체')
+    // 저장된 값이 그대로 나가야 되돌리기 단계가 남지 않는다(WP-1762).
+    await user.click(screen.getByTestId('widget-settings-apply'))
+    expect(onApply.mock.calls[0][0].params).toEqual(params)
+  })
+
+  it('저장한 뷰가 빈 문자열로 저장돼 있어도 설정이 열리고 「없음」으로 보인다', async () => {
+    const { user } = renderIssueList({ assignee: 'me', savedViewId: '' })
+    await user.click(screen.getByRole('button', { name: '설정 열기' }))
+    await waitFor(() => expect(screen.getByTestId('widget-settings-field-savedViewId')).toHaveTextContent('없음 — 내 이슈'))
+  })
+
+  // 닫힌 목록의 항목도 함께 그려지므로, 빈 값을 그대로 넘기는 선택 칸이 하나라도 있으면 여기서 걸린다.
+  it.each(allCatalogWidgets().map((w) => [w.type, w] as const))('%s 설정 창이 오류 없이 열린다', async (type, def) => {
+    const { user } = renderSettings(type, def.defaultParams)
+    await user.click(screen.getByRole('button', { name: '설정 열기' }))
+    expect(await screen.findByRole('dialog', { name: '위젯 설정' })).toBeInTheDocument()
+  })
+
+  it('빈 값 선택지는 기본값이 없는 칸에만 둔다 — 지운 키는 다시 열 때 기본값으로 채워져 「전체」가 남지 않는다', () => {
+    const wrong = allCatalogWidgets().flatMap((w) =>
+      w.fields.filter((f) => f.kind === 'select' && f.options.some((o) => o.value === '') && f.key in w.defaultParams).map((f) => `${w.type}.${f.key}`),
+    )
+    expect(wrong).toEqual([])
   })
 
   it('normalizeAllowedCsv — 정규화·중복 제거·빈 값 통과·잘못된 값 수집', () => {

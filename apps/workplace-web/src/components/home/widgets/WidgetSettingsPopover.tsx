@@ -30,8 +30,11 @@ import { normalizeAllowedCsv } from './normalizeAllowedCsv'
 /** 위젯 표시 이름 최대 길이 — 서버 DashboardService.MAX_LABEL_LENGTH 와 맞춘다(WP-519). */
 const WIDGET_LABEL_MAX_LENGTH = 40
 
-/** 저장한 뷰 선택지에서 「뷰 없음」을 나타내는 값 — Radix Select 는 빈 문자열 항목을 허용하지 않아 자리표시 값을 쓴다. */
-const NO_VIEW = '__none__'
+/**
+ * 빈 값 선택지(저장한 뷰의 「없음」, select 칸의 「전체」)를 화면에서만 나타내는 값 — Radix Select 는 빈 문자열 항목을 허용하지 않는다.
+ * params 에는 담지 않고, 이 값을 고르면 그 키를 지운다. 지운 키는 다시 열 때 defaultParams 로 채워지므로, 기본값이 있는 칸에는 빈 값 선택지를 두지 않는다.
+ */
+const EMPTY_OPTION = '__none__'
 
 /** 저장한 뷰 선택지 한 줄 — 「뷰 이름 · 프로젝트 이름」, 프로젝트가 없는(모든 이슈) 뷰는 「모든 이슈」. */
 function savedViewOptionLabel(v: AccessibleSavedView): string {
@@ -105,6 +108,16 @@ export function WidgetSettingsPopover({
   const findView = (id: unknown) => savedViews?.find((v) => String(v.id) === String(id))
   const viewLabel = (v: AccessibleSavedView) => v.name.slice(0, WIDGET_LABEL_MAX_LENGTH)
 
+  // 선택지 하나를 고른다 — 빈 값 선택지(「없음」·「전체」)는 키를 지워 params 에 빈 값도 자리표시 값도 남지 않게 한다.
+  function chooseOption(key: string, v: string, parse: (v: string) => unknown = String) {
+    setValues((prev) => {
+      const next = { ...prev }
+      if (v === EMPTY_OPTION) delete next[key]
+      else next[key] = parse(v)
+      return next
+    })
+  }
+
   // 저장한 뷰 선택 변경 — 표시 이름이 앞서 고른 뷰 이름(자동 채움)과 같으면 새 뷰 이름으로 바꾸고, 「없음」이면 비운다. 직접 쓴 이름은 건드리지 않는다.
   function handleViewChange(key: string, v: string) {
     // 뷰를 고르면 개별 조건 칸이 숨겨지므로 묵은 값 오류도 비운다.
@@ -114,13 +127,7 @@ export function WidgetSettingsPopover({
       const nextView = findView(v)
       setLabel(nextView ? viewLabel(nextView) : '')
     }
-    setValues((prev) => {
-      // 「없음」은 키를 지운다 — 저장된 params 에 빈 값이 남지 않게.
-      const next = { ...prev }
-      if (v === NO_VIEW) delete next[key]
-      else next[key] = Number(v)
-      return next
-    })
+    chooseOption(key, v, Number)
   }
 
   function apply() {
@@ -193,7 +200,7 @@ export function WidgetSettingsPopover({
                 <Label htmlFor={`widget-field-${cfg.id}-${field.key}`}>{field.label}</Label>
                 {field.kind === 'savedView' ? (
                   <Select
-                    value={values[field.key] ? String(values[field.key]) : NO_VIEW}
+                    value={values[field.key] ? String(values[field.key]) : EMPTY_OPTION}
                     onValueChange={(v) => handleViewChange(field.key, v)}
                     // 목록이 오기 전에는 고를 수 없게 한다 — 이전 뷰를 못 찾으면 자동으로 채운 라벨인지 가를 수 없어
                     // 옛 뷰 이름이 라벨로 남는다(WP-2319 리뷰 후속).
@@ -206,14 +213,14 @@ export function WidgetSettingsPopover({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value={NO_VIEW}>없음 — 내 이슈</SelectItem>
+                      <SelectItem value={EMPTY_OPTION}>없음 — 내 이슈</SelectItem>
                       {(savedViews ?? []).map((v) => (
                         <SelectItem key={v.id} value={String(v.id)}>
                           {savedViewOptionLabel(v)}
                         </SelectItem>
                       ))}
                       {/* 저장된 뷰가 지워졌거나 공유가 풀려 목록에 없으면 현재 값을 보이게만 둔다. */}
-                      {values[field.key] != null && (!savedViews || !findView(values[field.key])) && (
+                      {Boolean(values[field.key]) && (!savedViews || !findView(values[field.key])) && (
                         <SelectItem value={String(values[field.key])} disabled>
                           {savedViews ? '뷰를 찾을 수 없음' : noListLabel}
                         </SelectItem>
@@ -222,8 +229,8 @@ export function WidgetSettingsPopover({
                   </Select>
                 ) : field.kind === 'select' ? (
                   <Select
-                    value={String(values[field.key] ?? '')}
-                    onValueChange={(v) => setValues((prev) => ({ ...prev, [field.key]: v }))}
+                    value={String(values[field.key] || EMPTY_OPTION)}
+                    onValueChange={(v) => chooseOption(field.key, v)}
                   >
                     <SelectTrigger
                       id={`widget-field-${cfg.id}-${field.key}`}
@@ -233,7 +240,7 @@ export function WidgetSettingsPopover({
                     </SelectTrigger>
                     <SelectContent>
                       {field.options.map((opt) => (
-                        <SelectItem key={opt.value} value={opt.value}>
+                        <SelectItem key={opt.value} value={opt.value || EMPTY_OPTION}>
                           {opt.label}
                         </SelectItem>
                       ))}
