@@ -31,7 +31,9 @@ function rememberOpener(ref: { current: Opener | null }, opener: Opener | null) 
   ref.current = opener
 }
 
-export function useOpenThread(messages: MessageResponse[]) {
+// enabled=false 는 스레드 칸을 그릴 수 없는 화면(내보내진 채널의 참여 안내, WP-3635) — navigate state 에 루트가 남아 있어도 닫힌 것으로 본다.
+// 그러지 않으면 칸 없이 모바일 탭바만 숨고, 볼 수 없는 대화의 루트 본문이 AI 화면 맥락에 실린다.
+export function useOpenThread(messages: MessageResponse[], enabled = true) {
   const location = useLocation()
   const historyParam = useHistoryParam('thread')
   // 스레드를 키보드로 연 요소(「스레드」 단추·「답글 N개」 링크)와 그때 연 ?thread 값 — 칸이 닫히면 초점을 여기로 돌려준다(WP-1804).
@@ -51,7 +53,7 @@ export function useOpenThread(messages: MessageResponse[]) {
   const openThreadId = parseId(value)
   const stateParent = (location.state as { threadParent?: MessageResponse } | null)?.threadParent
   const openThreadParent =
-    openThreadId != null
+    enabled && openThreadId != null
       ? messages.find((m) => m.id === openThreadId) ??
         (stateParent && stateParent.id === openThreadId ? stateParent : null)
       : null

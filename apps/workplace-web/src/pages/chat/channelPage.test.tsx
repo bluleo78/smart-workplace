@@ -14,7 +14,7 @@ import { DriveUploadProvider } from '@/components/drive/upload/DriveUploadProvid
 import { messagingKeys } from '@/hooks/queries/messagingKeys'
 import { DrivePage } from '@/pages/drive/DrivePage'
 import { goBack, settleHistory } from '@/test/history'
-import { API, renderChat } from '@/test/kits/chat/testkit-b5'
+import { API, chatEvents, renderChat } from '@/test/kits/chat/testkit-b5'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
 import type { ChannelResponse, MessageProposal, MessageResponse } from '@/types/messaging'
@@ -1354,5 +1354,173 @@ describe('입력창 첨부', () => {
     await user.upload(input, files(10, 'b'))
     await waitFor(() => expect(chipCount()).toBe(10))
     expect(calls).toEqual([6, 10])
+  })
+})
+
+describe('참여하지 않은 공개 채널 (WP-3635)', () => {
+  const CHANNEL_ID = 820
+  const root = createMessage({ id: 1, channelId: CHANNEL_ID, authorId: 2, body: '구성원만 보는 대화' })
+
+  /** 구성원 여부를 서버 상태로 둔다 — 상세는 그에 맞춰 답하고, 메시지는 비구성원이면 403 이다. */
+  function server(initialMember: boolean, beforeMessages: () => Promise<void> = async () => {}) {
+    const state = { member: initialMember, served: 0 }
+    const channel = () =>
+      createChannel({ id: CHANNEL_ID, name: '공개방', member: state.member, role: state.member ? 'MEMBER' : null })
+    const handlers = [
+      http.get(`${API}/messaging/channels/${CHANNEL_ID}`, () => HttpResponse.json(channel())),
+      http.get(`${API}/messaging/channels/${CHANNEL_ID}/messages`, async () => {
+        if (!state.member) return HttpResponse.json({ message: '채널에 참여하지 않은 사용자입니다' }, { status: 403 })
+        state.served += 1
+        await beforeMessages()
+        return HttpResponse.json({ items: [root], nextCursor: null, hasMore: false })
+      }),
+      http.get(`${API}/messaging/messages/${root.id}/replies`, () =>
+        HttpResponse.json({ items: [], nextCursor: null, hasMore: false }),
+      ),
+      http.post(`${API}/messaging/channels/${CHANNEL_ID}/join`, () => {
+        state.member = true
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ]
+    return { state, handlers, channel: channel() }
+  }
+
+  /** 안내만 남고 메시지·오류·입력창·스레드 칸이 없는지. */
+  function expectOnlyNotice() {
+    expect(screen.getByTestId('channel-join-notice')).toBeInTheDocument()
+    expect(screen.queryByText(root.body)).not.toBeInTheDocument()
+    expect(screen.queryByTestId('channel-messages-load-error')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('message-composer')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('composer-blocked-notice')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('thread-panel')).not.toBeInTheDocument()
+  }
+
+  test('비멤버 공개 채널 — 참여 안내만 보이고 오류·입력창이 없다', async () => {
+    const { handlers, channel } = server(false)
+    openChannel(channel, { handlers })
+    await screen.findByTestId('channel-join-notice')
+    expectOnlyNotice()
+  })
+
+  test('참여를 누르면 새로고침 없이 메시지와 입력창이 보이고 그 사이 오류 안내가 뜨지 않는다', async () => {
+    const held = gate()
+    const { state, handlers, channel } = server(false, () => held.promise)
+    const { user } = openChannel(channel, { handlers })
+    await user.click(await screen.findByTestId('channel-join-notice-btn'))
+    try {
+      // 참여 뒤 메시지 응답을 받기 전 — 비멤버 때의 403 이 다시 보이면 안 된다.
+      await waitFor(() => expect(state.served).toBe(1))
+      await waitFor(() => expect(screen.queryByTestId('channel-join-notice')).not.toBeInTheDocument())
+      expect(screen.queryByTestId('channel-messages-load-error')).not.toBeInTheDocument()
+    } finally {
+      held.release()
+    }
+    expect(await screen.findByText(root.body)).toBeInTheDocument()
+    expect(await screen.findByTestId('message-composer-input')).toBeInTheDocument()
+    expect(screen.queryByTestId('channel-join-notice')).not.toBeInTheDocument()
+    // 누른 단추가 사라져도 초점이 문서 맨 위로 빠지지 않고 대화 칸에 남는다.
+    expect(screen.getByTestId('channel-column')).toHaveFocus()
+  })
+
+  test('참여하면 상세 재조회를 기다리지 않고 바로 대화로 바뀐다', async () => {
+    const held = gate()
+    const { state, handlers, channel } = server(false)
+    const { user, queryClient } = openChannel(channel, {
+      handlers: [
+        // 참여 뒤의 상세 재조회는 늦게 온다 — 그 전에도 안내가 남지 않아야 한다.
+        http.get(`${API}/messaging/channels/${CHANNEL_ID}`, async () => {
+          if (state.member) await held.promise
+          return HttpResponse.json({ ...channel, member: state.member, role: state.member ? 'MEMBER' : null })
+        }),
+        ...handlers,
+      ],
+    })
+    try {
+      await user.click(await screen.findByTestId('channel-join-notice-btn'))
+      expect(await screen.findByText(root.body)).toBeInTheDocument()
+      expect(queryClient.getQueryData(messagingKeys.detail(CHANNEL_ID))).toMatchObject({ member: true, role: 'MEMBER' })
+      expect(screen.queryByTestId('channel-join-notice')).not.toBeInTheDocument()
+    } finally {
+      held.release()
+    }
+  })
+
+  test('참여가 거절되면 상세를 다시 받아, 그 사이 보관된 채널은 안내가 사라진다', async () => {
+    const { channel } = server(false)
+    let archived = false
+    const { user } = openChannel(channel, {
+      handlers: [
+        http.get(`${API}/messaging/channels/${CHANNEL_ID}`, () => HttpResponse.json({ ...channel, archived })),
+        http.post(`${API}/messaging/channels/${CHANNEL_ID}/join`, () => {
+          archived = true
+          return HttpResponse.json({ message: '보관된 채널입니다' }, { status: 409 })
+        }),
+      ],
+    })
+    await user.click(await screen.findByTestId('channel-join-notice-btn'))
+    await waitFor(() => expect(screen.queryByTestId('channel-join-notice')).not.toBeInTheDocument())
+  })
+
+  test('스스로 나가면 /chat 으로 옮기기 전에 상세가 먼저 바뀌어도 참여 안내가 비치지 않는다', async () => {
+    const held = gate()
+    const { state, handlers, channel } = server(true)
+    const { user, queryClient, location } = openChannel(channel, {
+      handlers: [
+        http.post(`${API}/messaging/channels/${CHANNEL_ID}/leave`, async () => {
+          state.member = false
+          await held.promise
+          return new HttpResponse(null, { status: 204 })
+        }),
+        ...handlers,
+      ],
+    })
+    await screen.findByText(root.body)
+    await user.click(screen.getByTestId('channel-members-btn'))
+    await user.click(await screen.findByTestId('channel-leave-btn'))
+    try {
+      await user.click(await screen.findByTestId('channel-leave-confirm'))
+      await waitFor(() => expect(state.member).toBe(false))
+      // 서버의 채널 변경 이벤트가 나가기 응답보다 먼저 온 순서.
+      await act(() => queryClient.invalidateQueries({ queryKey: messagingKeys.detail(CHANNEL_ID) }))
+      expect(queryClient.getQueryData(messagingKeys.detail(CHANNEL_ID))).toMatchObject({ member: false })
+      await new Promise((r) => setTimeout(r, 50))
+      expect(screen.queryByTestId('channel-join-notice')).not.toBeInTheDocument()
+    } finally {
+      held.release()
+    }
+    await waitFor(() => expect(location()).toBe('/chat'))
+  })
+
+  test('보던 중 내보내지면 옛 메시지·스레드·입력창이 사라지고 안내로 바뀌며, 다시 초대되면 메시지가 돌아온다', async () => {
+    const events = chatEvents()
+    const { state, handlers, channel } = server(true)
+    renderChat(`/chat/channels/${CHANNEL_ID}?thread=${root.id}`, { channels: [channel], handlers, events: events.handler })
+    expect(await screen.findByTestId('thread-panel')).toBeInTheDocument()
+    const changed = () =>
+      events.push('resource.changed', {
+        resource: 'channel',
+        op: 'updated',
+        scopeType: 'CHANNEL',
+        scopeId: CHANNEL_ID,
+        channelId: CHANNEL_ID,
+        actorId: 99,
+      })
+
+    const input = await within(screen.getByTestId('channel-column')).findByTestId('message-composer-input')
+    act(() => input.focus())
+    state.member = false
+    await changed()
+    await screen.findByTestId('channel-join-notice')
+    await waitFor(expectOnlyNotice)
+    // 쓰던 입력창이 사라져도 초점이 문서 맨 위로 빠지지 않는다.
+    expect(screen.getByTestId('channel-column')).toHaveFocus()
+
+    state.member = true
+    await changed()
+    expect((await screen.findAllByText(root.body)).length).toBeGreaterThan(0)
+    // 주소에 ?thread 가 남아 스레드 칸(답글 입력창 포함)도 다시 열리므로 채널 컬럼 안에서 본다.
+    expect(await within(screen.getByTestId('channel-column')).findByTestId('message-composer-input')).toBeInTheDocument()
+    expect(screen.queryByTestId('channel-join-notice')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('channel-messages-load-error')).not.toBeInTheDocument()
   })
 })

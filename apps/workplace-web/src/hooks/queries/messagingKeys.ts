@@ -17,7 +17,8 @@ export const messagingKeys = {
   dms: () => [...messagingKeys.all, 'dms'] as const,
   /**
    * 대화를 내 목록에서 빼는 mutation 키(WP-1677) — 숨기기·나가기. 쿼리 키가 아니라 mutationKey 다.
-   * DmPage 가 useMutationState 로 「지금 이 DM 에서 떠나는 중/떠났다」를 알아 「대화 없음」 대신 빈 화면을 그리는 데 쓴다.
+   * DmPage·ChannelPage 가 useDepartingConversation 으로 「지금 이 대화에서 떠나는 중/떠났다」를 알아, 옮기기 전에
+   * 「대화 없음」(DM)·참여 안내(채널, WP-3635)가 비치지 않게 하는 데 쓴다.
    */
   dmDeparture: () => [...messagingKeys.all, 'dm-departure'] as const,
   threadsInbox: () => [...messagingKeys.all, 'threads-inbox'] as const,

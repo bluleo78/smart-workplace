@@ -17,12 +17,20 @@ export function useJoinChannel() {
       qc.setQueriesData<ChannelResponse[]>({ queryKey: messagingKeys.discoverAll() }, (list) =>
         list?.map((c) => (c.id === channelId ? { ...c, member: true } : c)),
       );
+      // 채널 상세도 같다 — 탐색 창에서 참여한 채널을 열 때 옛 비멤버 상세로 참여 안내가 먼저 비치지 않게(WP-3635).
+      qc.setQueryData<ChannelResponse>(messagingKeys.detail(channelId), (c) =>
+        c && !c.member ? { ...c, member: true, role: c.role ?? 'MEMBER' } : c,
+      );
       void qc.invalidateQueries({ queryKey: messagingKeys.channels() });
       void qc.invalidateQueries({ queryKey: messagingKeys.discoverAll() });
       void qc.invalidateQueries({ queryKey: messagingKeys.detail(channelId) });
       void qc.invalidateQueries({ queryKey: messagingKeys.members(channelId) });
       void qc.invalidateQueries({ queryKey: messagingKeys.messages(channelId) });
     },
-    onError: (err) => handleApiError(err, '채널 참여에 실패했습니다'),
+    // 그 사이 채널이 보관·비공개·삭제로 바뀌어 거절됐을 수 있다 — 상세를 다시 받아 소용없는 「참여」가 남지 않게 한다(WP-3635).
+    onError: (err, channelId) => {
+      handleApiError(err, '채널 참여에 실패했습니다');
+      void qc.invalidateQueries({ queryKey: messagingKeys.detail(channelId) });
+    },
   });
 }
