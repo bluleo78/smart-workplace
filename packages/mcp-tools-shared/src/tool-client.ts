@@ -976,6 +976,10 @@ export interface DriveToolClient {
   listDriveItems(spaceId: number, parentId?: number, page?: { limit: number; offset: number }): Promise<unknown>;
   /** GET /drive/spaces/{id}/search — 서버가 폴더·파일 각각 최대 200건으로 자른다(상한을 알리는 일은 핸들러). */
   searchDrive(spaceId: number, q: string): Promise<unknown>;
+  /** GET /drive/locations?fileId= — 드라이브 파일이 있는 공간·폴더(folderId null=공간 루트). 삭제 확인 카드가 이름을 찾는다(WP-3638). */
+  getDriveFileLocation(driveFileId: number): Promise<{ spaceId: number; folderId: number | null }>;
+  /** GET /drive/folders/{id}/path — 루트→대상 순의 조상 경로(마지막이 그 폴더). 삭제 확인 카드가 이름을 읽는다(WP-3638). */
+  getDriveFolderPath(folderId: number): Promise<{ id: number; name: string }[]>;
   /** GET /drive/files/{id}/summary — { summary, status, reason } 원형(#850). */
   getDriveFileSummary(driveFileId: number): Promise<unknown>;
   /** GET /drive/search — 추출 텍스트 내용 검색. 응답 { hits, semantic } 원형(hit 의 core fileId 제거는 핸들러). */

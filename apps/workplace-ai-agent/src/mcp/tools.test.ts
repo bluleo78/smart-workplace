@@ -186,6 +186,9 @@ function sharedMock(): MockedShared {
     listDriveItems: vi.fn().mockResolvedValue({ folders: [], files: [] }),
     searchDrive: vi.fn().mockResolvedValue({ folders: [], files: [] }),
     getDriveFileSummary: vi.fn().mockResolvedValue({}),
+    // WP-3638: 삭제 확인 카드의 파일·폴더 이름 조회
+    getDriveFileLocation: vi.fn().mockResolvedValue({ spaceId: 2, folderId: null }),
+    getDriveFolderPath: vi.fn().mockResolvedValue([]),
     searchDriveContent: vi.fn().mockResolvedValue({ hits: [] }),
     listDriveTrash: vi.fn().mockResolvedValue([]),
     restoreDriveFile: vi.fn().mockResolvedValue(undefined),
@@ -2160,7 +2163,7 @@ describe('propose_update_event / propose_delete_event — eventId → params.id 
       expect(typeof ack).toBe('string');
       const [w] = readLines(sidecar);
       expect(w.actionType).toBe('calendar.update_event');
-      expect(w.summary).toBe('#42 팀 미팅 제목 변경');
+      expect(w.summary).toBe('#42 팀 미팅 제목 변경\n일정: 제목 없음(#42)');
       expect(w.params).toMatchObject({ id: 42, title: '팀 미팅 (변경)', scope: 'THIS' });
       expect(w.params).not.toHaveProperty('eventId');
       expect(w.params.attendees).toBeUndefined();
@@ -2204,8 +2207,8 @@ describe('propose_update_event / propose_delete_event — eventId → params.id 
       const [w1, w2] = readLines(sidecar);
       expect(w1.params).toHaveProperty('recurrenceRule', null);
       // 확인 카드 요약에 반복이 꺼진다고 드러난다 — 모델의 요약에 빠져 있어도 승인하는 사람이 안다.
-      expect(w1.summary).toBe('#42 반복 끄기 (반복 일정이면 반복이 꺼집니다)');
-      expect(w2.summary).toBe('#42 반복 끄기');
+      expect(w1.summary).toBe('#42 반복 끄기 (반복 일정이면 반복이 꺼집니다)\n일정: 제목 없음(#42)');
+      expect(w2.summary).toBe('#42 반복 끄기\n일정: 제목 없음(#42)');
       expect(w2.params).not.toHaveProperty('recurrenceRule');
     });
   });
@@ -2219,9 +2222,9 @@ describe('propose_update_event / propose_delete_event — eventId → params.id 
       };
       for (const scope of ['THIS', 'THIS_AND_FOLLOWING', 'ALL']) await t.handler({ ...common, scope });
       expect(readLines(sidecar).map((w) => w.summary)).toEqual([
-        '#42 시간 변경',
-        '#42 시간 변경 (반복 일정이면 반복이 꺼집니다)',
-        '#42 시간 변경 (반복 일정이면 반복이 꺼집니다)',
+        '#42 시간 변경\n일정: 제목 없음(#42)',
+        '#42 시간 변경 (반복 일정이면 반복이 꺼집니다)\n일정: 제목 없음(#42)',
+        '#42 시간 변경 (반복 일정이면 반복이 꺼집니다)\n일정: 제목 없음(#42)',
       ]);
     });
   });
@@ -2233,7 +2236,7 @@ describe('propose_update_event / propose_delete_event — eventId → params.id 
         eventId: 42, title: '팀 회의', startsAt: '2026-07-01T10:00:00+09:00', endsAt: '2026-07-01T11:00:00+09:00',
         recurrenceRule: ' ', summary: '#42 제목 변경',
       });
-      expect(readLines(sidecar)[0].summary).toBe('#42 제목 변경 (반복 일정이면 반복이 꺼집니다)');
+      expect(readLines(sidecar)[0].summary).toBe('#42 제목 변경 (반복 일정이면 반복이 꺼집니다)\n일정: 제목 없음(#42)');
     });
   });
 
@@ -2257,7 +2260,7 @@ describe('propose_update_event / propose_delete_event — eventId → params.id 
         eventId: 55, scope, occurrenceDate: '2026-06-15T09:00:00+09:00', summary: '6/15 주간 회의 삭제',
       });
       const [w] = readLines(sidecar);
-      expect(w.summary).toBe(expected);
+      expect(w.summary).toBe(`${expected}\n일정: 제목 없음(#55)`);
       expect(w.params).toEqual({ id: 55, scope, occurrenceDate: '2026-06-15T09:00:00+09:00' });
     });
   });
@@ -2307,6 +2310,212 @@ describe('propose_update_event / propose_delete_event — eventId → params.id 
       expect(c.validateAction).toHaveBeenCalledWith(7, 'calendar.update_event', expect.objectContaining({ id: 9999 }));
       expect(() => readFileSync(sidecar, 'utf8')).toThrow(); // 사이드카 미생성
     });
+  });
+});
+
+// WP-3638: 수정·삭제 카드는 AI 문구와 다른 줄에, 실행기에 넘기는 eventId 로 서버에서 읽은 일정의 제목·시각을 보인다.
+describe('WP-3638 일정 수정·삭제 카드의 대상 줄', () => {
+  type Proposal = Parameters<HostBridge['onProposal']>[0];
+  const EVENT = { title: '주간 회의', startsAt: '2026-06-26T01:00:00Z', endsAt: '2026-06-26T02:00:00Z', allDay: false, recurrenceRule: 'FREQ=WEEKLY' };
+  const OCCURRENCE = '2026-07-03T10:00:00+09:00';
+  const UPDATE_ARGS = { title: '팀 점심', startsAt: '2026-08-01T12:00:00+09:00', endsAt: '2026-08-01T13:00:00+09:00' };
+  const TOOLS: [string, string, Record<string, unknown>][] = [
+    ['propose_delete_event', '시각', {}],
+    ['propose_update_event', '지금 시각', UPDATE_ARGS],
+  ];
+  const CHOSEN = '2026-07-03(금) 10:00~11:00 KST';
+  const MASTER = '2026-06-26(금) 10:00~11:00 KST';
+  // 서버 목록이 돌려주는 펼친 회차 — 따로 고치거나 취소한 회차는 목록에 없다.
+  const LISTED = [{ id: 9, masterEventId: 9, occurrenceDate: '2026-07-03T01:00:00Z' }];
+  const propose = async (name: string, args: Record<string, unknown>, event: Record<string, unknown> = EVENT, listed: Record<string, unknown>[] = LISTED) => {
+    const c = client();
+    c.sc.getEvent.mockResolvedValue(event);
+    c.sc.listEvents.mockResolvedValue(listed as never);
+    const sink: Proposal[] = [];
+    await find(buildTools(c, AGENT_ID, 'assistant', undefined, undefined, collectingBridge(sink)), name)
+      .handler({ eventId: 9, summary: '팀 점심', ...args });
+    expect(c.sc.getEvent).toHaveBeenCalledWith(9);
+    return sink[0].summary.split('\n');
+  };
+
+  describe.each(TOOLS)('%s', (name, label, extra) => {
+    it.each([
+      ['THIS', OCCURRENCE, `${CHOSEN} (이 회차만)`],
+      ['THIS_AND_FOLLOWING', OCCURRENCE, `${CHOSEN} (이 회차와 그 뒤 회차 모두)`],
+      ['ALL', OCCURRENCE, `${MASTER} (반복이 시작된 시각 — 시리즈 전체)`],
+      ['ALL', undefined, `${MASTER} (반복이 시작된 시각 — 시리즈 전체)`],
+      ['THIS', '모름', `${MASTER} (반복이 시작된 시각)`],
+      ['THIS', undefined, `${MASTER} (반복이 시작된 시각)`],
+      ['THIS_AND_FOLLOWING', undefined, `${MASTER} (반복이 시작된 시각)`],
+    ])('반복 일정 scope=%s occurrenceDate=%s', async (scope, occurrenceDate, range) => {
+      const lines = await propose(name, { ...extra, scope, occurrenceDate });
+      expect(lines[0].startsWith('팀 점심')).toBe(true);
+      expect(lines.slice(1)).toEqual(['일정: 주간 회의', `${label}: ${range}`]);
+    });
+
+    it.each(['THIS', 'ALL'])('반복이 아니면 scope=%s 에 꼬리가 없다', async (scope) => {
+      const lines = await propose(name, { ...extra, scope, occurrenceDate: OCCURRENCE }, { ...EVENT, recurrenceRule: null });
+      expect(lines.at(-1)).toBe(`${label}: ${MASTER}`);
+    });
+
+    it.each([
+      ['목록이 비었다', []],
+      ['같은 시간의 다른 일정만 있다', [{ id: 12, title: '고객 미팅' }, { id: 7, masterEventId: 7, occurrenceDate: '2026-07-03T01:00:00Z' }]],
+      ['같은 시리즈의 다른 회차만 있다', [{ id: 9, masterEventId: 9, occurrenceDate: '2026-07-02T01:00:00Z' }]],
+    ])('고른 회차가 목록에 없으면(따로 고침·취소) 다를 수 있다고 알린다 — %s', async (_label, listed) => {
+      const lines = await propose(name, { ...extra, scope: 'THIS', occurrenceDate: OCCURRENCE }, EVENT, listed);
+      expect(lines.at(-1)).toBe(`${label}: ${CHOSEN} (이 회차만 — 따로 고쳤거나 취소한 회차라 실제 제목·시각이 다를 수 있습니다)`);
+    });
+
+    it('종일 반복 일정은 고른 회차의 날짜를 보인다', async () => {
+      const lines = await propose(
+        name,
+        { ...extra, scope: 'THIS', occurrenceDate: '2026-07-03T00:00:00+09:00' },
+        { ...EVENT, startsAt: '2026-06-25T15:00:00Z', endsAt: '2026-06-26T15:00:00Z', allDay: true },
+        [{ id: 9, masterEventId: 9, occurrenceDate: '2026-07-02T15:00:00Z' }],
+      );
+      expect(lines.at(-1)).toBe(`${label}: 2026-07-03(금) 종일 (이 회차만)`);
+    });
+
+    it('제목에 그려지는 글자가 없으면 제목 없음과 번호를 보인다', async () => {
+      const lines = await propose(name, { ...extra, scope: 'ALL' }, { ...EVENT, title: '\u200b' });
+      expect(lines[1]).toBe('일정: 제목 없음(#9)');
+    });
+
+    it('일정을 읽지 못하면 카드를 만들지 않고 오류를 전파한다', async () => {
+      const c = client();
+      c.sc.getEvent.mockRejectedValue(apiError(404, '일정을 찾을 수 없습니다'));
+      const sink: Proposal[] = [];
+      const tool = find(buildTools(c, AGENT_ID, 'assistant', undefined, undefined, collectingBridge(sink)), name);
+      await expect(tool.handler({ eventId: 9, ...extra, scope: 'THIS', summary: 's' })).rejects.toThrow('일정을 찾을 수 없습니다');
+      expect(sink).toHaveLength(0);
+    });
+  });
+});
+
+// WP-3638: 삭제 카드는 AI 문구와 다른 줄에, 실행기에 넘기는 id 로 서버에서 읽은 대상을 보인다.
+describe('WP-3638 연락처·그룹·파일·폴더·코멘트 삭제 카드의 대상 줄', () => {
+  type Proposal = Parameters<HostBridge['onProposal']>[0];
+  const propose = async (c: TestClient, name: string, args: Record<string, unknown>) => {
+    const sink: Proposal[] = [];
+    await find(buildTools(c, AGENT_ID, 'assistant', undefined, undefined, collectingBridge(sink)), name)
+      .handler({ summary: '삭제', ...args });
+    const [first, ...lines] = sink[0].summary.split('\n');
+    expect(first).toBe('삭제');
+    return { lines, params: sink[0].params };
+  };
+  const comment = (over: Record<string, unknown> = {}) => ({ id: 44, body: '첫 줄\n둘째 줄', authorName: '김민수', authorUsername: 'minsu', ...over });
+  const COMMENT_ARGS = { issueKey: 'WP-12', commentId: 44 };
+
+  it.each([
+    [{ name: '홍길동', email: 'hong@x.com' }, '연락처: 홍길동(hong@x.com, #9)'],
+    [{ name: '홍길동', email: null }, '연락처: 홍길동(#9)'],
+    [{ name: '\u200b', email: 'hong@x.com' }, '연락처: 이름을 확인하지 못했습니다(hong@x.com, #9)'],
+    [{}, '연락처: 이름을 확인하지 못했습니다(#9)'],
+  ])('연락처 %o', async (contact, line) => {
+    const c = client();
+    c.sc.getExternalContact.mockResolvedValue(contact);
+    const { lines, params } = await propose(c, 'propose_delete_contact', { externalId: 9 });
+    expect(c.sc.getExternalContact).toHaveBeenCalledWith(9);
+    expect(lines).toEqual([line]);
+    expect(params).toEqual({ id: 9 });
+  });
+
+  it.each([
+    ['손자 깊이에서 찾는다', '영업팀', '그룹: 영업팀(#13)'],
+    ['이름이 비었다', '\u200b', '그룹: 이름을 확인하지 못했습니다(#13)'],
+  ])('그룹: %s', async (_label, name, line) => {
+    const c = client();
+    c.sc.listUserGroups.mockResolvedValue({ shared: [groupNode(1, [groupNode(12, [{ ...groupNode(13), name }])])], personal: [] });
+    const { lines, params } = await propose(c, 'propose_delete_user_group', { groupId: 13 });
+    expect(lines).toEqual([line]);
+    expect(params).toEqual({ id: 13, knownSubgroupIds: [] });
+    expect(c.sc.listUserGroups).toHaveBeenCalledTimes(1);
+  });
+
+  it('그룹이 읽은 트리에 없으면 이름을 확인하지 못했다고 보인다', async () => {
+    const { lines, params } = await propose(client(), 'propose_delete_user_group', { groupId: 13 });
+    expect(lines).toEqual(['그룹: 이름을 확인하지 못했습니다(#13)']);
+    expect(params).toEqual({ id: 13 });
+  });
+
+  it.each([
+    ['폴더 안', 5, 5],
+    ['공간 루트', null, undefined],
+  ])('파일(%s)은 있는 위치의 목록에서 이름을 찾는다', async (_label, folderId, parentId) => {
+    const c = client();
+    c.sc.getDriveFileLocation.mockResolvedValue({ spaceId: 2, folderId });
+    c.sc.listDriveItems.mockResolvedValue({ folders: [], files: [{ id: 98, name: '다른 것' }, { id: 99, name: '보고서.pdf' }] });
+    const { lines, params } = await propose(c, 'propose_delete_file', { driveFileId: 99 });
+    expect(c.sc.getDriveFileLocation).toHaveBeenCalledWith(99);
+    expect(c.sc.listDriveItems).toHaveBeenCalledWith(2, parentId);
+    expect(lines).toEqual(['파일: 보고서.pdf(#99)']);
+    expect(params).toEqual({ id: 99 });
+  });
+
+  it('파일이 목록에 없으면 이름을 확인하지 못했다고 보인다', async () => {
+    const { lines } = await propose(client(), 'propose_delete_file', { driveFileId: 99 });
+    expect(lines).toEqual(['파일: 이름을 확인하지 못했습니다(#99)']);
+  });
+
+  it.each([
+    [[{ id: 1, name: '상위' }, { id: 3, name: '자료' }], '폴더: 자료(#3)'],
+    [[{ id: 1, name: '상위' }], '폴더: 이름을 확인하지 못했습니다(#3)'],
+    [[{ id: 3, name: '\u200b' }], '폴더: 이름을 확인하지 못했습니다(#3)'],
+  ])('폴더 path %o', async (path, line) => {
+    const c = client();
+    c.sc.getDriveFolderPath.mockResolvedValue(path);
+    const { lines, params } = await propose(c, 'propose_delete_folder', { folderId: 3 });
+    expect(c.sc.getDriveFolderPath).toHaveBeenCalledWith(3);
+    expect(lines).toEqual([line]);
+    expect(params).toEqual({ id: 3 });
+  });
+
+  it.each([
+    ['본문의 줄바꿈은 한 줄로', {}, ['코멘트: WP-12 · 김민수(minsu)', '내용: 첫 줄 둘째 줄']],
+    ['80자를 넘으면 줄인다', { body: '가'.repeat(81) }, ['코멘트: WP-12 · 김민수(minsu)', `내용: ${'가'.repeat(80)}…`]],
+    [
+      '멘션 토큰은 이름으로 푼다',
+      { body: '<@123> 확인 바랍니다', mentions: [{ id: 123, name: '홍길동', username: 'hong' }] },
+      ['코멘트: WP-12 · 김민수(minsu)', '내용: @홍길동(hong) 확인 바랍니다'],
+    ],
+    [
+      '80자 경계에 걸친 멘션은 푼 뒤에 줄인다',
+      { body: `${'가'.repeat(75)}<@123> 끝`, mentions: [{ id: 123, name: '홍길동', username: 'hong' }] },
+      ['코멘트: WP-12 · 김민수(minsu)', `내용: ${'가'.repeat(75)}@홍길동(…`],
+    ],
+    ['그려지는 글자가 없는 본문', { body: '\u200b\n ' }, ['코멘트: WP-12 · 김민수(minsu)', '내용: 글자 없음']],
+    ['작성자 이름이 빈 경우', { authorName: '\u200b' }, ['코멘트: WP-12 · 이름 없음(minsu)', '내용: 첫 줄 둘째 줄']],
+  ])('코멘트: %s', async (_label, over, expected) => {
+    const c = client();
+    c.sc.getIssueDetail.mockResolvedValue({ comments: [comment({ id: 43, body: '다른 것' }), comment(over)] });
+    const { lines, params } = await propose(c, 'propose_delete_comment', COMMENT_ARGS);
+    expect(c.sc.getIssueDetail).toHaveBeenCalledWith('WP-12');
+    expect(lines).toEqual(expected);
+    expect(params).toEqual({ key: 'WP', number: 12, commentId: 44 });
+  });
+
+  it('코멘트가 목록에 없으면 내용을 확인하지 못했다고 한 줄로 보인다', async () => {
+    const c = client();
+    c.sc.getIssueDetail.mockResolvedValue({ comments: [comment({ id: 43 })] });
+    const { lines } = await propose(c, 'propose_delete_comment', COMMENT_ARGS);
+    expect(lines).toEqual(['코멘트: WP-12 · 내용을 확인하지 못했습니다(#44)']);
+  });
+
+  it.each([
+    ['propose_delete_contact', 'getExternalContact', { externalId: 9 }],
+    ['propose_delete_user_group', 'listUserGroups', { groupId: 13 }],
+    ['propose_delete_file', 'getDriveFileLocation', { driveFileId: 99 }],
+    ['propose_delete_file', 'listDriveItems', { driveFileId: 99 }],
+    ['propose_delete_folder', 'getDriveFolderPath', { folderId: 3 }],
+    ['propose_delete_comment', 'getIssueDetail', COMMENT_ARGS],
+  ] as const)('%s 는 %s 가 실패하면 그 오류를 전파하고 카드를 만들지 않는다', async (name, method, args) => {
+    const c = client();
+    c.sc[method].mockRejectedValue(apiError(404, '조회 실패'));
+    const sink: Proposal[] = [];
+    const tool = find(buildTools(c, AGENT_ID, 'assistant', undefined, undefined, collectingBridge(sink)), name);
+    await expect(tool.handler({ summary: 's', ...args })).rejects.toThrow('조회 실패');
+    expect(sink).toHaveLength(0);
   });
 });
 
@@ -3179,9 +3388,9 @@ describe('#856 propose 도구', () => {
     const flat = '팀 미팅 참석자: 홍길동(hong)';
     const invite = await run(c, 'propose_add_attendees', { eventId: 9, attendees: ['minsu'], summary });
     expect(invite.sink[0].summary).toBe(`${flat}\n일정: 제목 없음(#9)\n초대: 김민수(minsu)`);
-    // 덧붙일 줄이 없는 제안도 한 줄이다.
+    // 조회한 대상이 없어도 summary 는 한 줄이고, 서버가 확인한 줄만 따로 붙는다.
     const comment = await run(c, 'propose_delete_comment', { issueKey: 'WP-12', commentId: 44, summary });
-    expect(comment.sink[0].summary).toBe(flat);
+    expect(comment.sink[0].summary).toBe(`${flat}\n코멘트: WP-12 · 내용을 확인하지 못했습니다(#44)`);
     const event = await run(c, 'propose_create_event', {
       title: '팀 미팅', startsAt: '2026-06-26T10:00:00+09:00', endsAt: '2026-06-26T11:00:00+09:00', summary,
     });

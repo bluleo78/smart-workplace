@@ -852,6 +852,13 @@ export function createSharedToolClient(http: HttpLike): SharedToolClient {
       const params = { ...(parentId != null && { parentId }), ...(page && { limit: page.limit, offset: page.offset }) };
       return (await http.get(`/drive/spaces/${spaceId}/items`, { params: Object.keys(params).length ? params : undefined })).data;
     },
+    // WP-3638: 삭제 확인 카드가 파일·폴더 이름을 찾는 조회 두 가지.
+    async getDriveFileLocation(driveFileId) {
+      return (await http.get('/drive/locations', { params: { fileId: driveFileId } })).data;
+    },
+    async getDriveFolderPath(folderId) {
+      return (await http.get(`/drive/folders/${folderId}/path`)).data;
+    },
     async searchDrive(spaceId, q) {
       return (await http.get(`/drive/spaces/${spaceId}/search`, { params: { q } })).data;
     },

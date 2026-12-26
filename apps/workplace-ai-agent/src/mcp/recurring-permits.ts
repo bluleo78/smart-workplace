@@ -65,7 +65,7 @@ function isCalendarDate(date: string): boolean {
 }
 
 // 회차 시각(ms) — 표기(Z·+09:00)가 달라도 같은 시각이면 같다. 시간대가 없으면 실제로 지울 때처럼 +09:00. 읽을 수 없으면 NaN(어떤 비교도 거짓).
-function occurrenceTime(value: unknown): number {
+export function occurrenceTime(value: unknown): number {
   return typeof value === 'string' && OCCURRENCE_FORMAT.test(value) && isCalendarDate(value.slice(0, 10)) ? Date.parse(normalizeTimezone(value)) : Number.NaN;
 }
 
