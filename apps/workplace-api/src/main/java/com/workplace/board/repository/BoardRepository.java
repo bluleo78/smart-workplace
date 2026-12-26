@@ -24,6 +24,7 @@ import org.jooq.Condition;
 import org.jooq.DSLContext;
 import org.jooq.Field;
 import org.jooq.Record;
+import org.jooq.Record1;
 import org.jooq.Record2;
 import org.jooq.SelectFieldOrAsterisk;
 import org.jooq.SelectOnConditionStep;
@@ -282,6 +283,11 @@ public class BoardRepository {
   /** 범위 안 활성 사람 수. */
   public int countHumansInScope(long boardId) {
     return dsl.fetchCount(BoardAccess.activeHumansInScope(DSL.val(boardId)));
+  }
+
+  /** 게시판 변경 신호를 받을 사람(WP-3633) — 범위 안 활성 사람과 활성 게시판 관리자(AI 제외). 없는 게시판이면 빈 목록. */
+  public List<Long> audienceIds(long boardId) {
+    return dsl.fetch(BoardAccess.activeHumanAudience(DSL.val(boardId))).map(Record1::value1);
   }
 
   /** 주어진 id 중 이 워크스페이스의 조직도 부서인 것의 수 — 개인 그룹·없는 그룹·다른 워크스페이스(RLS) 는 빠진다. */

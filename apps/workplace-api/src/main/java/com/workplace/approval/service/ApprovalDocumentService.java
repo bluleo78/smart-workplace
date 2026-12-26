@@ -21,6 +21,7 @@ import com.workplace.approval.dto.LineStepInput;
 import com.workplace.approval.exception.ApprovalForbiddenException;
 import com.workplace.approval.exception.ApprovalFormNotFoundException;
 import com.workplace.approval.exception.ApprovalStateException;
+import com.workplace.approval.outbound.ApprovalChangeNotifier;
 import com.workplace.approval.repository.ApprovalAttachmentRepository;
 import com.workplace.approval.repository.ApprovalDocumentRepository;
 import com.workplace.approval.repository.ApprovalDocumentRepository.DocumentRow;
@@ -58,6 +59,7 @@ public class ApprovalDocumentService {
   private final ApprovalAttachmentService attachmentService;
   private final ApprovalAttachmentRepository attachmentRepository;
   private final ApprovalNotifier notifier;
+  private final ApprovalChangeNotifier changeNotifier;
 
   /** 임시 저장 만들기 — 내용을 느슨히(모양만) 검증해 DRAFT 로 저장하고 상세를 돌려준다. */
   @Transactional
@@ -177,6 +179,8 @@ public class ApprovalDocumentService {
             .filter(s -> s.kind() == StepKind.REFERENCE)
             .map(LineStepInput::userId)
             .toList());
+    // 열린 결재함·위젯 갱신 신호(WP-3633). 임시 저장·재기안은 본인만 보는 것이라 내지 않는다.
+    changeNotifier.documentChanged(id, userId);
     return getDetail(userId, id);
   }
 

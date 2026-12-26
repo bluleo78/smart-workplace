@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { notificationKeys } from '../hooks/queries/notificationKeys';
 import resourceContract from './resource-contract.json';
 import {
   createInvalidationBatcher,
@@ -46,6 +47,37 @@ describe('invalidationTargets', () => {
   it('workflow-run → workflowId·issueId 가 없으면 접두사로 넓게 무효화한다', () => {
     const keys = invalidationTargets({ resource: 'workflow-run', op: 'updated', ids: [7] }).map((t) => t.queryKey);
     expect(keys).toEqual([['workflow-runs'], ['workflow-runs', 'detail', 7], ['me', 'workflow-turns'], ['issue-workflow'], ['ai-tasks']]);
+  });
+
+  it('approval → 함·위젯·건수·그 문서·알림을 무효화한다', () => {
+    const keys = invalidationTargets({ resource: 'approval', op: 'updated', ids: [7] }).map((t) => t.queryKey);
+    expect(keys).toEqual([['approval', 'box'], ['approval', 'top'], ['approval', 'count'], ['approval', 'detail', 7], notificationKeys.all]);
+  });
+
+  it('board-post → 그 게시판 글 목록·최근·북마크·필독을 무효화한다(boardId 가 없으면 게시판별 글 목록만 뺀다)', () => {
+    const base: ResourceChangedPayload = { resource: 'board-post', op: 'updated', ids: [7] };
+    const rest = [['boards', 'recent'], ['boards', 'bookmarks'], ['boards', 'must-read']];
+    expect(invalidationTargets({ ...base, boardId: 3 }).map((t) => t.queryKey)).toEqual([['boards', 'posts', 3], ...rest]);
+    expect(invalidationTargets({ ...base }).map((t) => t.queryKey)).toEqual(rest);
+    // 글 삭제는 그 글의 알림 행도 지워, 알림 목록·안 읽음 배지를 함께 다시 읽는다.
+    expect(invalidationTargets({ ...base, op: 'deleted' }).map((t) => t.queryKey)).toEqual([...rest, notificationKeys.all]);
+  });
+
+  it('board → 게시판·글 목록을 무효화하고, 설정·삭제는 알림을, 삭제는 AI 초안도 다시 읽는다', () => {
+    const base: Omit<ResourceChangedPayload, 'op'> = { resource: 'board', ids: [3], boardId: 3 };
+    const common = [['boards', 'list'], ['boards', 'posts', 3], ['boards', 'recent'], ['boards', 'bookmarks'], ['boards', 'must-read']];
+    expect(invalidationTargets({ ...base, op: 'created' }).map((t) => t.queryKey)).toEqual(common);
+    expect(invalidationTargets({ ...base, op: 'updated' }).map((t) => t.queryKey)).toEqual([...common, ['boards', 'detail', 3], notificationKeys.all]);
+    expect(invalidationTargets({ ...base, op: 'deleted' }).map((t) => t.queryKey)).toEqual([...common, ['boards', 'drafts'], notificationKeys.all]);
+  });
+
+  it('board·board-post 는 어느 op 도 글 상세를 다시 부르지 않는다(고치는 중인 폼·지운 글 404)', () => {
+    for (const resource of ['board', 'board-post']) {
+      for (const op of ['created', 'updated', 'deleted'] as const) {
+        const keys = invalidationTargets({ resource, op, ids: [3], boardId: 3 }).map((t) => t.queryKey);
+        expect(keys.filter((k) => k[0] === 'boards' && (k.length < 2 || k[1] === 'post'))).toEqual([]);
+      }
+    }
   });
 
   it('issue → 이슈 id 가 있으면 워크플로우 캐시는 그 이슈 것만, 없으면 접두사', () => {

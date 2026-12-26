@@ -13,6 +13,7 @@ import com.workplace.approval.dto.ApprovalDocument;
 import com.workplace.approval.dto.ApprovalDocument.LineStep;
 import com.workplace.approval.exception.ApprovalForbiddenException;
 import com.workplace.approval.exception.ApprovalStateException;
+import com.workplace.approval.outbound.ApprovalChangeNotifier;
 import com.workplace.approval.outbound.ApprovalNotifyKind;
 import com.workplace.approval.repository.ApprovalDocumentRepository;
 import com.workplace.approval.repository.ApprovalDocumentRepository.DocumentRow;
@@ -35,6 +36,7 @@ public class ApprovalActionService {
   private final ApprovalDocumentService documentService;
   private final ApprovalAttachmentService attachmentService;
   private final ApprovalNotifier notifier;
+  private final ApprovalChangeNotifier changeNotifier;
 
   /**
    * 처리 한 건(APPROVE·AGREE·DISAGREE·REJECT·HOLD·WITHDRAW) — 처리 뒤 상세를 돌려준다. 처리마다 이력 한 줄(단계 순서·의견)을
@@ -57,6 +59,8 @@ public class ApprovalActionService {
     } else {
       throw new IllegalArgumentException("처리할 수 없는 동작입니다: " + action);
     }
+    // 여기까지 왔으면 처리가 된 것 — 당사자의 열린 화면에 알린다(WP-3633). 거절(403·409)은 위에서 예외로 끝난다.
+    changeNotifier.documentChanged(id, userId);
     return documentService.getDetail(userId, id);
   }
 
