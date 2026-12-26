@@ -142,6 +142,32 @@ describe('HeaderDensityProvider', () => {
     await waitFor(() => expect(screen.getByRole('status').textContent).toBe('false/false'))
   })
 
+  // WP-3657: 창(서랍) 안의 머리 줄이 나중에 붙었다 떨어져도 페이지 머리 줄 등록은 남아야 한다.
+  it('나중 헤더가 떨어지면 앞 헤더로 다시 잰다', async () => {
+    stubRo()
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const left = this.hasAttribute('data-ai-chip') ? 120 : 0
+      return { left, right: left + 100, width: 100 } as DOMRect
+    })
+    /** 페이지 헤더(접을 것 있음) 뒤에 창 안 헤더(접을 것 없음)가 붙고 떨어진다. */
+    function Two({ second }: { second: boolean }) {
+      const { folded } = useHeaderDensity()
+      const register = useHeaderDensityHeader()
+      return <div data-ai-page-root>
+        <output>{String(folded)}</output>
+        <div data-ai-chip><button data-ai-density-chip /></div>
+        <header ref={register} data-ai-has-auxiliary-actions><div data-ai-left-group /><div data-ai-actions /></header>
+        {second && <header ref={register} data-ai-has-auxiliary-actions={false}><div data-ai-left-group /></header>}
+      </div>
+    }
+    const view = render(<HeaderDensityProvider><Two second={false} /></HeaderDensityProvider>)
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('true'))
+    view.rerender(<HeaderDensityProvider><Two second /></HeaderDensityProvider>)
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('false'))
+    view.rerender(<HeaderDensityProvider><Two second={false} /></HeaderDensityProvider>)
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('true'))
+  })
+
   it('늦게 연결한 칩의 크기가 바뀌면 관찰자가 밀도를 다시 계산한다', async () => {
     const ro = stubRo({ auto: true })
     let chipLeft = 500

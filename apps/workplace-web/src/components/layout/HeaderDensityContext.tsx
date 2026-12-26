@@ -1,6 +1,6 @@
 // 포털 AI 칩과 페이지 헤더가 하나의 밀도 상태를 공유한다. 헤더 ref 등록으로 라우트 교체도 추적한다.
 // 마지막 단계(docked, WP-1611)에서도 떠 있는 틀은 숨긴 채(visibility) 마운트돼 있어 같은 측정으로 복귀 시점을 판정한다.
-import { createContext, type Dispatch, type ReactNode, type SetStateAction, useContext, useEffect, useLayoutEffect, useState } from 'react'
+import { createContext, type Dispatch, type ReactNode, type SetStateAction, useCallback, useContext, useEffect, useLayoutEffect, useState } from 'react'
 
 import { TOP_CENTER_FRAME_SELECTOR } from '@/components/ai/aiPanelSurface'
 
@@ -19,14 +19,24 @@ const affectsDensity = (record: MutationRecord) =>
   record.type !== 'characterData' || !!record.target.parentElement?.closest(HEADER_TITLE_SELECTOR)
 const DensityContext = createContext(expanded)
 const HeaderContext = createContext<HTMLElement | null>(null)
-const RegisterContext = createContext<(header: HTMLElement | null) => void>(() => {})
+/** 헤더 ref 콜백 — 돌려주는 정리 함수(React 19)가 그 헤더만 등록에서 뺀다. */
+type RegisterHeader = (header: HTMLElement | null) => (() => void) | undefined
+const RegisterContext = createContext<RegisterHeader>(() => undefined)
 /** 상단 가운데 단추를 떠 있게 붙든 창의 수와, 그 수를 바꾸는 함수(WP-3640). */
 const FloatingCountContext = createContext(0)
 const SetFloatingCountContext = createContext<Dispatch<SetStateAction<number>>>(() => {})
 
 /** 공통 조상에서 헤더를 등록받아 문서 전체 subtree 관찰 없이 밀도를 계산한다. */
 export function HeaderDensityProvider({ children }: { children: ReactNode }) {
-  const [header, setHeader] = useState<HTMLElement | null>(null)
+  // 붙어 있는 헤더를 붙은 순서로 둔다 — 가장 나중 것으로 잰다. 창 안에 끼운 화면의 헤더가 떨어지면 페이지 헤더가 다시 쓰인다(WP-3657).
+  const [headers, setHeaders] = useState<HTMLElement[]>([])
+  const header = headers.at(-1) ?? null
+  // 콜백이 바뀌면 React 가 뗐다 다시 붙여 순서가 뒤바뀌므로 고정한다.
+  const registerHeader = useCallback<RegisterHeader>((element) => {
+    if (!element) return undefined
+    setHeaders((list) => [...list, element])
+    return () => setHeaders((list) => list.filter((item) => item !== element))
+  }, [])
   const [state, setState] = useState(expanded)
   const [floatingCount, setFloatingCount] = useState(0)
 
@@ -219,7 +229,7 @@ export function HeaderDensityProvider({ children }: { children: ReactNode }) {
     }
   }, [header])
 
-  return <RegisterContext.Provider value={setHeader}>
+  return <RegisterContext.Provider value={registerHeader}>
     <HeaderContext.Provider value={header}>
       <SetFloatingCountContext.Provider value={setFloatingCount}>
         <FloatingCountContext.Provider value={floatingCount}>

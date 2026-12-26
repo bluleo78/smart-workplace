@@ -4,12 +4,14 @@
 // src/pages/chat/channelSidebar.test.tsx · channelPage.test.tsx.
 import type { Page } from '@playwright/test';
 
-import { expect, test } from '../../fixtures/auth.fixture';
+import { disableAssistant, expect, test } from '../../fixtures/auth.fixture';
+import { closeHelpPanel, mockHelpBundle, openHelpPanel } from '../../fixtures/help-bundle-mock';
 import type { DriveItemList } from '../../../src/types/drive';
 import { createSpace } from '../../factories/drive.factory';
 import { createChannel, createChannelDriveSpace, createMessage } from '../../factories/messaging.factory';
 import { trackRequests } from '../../fixtures/requests';
 import { expectStays, stableBox } from '../../fixtures/wait';
+import { settleTopCenter } from '../layout/settle-top-center';
 
 // 채널 상세(헤더·아카이브·404) E2E — stubChannelView 로 공통 라우트 설정.
 async function stubChannelView(
@@ -125,6 +127,78 @@ test.describe('messaging 채널 헤더·아카이브', () => {
     // 같은 줄에서 위쪽(y)이 같아 위아래가 맞는다.
     expect(filesBox.y).toBeCloseTo(settingsBox.y, 0)
     expect(membersBox.y).toBeCloseTo(filesBox.y, 0)
+  })
+
+  // WP-3657: 1024px 에서 도움말을 열면 본문이 384px 로 좁아져 파일·설정 단추(148px)에 밀린 채널 이름이 44px 만 남았다.
+  // 접어도 상단 단추가 떠 있는 채라 긴 이름은 끝이 조금 잘릴 수 있어, 이름 칸 폭이 넓어졌는지를 본다(비서 없는 상태). 실제 폭은 jsdom 이 못 잰다.
+  test('1024px 에서 도움말을 열면 파일·설정이 ⋯ 로 접혀 채널 이름 자리가 넓어진다 (WP-3657)', { tag: ['@layout', '@input'] }, async ({ authenticatedPage: page }) => {
+    await disableAssistant(page)
+    await page.setViewportSize({ width: 1024, height: 800 })
+    await mockHelpBundle(page)
+    await stubChannelView(page, createChannel({ id: 51, name: '마케팅팀-공지사항', role: 'OWNER', member: true }))
+    await page.goto('/chat/channels/51')
+    await expect(page.getByTestId('channel-header-name')).toBeVisible()
+    await openHelpPanel(page)
+
+    const name = page.getByTestId('channel-header-name')
+    const more = page.getByTestId('mobile-header-more')
+    await expect(more).toBeVisible()
+    await expect.poll(async () => (await name.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(105)
+    // 여백을 줄인 멤버 수 단추도 최소 히트 영역 폭(32px)은 지킨다.
+    await expect.poll(async () => (await page.getByTestId('channel-members-btn').boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(32)
+    await expect(page.getByTestId('channel-settings-btn')).toHaveCount(0)
+
+    // 키보드로 ⋯ → 「이름 변경」을 열고 Esc 로 닫으면 초점이 ⋯ 로 돌아온다.
+    await more.focus()
+    await page.keyboard.press('Enter')
+    const rename = page.getByTestId('channel-rename-action')
+    await expect(rename).toBeVisible()
+    await rename.focus()
+    await page.keyboard.press('Enter')
+    const dialog = page.getByRole('dialog', { name: '채널 이름 변경' })
+    await expect(dialog).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(more).toBeFocused()
+
+    await closeHelpPanel(page)
+    await expect(page.getByTestId('channel-files-button')).toBeVisible()
+    await expect(page.getByTestId('channel-settings-btn')).toBeVisible()
+    await expect(more).toHaveCount(0)
+  })
+
+  // WP-3657: 파일 창 안 드라이브의 머리 줄이 떨어지며 채널 머리 줄의 등록까지 지워, 닫은 뒤 펴진 채 상단 단추가 「파일」을 덮었다.
+  test('1024px 도움말 옆에서 ⋯ 의 「파일」 창을 닫으면 다시 접히고 초점이 ⋯ 로 돌아온다 (WP-3657)', { tag: ['@layout', '@input'] }, async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 1024, height: 800 })
+    await mockHelpBundle(page)
+    await stubChannelView(page, createChannel({ id: 52, name: '마케팅팀-공지사항', role: 'OWNER', member: true }))
+    await stubDrawer(page, 52, 8804)
+    await page.goto('/chat/channels/52')
+    await expect(page.getByTestId('channel-header-name')).toBeVisible()
+    await openHelpPanel(page)
+
+    const more = page.getByTestId('channel-header').getByTestId('mobile-header-more')
+    const drawer = page.getByTestId('drive-space-drawer')
+    await settleTopCenter(page)
+    await more.focus()
+    await page.keyboard.press('Enter')
+    await page.getByTestId('channel-files-button').focus()
+    await page.keyboard.press('Enter')
+    await expect(drawer.getByTestId('drive-page')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(drawer).toHaveCount(0)
+
+    await settleTopCenter(page)
+    await expect(more).toBeVisible()
+    await expect(more).toBeFocused()
+    // 상단 가운데의 검색·「?」는 머리 줄 액션 묶음을 덮지 않는다.
+    const actions = await stableBox(page.getByTestId('channel-header').locator('[data-ai-actions]'))
+    for (const testId of ['global-search-toggle', 'help-toggle']) {
+      const box = await stableBox(page.getByTestId(testId))
+      const overlaps =
+        box.x < actions.x + actions.width && actions.x < box.x + box.width && box.y < actions.y + actions.height && actions.y < box.y + box.height
+      expect(overlaps, `${testId} ${JSON.stringify(box)} 와 액션 ${JSON.stringify(actions)} 겹침`).toBe(false)
+    }
   })
 
   // WP-3141: 채널 이름이 길면 파일 서랍 헤더의 「전체에서 열기」 단추가 줄바꿈돼 두 줄로 찌그러졌다.
