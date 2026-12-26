@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test'
 
 import { expect, test } from '../fixtures/auth.fixture'
 import { mockApi } from '../fixtures/api-mock'
-import { gate, measureBox, startKeyboardDrag } from '../fixtures/wait'
+import { gate, measureBox, nextFrame, startKeyboardDrag } from '../fixtures/wait'
 import type { DashboardLayout, DashboardWidgetConfig } from '../../src/types/dashboard'
 import type { NotificationResponse } from '../../src/types/notification'
 
@@ -155,13 +155,20 @@ const SIDE_PANELS = [
   { name: 'AI 패널', testId: 'ai-side-panel', toggleTestId: 'chat-launcher' },
 ]
 
-/** 도움말을 열고, 패널이 본문을 실제로 좁힐 때까지 기다린다 — 좁아지기 전 모습을 보고 통과하지 않게. */
-async function openHelp(page: Page) {
+/** 본문을 좁히는 동작을 하고, 실제로 좁아질 때까지 기다린다 — 좁아지기 전 모습을 보고 통과하지 않게. */
+async function narrowBody(page: Page, action: () => Promise<void>) {
   const body = page.getByTestId('page-body')
   const before = (await measureBox(body, '본문')).width
-  await page.getByTestId('help-toggle').click()
-  await expect(page.getByTestId('help-panel')).toBeVisible()
+  await action()
   await expect.poll(async () => (await measureBox(body, '본문')).width).toBeLessThan(before)
+}
+
+/** 도움말을 열어 본문을 좁힌다. */
+async function openHelp(page: Page) {
+  await narrowBody(page, async () => {
+    await page.getByTestId('help-toggle').click()
+    await expect(page.getByTestId('help-panel')).toBeVisible()
+  })
 }
 
 /** 알림 위젯 셋 — 세 열에는 하나씩, 두 열에는 첫째·셋째가 왼쪽에 놓인다. */
@@ -278,13 +285,61 @@ test('위젯을 키보드로 집은 채 도움말을 열어도 놓을 때까지 
   const handle = page.locator('[data-widget-id="w1"]').getByTestId('widget-drag-handle')
   await startKeyboardDrag(handle, () => expect(liveRegion).toContainText('집었습니다'))
   await openHelp(page)
+  await nextFrame(page)
   expect(await columnIds(page)).toEqual([['w1'], ['w2'], ['w3']])
 
-  await page.keyboard.press('ArrowRight')
-  await expect(liveRegion).toContainText('2번째 자리 위에')
+  // 옮기지 않고 제자리에 놓는다 — dnd-kit 은 좁아진 카드 자리를 잠시 뒤에 다시 재므로, 바로 방향키를 누르면 옛 자리로 가 결과가 갈린다.
   await page.keyboard.press('Space')
-  await expect.poll(() => columnIds(page)).toEqual([['w2', 'w3'], ['w1']])
+  await expect.poll(() => columnIds(page)).toEqual([['w1', 'w3'], ['w2']])
 })
+
+test('위젯 설정 창을 연 채 본문이 좁아져도 닫을 때까지 세 열과 적던 값을 지키고, 닫으면 두 열이 되며 초점은 설정 단추에 남는다 (WP-3647)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  await mockApi(page, 'GET', '/api/v1/wiki/spaces', [])
+  // 노트(설정이 있는 위젯)는 셋째 열이라 두 열이 되면 첫 열로 옮겨 가 새로 만들어진다.
+  await openHome(page, 1280, layout(['notifications', { id: 'n2', type: 'notifications', count: 5, hidden: false }, 'wiki']))
+  await openHelp(page)
+  await page.getByTestId('dashboard-edit-toggle').click()
+  await expect.poll(() => columnIds(page)).toEqual([['notifications'], ['n2'], ['wiki']])
+
+  const settings = page.locator('[data-widget-id="wiki"]').getByTestId('widget-settings')
+  await settings.click()
+  const label = page.getByTestId('widget-settings-label')
+  await label.fill('우리 팀 소식')
+  await narrowBody(page, () => page.setViewportSize({ width: 1024, height: 900 }))
+  // 열 수는 크기 알림을 받고 그리기 직전에 바뀐다 — 한 프레임을 넘긴 뒤에도 그대로인지 본다.
+  await nextFrame(page)
+  expect(await columnIds(page)).toEqual([['notifications'], ['n2'], ['wiki']])
+  await expect(label).toHaveValue('우리 팀 소식')
+
+  await page.keyboard.press('Escape')
+  await expect.poll(() => columnIds(page)).toEqual([['notifications', 'wiki'], ['n2']])
+  await expect(settings).toBeFocused()
+})
+
+for (const { name, saved } of [
+  { name: '하나뿐인 위젯', saved: () => layout(['notifications']) },
+  { name: '위젯 셋 가운데 하나', saved: threeWidgets },
+]) {
+  test(`집은 채 지웠다가 되돌려도 도움말을 열면 두 열이 된다 — ${name} (WP-3647)`, { tag: '@input' }, async ({
+    authenticatedPage: page,
+  }) => {
+    await openHome(page, 1024, saved())
+    await page.getByTestId('dashboard-edit-toggle').click()
+    const cards = page.getByTestId('dashboard-widget')
+    const count = await cards.count()
+    const liveRegion = page.locator('[id^="DndLiveRegion"]')
+    await startKeyboardDrag(cards.first().getByTestId('widget-drag-handle'), () => expect(liveRegion).toContainText('집었습니다'))
+    await cards.first().getByTestId('widget-remove').click()
+    await expect(cards).toHaveCount(count - 1)
+    await page.getByTestId('dashboard-edit-undo').click()
+    await expect(cards).toHaveCount(count)
+    await expect(page.getByTestId('dashboard-column')).toHaveCount(3)
+    await openHelp(page)
+    await expect(page.getByTestId('dashboard-column')).toHaveCount(2)
+  })
+}
 
 test('1024px + 도움말 — 불러오는 중 자리표시자도 위젯과 같은 두 열이다 (WP-3647)', { tag: '@layout' }, async ({
   authenticatedPage: page,

@@ -13,17 +13,38 @@ import { normalizeAllowedCsv } from './normalizeAllowedCsv'
 import { WidgetSettingsPopover } from './WidgetSettingsPopover'
 
 describe('WidgetSettingsPopover', () => {
+  // 저장한 뷰 필드가 없는 위젯 — 뷰 목록 조회 없이 팝오버만 본다.
+  const plainDef = allCatalogWidgets().find((w) => !w.fields.some((f) => f.kind === 'savedView'))!
+
   it('⚙ 를 누르면 「위젯 설정」 이름의 팝오버가 열린다', async () => {
     const user = userEvent.setup()
-    // 저장한 뷰 필드가 없는 위젯 — 뷰 목록 조회 없이 팝오버 이름만 본다.
-    const catalogDef = allCatalogWidgets().find((w) => !w.fields.some((f) => f.kind === 'savedView'))!
     renderWithProviders(
-      <WidgetSettingsPopover catalogDef={catalogDef} cfg={{ id: 'w1', type: catalogDef.type, count: 5, hidden: false }} onApply={vi.fn()}>
+      <WidgetSettingsPopover catalogDef={plainDef} cfg={{ id: 'w1', type: plainDef.type, count: 5, hidden: false }} onApply={vi.fn()}>
         <button type="button">설정 열기</button>
       </WidgetSettingsPopover>,
     )
     await user.click(screen.getByRole('button', { name: '설정 열기' }))
     expect(await screen.findByRole('dialog', { name: '위젯 설정' })).toBeInTheDocument()
+  })
+
+  it('뜨고 사라짐을 짝 맞춰 알린다 — 다른 설정 창으로 바로 옮겨 가면 「들어옴」이 「나감」보다 먼저 온다 (WP-3647)', async () => {
+    const user = userEvent.setup()
+    const onPresenceChange = vi.fn()
+    renderWithProviders(
+      <>
+        {['w1', 'w2'].map((id) => (
+          <WidgetSettingsPopover key={id} catalogDef={plainDef} cfg={{ id, type: plainDef.type, count: 5, hidden: false }} onApply={vi.fn()} onPresenceChange={onPresenceChange}>
+            <button type="button">{id} 설정</button>
+          </WidgetSettingsPopover>
+        ))}
+      </>,
+    )
+    await user.click(screen.getByRole('button', { name: 'w1 설정' }))
+    await waitFor(() => expect(onPresenceChange.mock.calls).toEqual([[true]]))
+    await user.click(screen.getByRole('button', { name: 'w2 설정' }))
+    await waitFor(() => expect(onPresenceChange.mock.calls).toEqual([[true], [true], [false]]))
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(onPresenceChange.mock.calls).toEqual([[true], [true], [false], [false]]))
   })
 
   // ── 저장한 뷰 필드(WP-2319) ──

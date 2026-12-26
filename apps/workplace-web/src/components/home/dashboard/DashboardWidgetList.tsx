@@ -15,11 +15,10 @@ import {
   type SortingStrategy,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
-import { Fragment, type ReactNode, useEffect, useMemo, useRef } from 'react'
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useInboxActions } from '@/components/layout/InboxContext'
 import { useToggleWidgetCollapsed } from '@/hooks/queries/useDashboard'
-import { useResetOnChange } from '@/hooks/useResetOnChange'
 import { OutPortal, usePortalNodes } from '@/lib/portalSlot'
 
 import { MobileWidgetCard } from '../widgets/mobile/MobileWidgetCard'
@@ -66,9 +65,15 @@ export function DashboardWidgetList({ isMobile, savedEntries, edit }: Props) {
   // 알림처럼 경로 없는 위젯의 모바일 머리 동작(인박스 열기 → 모바일 셸에선 /notifications, #274).
   const { openInbox } = useInboxActions()
   // 데스크톱 열 수(WP-3647) — 격자 폭을 따라간다. 위젯을 끄는 동안(키보드로 집은 채 옆 패널을 여는 등)에는 놓을 때까지 그대로 둔다.
-  // 끄는 도중 편집을 끝내면 끝·취소 알림이 오지 않으므로 편집 여부가 바뀌면 함께 푼다.
-  const [dragging, setDragging] = useResetOnChange(editing, false)
-  const { columnCount, gridRef } = useHomeColumnCount(dragging)
+  // 끝·취소 알림만 믿지 않는다: 끄던 위젯을 지우거나, 편집을 끝내거나, 창이 모바일 폭이 되면 알림이 오지 않는다 —
+  // 끄던 카드가 데스크톱 편집 화면에 더는 없으면 렌더 중에 비운다(되돌리기로 같은 카드가 돌아와도 되살아나지 않게 값 자체를 지운다).
+  const [dragId, setDragId] = useState<string | null>(null)
+  if (dragId != null && !(editing && !isMobile && draftEntries.some((e) => e.cfg.id === dragId))) setDragId(null)
+  // 떠 있는 위젯 설정 창의 수 — 열 수가 바뀌면 카드가 새로 만들어져 창이 닫히고 적던 값이 사라지므로 닫을 때까지 붙잡는다.
+  // 참·거짓이 아니라 수로 센다: 한 창이 닫히며 다른 창이 열리면 「나감」이 「들어옴」보다 늦게 온다.
+  const [settingsCount, setSettingsCount] = useState(0)
+  const onSettingsPresenceChange = useCallback((present: boolean) => setSettingsCount((n) => n + (present ? 1 : -1)), [])
+  const { columnCount, gridRef } = useHomeColumnCount(dragId != null || settingsCount > 0)
 
   // 카드/이동버튼 DOM 참조 맵(id 키). 콜백 ref 로 등록.
   const cardRefs = useRef(new Map<string, HTMLDivElement>())
@@ -134,7 +139,7 @@ export function DashboardWidgetList({ isMobile, savedEntries, edit }: Props) {
   )
   // 드래그 종료 — active 위젯을 over 위젯 자리로 재배치(같은 자리면 훅이 무시).
   function handleDragEnd({ active, over }: DragEndEvent) {
-    setDragging(false)
+    setDragId(null)
     if (!over) return
     edit.reorderWidget(String(active.id), String(over.id))
   }
@@ -278,6 +283,7 @@ export function DashboardWidgetList({ isMobile, savedEntries, edit }: Props) {
         onCount={(n) => edit.setCount(entry.cfg.id, n)}
         onApplyCatalogConfig={(patch) => edit.applyCatalogConfig(entry.cfg.id, patch)}
         onRemove={() => removeWidget(entry.cfg.id)}
+        onSettingsPresenceChange={onSettingsPresenceChange}
         highlighted={entry.cfg.id === recentlyAddedId}
         cardRef={(el) => {
           if (el) cardRefs.current.set(entry.cfg.id, el)
@@ -320,8 +326,8 @@ export function DashboardWidgetList({ isMobile, savedEntries, edit }: Props) {
             sensors={sensors}
             collisionDetection={desktopCollisionDetection}
             autoScroll={VERTICAL_AUTO_SCROLL}
-            onDragStart={() => setDragging(true)}
-            onDragCancel={() => setDragging(false)}
+            onDragStart={({ active }) => setDragId(String(active.id))}
+            onDragCancel={() => setDragId(null)}
             onDragEnd={handleDragEnd}
             accessibility={accessibility}
           >

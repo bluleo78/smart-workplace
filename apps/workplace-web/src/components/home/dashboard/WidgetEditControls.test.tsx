@@ -39,6 +39,7 @@ function renderCard(entry: ResolvedEntry, opts?: { upRef?: (el: HTMLButtonElemen
       onCount={vi.fn()}
       onApplyCatalogConfig={vi.fn()}
       onRemove={vi.fn()}
+      onSettingsPresenceChange={vi.fn()}
       cardRef={vi.fn()}
       upRef={opts?.upRef ?? vi.fn()}
       downRef={opts?.downRef ?? vi.fn()}

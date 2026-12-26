@@ -75,6 +75,7 @@ export function WidgetEditControls({
   onToggleHidden,
   onApplyCatalogConfig,
   onRemove,
+  onSettingsPresenceChange,
   afterHide,
 }: {
   entry: ResolvedEntry
@@ -83,6 +84,8 @@ export function WidgetEditControls({
   onToggleHidden: () => void
   onApplyCatalogConfig: (patch: CatalogConfigPatch) => void
   onRemove: () => void
+  /** 설정 팝오버가 뜨고 사라질 때(데스크톱) — WidgetSettingsPopover 의 onPresenceChange. */
+  onSettingsPresenceChange?: (present: boolean) => void
   afterHide?: ReactNode
 }) {
   const { cfg } = entry
@@ -114,6 +117,7 @@ export function WidgetEditControls({
           onApply={onApplyCatalogConfig}
           mobile={buttonClassName === 'size-11'}
           tooltip={settingsLabel}
+          onPresenceChange={onSettingsPresenceChange}
         >
           <Button
             type="button"
