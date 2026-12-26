@@ -26,6 +26,7 @@ import {
 } from '@/components/ai/aiPanelSurface';
 import { useOptionalHelpPanel } from '@/components/help/HelpPanelContext';
 import { DialogPortal } from '@/components/ui/dialog';
+import { OPEN_DIALOGS } from '@/hooks/useDialogFocusRestore';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { focusLost } from '@/hooks/useRestoreFocusOnExit';
 import { isImeComposing } from '@/lib/imeKey';
@@ -42,7 +43,10 @@ import { cn } from '@/lib/utils';
 export const AI_SIDE_CENTER_CLASS = 'lg:left-[calc((100%-var(--right-dock-width))/2)]';
 /** 페이지 영역만 덮는 dim — 오른쪽 도킹 칸(AI·도움말)은 비워 AI 를 그대로 쓰게 한다.
  *  z-[49]: 다이얼로그(z-50)보다 한 단계 아래 — 같은 z 면 DOM 순서로 위아래가 갈리는데, 패널이 닫힌 채 연 다이얼로그에서 칩으로
- *  side 를 열면 다이얼로그가 non-modal 로 다시 마운트되며 오버레이가 뒤에 붙어 다이얼로그 버튼을 덮었다(WP-1261). */
+ *  side 를 열면 다이얼로그가 non-modal 로 다시 마운트되며 오버레이가 뒤에 붙어 다이얼로그 버튼을 덮었다(WP-1261).
+ *  예외: 열릴 때부터 공존하는 창은 Content 가 다시 붙지 않아 막이 늘 창 앞에 있으므로 z-50 으로 올린다(WP-3538) —
+ *  z-[49] 면 왼쪽 메뉴(AppRail, z-50)가 Radix 오버레이 때와 달리 흐려지지 않는다. 열린 채 공존으로 바뀐 창은 다시 붙고,
+ *  닫히는 중에 다시 연 창은 남은 Content 뒤에 새 막이 붙으므로 z-[49] 다. */
 export const AI_SIDE_OVERLAY_CLASS = 'fixed inset-0 z-[49] bg-black/50 lg:right-[var(--right-dock-width)]';
 const SIDE_CONTENT_CLASS = {
   default: `${AI_SIDE_CENTER_CLASS} lg:max-w-[min(32rem,calc(100%-var(--right-dock-width)-2rem))]`,
@@ -54,6 +58,12 @@ const SIDE_CONTENT_CLASS = {
   // drawer: 오른쪽에 붙는 서랍(이슈 채팅, WP-1374) — side 모드면 패널 왼쪽에 붙어 패널을 덮지 않는다.
   drawer: 'lg:right-[var(--right-dock-width)]',
 } as const;
+
+/**
+ * 옆 패널과 공존하는 창의 Content 표식(WP-3538) — 도움말이 열리면 aria-modal 이 없어, 이 표식으로
+ * 「모달이 아닌 덮는 창」을 알아본다(겹친 창의 모달 판정·덮인 창 inert, 사이드바 단축키, 포커스를 돌려줄 곳).
+ */
+export const BESIDE_PANELS_ATTR = 'data-beside-panels';
 
 interface Options {
   /** 다이얼로그 열림 여부 — side 모드에서 열린 동안만 페이지 영역을 inert 로 만든다. */
@@ -83,8 +93,8 @@ interface Result {
   modal: boolean;
   /** 옆에 아무 패널도 없어 화면 전체를 덮는가 — 공존 창은 modal 이 false 라 덮음 표시는 이 값을 본다. */
   covers: boolean;
-  /** `<DialogContent>` 에 펼칠 핸들러(공존하며 덮을 때는 aria-modal 도). */
-  contentProps: ContentHandlers & { 'aria-modal'?: true };
+  /** `<DialogContent>` 에 펼칠 핸들러(공존하면 표식 BESIDE_PANELS_ATTR, 공존하며 덮을 때는 aria-modal 도). */
+  contentProps: ContentHandlers & { 'aria-modal'?: true; [BESIDE_PANELS_ATTR]?: '' };
   /** `<DialogContent className>` 에 cn() 으로 덧붙일 배치 클래스(side 가 아니면 빈 문자열). */
   contentClassName: string;
   /** `<Dialog>` 자식으로 DialogContent 앞에 렌더할 페이지 영역 dim(side 가 아니면 null). */
@@ -94,12 +104,15 @@ interface Result {
 /** AI Provider 가 없을 때의 패널 닫기 — 고정 참조라 콜백 의존성이 렌더마다 바뀌지 않는다. */
 const noopClose = () => {};
 
-/** 열려 있는 모달 대화상자 — 그 막이 도움말을 덮으므로 그 안에서 연 창은 비켜서지 않는다. self(이 창의 Content)는 뺀다. */
+/**
+ * 열려 있는 모달 대화상자 — 그 막이 도움말을 덮으므로 그 안에서 연 창은 비켜서지 않는다. self(이 창의 Content)는 뺀다.
+ * 공존 창은 도움말이 닫혀 있는 동안 aria-modal 을 달지만 열리면 비켜서므로 모달 호스트로 치지 않는다(WP-3538).
+ */
 function hasModalHost(self: HTMLElement | null): boolean {
   const hosts = document.querySelectorAll(
     '[role="dialog"][aria-modal="true"]:not([data-state="closed"]), [role="alertdialog"]:not([data-state="closed"])',
   );
-  return Array.from(hosts).some((host) => host !== self);
+  return Array.from(hosts).some((host) => host !== self && !host.hasAttribute(BESIDE_PANELS_ATTR));
 }
 
 /** AI 사이드 패널과 공존하는 다이얼로그 props 를 만든다. */
@@ -122,12 +135,18 @@ export function useAiPanelAwareDialog({ open, size = 'default', handlers, avoidH
   // 도움말과 공존 — 열릴 때 정하고, 한 번 참이면 닫힐 때까지 참이다(회전으로 모바일 폭이 되어도 Content 가 다시 붙지 않게).
   // 닫히는 순간에는 값을 두고(퇴장 중 modal 이 바뀌면 포커스 복원이 막힌다) 다시 열릴 때 새로 정한다.
   const canCoexist = avoidHelp && help !== null && !isMobile;
-  const [session, setSession] = useState(() => ({ open, coexist: open && canCoexist && !hasModalHost(null) }));
+  // fromOpen: 새 Content 로 열리며 처음부터 공존했는가 — 막을 z-50 으로 올려도 되는 열림(AI_SIDE_OVERLAY_CLASS 참고). 닫히는 동안에는 둔다.
+  const [session, setSession] = useState(() => {
+    const coexistNow = open && canCoexist && !hasModalHost(null);
+    return { open, coexist: coexistNow, fromOpen: coexistNow };
+  });
   if (session.open !== open) {
-    setSession({ open, coexist: open ? canCoexist && !hasModalHost(content) : session.coexist });
+    const coexistNow = open && canCoexist && !hasModalHost(content);
+    // 이전 Content 가 아직 DOM 에 있으면(닫힘 애니메이션 중 다시 열기) 새 막이 그 뒤에 붙으니 올리지 않는다.
+    setSession(open ? { open, coexist: coexistNow, fromOpen: coexistNow && !content?.isConnected } : { ...session, open });
   } else if (open && !session.coexist && canCoexist && (help.open || mode === 'side') && !hasModalHost(content)) {
     // 모바일에서 열어 데스크톱 폭이 된 창 등 — 옆 패널이 열리는 때부터 비켜선다.
-    setSession({ open, coexist: true });
+    setSession({ open, coexist: true, fromOpen: false });
   }
   const coexist = session.coexist;
   const modal = legacyModal && !coexist;
@@ -141,6 +160,19 @@ export function useAiPanelAwareDialog({ open, size = 'default', handlers, avoidH
     if (!open || modal) return;
     return inertPageArea({ keepDock: coexist && !isMobile, blockFloating: coexist });
   }, [open, modal, isMobile, coexist]);
+
+  // 공존 창 위에 겹친 공존 창(채널 파일 서랍 → 첨부 뷰어, WP-3538) — 도움말이 열리면 둘 다 aria-modal 이 없고 페이지 inert 는
+  // body 포털인 창에 닿지 않아, Tab 이 덮인 창으로 샌다. 위 창이 자기보다 아래(문서 순서로 앞)의 공존 창을 inert 로 만들고 건 것만 푼다.
+  // layout effect 인 까닭: 창이 닫히며 Radix 가 (setTimeout 으로) 포커스를 덮였던 창의 단추에 돌려주기 전에 풀려 있어야 한다.
+  useLayoutEffect(() => {
+    if (!open || !coexist || !content?.isConnected) return;
+    const covered = Array.from(document.querySelectorAll(`[${BESIDE_PANELS_ATTR}]`)).filter(
+      (el) =>
+        el !== content && !el.hasAttribute('inert') && content.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING,
+    );
+    covered.forEach((el) => el.setAttribute('inert', ''));
+    return () => covered.forEach((el) => el.removeAttribute('inert'));
+  }, [open, coexist, content]);
 
   // 옆 패널을 닫거나 「?」가 헤더로 옮겨져 포커스가 body 로 떨어지면 창으로 돌린다 — 패널 열림·AI 모드가 실제로 바뀐 때만.
   // 도움말이 막 닫힌 때는 「?」에 있어도 가져온다: HelpPanel 이 안에 있던 포커스를 「?」로 돌려주는데(프레임보다 먼저),
@@ -235,6 +267,8 @@ export function useAiPanelAwareDialog({ open, size = 'default', handlers, avoidH
   // Content 교체다 → 포커스 복원을 막는다(안 막으면 패널 입력창의 포커스를 트리거가 뺏는다).
   // 실제 닫힘이면 세션 첫 열림 때 캡처한 요소로 포커스를 돌려준다(shadcn 래퍼와 같은 규칙, 교체에도 안전).
   // (클로저의 modal 은 이 콜백이 만들어진 렌더 시점 값, modalRef.current 는 지금 값이다.)
+  // 공존 창(WP-3538)은 포커스가 이미 다른 열린 대화상자에 있고 연 요소가 그 밖이면 돌려주지 않는다 — 통합 검색 창을 눌러 닫힐 때
+  // 뒤의 단추가 포커스를 가져가 치던 검색어가 사라졌다. 그때도 기본 동작은 막아 Dialog 래퍼·Radix 의 복원이 대신하지 않게 한다.
   const onCloseAutoFocus = useCallback(
     (e: Event) => {
       if (modal !== modalRef.current) {
@@ -246,10 +280,11 @@ export function useAiPanelAwareDialog({ open, size = 'default', handlers, avoidH
       restoreTarget.current = null;
       if (target && target.isConnected) {
         e.preventDefault();
-        target.focus();
+        const holder = document.activeElement?.closest(OPEN_DIALOGS);
+        if (!coexist || !holder || holder.contains(target)) target.focus();
       }
     },
-    [modal],
+    [modal, coexist],
   );
 
   // 호출부 핸들러를 공용 처리 뒤에 잇는다(Options.handlers 규칙) — 호출부가 공용 핸들러를 하나씩 감싸 부르지 않게.
@@ -290,6 +325,8 @@ export function useAiPanelAwareDialog({ open, size = 'default', handlers, avoidH
     contentProps: {
       // 키를 아예 빼야 한다 — undefined 를 펼치면 Dialog 래퍼가 단 aria-modal 이 지워진다.
       ...(coexist && covers ? { 'aria-modal': true as const } : {}),
+      // 공존 표식은 도움말 여닫힘과 무관하게 공존하는 동안 늘 단다(WP-3538).
+      ...(coexist ? { [BESIDE_PANELS_ATTR]: '' as const } : {}),
       onInteractOutside: composedInteractOutside,
       onEscapeKeyDown: composedEscapeKeyDown,
       onOpenAutoFocus: composedOpenAutoFocus,
@@ -308,6 +345,7 @@ export function useAiPanelAwareDialog({ open, size = 'default', handlers, avoidH
           data-testid="ai-aware-dialog-overlay"
           className={cn(
             AI_SIDE_OVERLAY_CLASS,
+            session.fromOpen && 'z-50',
             'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
           )}
         />

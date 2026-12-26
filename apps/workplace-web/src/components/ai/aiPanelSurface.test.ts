@@ -113,6 +113,25 @@ describe('inertPageArea keepDock', () => {
     expect(el('help').inert).toBe(false)
   })
 
+  // 파일 창 위에 연 통합 검색(WP-3538) — 아래 창이 먼저 닫혀도 검색 창 뒤 페이지는 막혀 있어야 한다.
+  it.each([true, false])('먼저 건 잠금(keepDock %s)이 먼저 풀려도 뒤에 건 잠금이 본문을 계속 막는다', (keepDock) => {
+    mount()
+    const releaseOuter = inertPageArea({ keepDock })
+    const releaseInner = inertPageArea()
+    releaseOuter()
+    for (const id of ['main', 'help']) expect(el(id).inert).toBe(true)
+    releaseInner()
+    for (const id of ['main', 'help']) expect(el(id).inert).toBe(false)
+  })
+
+  it('원래 inert 였던 요소는 잠금이 겹쳐도 풀지 않는다', () => {
+    mount()
+    el('main').inert = true
+    const releases = [inertPageArea({ keepDock: true }), inertPageArea()]
+    releases.forEach((release) => release())
+    expect(el('main').inert).toBe(true)
+  })
+
   it('blockFloating 잠금이 하나라도 있으면 셸 밖 떠 있는 창을 막고, 마지막 잠금이 풀리면 푼다', () => {
     mount()
     document.body.insertAdjacentHTML('beforeend', '<div id="floating" data-shell-floating></div>')

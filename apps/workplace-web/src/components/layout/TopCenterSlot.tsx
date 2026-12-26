@@ -6,6 +6,7 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { BESIDE_PANELS_ATTR } from '@/components/ai/useAiPanelAwareDialog';
 import { HEADER_DOCK_SELECTOR } from '@/components/layout/headerDensity';
 import { useActiveDensityHeader, useHeaderDensity } from '@/components/layout/HeaderDensityContext';
 import { useAiActionsWidth } from '@/components/layout/useAiActionsWidth';
@@ -96,8 +97,11 @@ export function TopCenterSlot({ children, trailing, densityChip = false }: {
     if (focused && document.activeElement !== focused) {
       focused.focus({ preventScroll: true });
       // 옮긴 자리의 헤더가 inert(도움말 옆으로 비켜선 첨부 미리 보기, WP-3507)면 focus() 가 먹지 않는다 — body 에 두지 않고 미리 보기로 돌린다.
+      // 미리 보기가 없으면(파일 서랍만 열린 경우, WP-3538) 맨 위 공존 창 — 문서 순서 마지막. 퇴장 중인 창은 뺀다.
       if (document.activeElement !== focused) {
-        document.querySelector<HTMLElement>('[data-viewer-root]')?.focus({ preventScroll: true });
+        const viewer = document.querySelector<HTMLElement>('[data-viewer-root]');
+        const beside = document.querySelectorAll<HTMLElement>(`[${BESIDE_PANELS_ATTR}]:not([data-state="closed"])`);
+        (viewer ?? beside[beside.length - 1])?.focus({ preventScroll: true });
       }
     }
   }, [dock, chipBox, trailingBox]);

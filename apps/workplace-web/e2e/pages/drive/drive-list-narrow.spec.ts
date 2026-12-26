@@ -4,9 +4,9 @@
 import type { Locator, Page } from '@playwright/test'
 
 import { createFile, createFolder, createSpace, personalSpace } from '../../factories/drive.factory'
-import { createChannel } from '../../factories/messaging.factory'
 import { mockApi } from '../../fixtures/api-mock'
 import { expect, test } from '../../fixtures/auth.fixture'
+import { mockFilesChannel, openChannelFiles } from '../../fixtures/channel-files'
 import { mockHelpBundle } from '../../fixtures/help-bundle-mock'
 import { stableBox } from '../../fixtures/wait'
 
@@ -36,26 +36,13 @@ async function open(page: Page, storage: Record<string, string> = {}, listed = f
   await expect(page.getByTestId(`drive-row-file-${file.id}`)).toBeVisible()
 }
 
-/** 1280px 데스크톱에서 채널에 들어가 헤더의 「파일」 서랍을 열고, 미끄러져 들어오는 동작이 끝날 때까지 기다린다. */
+/** 1280px 데스크톱에서 채널에 들어가 헤더의 「파일」 서랍을 연다. */
 async function openChannelDrawer(page: Page) {
-  const channel = createChannel({ id: 48, name: '파일서랍', role: 'OWNER', member: true })
-  const base = `/api/v1/messaging/channels/${channel.id}`
-  await mockApi(page, 'GET', '/api/v1/messaging/channels', [channel])
-  await mockApi(page, 'GET', base, channel)
-  await mockApi(page, 'GET', `${base}/messages`, { items: [], nextCursor: null, hasMore: false })
-  await mockApi(page, 'POST', `${base}/drive-space`, { spaceId: SPACE_ID, archived: false })
+  const channelPath = await mockFilesChannel(page, SPACE_ID)
   await mockSpace(page)
   await page.setViewportSize({ width: 1280, height: 768 })
-  await page.goto(`/chat/channels/${channel.id}`)
-  await page.getByTestId('channel-files-button').click()
-  const drawer = page.getByTestId('drive-space-drawer')
-  // 좌표를 한 번만 재므로 서랍의 오른쪽 끝이 창에 닿은 뒤에 잰다.
-  await expect
-    .poll(async () => {
-      const box = await drawer.boundingBox()
-      return box ? Math.round(box.x + box.width) : 0
-    }, { message: '서랍 자리 잡기' })
-    .toBe(1280)
+  await page.goto(channelPath)
+  const drawer = await openChannelFiles(page)
   await expect(drawer.getByTestId(`drive-row-file-${file.id}`)).toBeVisible()
 }
 

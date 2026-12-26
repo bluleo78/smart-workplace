@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import userEvent from '@testing-library/user-event'
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 
@@ -151,7 +151,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
 const state = (name = '창') => screen.getByTestId(`${name}-state`).dataset
 const inner = (name = '창') => screen.getByRole('textbox', { name: `${name} 칸`, hidden: true })
-const content = () => inner().closest('[role="dialog"]') as HTMLElement
+const content = (name = '창') => inner(name).closest('[role="dialog"]') as HTMLElement
 const helpInput = () => screen.getByRole('textbox', { name: '도움말 검색', hidden: true })
 const pageButton = () => screen.getByRole('button', { name: '페이지 단추', hidden: true })
 const setHelp = (patch: Partial<NonNullable<typeof env.help>>) => {
@@ -186,6 +186,81 @@ describe('avoidHelp — 다시 붙지 않는다', () => {
     rerender()
     expect(state().modal).toBe('false')
     expect(inner()).toBe(node)
+  })
+})
+
+describe('avoidHelp — 흐린 막의 높이(WP-3538)', () => {
+  const overlay = () => screen.getByTestId('ai-aware-dialog-overlay')
+  const classes = () => overlay().className.split(' ')
+
+  // 왼쪽 메뉴(AppRail)가 z-50 이라, 막이 z-[49] 면 메뉴만 밝게 남는다.
+  it('처음부터 공존한 창의 막은 z-50 이고 창보다 앞에 그려진다 — 도움말을 여닫아도 그대로', async () => {
+    const { rerender } = await setup()
+    for (const open of [false, true, false]) {
+      setHelp({ open })
+      rerender()
+      expect(classes()).toContain('z-50')
+      expect(classes()).not.toContain('z-[49]')
+      // 같은 z 는 문서 순서로 갈린다 — 막이 뒤에 오면 창을 덮는다.
+      expect(overlay().compareDocumentPosition(content()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
+  })
+
+  it('닫았다 다시 연 창도 처음부터 공존하면 z-50 이다', async () => {
+    const { rerender } = await setup()
+    rerender({ open: false })
+    rerender({ open: true })
+    expect(classes()).toContain('z-50')
+  })
+
+  // 서랍은 막(150ms)보다 늦게(300ms) 사라진다 — 그 사이 다시 열면 남은 Content 뒤에 새 막이 붙어, z-50 이면 창을 덮는다.
+  it('닫히는 중(창만 남고 막은 사라짐)에 다시 연 창의 막은 z-[49] 다', async () => {
+    // jsdom 은 애니메이션이 없어 바로 지워진다 — 창에만 닫힘 애니메이션 이름을 주어 Radix Presence 가 노드를 붙들게 한다.
+    const real = window.getComputedStyle.bind(window)
+    const spy = vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
+      const style = real(el, pseudo)
+      if (el.getAttribute('role') !== 'dialog') return style
+      return new Proxy(style, {
+        get: (target, key) => {
+          if (key === 'animationName') return el.getAttribute('data-state') === 'closed' ? 'exit' : 'none'
+          const value = Reflect.get(target, key, target)
+          return typeof value === 'function' ? value.bind(target) : value
+        },
+      })
+    })
+    onTestFinished(() => spy.mockRestore())
+    const { rerender } = await setup()
+    const node = content()
+    rerender({ open: false })
+    await tick()
+    expect(node.isConnected).toBe(true)
+    expect(node).toHaveAttribute('data-state', 'closed')
+    expect(screen.queryByTestId('ai-aware-dialog-overlay')).toBeNull()
+    rerender({ open: true })
+    await tick()
+    expect(content()).toBe(node)
+    // 새 막은 남아 있던 창보다 뒤에 붙는다.
+    expect(node.compareDocumentPosition(overlay()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(classes()).toContain('z-[49]')
+    expect(classes()).not.toContain('z-50')
+  })
+
+  it('열린 채 공존으로 바뀐 창의 막은 z-[49] 다', async () => {
+    env.isMobile = true
+    const { rerender } = await setup()
+    env.isMobile = false
+    setHelp({ open: true })
+    rerender()
+    expect(state().modal).toBe('false')
+    expect(classes()).toContain('z-[49]')
+    expect(classes()).not.toContain('z-50')
+  })
+
+  it('avoidHelp 없는 창의 막은 z-[49] 다', async () => {
+    env.mode = 'side'
+    await setup({ avoidHelp: false })
+    expect(classes()).toContain('z-[49]')
+    expect(classes()).not.toContain('z-50')
   })
 })
 
@@ -257,11 +332,13 @@ describe('avoidHelp — 덮음과 막기', () => {
     const { rerender } = await setup()
     expect(content().getAttribute('aria-modal')).toBe('true')
     expect(state().covers).toBe('true')
+    expect(content().hasAttribute('data-beside-panels')).toBe(true)
     expect((document.getElementById('main') as HTMLElement).inert).toBe(true)
     expect((document.getElementById('help') as HTMLElement).inert).not.toBe(true)
     setHelp({ open: true })
     rerender()
     expect(content().hasAttribute('aria-modal')).toBe(false)
+    expect(content().hasAttribute('data-beside-panels')).toBe(true)
     expect(state().covers).toBe('false')
     expect(content().className).toContain('var(--right-dock-width)')
   })
@@ -290,6 +367,7 @@ describe('avoidHelp — 덮음과 막기', () => {
     expect(state().modal).toBe('true')
     expect(state().covers).toBe('true')
     expect(content().getAttribute('aria-modal')).toBe('true')
+    expect(content().hasAttribute('data-beside-panels')).toBe(false)
   })
 
   it('모달 대화상자 안에서 열리면 도움말이 열려 있어도 modal 이다', async () => {
@@ -353,6 +431,72 @@ describe('avoidHelp — 덮음과 막기', () => {
     await user.click(screen.getByRole('button', { name: '?', hidden: true }))
     expect(outer).not.toHaveBeenCalled()
     expect(nested).not.toHaveBeenCalled()
+  })
+})
+
+/** 채널 「파일」 서랍처럼, 공존 창 안의 단추로 뷰어(또 하나의 공존 창)를 열고 닫으면 걷어 낸다(WP-3538). */
+function Stacked() {
+  const [show, setShow] = useState(false)
+  return (
+    <Shell>
+      <Aware name="바깥">
+        <button type="button" onClick={() => setShow(true)}>
+          미리 보기
+        </button>
+        {show && <Aware name="안쪽" onOpenChange={setShow} />}
+      </Aware>
+    </Shell>
+  )
+}
+
+/** 겹친 창을 띄우고 안쪽 창까지 연 뒤 다시 그리는 함수를 돌려준다. */
+async function openStacked() {
+  const view = render(<Stacked />)
+  await tick()
+  const user = userEvent.setup()
+  const opener = screen.getByRole('button', { name: '미리 보기' })
+  await user.click(opener)
+  await tick()
+  return { user, opener, rerender: () => view.rerender(<Stacked />) }
+}
+
+describe('avoidHelp — 겹친 공존 창(WP-3538)', () => {
+  it('공존 창 위에서 연 공존 창은 도움말을 열어도 다시 붙지 않는다', async () => {
+    const { rerender } = await openStacked()
+    // 도움말이 열리기 전부터 non-modal 이어야 여는 순간 Content 가 교체되지 않는다.
+    expect(state('안쪽').modal).toBe('false')
+    const outerNode = content('바깥')
+    const innerNode = content('안쪽')
+    setHelp({ open: true })
+    // 안쪽 판정은 직전 커밋의 DOM 을 읽으므로 한 번 더 그려 뒤늦은 교체까지 본다.
+    rerender()
+    rerender()
+    expect(content('안쪽')).toBe(innerNode)
+    expect(innerNode.isConnected).toBe(true)
+    expect(content('바깥')).toBe(outerNode)
+    expect(outerNode.isConnected).toBe(true)
+  })
+
+  it('위에 공존 창이 있는 동안 덮인 창은 inert 이고 닫으면 풀린다', async () => {
+    const { opener } = await openStacked()
+    const outerNode = content('바깥')
+    expect(outerNode.hasAttribute('inert')).toBe(true)
+    expect(content('안쪽').hasAttribute('inert')).toBe(false)
+    // jsdom 은 inert 를 적용하지 않는다 — 포커스를 돌려줄 때 이미 풀려 있어야 브라우저에서 focus() 가 먹는다.
+    const inertAtFocus: boolean[] = []
+    const focus = opener.focus.bind(opener)
+    opener.focus = (options) => {
+      inertAtFocus.push(outerNode.hasAttribute('inert'))
+      focus(options)
+    }
+    fireEvent.keyDown(inner('안쪽'), { key: 'Escape' })
+    await tick()
+    expect(screen.queryByRole('textbox', { name: '안쪽 칸', hidden: true })).toBeNull()
+    expect(outerNode.hasAttribute('inert')).toBe(false)
+    // 바깥 창이 남아 있으므로 페이지 영역은 계속 막혀 있다 — 안쪽 창의 잠금만 풀린다.
+    expect((document.getElementById('main') as HTMLElement).inert).toBe(true)
+    expect(inertAtFocus).toEqual([false])
+    expect(opener).toHaveFocus()
   })
 })
 
@@ -422,5 +566,54 @@ describe('avoidHelp — 포커스 복귀', () => {
     rerender()
     await frame()
     expect(document.activeElement).toBe(helpInput())
+  })
+})
+
+// WP-3538: 닫히는 공존 창은 그사이 열린 다른 대화상자(통합 검색 등)의 포커스를 가져가지 않는다.
+describe('avoidHelp — 닫힘 복원과 다른 대화상자', () => {
+  const other = () => screen.getByRole('textbox', { name: '다른 칸', hidden: true })
+
+  /** 「페이지 단추」에 포커스를 둔 채 창을 열었다가, 다른 대화상자가 열려 있는 동안 닫는다. openerInOther 면 그 대화상자 안에서 열고, focusOther 가 거짓이면 포커스는 닫히는 창에 둔다. */
+  async function closeWhileOtherOpen({ avoidHelp = true, openerInOther = false, focusOther = true } = {}) {
+    const ui = (open: boolean) => (
+      <Shell>
+        <div role="dialog" aria-label="다른 창" data-state="open">
+          <input aria-label="다른 칸" />
+          <button type="button">안의 여는 단추</button>
+        </div>
+        <Aware open={open} avoidHelp={avoidHelp} />
+      </Shell>
+    )
+    const view = render(ui(false))
+    const opener = openerInOther ? screen.getByRole('button', { name: '안의 여는 단추' }) : pageButton()
+    opener.focus()
+    view.rerender(ui(true))
+    await tick()
+    expect(content()).toContainElement(document.activeElement as HTMLElement)
+    if (focusOther) other().focus()
+    view.rerender(ui(false))
+    await tick()
+    return { opener }
+  }
+
+  it('포커스가 다른 대화상자 안에 있으면 두고 간다', async () => {
+    await closeWhileOtherOpen()
+    expect(other()).toHaveFocus()
+  })
+
+  // 겹쳐 연 창(옆 AI 패널 + 창 둘)에서 미리 보기를 닫는 경우 — 형제 포털이라 열린 창이 모두 연 요소를 품지는 않는다.
+  it('다른 대화상자가 열려 있어도 포커스가 그 안에 없으면 돌려준다', async () => {
+    const { opener } = await closeWhileOtherOpen({ focusOther: false })
+    expect(opener).toHaveFocus()
+  })
+
+  it('연 요소가 그 대화상자 안이면 돌려준다', async () => {
+    const { opener } = await closeWhileOtherOpen({ openerInOther: true })
+    expect(opener).toHaveFocus()
+  })
+
+  it('avoidHelp 없는 창은 다른 대화상자가 있어도 지금처럼 돌려준다', async () => {
+    const { opener } = await closeWhileOtherOpen({ avoidHelp: false })
+    expect(opener).toHaveFocus()
   })
 })

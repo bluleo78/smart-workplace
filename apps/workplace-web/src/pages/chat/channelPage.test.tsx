@@ -7,18 +7,26 @@
 // 채팅 라우트만 renderScreen 으로 띄운다(testkit-b5) — 다른 화면(드라이브)으로의 이동은 도착 주소만 본다.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import type { ReactNode } from 'react'
 import { Route, Routes } from 'react-router-dom'
-import { describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 
 import { DriveUploadProvider } from '@/components/drive/upload/DriveUploadProvider'
+import { HelpTrigger } from '@/components/help/HelpTrigger'
+import { RightDock } from '@/components/layout/RightDock'
+import { closeSearchPalette } from '@/components/search/searchPaletteStore'
+import { SearchTrigger } from '@/components/search/SearchTrigger'
 import { messagingKeys } from '@/hooks/queries/messagingKeys'
 import { DrivePage } from '@/pages/drive/DrivePage'
 import { goBack, settleHistory } from '@/test/history'
 import { API, chatEvents, renderChat } from '@/test/kits/chat/testkit-b5'
+import { fileSideHandlers } from '@/test/kits/drive/testkit-b6'
+import { helpBundleHandlers } from '@/test/kits/help/helpBundleKit'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
 import type { ChannelResponse, MessageProposal, MessageResponse } from '@/types/messaging'
 
+import { createFile } from '../../../e2e/factories/drive.factory'
 import { createChannel, createChannelMember, createMessage, createReaction } from '../../../e2e/factories/messaging.factory'
 
 /** 채널 하나를 연다 — 목록·상세가 같은 채널, 메시지는 messages. */
@@ -869,6 +877,259 @@ describe('채널 파일 드로워 (#76)', () => {
     expect(await screen.findByTestId('drive-readonly-banner')).toBeInTheDocument()
     expect(screen.getByTestId('drive-new-folder')).toBeDisabled()
     expect(screen.getByTestId('drive-upload')).toBeDisabled()
+  })
+})
+
+// WP-3538: 파일 서랍은 도움말 패널 옆으로 비켜선다 — 도움말을 쓰는 동안 닫히지 않고, 서랍 안의 상태가 그대로 남아야 한다.
+// 폭·겹침은 jsdom 이 못 재므로 배치 클래스만 보고, 여기서는 DOM 노드 유지·닫힘·포커스·업로드를 본다.
+describe('채널 파일 서랍과 도움말 패널 (WP-3538)', () => {
+  const CHANNEL_ID = 881
+  const SPACE_ID = 8810
+  const FOLDER_ID = 101
+  const channel = createChannel({ id: CHANNEL_ID, name: '도움말채널', role: 'OWNER', member: true })
+  const space = { id: SPACE_ID, type: 'CHANNEL', name: '도움말채널', ownerId: 1, role: 'EDITOR', archived: false, createdAt: '2026-06-01T00:00:00Z' }
+  const memo = createFile({ id: 74, fileId: 1074, name: '메모.txt', mimeType: 'text/plain', category: 'TEXT' })
+  const driveHandlers = [
+    http.post(`${API}/messaging/channels/${CHANNEL_ID}/drive-space`, () => HttpResponse.json({ spaceId: SPACE_ID, archived: false })),
+    http.get(`${API}/drive/spaces/${SPACE_ID}`, () => HttpResponse.json(space)),
+    http.get(`${API}/drive/spaces/${SPACE_ID}/items`, ({ request }) =>
+      HttpResponse.json(
+        new URL(request.url).searchParams.get('parentId') === String(FOLDER_ID)
+          ? { folders: [], files: [memo] }
+          : { folders: [{ id: FOLDER_ID, parentId: null, name: '테스트폴더', createdAt: '2026-06-01T00:00:00Z' }], files: [] },
+      ),
+    ),
+    http.get(`${API}/drive/folders/${FOLDER_ID}/path`, () => HttpResponse.json([{ id: FOLDER_ID, name: '테스트폴더' }])),
+    http.get(`${API}/drive/files/${memo.id}/content`, () => new HttpResponse('메모 본문', { headers: { 'Content-Type': 'text/plain' } })),
+    ...fileSideHandlers(memo.id),
+    ...helpBundleHandlers(),
+  ]
+
+  // 도움말 열림은 localStorage 에 기억된다 — 앞 테스트의 열림으로 시작하지 않게 비운다.
+  beforeEach(() => localStorage.clear())
+  // 검색 팔레트의 열림은 모듈 스토어에 남는다.
+  afterEach(() => {
+    closeSearchPalette()
+    localStorage.clear()
+  })
+
+  /** 앱 셸 흉내 — 본문(#main), 상단의 「?」, 오른쪽 도킹 칸의 실제 도움말 패널. 서랍은 body 포털이라 셸 밖이다. */
+  function HelpShell({ children }: { children: ReactNode }) {
+    return (
+      <div data-ai-page-root="">
+        <div id="main">{children}</div>
+        <div data-ai-chip="">
+          <HelpTrigger />
+        </div>
+        <RightDock aiAvailable={false} />
+      </div>
+    )
+  }
+
+  /** 위 셸에 실제 통합 검색(트리거·팔레트)을 더한 것 — 「/」 단축키가 다른 테스트에 걸리지 않게 따로 둔다. */
+  function SearchShell({ children }: { children: ReactNode }) {
+    return (
+      <HelpShell>
+        <SearchTrigger />
+        {children}
+      </HelpShell>
+    )
+  }
+
+  /** 「파일」 단추를 키보드로 눌러 서랍을 연다 — 닫힘 포커스 복원을 보려면 연 단추가 포커스를 갖고 있어야 한다. */
+  async function openDrawer(extra: ReturnType<typeof http.get>[] = [], frame = HelpShell) {
+    const view = renderChat(`/chat/channels/${CHANNEL_ID}`, { channels: [channel], handlers: [...extra, ...driveHandlers], frame })
+    const filesButton = await screen.findByTestId('channel-files-button')
+    filesButton.focus()
+    await view.user.keyboard('{Enter}')
+    const drawer = await screen.findByTestId('drive-space-drawer')
+    await within(drawer).findByTestId('drive-page')
+    return { ...view, drawer, filesButton }
+  }
+
+  type User = Awaited<ReturnType<typeof openDrawer>>['user']
+
+  const main = () => document.getElementById('main') as HTMLElement
+  const currentDrawer = () => screen.queryByTestId('drive-space-drawer')
+
+  /** 「?」를 눌러 도움말을 열고 검색 칸이 뜰 때까지 기다린다. */
+  async function openHelp(user: User) {
+    await user.click(screen.getByTestId('help-toggle'))
+    const panel = await screen.findByTestId('help-panel')
+    const search = await within(panel).findByRole('combobox', { name: '도움말 검색' })
+    return { panel, search }
+  }
+
+  async function closeHelp(user: User) {
+    await user.click(screen.getByTestId('help-toggle'))
+    await waitFor(() => expect(screen.queryByTestId('help-panel')).toBeNull())
+  }
+
+  /** 서랍 안에서 테스트폴더로 들어가 파일이 보일 때까지 기다린다. */
+  async function enterFolder(user: User, drawer: HTMLElement) {
+    await user.click(await within(drawer).findByRole('button', { name: '테스트폴더' }))
+    return within(drawer).findByRole('button', { name: memo.name })
+  }
+
+  test('파일 창의 도움말 단추를 눌러도 창이 닫히지 않는다', async () => {
+    const { user, drawer, location } = await openDrawer()
+    const { panel, search } = await openHelp(user)
+    expect(currentDrawer()).toBe(drawer)
+    expect(panel).toBeVisible()
+
+    await user.type(search, '홈')
+    expect(search).toHaveValue('홈')
+    const url = location()
+    await user.click(panel)
+    // 닫힘은 history 이동(비동기)이라, 이동이 끝난 뒤에 봐야 「안 닫혔다」가 헛통과하지 않는다.
+    await settleHistory()
+    expect(currentDrawer()).toBe(drawer)
+    expect(location()).toBe(url)
+    // 비켜선 동안은 모달이 아니고, 도움말 패널은 막히지 않으며, 창은 도킹 칸 왼쪽에 붙는다.
+    expect(drawer).not.toHaveAttribute('aria-modal')
+    expect(drawer).toHaveAttribute('data-beside-panels')
+    expect(drawer).toHaveClass('lg:right-[var(--right-dock-width)]')
+    expect(drawer).toHaveClass('lg:max-w-[min(32rem,calc(100%-var(--right-dock-width)))]', 'sm:max-w-[32rem]')
+    expect(panel.inert).not.toBe(true)
+    expect(main().inert).toBe(true)
+
+    await closeHelp(user)
+    expect(currentDrawer()).toBe(drawer)
+    expect(drawer).toHaveAttribute('aria-modal', 'true')
+  })
+
+  test('도움말을 여닫아도 체크·폴더·이름 필터가 그대로다', async () => {
+    const { user, drawer, location } = await openDrawer()
+    await enterFolder(user, drawer)
+    const filter = within(drawer).getByTestId('drive-filter-input')
+    await user.click(filter)
+    await user.paste('메모')
+    const check = within(drawer).getByTestId(`select-file-${memo.id}`)
+    await user.click(check)
+    const row = within(drawer).getByRole('button', { name: memo.name })
+    const url = location()
+
+    await openHelp(user)
+    await closeHelp(user)
+
+    expect(currentDrawer()).toBe(drawer)
+    expect(within(drawer).getByTestId('drive-filter-input')).toBe(filter)
+    expect(filter).toHaveValue('메모')
+    expect(within(drawer).getByTestId(`select-file-${memo.id}`)).toBe(check)
+    expect(check).toBeChecked()
+    expect(within(drawer).getByRole('button', { name: memo.name })).toBe(row)
+    expect(location()).toBe(url)
+    expect(url).toContain(`filesFolder=${FOLDER_ID}`)
+  })
+
+  test('업로드 중 도움말을 여닫아도 업로드가 이어진다', async () => {
+    const hold = gate()
+    let posts = 0
+    const upload = http.post(`${API}/drive/spaces/${SPACE_ID}/files`, async () => {
+      posts += 1
+      await hold.promise
+      return HttpResponse.json(createFile({ id: 75, fileId: 1075, name: '올림.txt', mimeType: 'text/plain' }))
+    })
+    const { user, drawer } = await openDrawer([upload])
+    fireEvent.change(within(drawer).getByTestId('file-input'), {
+      target: { files: [new File(['hello'], '올림.txt', { type: 'text/plain' })] },
+    })
+    await waitFor(() => expect(posts).toBe(1))
+    const panel = within(drawer).getByTestId('drive-upload-panel')
+
+    await openHelp(user)
+    await closeHelp(user)
+
+    expect(currentDrawer()).toBe(drawer)
+    expect(within(drawer).getByTestId('drive-upload-panel')).toBe(panel)
+    expect(within(panel).getByText('업로드 0/1')).toBeInTheDocument()
+    hold.release()
+    expect(await within(panel).findByText('1개 업로드 완료')).toBeInTheDocument()
+    expect(posts).toBe(1)
+  })
+
+  test('미리 보기를 열고 닫아도 파일 창과 도움말이 그대로다', async () => {
+    const { user, drawer, location } = await openDrawer()
+    const fileButton = await enterFolder(user, drawer)
+    const { panel } = await openHelp(user)
+
+    await user.click(fileButton)
+    const viewer = await screen.findByTestId('attachment-viewer')
+    await within(viewer).findByTestId('preview-body')
+    // 뷰어는 body 포털이지만 서랍의 React 트리 안이라, 뷰어를 눌러도 서랍에는 바깥 클릭이 아니다.
+    const url = location()
+    await user.click(within(viewer).getByTestId('preview-body'))
+    await settleHistory()
+    expect(location()).toBe(url)
+    expect(screen.getByTestId('attachment-viewer')).toBe(viewer)
+    expect(currentDrawer()).toBe(drawer)
+    expect(drawer).toHaveAttribute('inert')
+
+    await user.click(within(viewer).getByRole('button', { name: '닫기' }))
+    await waitFor(() => expect(screen.queryByTestId('attachment-viewer')).toBeNull())
+    await settleHistory()
+    expect(currentDrawer()).toBe(drawer)
+    expect(drawer).not.toHaveAttribute('inert')
+    expect(screen.getByTestId('help-panel')).toBe(panel)
+    // 뷰어만 한 단계 되돌아갔다 — 서랍과 그 안 폴더 항목은 남는다.
+    expect(location()).toContain('files=1')
+    expect(location()).toContain(`filesFolder=${FOLDER_ID}`)
+    expect(within(drawer).getByRole('button', { name: memo.name })).toBe(fileButton)
+  })
+
+  test('파일 창 안에서 연 대화상자를 닫아도 파일 창이 남는다', async () => {
+    const { user, drawer, location } = await openDrawer()
+    await openHelp(user)
+    const url = location()
+    await user.click(within(drawer).getByTestId('drive-new-folder'))
+    await user.click(await screen.findByRole('button', { name: '취소' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: '취소' })).toBeNull())
+    await settleHistory()
+    expect(location()).toBe(url)
+    expect(currentDrawer()).toBe(drawer)
+    expect(screen.getByTestId('help-panel')).toBeInTheDocument()
+  })
+
+  test.each<[string, (user: User, drawer: HTMLElement) => Promise<void>]>([
+    ['흐린 영역을 누르면', (user) => user.click(screen.getByTestId('ai-aware-dialog-overlay'))],
+    ['창 안에서 Esc 를 누르면', async (user, drawer) => {
+      within(drawer).getByTestId('drive-filter-input').focus()
+      await user.keyboard('{Escape}')
+    }],
+  ])('도움말을 연 채 %s 닫히고 연 단추로 포커스가 간다', async (_how, close) => {
+    const { user, drawer, filesButton } = await openDrawer()
+    await openHelp(user)
+    await close(user, drawer)
+    await waitFor(() => expect(currentDrawer()).toBeNull())
+    expect(filesButton).toHaveFocus()
+    // 도움말은 창과 함께 닫히지 않는다.
+    expect(screen.getByTestId('help-panel')).toBeInTheDocument()
+    expect(main().inert).not.toBe(true)
+  })
+
+  // 검색 창을 누르면 그 뒤의 파일 창은 바깥 클릭으로 닫힌다 — 닫히면서 「파일」 단추로 포커스를 돌리면 치던 검색어가 사라진다.
+  test('드라이브 전체에서 찾기로 연 검색 창을 눌러 파일 창이 닫혀도 검색 입력이 이어진다', async () => {
+    const search = [
+      http.get(`${API}/search/drive`, () => HttpResponse.json({ items: [], hasMore: false })),
+      http.get(`${API}/wiki/search`, () => HttpResponse.json([])),
+    ]
+    const { user, drawer, filesButton } = await openDrawer(search, SearchShell)
+    await user.click(within(drawer).getByTestId('drive-filter-input'))
+    await user.paste('없는이름')
+    await user.click(await within(drawer).findByRole('button', { name: '드라이브 전체에서 찾기' }))
+    const input = await screen.findByTestId('global-search-input')
+    expect(input).toHaveFocus()
+
+    await user.click(screen.getByTestId('global-search-tab-wiki'))
+    await waitFor(() => expect(currentDrawer()).toBeNull())
+    await settleHistory()
+    // Radix 는 닫힘 자동 포커스를 다음 태스크로 미룬다.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
+    expect(filesButton).not.toHaveFocus()
+    expect(input).toHaveFocus()
+    // user.type 은 입력칸을 다시 눌러 빼앗긴 포커스를 가린다 — 지금 포커스가 있는 곳에 친다.
+    await user.keyboard('ab')
+    expect(input).toHaveValue('없는이름ab')
   })
 })
 

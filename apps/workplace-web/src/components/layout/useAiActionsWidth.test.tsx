@@ -235,4 +235,23 @@ describe('TopCenterSlot 헤더 넣기 때의 포커스(WP-3507)', () => {
     toDocked()
     expect(document.activeElement).toBe(viewer)
   })
+
+  it('첨부 미리 보기가 없으면 옆 패널과 공존하는 창 중 맨 위(문서 순서 마지막)가 받는다(WP-3538)', () => {
+    const { button, viewer, toDocked } = setup()
+    viewer.remove()
+    // 닫히는 중인 창(data-state=closed)은 퇴장 동안 표식이 남아 있어도 건너뛴다.
+    const [lower, upper, closing] = ['open', 'open', 'closed'].map((state) => {
+      const dialog = document.createElement('div')
+      dialog.setAttribute('data-beside-panels', '')
+      dialog.setAttribute('data-state', state)
+      dialog.tabIndex = -1
+      document.body.append(dialog)
+      mounted.push(dialog)
+      return dialog
+    })
+    button.focus = () => {}
+    toDocked()
+    expect(document.activeElement).toBe(upper)
+    expect([lower, closing]).not.toContain(document.activeElement)
+  })
 })

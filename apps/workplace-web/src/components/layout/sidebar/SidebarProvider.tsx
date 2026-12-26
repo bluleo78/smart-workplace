@@ -4,6 +4,7 @@ import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { useLocation, useNavigationType } from 'react-router-dom'
 
 import { useOptionalAssistant } from '@/components/ai/AIAssistantContext'
+import { BESIDE_PANELS_ATTR } from '@/components/ai/useAiPanelAwareDialog'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { focusLost } from '@/hooks/useRestoreFocusOnExit'
 import { isPlainEscape } from '@/lib/escapeOverlay'
@@ -136,8 +137,9 @@ export function SidebarProvider({
       const isBackslash = e.key === '\\' || (e.code === 'Backslash' && !/^\p{L}$/u.test(e.key))
       if (!isBackslash || !(e.ctrlKey || e.metaKey)) return
       // 메뉴가 가려진 동안(뒤 메뉴가 접혀 저장되는 것)은 건너뛴다 — 모달, 그리고 옆 패널과 나란히 있을 때는
-      // aria-modal 이 없는 첨부 미리 보기(WP-3507). 문서 전체를 찾으므로 키를 가린 뒤에 본다.
-      if (document.querySelector('[role=dialog][aria-modal=true], [role=alertdialog][aria-modal=true], [data-viewer-root]')) return
+      // aria-modal 이 없는 첨부 미리 보기(WP-3507)·공존 창(파일 서랍, WP-3538). 문서 전체를 찾으므로 키를 가린 뒤에 본다.
+      const covering = `[role=dialog][aria-modal=true], [role=alertdialog][aria-modal=true], [data-viewer-root], [role=dialog][${BESIDE_PANELS_ATTR}]`
+      if (document.querySelector(covering)) return
       e.preventDefault()
       // 누르고 있는 자동 반복은 무시한다 — 메뉴가 깜빡이지 않게.
       if (e.repeat) return

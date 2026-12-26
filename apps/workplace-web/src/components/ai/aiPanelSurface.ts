@@ -88,6 +88,15 @@ const inertLocks = new Set<InertLock>();
 /** 살아 있는 잠금 중 이 표시를 켠 것이 하나라도 있는가. */
 const hasLock = (flag: 'keepDock' | 'blockFloating') => Array.from(inertLocks).some((lock) => lock[flag]);
 
+/**
+ * 살아 있는 잠금이 막고 있는 요소인가 — 겹친 잠금이 같은 요소를 함께 쥐게 한다(WP-3538).
+ * 파일 창 위에 연 통합 검색처럼 먼저 건 쪽이 먼저 풀려도, 남은 잠금이 쥔 요소는 풀지 않는다.
+ */
+const isHeld = (el: HTMLElement) => {
+  const dockOpen = hasLock('keepDock');
+  return Array.from(inertLocks).some((lock) => lock.targets.includes(el) || (!dockOpen && lock.dockTargets.includes(el)));
+};
+
 /** 떠 있는 창 칸을 살아 있는 잠금에 맞춘다 — 막는 잠금이 하나라도 있으면 막고, 마지막 것이 풀리면 푼다. */
 const syncFloating = () =>
   setInert(Array.from(document.querySelectorAll<HTMLElement>(SHELL_FLOATING_SELECTOR)), hasLock('blockFloating'));
@@ -118,7 +127,7 @@ const setInert = (elements: HTMLElement[], inert: boolean) =>
 /**
  * 페이지 영역(앱 셸 컨테이너의 AI 패널 외 자식)에 inert 를 걸고, 해제 함수를 돌려준다.
  * non-modal 다이얼로그에서 Tab 이 흐린 페이지로 새거나 보조기기가 페이지를 읽는 것을 막는다.
- * 다이얼로그 포털·dim 은 body 직속이라 대상이 아니고, 상단 가운데 틀(TOP_CENTER_FRAME_SELECTOR)은 셸 안에 있어도 건너뛴다. 원래 inert 였던 요소는 건드리지 않는다.
+ * 다이얼로그 포털·dim 은 body 직속이라 대상이 아니고, 상단 가운데 틀(TOP_CENTER_FRAME_SELECTOR)은 셸 안에 있어도 건너뛴다. 잠금 밖에서 원래 inert 였던 요소는 건드리지 않는다.
  *
  * keepDock(WP-3507, 도움말 옆으로 비켜서는 창): 도킹 칸을 통째로 건너뛰고, 전체 화면 AI 는 창에 덮여 있으므로 그것을 품은 본문을 통째로 막는다.
  * keepDock 잠금이 하나라도 살아 있으면 다른 잠금이 도킹 칸 안에 건 inert 도 풀고, 마지막 keepDock 잠금이 풀리면 되돌린다.
@@ -135,7 +144,7 @@ export function inertPageArea({ keepDock = false, blockFloating = false }: { kee
       if (el.matches(AI_DOCK_SELECTOR)) {
         if (!keepDock) collect(el, true);
       } else if (!keepDock && el.querySelector(AI_PANEL_SELECTOR)) collect(el, inDock);
-      else if (!el.inert) (inDock ? lock.dockTargets : lock.targets).push(el);
+      else if (!el.inert || isHeld(el)) (inDock ? lock.dockTargets : lock.targets).push(el);
     }
   };
   const root = document.querySelector(AI_PAGE_ROOT_SELECTOR);
@@ -147,9 +156,9 @@ export function inertPageArea({ keepDock = false, blockFloating = false }: { kee
   else if (!hasLock('keepDock')) setInert(lock.dockTargets, true);
   if (blockFloating) syncFloating();
   return () => {
-    // 먼저 집합에서 빼고 자기 대상을 푼다 — 두 번 불려도 다른 잠금을 건드리지 않는다.
+    // 먼저 집합에서 빼고 자기 대상 중 다른 잠금이 쥐지 않은 것을 푼다 — 두 번 불려도 다른 잠금을 건드리지 않는다.
     if (!inertLocks.delete(lock)) return;
-    setInert([...lock.targets, ...lock.dockTargets], false);
+    setInert([...lock.targets, ...lock.dockTargets].filter((el) => !isHeld(el)), false);
     if (blockFloating) syncFloating();
     if (keepDock && !hasLock('keepDock')) {
       document.removeEventListener('pointerdown', recordKeptDockPress, true);
