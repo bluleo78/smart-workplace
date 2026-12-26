@@ -220,8 +220,9 @@ describe('가장 좁을 때 「…」까지 접기(currentOnlyWhenTight)', () =>
       unobserve() {}
       disconnect() {}
     })
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width)
-    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(400)
+    // 위 renderMeasured 와 같은 방식으로 얹는다 — spyOn 은 파일 공용 afterEach 가 이 속성을 지운 뒤에는 「없는 속성」으로 실패한다(WP-3644).
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => width })
+    Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get: () => 400 })
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
       return this.nextElementSibling ? 100 : currentWidth
     })
