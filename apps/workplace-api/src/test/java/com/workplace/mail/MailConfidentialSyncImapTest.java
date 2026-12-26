@@ -39,6 +39,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 class MailConfidentialSyncImapTest extends MailSyncTestSupport {
 
+  /**
+   * {@link #parsed} 가 만드는 메일의 보낸·받은 시각. 공유 본문의 지문에는 보낸 시각이 초 단위로 들어가므로, 부를 때마다 지금 시각을 읽으면 두 호출 사이에
+   * 초가 바뀔 때 같은 메일이 다른 메일로 갈라진다.
+   */
+  private static final Instant SENT_AT = Instant.parse("2026-01-01T00:00:00Z");
+
   @RegisterExtension
   static GreenMailExtension greenMail =
       new MailTestGreenMail()
@@ -206,8 +212,8 @@ class MailConfidentialSyncImapTest extends MailSyncTestSupport {
         "box@test.local",
         null,
         "공유 제목",
-        Instant.now(),
-        Instant.now(),
+        SENT_AT,
+        SENT_AT,
         false,
         false,
         null,
