@@ -3,7 +3,7 @@
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { act } from 'react'
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { renderWithProviders } from '@/test/renderWithProviders'
 
@@ -201,4 +201,65 @@ test('currentMissing 이면 마지막 항목도 조상 모양이고 지금 위�
   expect(first).toHaveClass('max-w-48', 'hover:text-foreground', 'focus-visible:ring-2')
   expect(last).toHaveClass('max-w-none', 'text-muted-foreground', 'hover:text-foreground', 'focus-visible:ring-2')
   expect(screen.getByTestId('breadcrumb').querySelector('[aria-current]')).toBeNull()
+})
+
+// 폭 접기의 마지막 단계(WP-3644) — jsdom 은 폭이 0 이라 nav 폭·측정 사본 폭을 정해 주고 ResizeObserver 를 직접 깨운다.
+describe('가장 좁을 때 「…」까지 접기(currentOnlyWhenTight)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  /** nav 폭 room 으로 그린다. 다 펼친 사본은 400px, 시작점 100px, 현재 항목은 currentWidth. 돌려준 함수로 nav 폭을 바꾼다. */
+  function renderAt(room: number, { optIn = true, currentWidth = 200 }: { optIn?: boolean; currentWidth?: number } = {}) {
+    let width = room
+    const callbacks: (() => void)[] = []
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: ResizeObserverCallback) { callbacks.push(() => cb([], this as unknown as ResizeObserver)) }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    })
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width)
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(400)
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.nextElementSibling ? 100 : currentWidth
+    })
+    renderWithProviders(
+      <Breadcrumb currentOnlyWhenTight={optIn} items={[{ key: 'a', label: '공간', to: '/a' }, { key: 'b', label: '문서', to: '/b' }, { key: 'c', label: '긴 제목' }]} />,
+    )
+    const resize = (next: number) => {
+      width = next
+      act(() => callbacks.forEach((cb) => cb()))
+    }
+    resize(room)
+    return resize
+  }
+  const more = () => screen.queryByTestId('breadcrumb-more')
+
+  test('「… ›」(54px)을 두면 현재가 40px 을 못 받을 때만 현재 항목 하나로 줄고, 넓어지면 되돌아온다', () => {
+    const resize = renderAt(94)
+    expect(more()).toBeInTheDocument()
+    resize(93)
+    expect(more()).toBeNull()
+    expect(visibleRow().getAllByRole('listitem')).toHaveLength(1)
+    expect(visibleRow().getByText('긴 제목')).toHaveAttribute('aria-current', 'page')
+    resize(94)
+    expect(more()).toBeInTheDocument()
+    resize(500)
+    expect(more()).toBeNull()
+    expect(visibleRow().getByText('공간')).toBeInTheDocument()
+  })
+
+  test('켜지 않은 화면은 아무리 좁아도 「…」이 남는다', () => {
+    renderAt(60, { optIn: false })
+    expect(more()).toBeInTheDocument()
+  })
+
+  test('현재 이름이 짧아 「… ›」 옆에 다 들어가면 접지 않는다', () => {
+    const resize = renderAt(80, { currentWidth: 20 })
+    expect(more()).toBeInTheDocument()
+    resize(70)
+    expect(more()).toBeNull()
+  })
 })

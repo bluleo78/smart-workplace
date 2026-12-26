@@ -64,6 +64,22 @@ test('접속자가 넷이면 아바타 셋과 「+1」, AI 작성 중인 사람�
 })
 
 
+test('줄인 모양(condensed)은 한 명이면 아바타, 둘 이상이면 인원수 동그라미 하나이고 이름·목록은 같다(WP-3644)', async () => {
+  const one = renderScreen(<WikiPresence people={[PARK]} compact={false} condensed stale={false} onJump={vi.fn()} />, { handlers })
+  expect(screen.getByTestId('wiki-presence-avatar-3')).toBeInTheDocument()
+  expect(screen.queryByTestId('wiki-presence-count')).not.toBeInTheDocument()
+  one.unmount()
+
+  const { user } = renderScreen(<WikiPresence people={[LEE, KIM, PARK, CHOI]} compact={false} condensed stale={false} onJump={vi.fn()} />, { handlers })
+  const header = screen.getByRole('button', { name: '이 노트를 보고 있는 사람 4명 — 목록 보기' })
+  expect(within(header).queryAllByTestId(/^wiki-presence-avatar-/)).toHaveLength(0)
+  expect(within(header).queryByTestId('wiki-presence-more')).not.toBeInTheDocument()
+  expect(within(header).getByTestId('wiki-presence-count')).toHaveTextContent(/^4$/)
+  await user.click(header)
+  const pop = await screen.findByTestId('wiki-presence-popover')
+  expect(within(pop).getAllByTestId(/^wiki-presence-row-/)).toHaveLength(4)
+})
+
 test('목록을 연 채 접속자가 모두 나가면 팝오버가 닫히고, 다른 사람이 다시 들어와도 저절로 열리지 않는다', async () => {
   let setPeople: (p: PresencePerson[]) => void = () => {}
   const { user } = renderScreen(<PeopleHarness initial={[PARK]} compact={false} expose={(f) => (setPeople = f)} />, { handlers })

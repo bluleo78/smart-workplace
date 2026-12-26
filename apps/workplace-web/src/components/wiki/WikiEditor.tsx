@@ -1321,7 +1321,7 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
           recordingList.data?.usable && roleCanEdit && features.recording && page.kind !== 'HTML' ? () => recordingInputRef.current?.click() : undefined
         }
         sharedBy={share && { name: share.sharedByName, canEdit: share.permission === 'EDIT' }}
-        presence={<WikiPresence people={visiblePeople} compact={isMobile} stale={stale} onJump={jumpToPerson} />}
+        presence={(opts) => <WikiPresence {...opts} people={visiblePeople} compact={isMobile} stale={stale} onJump={jumpToPerson} />}
         shared={page.shared === true}
         shareExpired={page.shareExpired === true}
         // 공유는 이 스페이스에 쓸 수 있는 사람(EDITOR 이상)만 바꾼다 — 보기만 하는 사람이 범위를 넓히지 못하게.
@@ -1339,10 +1339,14 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
         tocOn={tocOn}
         onToggleToc={tocAvailable && tocLayout === 'panel' ? toggleToc : undefined}
         tocPopover={
-          tocAvailable && tocLayout === 'popover' ? (
-            <WikiTocPopover items={toc.items} activeIndex={toc.activeIndex} onSelect={toc.scrollToItem} open={tocPopoverOpen} onOpenChange={setTocPopoverOpen} />
-          ) : undefined
+          tocAvailable && tocLayout === 'popover'
+            ? (opts) => (
+                <WikiTocPopover {...opts} items={toc.items} activeIndex={toc.activeIndex} onSelect={toc.scrollToItem} open={tocPopoverOpen} onOpenChange={setTocPopoverOpen} />
+              )
+            : undefined
         }
+        // 좁은 머리 줄(WP-3644)의 ⋯ 「목차」가 같은 목록을 연다.
+        onOpenTocPopover={tocAvailable && tocLayout === 'popover' ? () => setTocPopoverOpen(true) : undefined}
         onOpenTocSheet={tocAvailable && tocLayout === 'sheet' ? () => setTocSheetOpen(true) : undefined}
       />
       {/* 본문 줄 + 버전 기록(WP-282) — 에디터 스크롤 영역은 레이어 안 고정 자리에 늘 마운트된다(WikiRevisionLayer).

@@ -1,11 +1,12 @@
-import { ChevronDown, FileCode, History, Link2, Link2Off, ListTree, Loader2, Lock, Mic, MoreHorizontal, MoveHorizontal, Share2, Trash2 } from 'lucide-react'
-import type { ReactNode, Ref } from 'react'
+import { ChevronDown, FileCode, History, Link, Link2, Link2Off, ListTree, Loader2, Lock, Mic, MoreHorizontal, MoveHorizontal, Share2, Trash2 } from 'lucide-react'
+import { type ReactNode, type RefObject, useRef } from 'react'
 
 import { AiLabel } from '@/components/ai/AiLabel'
 import { aiSignalBadgeClass } from '@/components/ai/aiMarker'
 import { AiSignalBadge } from '@/components/ai/AiSignalBadge'
 import { Breadcrumb, type BreadcrumbItem } from '@/components/layout/Breadcrumb'
 import { Page } from '@/components/layout/Page'
+import { useHeaderTier } from '@/components/layout/useHeaderTier'
 import { MobileDetailBar } from '@/components/mobile/MobileDetailBar'
 import { useMobileDetailHeader } from '@/components/mobile/MobileDetailContext'
 import {
@@ -14,24 +15,28 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/components/overlay/dropdown-menu'
 import { CopyLinkButton } from '@/components/share/CopyLinkButton'
 import { LinkMenuItems } from '@/components/share/LinkMenuItems'
+import { copyShareLink } from '@/components/share/shareActions'
 import { ShareSheetButton } from '@/components/share/ShareSheetButton'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { useIsMobile } from '@/hooks/useIsMobile'
-import type { ShareTarget } from '@/lib/shareTarget'
+import { shareShortcutLabels, type ShareTarget } from '@/lib/shareTarget'
 import { cn } from '@/lib/utils'
 
 import { isAccessLost, isTerminalStatus, type SyncStatus } from '../../lib/collab/collabStatus'
 import { EDIT_LOCKED_REASON } from '../../lib/wiki/editLock'
+import { CompactTooltip } from './CompactTooltip'
 import { GENERATE_ACTIONS, type GenerateActionKey } from './wikiAiActions'
 import { shortAiAttributionLabel } from './wikiAiAttribution'
 import { WikiEditLockBadge } from './WikiEditLockBadge'
-import { WikiStarButton } from './WikiStarButton'
+import { WikiShareStateBadge } from './WikiShareStateBadge'
+import { WikiStarButton, WikiStarMenuItem } from './WikiStarButton'
 import { WikiSyncStatusChip } from './WikiSyncStatusChip'
 
 /**
@@ -48,6 +53,15 @@ const AI_DISABLED_REASON: Record<Exclude<WikiAiState, 'ready'>, string> = {
   denied: '읽기 전용 권한이라 AI 작성을 사용할 수 없습니다',
   previewing: '버전 미리보기 중에는 AI 작성을 사용할 수 없습니다',
 }
+
+/** 머리 줄 단계 한계값(WP-3644) — 머리 줄 폭이 이보다 좁으면 compact(아이콘 단추)·narrow(⋯ 메뉴). */
+const HEADER_TIER_LIMITS = { compact: 832, narrow: 608 }
+/**
+ * 칩을 줄이는 한계값(WP-3644) — 704px 미만인지만 본다(narrow 는 쓰지 않아 0). 그보다 좁으면 접속자·잠김·동기화·AI 표식을 아이콘·숫자만 남긴다.
+ * 단추 단계와 따로 두는 까닭: 도움말을 연 1024·1280px 창(384·640px)은 칩까지 줄여야 제목이 남지만, 도움말 없는 1024px 창(744px)은
+ * 단추만 줄여도 넉넉해 접속자 아바타와 칩 글자를 그대로 보인다.
+ */
+const HEADER_DENSE_LIMITS = { compact: 704, narrow: 0 }
 
 /**
  * 노트 페이지 뷰 헤더 — 브레드크럼(조상 경로) + 동기화 상태 칩 + AI 액션 버튼 + 더보기(삭제).
@@ -86,6 +100,7 @@ export function WikiPageHeader({
   tocOn = false,
   onToggleToc,
   tocPopover,
+  onOpenTocPopover,
   onOpenTocSheet,
   pageMenuRef,
 }: {
@@ -117,8 +132,11 @@ export function WikiPageHeader({
   onViewHistory?: () => void
   /** 회의 녹음 파일 고르기 열기(WP-3232). 올릴 수 있을 때(켜짐·편집 권한·일반 노트)만 넘긴다 — 없으면 「녹음」 메뉴를 두지 않는다. 휴대폰은 ⋯ 메뉴 안 항목. */
   onUploadRecording?: () => void
-  /** 접속자 아바타(WP-173) — WikiEditor 가 만든 요소. 다른 접속자가 없으면 null. 동기화 칩 앞에 둔다(시안 collab-overview). */
-  presence?: ReactNode
+  /**
+   * 접속자 아바타(WP-173) — WikiEditor 가 만든다. 다른 접속자가 없으면 아무것도 그리지 않는다. 동기화 칩 앞에 둔다(시안 collab-overview).
+   * 좁은 머리 줄(WP-3644, 704px 미만)이면 condensed — 여럿을 인원수 동그라미 하나로 줄여 제목 자리를 지킨다.
+   */
+  presence?: (opts: { condensed: boolean }) => ReactNode
   /** 이 페이지를 링크로 공유 중인지(WP-579) — 버튼이 「공유 중」으로 바뀌고 모바일은 제목 옆에 표시한다. */
   shared?: boolean
   /** 공유 설정은 남았지만 만료돼 링크가 열리지 않는지(WP-1086) — 버튼이 「공유 만료」로 바뀌고 모바일은 제목 옆에 흐리게 표시한다. */
@@ -148,14 +166,27 @@ export function WikiPageHeader({
   tocOn?: boolean
   /** WP-3209: 넓은 화면(패널 가능)의 「목차」 단추를 눌렀을 때. 없으면 단추를 두지 않는다. */
   onToggleToc?: () => void
-  /** WP-3209: 패널을 둘 폭이 모자란 넓은 화면의 「목차」 — WikiEditor 가 만든 펼침 목록(단추 포함). 있으면 단추 대신 이것을 둔다. */
-  tocPopover?: ReactNode
+  /** WP-3209: 패널을 둘 폭이 모자란 넓은 화면의 「목차」 — WikiEditor 가 만든 펼침 목록(단추 포함). 있으면 단추 대신 이것을 둔다. 좁은 머리 줄(WP-3644)이면 아이콘만(iconOnly) 또는 ⋯ 에 붙여(anchorRef) 띄운다. */
+  tocPopover?: (opts: { iconOnly: boolean; anchorRef?: RefObject<HTMLButtonElement | null> }) => ReactNode
+  /** WP-3644: 좁은 머리 줄의 ⋯ 「목차」 — 펼침 목록을 연다. tocPopover 와 함께 넘긴다. */
+  onOpenTocPopover?: () => void
   /** WP-3209: 모바일 ⋯ 메뉴 「목차」 — 아래 시트를 연다. 없으면 항목을 두지 않는다. */
   onOpenTocSheet?: () => void
   /** ⋯ 「페이지 메뉴」 단추(WP-3555) — 여기서 연 화면(버전 기록)이 닫히며 초점이 사라지면 WikiEditor 가 이 단추로 돌린다. */
-  pageMenuRef?: Ref<HTMLButtonElement>
+  pageMenuRef?: RefObject<HTMLButtonElement | null>
 }) {
   const isMobile = useIsMobile()
+  // WP-3644: 사이드 패널이 머리 줄을 좁히면 단추를 줄인다. compact = 아이콘·일부를 ⋯ 로, narrow = 더 많이 ⋯ 로. 모바일 헤더는 따로라 단계를 쓰지 않는다.
+  const tier = useHeaderTier(HEADER_TIER_LIMITS)
+  const narrow = !isMobile && tier === 'narrow'
+  const compact = !isMobile && tier !== 'full'
+  const denseTier = useHeaderTier(HEADER_DENSE_LIMITS)
+  const dense = !isMobile && denseTier !== 'full'
+  // ⋯ 단추 — 좁을 때 목차 목록이 여기에 붙는다. 부모가 ref 를 주면 그것을 함께 쓴다.
+  const ownMenuRef = useRef<HTMLButtonElement>(null)
+  const menuRef = pageMenuRef ?? ownMenuRef
+  // ⋯ 「목차」가 할 일 — 모바일은 아래 시트, narrow 는 펼침 목록(패널 폭이면 패널 켜기).
+  const menuToc = isMobile ? onOpenTocSheet : narrow ? (onOpenTocPopover ?? onToggleToc) : undefined
   // 출처 표지(모바일 제목 옆 칩·데스크톱 경로 뒤 칩)의 문구를 한 번에 정한다 — 리포트(WP-1483)면 aiLabel 의 「AI 작성」 문구,
   // 아니면 AI 생성 이력(#736)의 「AI 생성」. 리포트 모바일 칩은 좁은 폭이라 짧은 표지만 보이고 전체 문구는 title·스크린리더 글로 둔다.
   const aiBadge = aiLabel
@@ -173,7 +204,8 @@ export function WikiPageHeader({
         desktopClassName: 'whitespace-nowrap',
         desktopText: (
           <>
-            <span aria-hidden="true">AI 작성</span>
+            {/* 좁으면 배지의 AI 아이콘만 보인다(WP-3644). */}
+            {!dense && <span aria-hidden="true">AI 작성</span>}
             <span className="sr-only">{aiLabel}</span>
           </>
         ),
@@ -188,7 +220,9 @@ export function WikiPageHeader({
           ),
           desktopReason: 'AI가 생성한 콘텐츠를 포함합니다',
           desktopClassName: undefined,
-          desktopText: (
+          desktopText: dense ? (
+            <span className="sr-only">생성 포함</span>
+          ) : (
             <>
               AI<span className="sr-only"> 생성 포함</span>
             </>
@@ -249,9 +283,9 @@ export function WikiPageHeader({
   )
 
   // 동기화 상태 칩 — 모바일은 헤더 폭(제목)을 지키려 정상일 땐 점 하나, 문제가 있을 때만 짧은 글자로 커진다.
-  const syncChip = <WikiSyncStatusChip status={syncStatus} compact={isMobile} />
+  const syncChip = <WikiSyncStatusChip status={syncStatus} compact={isMobile || narrow} iconOnly={dense} />
   // 「잠김」 칩(WP-3210) — 메뉴를 열지 않아도 잠긴 페이지임을 알린다. 글자와 아이콘을 함께 쓴다(색 단독 금지).
-  const lockChip = editLocked ? <WikiEditLockBadge /> : null
+  const lockChip = editLocked ? <WikiEditLockBadge compact={dense} /> : null
   // AI 액션 — 비활성이면 사유 툴팁, 활성이면 생성 메뉴.
   const aiControl = (
     <>
@@ -293,21 +327,28 @@ export function WikiPageHeader({
   const shareState: ShareState = shared ? 'live' : shareExpired ? 'expired' : 'none'
   const shareUi = SHARE_UI[shareState]
   // 공유 버튼도 기본 크기(h-9, rounded-md)로 맞춰 헤더 액션 높이를 통일한다(WP-3096).
-  const shareButton = onShare && !isAccessLost(syncStatus) && (
-    <Button
-      type="button"
-      variant="outline"
-      onClick={onShare}
-      data-testid="wiki-share-button"
-      className={shareUi.className}
-    >
-      <shareUi.Icon aria-hidden="true" />
-      {shareUi.button}
-    </Button>
+  const canOpenShare = onShare != null && !isAccessLost(syncStatus)
+  const shareButton = canOpenShare && !narrow && (
+    <CompactTooltip label={shareUi.button} enabled={compact}>
+      <Button
+        type="button"
+        variant="outline"
+        size={compact ? 'icon' : 'default'}
+        onClick={onShare}
+        data-testid="wiki-share-button"
+        className={shareUi.className}
+      >
+        <shareUi.Icon aria-hidden="true" />
+        <span className={compact ? 'sr-only' : undefined}>{shareUi.button}</span>
+      </Button>
+    </CompactTooltip>
   )
   // 즐겨찾기 별(WP-1765) — 현재 페이지(경로의 마지막) 기준. 공유 링크로 들어온 화면은 내 노트 접근이 아니라(서버가 멤버만 받는다)
   // 두지 않고, 지워졌거나 접근을 잃은 노트도 별을 눌러도 404 뿐이라 감춘다.
-  const starButton = current && !sharedBy && !isAccessLost(syncStatus) ? <WikiStarButton pageId={current.id} /> : null
+  // narrow 는 제목 자리를 지키려 같은 조건으로 ⋯ 메뉴에 둔다(WP-3644).
+  const starPageId = current && !sharedBy && !isAccessLost(syncStatus) ? current.id : null
+  const starButton = starPageId != null && !narrow ? <WikiStarButton pageId={starPageId} /> : null
+  const presenceView = presence?.({ condensed: dense })
   // 공유 링크 화면 표시(WP-579) — 스페이스 화면이 아니라 누군가 링크로 보여 준 페이지라는 것.
   const sharedNote = sharedBy && (
     <span
@@ -320,9 +361,9 @@ export function WikiPageHeader({
       </span>
     </span>
   )
-  // 「녹음」 메뉴(WP-3232, 데스크톱) — 항목은 「파일 올리기」 하나. 휴대폰은 아래 ⋯ 메뉴 안에 같은 항목을 둔다.
+  // 「녹음」 메뉴(WP-3232, 데스크톱) — 항목은 「파일 올리기」 하나. 휴대폰·좁은 머리 줄은 아래 ⋯ 메뉴 안에 같은 항목을 둔다.
   const recordingControl =
-    onUploadRecording && !isMobile && !isAccessLost(syncStatus) ? (
+    onUploadRecording && !isMobile && !compact && !isAccessLost(syncStatus) ? (
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button type="button" variant="outline" data-testid="wiki-recording-menu">
@@ -342,7 +383,7 @@ export function WikiPageHeader({
   const pageMenu = (
     <DropdownMenu>
       <DropdownMenuTrigger
-        ref={pageMenuRef}
+        ref={menuRef}
         aria-label="페이지 메뉴"
         data-testid="wiki-page-menu"
         // 모바일 병합 헤더에선 44px 터치 타깃, 데스크톱은 이웃(즐겨찾기·링크 복사)과 같은 36px(WP-2845).
@@ -355,7 +396,7 @@ export function WikiPageHeader({
       >
         <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className={isMobile ? 'w-64' : undefined}>
+      <DropdownMenuContent align="end" className={isMobile || narrow ? 'w-64' : undefined}>
         {/* 「전체 폭」(WP-793) — 페이지마다 한 번 정해 두는 보기 설정이라 헤더 버튼이 아니라 메뉴 맨 위에 둔다.
             스위치 모양으로 지금 상태를 바로 보이고, 눌러도 메뉴를 닫지 않아(preventDefault) 뒤에서 넓어지는 본문을 보고 되돌릴 수 있다.
             스위치는 보이기만 하는 장식이다 — 상태는 항목의 menuitemcheckbox·aria-checked 가 알린다(메뉴 항목 안에 버튼을 두지 않으려고).
@@ -403,8 +444,9 @@ export function WikiPageHeader({
           </>
         )}
         {/* 모바일: 헤더의 AI ▾ 대신 이 메뉴 맨 위 "AI 작성" 묶음(U3-R1) — 헤더의 AI 아이콘은 ✦(어시스턴트) 하나로 둔다.
-            터치엔 툴팁이 없으므로 비활성 사유는 묶음 머리에 글자로 보인다(흐리게 칠하지 않음). */}
-        {isMobile && !aiHidden && (
+            터치엔 툴팁이 없으므로 비활성 사유는 묶음 머리에 글자로 보인다(흐리게 칠하지 않음).
+            좁은 머리 줄(WP-3644)도 같은 묶음을 쓴다. */}
+        {(isMobile || narrow) && !aiHidden && (
           <>
             <DropdownMenuLabel className="text-xs text-muted-foreground">AI 작성</DropdownMenuLabel>
             {(disabledReason ?? (aiBusy ? '생성 중…' : null)) && (
@@ -428,6 +470,19 @@ export function WikiPageHeader({
           </>
         )}
         {/* 모바일 공유(WP-579)는 헤더 ⬆︎ 시트의 「외부 공유 링크…」로 옮겼다(WP-1234). */}
+        {narrow && starPageId != null && <WikiStarMenuItem pageId={starPageId} />}
+        {/* 좁은 머리 줄(WP-3644)에서 빠진 「공유」·🔗 — 링크 복사는 클립보드 권한 때문에 누른 그 자리에서 부른다. */}
+        {narrow && canOpenShare && (
+          <DropdownMenuItem data-testid="wiki-menu-share" onSelect={() => setTimeout(onShare, 0)}>
+            <shareUi.Icon className="mr-2 h-4 w-4" aria-hidden="true" /> {shareUi.button}
+          </DropdownMenuItem>
+        )}
+        {compact && shareTarget && (
+          <DropdownMenuItem data-testid="wiki-menu-copy-link" onSelect={() => void copyShareLink(shareTarget)}>
+            <Link className="mr-2 h-4 w-4" aria-hidden="true" /> 링크 복사
+            <DropdownMenuShortcut>{shareShortcutLabels().link}</DropdownMenuShortcut>
+          </DropdownMenuItem>
+        )}
         {/* 데스크톱 링크 항목(WP-1234·WP-1235) — 「채팅·이슈로 보내기…」, 설치된 앱이면 「브라우저에서 열기」. */}
         {!isMobile && shareTarget && (
           <>
@@ -435,14 +490,14 @@ export function WikiPageHeader({
             <DropdownMenuSeparator />
           </>
         )}
-        {/* WP-3209 모바일 목차 — 아래 시트로 연다. */}
-        {isMobile && onOpenTocSheet && (
-          <DropdownMenuItem data-testid="wiki-menu-toc" onSelect={() => setTimeout(onOpenTocSheet, 0)}>
+        {/* WP-3209 목차 — 모바일은 아래 시트, 좁은 머리 줄(WP-3644)은 펼침 목록. */}
+        {menuToc && (
+          <DropdownMenuItem data-testid="wiki-menu-toc" onSelect={() => setTimeout(menuToc, 0)}>
             <ListTree className="mr-2 h-4 w-4" aria-hidden="true" /> 목차
           </DropdownMenuItem>
         )}
-        {/* 휴대폰의 녹음 올리기(WP-3232) — 데스크톱은 헤더 「녹음」 메뉴가 맡는다. */}
-        {isMobile && onUploadRecording && !isAccessLost(syncStatus) && (
+        {/* 휴대폰·좁은 머리 줄의 녹음 올리기(WP-3232·WP-3644) — 넓으면 헤더 「녹음」 메뉴가 맡는다. */}
+        {(isMobile || compact) && onUploadRecording && !isAccessLost(syncStatus) && (
           <DropdownMenuItem data-testid="wiki-menu-recording-upload" onSelect={() => setTimeout(onUploadRecording, 0)}>
             <Mic className="mr-2 h-4 w-4" aria-hidden="true" /> 녹음 · 파일 올리기
           </DropdownMenuItem>
@@ -492,24 +547,7 @@ export function WikiPageHeader({
           // 공유 중 표식과 AI 생성 표식은 서로 다른 신호라 함께 보인다(제목이 먼저 말줄임되고 표식은 줄어들지 않는다).
           shareState !== 'none' || aiAttributed ? (
             <>
-              {shareState === 'live' && (
-                <span
-                  data-testid="wiki-page-shared-badge"
-                  className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-primary/10 px-1 text-[11px] text-primary"
-                >
-                  <Share2 className="size-3" aria-hidden="true" />
-                  공유 중
-                </span>
-              )}
-              {shareState === 'expired' && (
-                <span
-                  data-testid="wiki-page-share-expired-badge"
-                  className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded bg-muted px-1 text-[11px] text-muted-foreground"
-                >
-                  <Link2Off className="size-3" aria-hidden="true" />
-                  공유 만료
-                </span>
-              )}
+              {shareState !== 'none' && <WikiShareStateBadge expired={shareState === 'expired'} showLabel />}
               {aiBadge && (
                 <span
                   data-testid="wiki-page-ai-attribution-badge"
@@ -529,7 +567,7 @@ export function WikiPageHeader({
               <Loader2 data-testid="wiki-ai-header-busy" className="h-4 w-4 animate-spin text-ai-accent motion-reduce:animate-none" aria-hidden="true" />
             )}
             {lockChip}
-            {presence}
+            {presenceView}
             {syncChip}
             {starButton}
             {shareTarget && <ShareSheetButton target={shareTarget} />}
@@ -556,6 +594,9 @@ export function WikiPageHeader({
           items={breadcrumbItems}
           aria-label="페이지 경로"
           data-testid="wiki-breadcrumb"
+          // 접속자·잠금 칩까지 겹치면 「… ›」도 접어 제목을 남긴다(WP-3644) — 상위 페이지는 왼쪽 페이지 나무에 있다.
+          // 공유 링크 화면엔 왼쪽 노트 트리가 없어 「…」가 상위로 가는 하나뿐인 길이다 — 접지 않는다.
+          currentOnlyWhenTight={!sharedBy}
           trailing={
             aiBadge ? (
               <AiSignalBadge
@@ -573,23 +614,41 @@ export function WikiPageHeader({
       actions={
         <>
           {sharedNote}
+          {/* narrow 는 「공유」 단추가 ⋯ 안이라 공유 중·만료만 작은 표식으로 남긴다. */}
+          {narrow && canOpenShare && shareState !== 'none' && <WikiShareStateBadge expired={shareState === 'expired'} />}
           {lockChip}
-          {presence}
+          {presenceView}
           {syncChip}
           {shareButton}
           {starButton}
           {/* WP-1234 🔗 — 지금 노트 링크를 바로 복사. 외부 공유(「공유」)와 다른 일이라 아이콘도 다르다(공유는 Share2). */}
-          {shareTarget && <CopyLinkButton target={shareTarget} />}
-          {/* WP-3209 목차 — 패널을 둘 폭이면 켜고 끄는 단추, 아니면 펼침 목록(tocPopover). */}
-          {tocPopover ??
-            (onToggleToc && (
-              <Button type="button" variant="outline" aria-pressed={tocOn} onClick={onToggleToc} data-testid="wiki-toc-button">
-                <ListTree aria-hidden="true" />
-                목차
-              </Button>
-            ))}
+          {shareTarget && !compact && <CopyLinkButton target={shareTarget} />}
+          {/* WP-3209 목차 — 패널을 둘 폭이면 켜고 끄는 단추, 아니면 펼침 목록(tocPopover). narrow 는 ⋯ 「목차」가 대신한다(WP-3644). */}
+          {tocPopover
+            ? // eslint-disable-next-line react-hooks/refs -- 받는 쪽은 ref 를 읽지 않고 목록의 위치 기준으로 넘기기만 한다(렌더 중 current 접근 없음).
+              tocPopover({ iconOnly: compact && !narrow, anchorRef: narrow ? menuRef : undefined })
+            : onToggleToc &&
+              !narrow && (
+                <CompactTooltip label="목차" enabled={compact}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size={compact ? 'icon' : 'default'}
+                    aria-pressed={tocOn}
+                    onClick={onToggleToc}
+                    data-testid="wiki-toc-button"
+                  >
+                    <ListTree aria-hidden="true" />
+                    <span className={compact ? 'sr-only' : undefined}>목차</span>
+                  </Button>
+                </CompactTooltip>
+              )}
           {recordingControl}
-          {!aiHidden && aiControl}
+          {!aiHidden && !narrow && aiControl}
+          {/* 좁으면 AI ▾ 가 ⋯ 안이라 생성 중 표시만 작은 스피너로 남긴다(모바일 헤더와 같다). */}
+          {narrow && aiBusy && (
+            <Loader2 data-testid="wiki-ai-header-busy" className="h-4 w-4 shrink-0 animate-spin text-ai-accent motion-reduce:animate-none" aria-hidden="true" />
+          )}
           {pageMenu}
         </>
       }

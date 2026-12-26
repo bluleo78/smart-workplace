@@ -1,4 +1,4 @@
-import { Ban, Download, History, Link2, Lock, Pencil, Save, Share2, Unlock, Upload } from 'lucide-react'
+import { Ban, Download, History, Link2, Loader2, Lock, Pencil, Save, Share2, Unlock, Upload, X } from 'lucide-react'
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 
 import { Breadcrumb, type BreadcrumbItem } from '@/components/layout/Breadcrumb'
 import { Page } from '@/components/layout/Page'
+import { useHeaderTier } from '@/components/layout/useHeaderTier'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -21,6 +22,7 @@ import { FormError } from '@/components/ui/form-field'
 import { useAuth } from '@/hooks/useAuth'
 import { useDebounceValue } from '@/hooks/useDebounceValue'
 import type { HtmlFlushedSource } from '@/hooks/useHtmlTextEdit'
+import { useIsMobile } from '@/hooks/useIsMobile'
 import { useLastPresent } from '@/hooks/useLastPresent'
 import { focusLost } from '@/hooks/useRestoreFocusOnExit'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
@@ -37,6 +39,7 @@ import { useWikiTree } from '../../../hooks/queries/useWikiTree'
 import { isEditRole } from '../../../lib/collab/collabStatus'
 import { EDIT_LOCKED_REASON, isEditLocked } from '../../../lib/wiki/editLock'
 import type { WikiHtmlLockStatus, WikiPageDetail, WikiPageSummary } from '../../../types/wiki'
+import { CompactTooltip } from '../CompactTooltip'
 import { breadcrumbOrSelf, buildBreadcrumb } from '../wikiBreadcrumb'
 import { WikiEditLockBadge } from '../WikiEditLockBadge'
 import { WikiEditLockBanner } from '../WikiEditLockBanner'
@@ -46,12 +49,17 @@ import { readHtmlFile } from '../wikiHtmlImportInsert'
 import { useWikiRoutes } from '../WikiRoutesContext'
 import { canManageShare, countDescendants } from '../wikiShare'
 import { WikiShareDialog } from '../WikiShareDialog'
+import { WikiShareStateBadge } from '../WikiShareStateBadge'
 import { type HtmlSaveRequest, useHtmlEditSession, useWikiHtmlLock } from './useHtmlEditSession'
 import { useHtmlTitleEdit } from './useHtmlTitleEdit'
 import { downloadHtmlSource, rejectOversizedHtmlSource } from './wikiHtmlDocument'
+import { type HtmlHeaderMenuItem, WikiHtmlHeaderMenu } from './WikiHtmlHeaderMenu'
 import { holderLabel, htmlLockBannerText, isSameHtmlLock, lockLossCause } from './wikiHtmlLock'
 import { WikiHtmlRevisionDialog } from './WikiHtmlRevisionDialog'
 import { WikiHtmlVisualEditor, type WikiHtmlVisualEditorHandle } from './WikiHtmlVisualEditor'
+
+/** 머리 줄 단계 한계값(WP-3644) — 머리 줄 폭이 이보다 좁으면 compact·narrow. */
+const HEADER_TIER_LIMITS = { compact: 720, narrow: 608 }
 
 /** 소스 칸을 고치는 동안 미리보기를 다시 그리기까지 기다리는 시간(ms) — 글자마다 스크립트를 다시 돌리지 않게(HTML 블록과 같은 값). */
 export const HTML_DOCUMENT_PREVIEW_DEBOUNCE_MS = 500
@@ -152,6 +160,7 @@ export function WikiHtmlDocumentView({
   holdGoneNotice?: boolean
 }) {
   const navigate = useNavigate()
+  const isMobile = useIsMobile()
   const routes = useWikiRoutes()
   const { data: spaces } = useWikiSpaces()
   const role = share ? undefined : spaces?.find((s) => s.id === spaceId)?.role
@@ -455,6 +464,77 @@ export function WikiHtmlDocumentView({
   // 다시 올리기·되돌리기를 막는 이유(편집 세션이 없는 쓰기) — 남이면 띠 문구, 내 다른 창이면 그 안내.
   const blockedWriteReason = editLocked ? EDIT_LOCKED_REASON : lockedElsewhere ? (lockText ?? LOCKED_ELSEWHERE_BY_ME) : undefined
 
+  // 머리 줄 단계(WP-3644) — 사이드 패널이 머리 줄을 좁히면 compact 는 단추를 「페이지 메뉴」로, narrow 는 보기 방식까지 옮긴다.
+  // 모바일 헤더는 actions 를 따로 담고, 공유 링크 화면은 단추가 원본 내려받기 하나뿐이라 단계를 쓰지 않는다.
+  const tier = useHeaderTier(HEADER_TIER_LIMITS)
+  const compact = !isMobile && !share && tier !== 'full'
+  const narrow = compact && tier === 'narrow'
+  // 머리 줄 단추와 메뉴 항목이 함께 쓰는 값 — 보이는 조건·막힘·까닭·동작을 여기서 한 번만 정한다. 없으면(null) 둘 다 두지 않는다.
+  const lockSwitch = canEdit
+    ? {
+        disabled: !editLocked && !!draft,
+        reason: !editLocked && draft ? LOCK_WHILE_EDITING : undefined,
+        run: () => {
+          if (!setEditLock.isPending) setEditLock.mutate(!editLocked)
+        },
+      }
+    : null
+  const reupload = canEdit && !draft ? { disabled: saveHtml.isPending || lockedElsewhere || editLocked, reason: blockedWriteReason } : null
+  // ref 를 읽는 동작은 위 값 묶음과 따로 둔다 — 함께 담으면 렌더 중 묶음을 읽는 것이 ref 접근으로 잡힌다(react-hooks/refs).
+  const pickUpload = () => uploadRef.current?.click()
+  const download = () => downloadHtmlSource(page.title, html)
+  const openShare = canShare ? () => setShareOpen(true) : null
+  const openHistory = share ? null : () => setHistoryOpen(true)
+  const menuItems: HtmlHeaderMenuItem[] = [
+    ...(narrow
+      ? modeButtons.map(
+          (b): HtmlHeaderMenuItem => ({
+            key: b.mode,
+            kind: 'radio',
+            label: b.label,
+            icon: b.icon,
+            checked: b.pressed,
+            disabled: b.disabled,
+            reason: b.disabled ? b.title : undefined,
+            // eslint-disable-next-line react-hooks/refs -- 고를 때(이벤트)만 부른다. 렌더 중에는 ref 를 읽지 않는다.
+            onSelect: () => onModeClick(b.mode),
+            testId: `wiki-html-mode-${b.mode}`,
+          }),
+        )
+      : []),
+    ...(lockSwitch
+      ? [
+          {
+            key: 'edit-lock',
+            kind: 'switch' as const,
+            label: '수정 잠금',
+            icon: <Lock />,
+            checked: editLocked,
+            disabled: lockSwitch.disabled || setEditLock.isPending,
+            reason: lockSwitch.reason,
+            onSelect: lockSwitch.run,
+            testId: 'wiki-html-edit-lock-toggle',
+          },
+        ]
+      : []),
+    ...(reupload
+      ? [
+          {
+            key: 'reupload',
+            label: '다시 올리기',
+            icon: <Upload />,
+            disabled: reupload.disabled,
+            reason: reupload.reason,
+            onSelect: pickUpload,
+            testId: 'wiki-html-reupload',
+          },
+        ]
+      : []),
+    { key: 'download', label: '원본 내려받기', icon: <Download />, onSelect: download, testId: 'wiki-html-download' },
+    ...(openShare ? [{ key: 'share', label: shareLabel, icon: <Share2 />, onSelect: openShare, testId: 'wiki-share-button' }] : []),
+    ...(openHistory ? [{ key: 'history', label: '버전 기록', icon: <History />, onSelect: openHistory, testId: 'wiki-html-history' }] : []),
+  ]
+
   const actions = (
     <>
       {share && (
@@ -468,8 +548,10 @@ export function WikiHtmlDocumentView({
       )}
       {/* 보기 | 편집 | 소스 — 공유 링크 화면엔 없다. 편집은 편집자만, 편집하는 동안 보기·소스는 잠긴다(저장·취소로 끝낸다). */}
       {/* 「잠김」 칩·「수정 잠금」 스위치(WP-3210) — 노트 머리 메뉴와 같은 문구. 스위치는 편집 권한자만. */}
-      {editLocked && <WikiEditLockBadge />}
-      {canEdit && (
+      {/* 「공유」가 ⋯ 안으로 들어가면 공유 중·만료만 작은 표식으로 남긴다(WP-3644). */}
+      {openShare && compact && (page.shared || page.shareExpired) && <WikiShareStateBadge expired={!page.shared} />}
+      {editLocked && <WikiEditLockBadge compact={narrow} />}
+      {lockSwitch && !compact && (
         <Button
           type="button"
           size="sm"
@@ -477,23 +559,21 @@ export function WikiHtmlDocumentView({
           role="switch"
           aria-checked={editLocked}
           // 저장 중에 disabled 로 끄면 방금 누른 스위치의 초점이 body 로 떨어진다(WP-3554) — aria-disabled 로 알리고 누름만 무시한다.
-          disabled={!editLocked && !!draft}
+          disabled={lockSwitch.disabled}
           aria-disabled={setEditLock.isPending || undefined}
           aria-busy={setEditLock.isPending || undefined}
           className={setEditLock.isPending ? `cursor-progress ${BUSY_OUTLINE_CLASS}` : undefined}
           onKeyDown={preventHeldEnter}
-          title={!editLocked && draft ? LOCK_WHILE_EDITING : undefined}
-          aria-description={!editLocked && draft ? LOCK_WHILE_EDITING : undefined}
-          onClick={() => {
-            if (!setEditLock.isPending) setEditLock.mutate(!editLocked)
-          }}
+          title={lockSwitch.reason}
+          aria-description={lockSwitch.reason}
+          onClick={lockSwitch.run}
           data-testid="wiki-html-edit-lock-toggle"
         >
           <Lock aria-hidden="true" />
           <span className={COMPACT_LABEL}>수정 잠금</span>
         </Button>
       )}
-      {!share && (
+      {!share && !narrow && (
         <div role="group" aria-label="보기 방식" className="inline-flex rounded-md border p-0.5" data-testid="wiki-html-mode">
           {modeButtons.map((b) => (
             <Button
@@ -518,48 +598,50 @@ export function WikiHtmlDocumentView({
       )}
       {draft && (
         <>
-          <Button type="button" size="sm" variant="outline" onClick={session.cancel} data-testid="wiki-html-source-cancel">
-            취소
-          </Button>
+          {/* narrow 에선 저장·취소를 아이콘만 둔다(WP-3644) — 글자째 두면 도움말 옆 1024px 에서 제목이 남는 폭이 없다. 이름은 sr-only 글자·툴팁으로 남는다. */}
+          <CompactTooltip label="취소" enabled={narrow}>
+            <Button type="button" size={narrow ? 'icon-sm' : 'sm'} variant="outline" onClick={session.cancel} data-testid="wiki-html-source-cancel">
+              {narrow && <X aria-hidden="true" />}
+              <span className={narrow ? 'sr-only' : undefined}>취소</span>
+            </Button>
+          </CompactTooltip>
           {/* 저장하는 동안에도 끄지 않는다(aria-disabled) — 누른 단추의 초점이 body 로 빠지지 않게. 다시 누른 것은 saveSource 가 무시한다. */}
-          <Button type="button" size="sm" onClick={() => void saveSource()} {...busyPrimaryProps(saveHtml.isPending || savingInput)} data-testid="wiki-html-source-save">
-            <Save aria-hidden="true" />
-            {savingInput ? '저장 중…' : '저장'}
-          </Button>
+          <CompactTooltip label={savingInput ? '저장 중…' : '저장'} enabled={narrow}>
+            <Button type="button" size={narrow ? 'icon-sm' : 'sm'} onClick={() => void saveSource()} {...busyPrimaryProps(saveHtml.isPending || savingInput)} data-testid="wiki-html-source-save">
+              {/* narrow 에선 「저장 중…」 글자가 보이지 않아 아이콘을 도는 표시로 바꾼다. */}
+              {narrow && savingInput ? <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Save aria-hidden="true" />}
+              <span className={narrow ? 'sr-only' : undefined}>{savingInput ? '저장 중…' : '저장'}</span>
+            </Button>
+          </CompactTooltip>
         </>
       )}
-      {canEdit && !draft && (
+      {reupload && !compact && (
         <Button
           type="button"
           size="sm"
           variant="outline"
-          onClick={() => uploadRef.current?.click()}
-          disabled={saveHtml.isPending || lockedElsewhere || editLocked}
-          title={blockedWriteReason ?? '다시 올리기'}
-          aria-description={blockedWriteReason}
+          onClick={pickUpload}
+          disabled={reupload.disabled}
+          title={reupload.reason ?? '다시 올리기'}
+          aria-description={reupload.reason}
           data-testid="wiki-html-reupload"
         >
           <Upload aria-hidden="true" />
           <span className={COMPACT_LABEL}>다시 올리기</span>
         </Button>
       )}
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        onClick={() => downloadHtmlSource(page.title, html)}
-        title="원본 내려받기"
-        data-testid="wiki-html-download"
-      >
-        <Download aria-hidden="true" />
-        <span className={COMPACT_LABEL}>원본 내려받기</span>
-      </Button>
-      {canShare && (
+      {!compact && (
+        <Button type="button" size="sm" variant="outline" onClick={download} title="원본 내려받기" data-testid="wiki-html-download">
+          <Download aria-hidden="true" />
+          <span className={COMPACT_LABEL}>원본 내려받기</span>
+        </Button>
+      )}
+      {openShare && !compact && (
         <Button
           type="button"
           size="sm"
           variant="outline"
-          onClick={() => setShareOpen(true)}
+          onClick={openShare}
           data-testid="wiki-share-button"
           className={cn(page.shared && 'border-primary/40 text-primary hover:text-primary')}
         >
@@ -567,12 +649,13 @@ export function WikiHtmlDocumentView({
           {shareLabel}
         </Button>
       )}
-      {!share && (
-        <Button type="button" size="sm" variant="outline" onClick={() => setHistoryOpen(true)} title="버전 기록" data-testid="wiki-html-history">
+      {openHistory && !compact && (
+        <Button type="button" size="sm" variant="outline" onClick={openHistory} title="버전 기록" data-testid="wiki-html-history">
           <History aria-hidden="true" />
           <span className={COMPACT_LABEL}>버전 기록</span>
         </Button>
       )}
+      {compact && <WikiHtmlHeaderMenu items={menuItems} />}
     </>
   )
 
@@ -586,7 +669,7 @@ export function WikiHtmlDocumentView({
         data-testid="wiki-page-header"
         leadingGrow
         srTitle={page.title || '제목 없음'}
-        leading={<Breadcrumb items={breadcrumbItems} aria-label="페이지 경로" data-testid="wiki-breadcrumb" />}
+        leading={<Breadcrumb items={breadcrumbItems} aria-label="페이지 경로" data-testid="wiki-breadcrumb" currentOnlyWhenTight={!share} />}
         actions={actions}
       />
       <Page.Body padded={false} className="flex-col">

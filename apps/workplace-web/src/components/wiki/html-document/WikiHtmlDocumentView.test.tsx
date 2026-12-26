@@ -10,6 +10,7 @@ import { type ReactNode, useState } from 'react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
+import type { HeaderTier } from '@/components/layout/useHeaderTier'
 import { emitAiStreamEvent } from '@/lib/aiEventBus'
 import { emitIdentityChange } from '@/lib/auth/identityChange'
 import { AUTH_FLAG_KEY } from '@/lib/auth/sessionFlag'
@@ -29,8 +30,13 @@ import { HTML_TEXT_EDIT_FLUSH_GIVE_UP_MS } from '../../../hooks/useHtmlTextEdit'
 import { handleResourceEvent } from '../../../hooks/useResourceStream'
 import { handleWikiEvent } from '../../../hooks/useWikiStream'
 import { hasUnsavedInput } from '../../../lib/unsavedInput'
+import { EDIT_LOCKED_REASON } from '../../../lib/wiki/editLock'
 import { WikiPageView } from '../WikiPageView'
 import { HTML_EDIT_END_WAIT_MS, HTML_EDIT_HEARTBEAT_MS, HTML_EDIT_IDLE_MS, HTML_LEAVE_RETRY_MS } from './useHtmlEditSession'
+
+// 머리 줄 단계(WP-3644) — jsdom 은 폭을 잴 수 없어 훅을 끊고 테스트가 단계를 정한다.
+const headerTier = vi.hoisted(() => ({ value: 'full' as HeaderTier }))
+vi.mock('@/components/layout/useHeaderTier', () => ({ useHeaderTier: () => headerTier.value }))
 
 const PAGE_ID = 9
 /** 「편집」 때 서버가 주는 편집 세션 표지 — 신호·취소·저장이 돌려준다. */
@@ -45,6 +51,7 @@ let onFlush: (reply: FlushReply) => void
 let frameWindowSpy: { mockRestore: () => void }
 
 beforeEach(() => {
+  headerTier.value = 'full'
   onFlush = (reply) => reply()
   const original = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow')!.get!
   const patched = new WeakSet<Window>()
@@ -3124,6 +3131,26 @@ test('「저장」 요청이 도는 동안 소스 칸은 읽기 전용이고 단
   expect(screen.queryByTestId('wiki-html-source-save')).not.toBeInTheDocument()
 })
 
+test.each([['narrow', true], ['compact', false], ['full', false]] as const)('%s 머리 줄에서 저장하는 동안 「저장」 아이콘이 도는 표시로 바뀌는지: %s(WP-3644)', async (tier, spins) => {
+  const { saves, handler, answer } = heldSave()
+  const { user } = open({ handlers: [handler] })
+  await editSource(user, '<p>남길 내용</p>')
+  // 소스 칸을 여는 도우미는 넓은 머리 줄의 단추를 쓴다 — 연 뒤에 단계를 바꾸고, 저장을 누르면 그 단계로 다시 그린다.
+  headerTier.value = tier
+  expect(saveButton().querySelector('.animate-spin')).toBeNull()
+  await user.click(saveButton())
+  await waitFor(() => expect(saves).toHaveLength(1))
+  const spinner = saveButton().querySelector('svg.animate-spin')
+  expect(spinner !== null).toBe(spins)
+  if (spins) {
+    expect(spinner).toHaveClass('motion-reduce:animate-none')
+    expect(saveButton().querySelectorAll('svg')).toHaveLength(1)
+  }
+  expect(saveButton()).toHaveAccessibleName('저장 중…')
+  answer()
+  await waitFor(() => expect(screen.queryByTestId('wiki-html-source-save')).not.toBeInTheDocument())
+})
+
 test('「저장」이 도는 동안 보이는 화면(AI 「적용」 포함)은 inert 다 — flush 를 기다리는 동안부터(WP-3593)', async () => {
   const { saves, handler, answer } = heldSave()
   const { user } = open({ handlers: [handler, aiStartHandler()] })
@@ -4192,4 +4219,150 @@ test('편집 중인 문서를 내가 지우면 편집 세션을 끝내, 떠날 �
   } finally {
     hold.release()
   }
+})
+
+// ── 좁은 머리 줄의 페이지 메뉴(WP-3644) ─────────────────────────────────────
+
+/** 「페이지 메뉴」를 연다. */
+async function openHeaderMenu(user: ScreenUser) {
+  await user.click(await screen.findByRole('button', { name: '페이지 메뉴' }))
+  return screen.findByRole('menu')
+}
+
+/** 머리 줄에서 메뉴로 옮기는 단추들 — 메뉴 항목이 같은 testid 를 쓴다. */
+const MOVED_TO_MENU = ['wiki-html-edit-lock-toggle', 'wiki-html-reupload', 'wiki-html-download', 'wiki-share-button', 'wiki-html-history']
+
+test('compact 머리 줄은 보기 방식만 남기고 나머지 단추를 「페이지 메뉴」로 옮긴다(WP-3644)', async () => {
+  headerTier.value = 'compact'
+  const { user } = open()
+  await screen.findByTestId('wiki-html-frame')
+  expect(await screen.findByTestId('wiki-html-mode')).toBeInTheDocument()
+  expect(screen.getByTestId('wiki-html-menu')).toHaveAccessibleName('페이지 메뉴')
+  for (const id of MOVED_TO_MENU) expect(screen.queryByTestId(id)).not.toBeInTheDocument()
+  const menu = await openHeaderMenu(user)
+  for (const id of MOVED_TO_MENU) expect(within(menu).getByTestId(id)).toBeInTheDocument()
+  expect(within(menu).queryByRole('menuitemradio')).not.toBeInTheDocument()
+  expect(within(menu).getByRole('menuitemcheckbox', { name: '수정 잠금' })).toHaveAttribute('aria-checked', 'false')
+})
+
+test.each([
+  [{ shared: true }, 'wiki-page-shared-badge', '공유 중'],
+  [{ shareExpired: true }, 'wiki-page-share-expired-badge', '공유 만료'],
+])('compact 머리 줄은 「공유」를 메뉴로 옮겨도 공유 상태 표식을 남긴다(%o, WP-3644)', async (state, testId, name) => {
+  headerTier.value = 'compact'
+  open({ detail: () => wikiHtmlPageDetail({ id: PAGE_ID, version: 3, ...state }) })
+  expect(await screen.findByTestId(testId)).toHaveTextContent(name)
+})
+
+test('full 머리 줄에는 「페이지 메뉴」가 없다(WP-3644)', async () => {
+  open()
+  await screen.findByTestId('wiki-html-download')
+  expect(screen.queryByTestId('wiki-html-menu')).not.toBeInTheDocument()
+})
+
+test('compact 메뉴의 「수정 잠금」은 잠금을 바꾸고 메뉴를 닫지 않는다(WP-3644)', async () => {
+  headerTier.value = 'compact'
+  const bodies: unknown[] = []
+  let lockedNow = false
+  const { user } = open({
+    detail: () => wikiHtmlPageDetail({ id: PAGE_ID, version: 3, ...(lockedNow ? EDIT_LOCKED : {}) }),
+    handlers: [
+      http.put(`/api/v1/wiki/pages/${PAGE_ID}/edit-lock`, async ({ request }) => {
+        bodies.push(await request.json())
+        lockedNow = true
+        return HttpResponse.json(wikiHtmlPageDetail({ id: PAGE_ID, version: 3, ...EDIT_LOCKED }))
+      }),
+    ],
+  })
+  await screen.findByTestId('wiki-html-frame')
+  await openHeaderMenu(user)
+  await user.click(screen.getByTestId('wiki-html-edit-lock-toggle'))
+  await waitFor(() => expect(bodies).toEqual([{ locked: true }]))
+  await waitFor(() => expect(screen.getByTestId('wiki-html-edit-lock-toggle')).toHaveAttribute('aria-checked', 'true'))
+  expect(screen.getByRole('menu')).toBeInTheDocument()
+})
+
+test('narrow 머리 줄은 보기·편집·소스를 메뉴의 단일 선택으로 두고, 「편집」을 누르면 편집이 시작된다(WP-3644)', async () => {
+  headerTier.value = 'narrow'
+  const { user, lockCalls } = open()
+  await screen.findByTestId('wiki-html-frame')
+  await screen.findByTestId('wiki-html-menu')
+  expect(screen.queryByTestId('wiki-html-mode')).not.toBeInTheDocument()
+  const menu = await openHeaderMenu(user)
+  const radios = within(menu).getAllByRole('menuitemradio')
+  expect(radios.map((r) => r.getAttribute('data-testid'))).toEqual(['wiki-html-mode-view', 'wiki-html-mode-edit', 'wiki-html-mode-source'])
+  expect(radios.map((r) => r.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false'])
+  // 메뉴 맨 위에 있다.
+  expect(menu.querySelector('[role^="menuitem"]')).toBe(radios[0])
+  await user.click(radios[1])
+  expect(await screen.findByTestId('wiki-html-source-save')).toBeInTheDocument()
+  expect(screen.getByTestId('wiki-html-source-cancel')).toBeInTheDocument()
+  expect(lockCalls).toEqual([{ method: 'POST' }])
+  // 편집 중에는 「편집」이 지금 방식이고 「보기」는 막힌다.
+  await openHeaderMenu(user)
+  expect(screen.getByTestId('wiki-html-mode-edit')).toHaveAttribute('aria-checked', 'true')
+  expect(screen.getByTestId('wiki-html-mode-view')).toHaveAttribute('aria-disabled', 'true')
+})
+
+test('narrow + 수정 잠금이면 메뉴의 편집·다시 올리기가 막히고 까닭이 보인다(WP-3644)', async () => {
+  headerTier.value = 'narrow'
+  const { user } = open({ detail: () => wikiHtmlPageDetail({ id: PAGE_ID, version: 3, ...EDIT_LOCKED }) })
+  await screen.findByTestId('wiki-html-frame')
+  await openHeaderMenu(user)
+  for (const id of ['wiki-html-reupload', 'wiki-html-mode-edit']) {
+    const item = screen.getByTestId(id)
+    expect(item).toHaveAttribute('aria-disabled', 'true')
+    expect(item).toHaveTextContent(EDIT_LOCKED_REASON)
+    expect(item).toHaveAttribute('aria-description', EDIT_LOCKED_REASON)
+  }
+})
+
+test('narrow + VIEWER 의 메뉴에는 소스·원본 내려받기·버전 기록만 있고 원본을 내려받는다(WP-3644)', async () => {
+  headerTier.value = 'narrow'
+  const spy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:html')
+  // jsdom 은 download 속성을 몰라 누르면 이동을 시도해 뒤 테스트의 페이지 조회가 깨진다 — 누름은 흘려버린다.
+  const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  try {
+    const { user } = open({ role: 'VIEWER' })
+    await screen.findByTestId('wiki-html-frame')
+    await openHeaderMenu(user)
+    for (const id of ['wiki-html-mode-edit', 'wiki-html-edit-lock-toggle', 'wiki-html-reupload', 'wiki-share-button']) {
+      expect(screen.queryByTestId(id)).not.toBeInTheDocument()
+    }
+    expect(screen.getByTestId('wiki-html-mode-source')).toBeInTheDocument()
+    expect(screen.getByTestId('wiki-html-history')).toBeInTheDocument()
+    await user.click(screen.getByTestId('wiki-html-download'))
+    await waitFor(() => expect(spy).toHaveBeenCalledTimes(1))
+  } finally {
+    spy.mockRestore()
+    clickSpy.mockRestore()
+  }
+})
+
+/** 편집 단추의 글자 칸 — 접힌 단추는 글자를 지우지 않고 화면에서만 감춘다(sr-only). */
+const labelOf = (testId: string, text: string) => within(screen.getByTestId(testId)).getByText(text)
+
+test('narrow 머리 줄의 「취소」·「저장」은 아이콘만 보이고 접근 이름은 남는다(WP-3644)', async () => {
+  headerTier.value = 'narrow'
+  const { user } = open()
+  await screen.findByTestId('wiki-html-frame')
+  await openHeaderMenu(user)
+  await user.click(screen.getByTestId('wiki-html-mode-edit'))
+  await screen.findByTestId('wiki-html-source-save')
+  for (const [id, name] of [['wiki-html-source-cancel', '취소'], ['wiki-html-source-save', '저장']]) {
+    expect(screen.getByTestId(id)).toHaveAccessibleName(name)
+    expect(labelOf(id, name)).toHaveClass('sr-only')
+    expect(screen.getByTestId(id).querySelector('svg')).not.toBeNull()
+  }
+})
+
+test.each(['full', 'compact'] as const)('%s 머리 줄의 「취소」·「저장」은 글자를 보인다(WP-3644)', async (tier) => {
+  headerTier.value = tier
+  const { user } = open()
+  await user.click(await screen.findByTestId('wiki-html-mode-edit'))
+  await screen.findByTestId('wiki-html-source-save')
+  expect(labelOf('wiki-html-source-cancel', '취소')).not.toHaveClass('sr-only')
+  expect(labelOf('wiki-html-source-save', '저장')).not.toHaveClass('sr-only')
+  // 「취소」의 X 는 접힌 때만 있다.
+  expect(screen.getByTestId('wiki-html-source-cancel').querySelector('svg')).toBeNull()
 })
