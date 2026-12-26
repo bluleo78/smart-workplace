@@ -16,10 +16,10 @@ import { isDeepStrictEqual } from 'node:util';
 import axios from 'axios';
 import { normalizeTimezone } from '@smart-workplace/mcp-tools-shared';
 import { RECURRING_QUESTION_MARKER, RECURRING_RUN_SYSTEM_PROMPT, RECURRING_TEST_RUN_SYSTEM_PROMPT } from './system-prompt.js';
-import { hasDecisionSection } from './decision-section.js';
+import { clipQuestion, hasDecisionSection } from './decision-section.js';
 import { buildRecurringRunMessage, formatKst, isGatedRecurringRun, LEFT_OUT_NOTICE, TEST_GATED_LABELS } from './user-message.js';
 import { defaultSleep } from './sleep.js';
-import { clip, clipMiddle, oneLine, stripHiddenChars } from './text-format.js';
+import { clip, oneLine, stripHiddenChars } from './text-format.js';
 import { withSharedMemory } from './shared-memory-block.js';
 import { fetchAgentInstructions, withAgentInstructions } from './agent-instructions.js';
 import { runnerFor, type ProviderCredential } from './agent-runner.js';
@@ -532,7 +532,7 @@ function modelQuestion(question: string): QuestionBuilder {
   const inert = inertText(question);
   return (shown, left, used) => {
     const head = `${pausedQuestion(shown, left)}\n\nAI 가 남긴 글(참고용 — 답하시면 처리하는 쓰기는 위 목록입니다)\n\n`;
-    return head + clipMiddle(inert, Math.max(MODEL_QUESTION_MIN_CHARS, QUESTION_MAX_CHARS - used - head.length));
+    return head + clipQuestion(inert, Math.max(MODEL_QUESTION_MIN_CHARS, QUESTION_MAX_CHARS - used - head.length));
   };
 }
 
@@ -673,7 +673,7 @@ function breakBareUrls(text: string): string {
 // WP-3626: 멈춘 쓰기가 없는 질문 앞에 확인하지 못한 쓰기 안내를 붙인다. 한도를 넘으면 API 가 뒤를 자르므로 글을 줄인다. 안내가 없으면 글을
 // 그대로 보낸다.
 function withNote(note: string, text: string): string {
-  return note ? note + clipMiddle(text, QUESTION_MAX_CHARS - note.length) : text;
+  return note ? note + clipQuestion(text, QUESTION_MAX_CHARS - note.length) : text;
 }
 
 // 쓰기 목록 — 사람 말 이름·도구 이름·인자 요약.
