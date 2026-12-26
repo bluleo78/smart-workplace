@@ -63,6 +63,15 @@ describe('invalidationTargets', () => {
     expect(invalidationTargets({ ...base, op: 'deleted' }).map((t) => t.queryKey)).toEqual([...rest, notificationKeys.all]);
   });
 
+  it('board-post 필독 확인 신호만 그 글 상세와 읽음 현황까지 다시 읽는다', () => {
+    const base: ResourceChangedPayload = { resource: 'board-post', op: 'updated', ids: [7], boardId: 3 };
+    expect(invalidationTargets({ ...base, change: 'confirmed' })).toEqual([
+      ...invalidationTargets(base),
+      { queryKey: ['boards', 'post', 7], exact: true },
+      { queryKey: ['boards', 'read-status', 7] },
+    ]);
+  });
+
   it('board → 게시판·글 목록을 무효화하고, 설정·삭제는 알림을, 삭제는 AI 초안도 다시 읽는다', () => {
     const base: Omit<ResourceChangedPayload, 'op'> = { resource: 'board', ids: [3], boardId: 3 };
     const common = [['boards', 'list'], ['boards', 'posts', 3], ['boards', 'recent'], ['boards', 'bookmarks'], ['boards', 'must-read']];

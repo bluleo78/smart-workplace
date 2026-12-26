@@ -49,7 +49,7 @@ export interface ResourceChangedPayload {
   accountId?: number;
   messageId?: number;
   pageId?: number;
-  /** 규칙이 범위를 좁힐 때 본다 — 예: mail-account 의 'notify-mode'(알림 범위만 바뀜, WP-1789), mail 의 'read-all'(모두 읽음, WP-2617). */
+  /** 규칙이 범위를 좁힐 때 본다 — 예: mail-account 의 'notify-mode'(알림 범위만 바뀜, WP-1789), mail 의 'read-all'(모두 읽음, WP-2617), board-post 의 'confirmed'(필독 확인, WP-3633). */
   change?: string;
   /** saved-view 이벤트의 범위 — 'all-issues' 면 프로젝트에 속하지 않는 「모든 이슈」 뷰(WP-2318). */
   scope?: string;
@@ -173,10 +173,11 @@ const RULES: Record<string, Rule> = {
     ...(p.ids ?? []).map((id) => ({ queryKey: approvalKeys.detail(id) })),
     { queryKey: notificationKeys.all },
   ],
-  // 글 쓰기·고치기·지우기·필독 확인(WP-3633). 글 상세(['boards','post',…])는 넣지 않는다 — 고치는 중인 폼이 덮이거나
-  // 지운 글을 다시 불러 404 가 된다.
+  // 글 쓰기·고치기·지우기·필독 확인(WP-3633). 글 상세(['boards','post',…])는 넣지 않는다 — 지운 글을 다시 불러 404 가 된다.
+  // 필독 확인(change 'confirmed')만 예외다 — 확인한 본인에게만 오며, 다른 탭에 열어 둔 글의 「확인」 단추와 읽음 현황을 바꾼다.
   'board-post': (p) => [
     ...boardPostListTargets(p),
+    ...(p.change === 'confirmed' ? (p.ids ?? []).flatMap(boardKeys.confirmTargets) : []),
     // 글을 지우면 그 글의 알림 행도 cascade 로 지워진다.
     ...notificationsOnDelete(p),
   ],
