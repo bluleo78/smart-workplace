@@ -6,6 +6,7 @@ import com.workplace.board.dto.RemindResult;
 import com.workplace.board.exception.BoardForbiddenException;
 import com.workplace.board.exception.BoardPostAlreadyRemindedException;
 import com.workplace.board.exception.BoardPostNotFoundException;
+import com.workplace.board.outbound.BoardChangeNotifier;
 import com.workplace.board.outbound.BoardPostRemindedEvent;
 import com.workplace.board.repository.BoardConfirmationRepository;
 import com.workplace.board.repository.BoardPostRepository;
@@ -47,6 +48,7 @@ public class BoardReadStatusService {
   private final BoardPermissions permissions;
   private final MustReadReminderPort reminders;
   private final ApplicationEventPublisher events;
+  private final BoardChangeNotifier changes;
 
   /** 글의 읽음 수와 대상 수. */
   record Counts(int read, int target) {}
@@ -82,6 +84,8 @@ public class BoardReadStatusService {
       throw new IllegalArgumentException(NOT_CONFIRMABLE);
     }
     confirmations.confirm(postId, userId);
+    // 같은 사람의 다른 탭·기기에 남은 필독 항목을 지운다(WP-3633).
+    changes.postConfirmed(access.board().id(), postId, userId);
   }
 
   /** 읽음 현황 — 글쓴이(읽을 수 있는 동안) 또는 게시판 관리 권한. 기간이 끝난 글도 보인다. */

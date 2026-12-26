@@ -1,6 +1,9 @@
 [
   "agent-runtime",
+  "approval",
   "avatar",
+  "board",
+  "board-post",
   "calendar",
   "calendar-event",
   "channel",

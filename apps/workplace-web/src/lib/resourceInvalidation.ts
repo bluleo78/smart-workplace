@@ -6,7 +6,9 @@ import type { QueryClient, QueryKey } from '@tanstack/react-query';
 
 // 쿼리 키는 api 모듈을 끌어오지 않는 순수 *Keys 팩토리에서만 가져온다(훅 파일 import 시 api·axios 가 딸려 온다).
 import { agentRuntimeLiveKeys } from '../hooks/queries/agentRuntimeKeys';
+import { approvalKeys } from '../hooks/queries/approvalKeys';
 import { avatarKeys } from '../hooks/queries/avatarKeys';
+import { boardKeys } from '../hooks/queries/boardKeys';
 import { calendarKeys } from '../hooks/queries/calendarKeys';
 import { contactKeys } from '../hooks/queries/contactKeys';
 import { driveKeys } from '../hooks/queries/driveKeys';
@@ -41,6 +43,8 @@ export interface ResourceChangedPayload {
   workflowId?: number;
   issueId?: number;
   channelId?: number;
+  /** board·board-post 이벤트의 게시판 id(WP-3633). */
+  boardId?: number;
   spaceId?: number;
   accountId?: number;
   messageId?: number;
@@ -134,6 +138,10 @@ const MY_ISSUE_TARGETS: InvalidationTarget[] = [
   { queryKey: ['me-overview'] }, // 삭제된 프로젝트의 이슈는 내 작업 개요 숫자·목록에서도 빠진다(WP-1484)
 ];
 
+// 게시판 글 목록(그 게시판·최근·북마크·필독) — 홈 위젯과 필독 배지도 여기서 읽는다(WP-3633).
+const boardPostListTargets = (p: ResourceChangedPayload): InvalidationTarget[] =>
+  boardKeys.postLists(p.boardId).map((queryKey) => ({ queryKey }));
+
 // 일정·이슈 삭제는 그 알림 행을 cascade 로 함께 지우지만 notification 이벤트는 따로 발행되지 않는다(WP-83).
 // 삭제 이벤트에 알림 목록·안 읽음 배지를 얹어야 열린 화면의 배지가 옛 값으로 남지 않는다.
 const notificationsOnDelete = (p: ResourceChangedPayload): InvalidationTarget[] =>
@@ -155,6 +163,33 @@ const RULES: Record<string, Rule> = {
     { queryKey: workflowRunKeys.myTurns() },
     ...(p.issueId != null ? [{ queryKey: issueWorkflowKeys.detail(p.issueId) }] : [{ queryKey: issueWorkflowKeys.all }]),
     { queryKey: ['ai-tasks'] },
+  ],
+  // 결재 상신·처리·회수(WP-3633) — 함·홈 위젯·건수·그 문서를 다시 읽어 회수된 항목과 「승인」 버튼이 남지 않게 한다. 회수는 알림을
+  // 내지 않아 차례 알림 행의 버튼도 알림 목록을 다시 받아야 사라진다. 양식·기본 결재선은 문서 처리로 바뀌지 않아 뺀다.
+  approval: (p) => [
+    { queryKey: approvalKeys.boxAll() },
+    { queryKey: approvalKeys.topAll() },
+    { queryKey: approvalKeys.countAll() },
+    ...(p.ids ?? []).map((id) => ({ queryKey: approvalKeys.detail(id) })),
+    { queryKey: notificationKeys.all },
+  ],
+  // 글 쓰기·고치기·지우기·필독 확인(WP-3633). 글 상세(['boards','post',…])는 넣지 않는다 — 고치는 중인 폼이 덮이거나
+  // 지운 글을 다시 불러 404 가 된다.
+  'board-post': (p) => [
+    ...boardPostListTargets(p),
+    // 글을 지우면 그 글의 알림 행도 cascade 로 지워진다.
+    ...notificationsOnDelete(p),
+  ],
+  // 게시판 만들기·설정·삭제(WP-3633). 글 목록은 지운 게시판도 다시 부른다 — 403·404 를 받은 목록 화면이 「없는 게시판」 안내로 바뀐다.
+  // 알림은 삭제(cascade)뿐 아니라 설정 저장에도 다시 읽는다 — 범위에서 빠진 사람의 알림이 읽기 필터로 목록·안 읽음 수에서 빠진다.
+  board: (p) => [
+    { queryKey: boardKeys.list() },
+    ...boardPostListTargets(p),
+    // 이름·쓰기 권한·목록 모양이 바뀌고, 새로 범위에 든 사람의 「볼 수 없음」 화면도 풀린다. 쓰기·설정 폼은 연 때의 값을 붙잡아 덮이지 않는다.
+    ...(p.boardId != null && p.op === 'updated' ? [{ queryKey: boardKeys.detail(p.boardId) }] : []),
+    // 게시판을 지우면 그 게시판의 AI 초안도 cascade 로 지워진다.
+    ...(p.op === 'deleted' ? [{ queryKey: boardKeys.draftsAll() }] : []),
+    ...(p.op !== 'created' ? [{ queryKey: notificationKeys.all }] : []),
   ],
   // 이벤트가 이슈 id 를 실으면 워크플로우 캐시는 그 이슈 것만 다시 읽는다(없으면 접두사 전체).
   issue: (p) => (p.projectKey ? [...issueTargets(p.projectKey, p.ids), ...notificationsOnDelete(p)] : []),

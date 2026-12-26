@@ -428,6 +428,27 @@ public class ApprovalDocumentRepository {
     }
   }
 
+  /**
+   * 문서의 당사자(기안자 + 결재선 사람, 중복 없음) — 변경 신호의 수신자(WP-3633). 임시 저장은 결재선 사람이 아직 볼 수 없어 기안자만이다. 없는 문서면 빈
+   * 목록.
+   */
+  @Transactional(readOnly = true)
+  public List<Long> participantIds(long documentId) {
+    var drafter =
+        dsl.select(APPROVAL_DOCUMENT.DRAFTER_ID)
+            .from(APPROVAL_DOCUMENT)
+            .where(APPROVAL_DOCUMENT.ID.eq(documentId));
+    var line =
+        dsl.select(APPROVAL_LINE_STEP.USER_ID)
+            .from(APPROVAL_LINE_STEP)
+            .join(APPROVAL_DOCUMENT)
+            .on(APPROVAL_DOCUMENT.ID.eq(APPROVAL_LINE_STEP.DOCUMENT_ID))
+            .where(APPROVAL_LINE_STEP.DOCUMENT_ID.eq(documentId))
+            .and(APPROVAL_DOCUMENT.STATUS.ne(DocumentStatus.DRAFT.name()));
+    // union 이 중복을 지운다.
+    return drafter.union(line).fetch(0, Long.class);
+  }
+
   /** 결재선 단계(순서대로) — 담당자 이름과 함께. */
   @Transactional(readOnly = true)
   public List<LineStep> findLine(long documentId) {

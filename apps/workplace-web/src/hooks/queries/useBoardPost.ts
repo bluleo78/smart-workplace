@@ -37,11 +37,7 @@ export function useCachedPostBoardId(postId: number | null): number | undefined 
 
 /** 글이 바뀌면 그 게시판 목록·최근 글·북마크·확인할 필독을 다시 받는다(제목·댓글 수·북마크·필독 배지). */
 export function invalidatePostLists(queryClient: QueryClient, boardId: number) {
-  return Promise.all(
-    [boardKeys.postsAll(boardId), boardKeys.recentAll(), boardKeys.bookmarksAll(), boardKeys.mustReadAll()].map((queryKey) =>
-      queryClient.invalidateQueries({ queryKey }),
-    ),
-  )
+  return Promise.all(boardKeys.postLists(boardId).map((queryKey) => queryClient.invalidateQueries({ queryKey })))
 }
 
 /** 새 글(postId null)·고치기 저장 — 응답을 상세 캐시에 심어 곧바로 열 수 있게 한다. */

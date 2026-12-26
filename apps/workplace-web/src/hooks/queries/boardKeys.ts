@@ -12,6 +12,13 @@ export const boardKeys = {
   bookmarks: (page: number) => [...boardKeys.bookmarksAll(), page] as const,
   mustReadAll: () => ['boards', 'must-read'] as const,
   mustRead: (page: number) => [...boardKeys.mustReadAll(), page] as const,
+  /** 글이 바뀌면 다시 받을 목록 — 그 게시판 목록(번호를 알 때)·최근 글·북마크·필독. 내 변경과 남의 변경 신호가 같은 묶음을 쓴다. */
+  postLists: (boardId?: number) => [
+    ...(boardId != null ? [boardKeys.postsAll(boardId)] : []),
+    boardKeys.recentAll(),
+    boardKeys.bookmarksAll(),
+    boardKeys.mustReadAll(),
+  ],
   // 확인할 AI 초안(WP-3169) — 목록·배지·상세를 한 앞부분으로 무효화한다.
   draftsAll: () => ['boards', 'drafts'] as const,
   draftLists: () => [...boardKeys.draftsAll(), 'list'] as const,

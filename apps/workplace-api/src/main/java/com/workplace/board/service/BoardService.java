@@ -7,10 +7,12 @@ import com.workplace.board.dto.PersonRef;
 import com.workplace.board.dto.SaveBoardRequest;
 import com.workplace.board.exception.BoardConflictException;
 import com.workplace.board.exception.BoardNotFoundException;
+import com.workplace.board.outbound.BoardChangeNotifier;
 import com.workplace.board.repository.BoardFileRepository;
 import com.workplace.board.repository.BoardRepository;
 import com.workplace.board.repository.BoardRow;
 import com.workplace.board.repository.PersonRefs;
+import com.workplace.global.realtime.ResourceChangedEvent;
 import com.workplace.global.tenant.MembershipGuard;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -32,6 +34,7 @@ public class BoardService {
   private final MembershipGuard membershipGuard;
   private final BoardAudit audit;
   private final BoardFileRepository files;
+  private final BoardChangeNotifier changes;
 
   /** 내가 읽을 수 있는 게시판. */
   @Transactional(readOnly = true)
@@ -58,6 +61,7 @@ public class BoardService {
     long boardId = boards.insert(req, targets.departmentId(), userId);
     boards.replaceTargets(boardId, adminIds, targets.memberIds(), targets.groupIds());
     audit.created(boardId, userId, req.name());
+    changes.boardChanged(ResourceChangedEvent.OP_CREATED, boardId, userId, List.of());
     return saved(boardId, userId);
   }
 
@@ -79,9 +83,12 @@ public class BoardService {
     }
     // 이미 그 역할로 있는 사람은 다시 확인하지 않는다 — 정지된 관리자·지정 사람이 있어도 설정을 저장할 수 있게. 다른 역할로 옮기는 것은 새로 지정이다.
     Targets targets = targets(req, boards.adminIds(boardId), boards.memberIds(boardId));
+    // 범위를 좁혀 빠지는 사람도 신호를 받아야 하므로 쓰기 전 명단을 떠 둔다(WP-3633).
+    List<Long> before = boards.audienceIds(boardId);
     boards.update(boardId, req, targets.departmentId(), current);
     boards.replaceTargets(boardId, req.adminUserIds(), targets.memberIds(), targets.groupIds());
     audit.updated(boardId, userId, req.name());
+    changes.boardChanged(ResourceChangedEvent.OP_UPDATED, boardId, userId, before);
     return saved(boardId, userId);
   }
 
@@ -92,9 +99,12 @@ public class BoardService {
     if (!row.name().equals(req.confirmName())) {
       throw new IllegalArgumentException("게시판 이름이 일치하지 않습니다");
     }
+    // 지운 뒤에는 명단을 구할 수 없다(WP-3633).
+    List<Long> before = boards.audienceIds(boardId);
     files.expireFilesOfBoard(boardId);
     boards.delete(boardId);
     audit.deleted(boardId, userId, row.name());
+    changes.boardChanged(ResourceChangedEvent.OP_DELETED, boardId, userId, before);
   }
 
   /**

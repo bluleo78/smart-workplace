@@ -13,6 +13,7 @@ import com.workplace.board.exception.BoardForbiddenException;
 import com.workplace.board.exception.BoardNotFoundException;
 import com.workplace.board.exception.BoardPostConflictException;
 import com.workplace.board.exception.BoardPostNotFoundException;
+import com.workplace.board.outbound.BoardChangeNotifier;
 import com.workplace.board.outbound.BoardPostCreatedEvent;
 import com.workplace.board.repository.BoardConfirmationRepository;
 import com.workplace.board.repository.BoardFileRepository;
@@ -24,6 +25,7 @@ import com.workplace.board.repository.PersonRefs;
 import com.workplace.board.service.BoardPermissions.ReadablePost;
 import com.workplace.global.dto.MentionResponse;
 import com.workplace.global.dto.PageResponse;
+import com.workplace.global.realtime.ResourceChangedEvent;
 import com.workplace.global.security.PermissionChecker;
 import com.workplace.global.service.UserMentionHydrator;
 import com.workplace.global.tenant.MembershipGuard;
@@ -80,6 +82,7 @@ public class BoardPostService {
   private final PermissionChecker permissionChecker;
   private final BoardAudit audit;
   private final UserRepository users;
+  private final BoardChangeNotifier changes;
 
   /** 게시판의 글 목록(읽기 권한). */
   @Transactional(readOnly = true)
@@ -274,6 +277,9 @@ public class BoardPostService {
     // 지난 날짜로 옮겨 온 글은 새 소식이 아니다.
     if (createdAt == null) {
       announce(boardId, postId, authorId, callerId);
+      // 열려 있는 목록·홈 위젯이 새 글(과 필독)을 바로 보이게 한다(WP-3633). 옮겨 온 글은 한꺼번에 수백 건씩 들어와, 신호를 내면 게시판
+      // 사람 모두의 화면이 그동안 목록을 되풀이해 다시 받는다.
+      changes.postChanged(ResourceChangedEvent.OP_CREATED, boardId, postId, callerId);
     }
     return detail(postId, board, callerId);
   }
@@ -379,6 +385,8 @@ public class BoardPostService {
       }
       images.sync(access.board().id(), postId, userId, request.body());
     }
+    // 실제로 저장한 때만 알린다 — 위의 「안 바뀜」 반환은 신호가 없다(WP-3633).
+    changes.postChanged(ResourceChangedEvent.OP_UPDATED, access.board().id(), postId, userId);
     return detail(postId, access.board(), userId);
   }
 
@@ -432,6 +440,8 @@ public class BoardPostService {
     images.handOverBeforeDelete(access.board().id(), postId);
     files.expireFilesOfPost(postId);
     posts.delete(postId);
+    // 지운 필독 글이 다른 사람의 홈·목록에 남지 않게 한다(WP-3633).
+    changes.postChanged(ResourceChangedEvent.OP_DELETED, access.board().id(), postId, userId);
   }
 
   /** 작성자·작성일을 정하는 요청인가. */
