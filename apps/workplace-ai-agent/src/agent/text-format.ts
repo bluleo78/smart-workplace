@@ -14,6 +14,16 @@ export function clip(s: string, max: number): string {
   return s.length <= max ? s : `${headUtf16(s, max)}…`;
 }
 
+// WP-3626: 글을 max 자 안으로(「…」 포함) — 가운데를 줄여 앞(무엇을 했는지)과 끝을 남긴다. 물음과 「정해 주세요」 절은 끝에 있어 끝을 더 길게 남긴다.
+// 자른 자리가 이모지 가운데면 남은 반쪽도 버린다.
+export function clipMiddle(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const room = Math.max(0, max - 1); // 「…」 한 글자
+  const front = Math.floor(room / 3);
+  const tail = text.slice(text.length - (room - front)).replace(/^[\udc00-\udfff]/, '');
+  return `${headUtf16(text, front)}…${tail}`;
+}
+
 // KST(+9h) 환산 공통 코어 — 절대 시각(UTC Z 든 +09:00 든)을 한국 시각의 날짜·시각·요일 번호(0=일)로 쪼갠다. 읽을 수 없으면 null.
 // 서버 시간대와 무관하게 +9시간 산술로만 계산한다.
 export function kstParts(iso: string): { date: string; time: string; weekday: number } | null {

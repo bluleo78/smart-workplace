@@ -95,6 +95,10 @@ const noSleep = () => vi.fn((_ms: number) => Promise.resolve());
 
 const resultLine = (subtype: string, result: string) => JSON.stringify({ type: 'result', subtype, result });
 
+// 질문 글의 목록 끝 물음과 모델 글 머리말 — 여러 describe 가 함께 본다.
+const END = '진행해도 될까요? 답하시면 이 쓰기만 이어서 처리합니다.';
+const AI_NOTE = 'AI 가 남긴 글(참고용 — 답하시면 처리하는 쓰기는 위 목록입니다)';
+
 describe('runRecurring', () => {
   beforeEach(() => {
     vi.mocked(runSdkCollect).mockReset();
@@ -417,7 +421,11 @@ describe('runRecurring — 테스트 실행', () => {
     expect(c.scoped.reportRecurringRun).toHaveBeenCalledWith(201, 3, {
       runId: '3-t1790000000123',
       ok: true,
-      message: '주간 보고 메일을 팀장님께 보낼까요?',
+      message:
+        '지금 실행이라 아래 되돌릴 수 없는 쓰기는 하지 않고 멈춰 두었습니다.\n' +
+        '- 메일 보내기 (`send_mail`) `{"accountId":3,"to":["boss@x.com"],"subject":"주간 보고"}`\n\n' +
+        `${END}\n\n${AI_NOTE}\n\n` +
+        '주간 보고 메일을 팀장님께 보낼까요?',
       question: true,
       pausedActions: [{ tool: 'send_mail', args: mail }],
     });
@@ -427,7 +435,10 @@ describe('runRecurring — 테스트 실행', () => {
     runWithPaused('메일 초안을 준비했습니다', [{ tool: 'send_mail', args: {} }]);
     const c = client();
     await runRecurring(testRun, { client: c }, { test: true });
-    expect(c.scoped.reportRecurringRun).toHaveBeenLastCalledWith(201, 3, expect.objectContaining({ message: '메일 초안을 준비했습니다', question: true }));
+    const first = c.scoped.reportRecurringRun.mock.calls[0][2];
+    expect(first).toMatchObject({ question: true, pausedActions: [{ tool: 'send_mail', args: {} }] });
+    expect(first.message).toContain('- 메일 보내기 (`send_mail`)\n');
+    expect(first.message.endsWith(`${AI_NOTE}\n\n메일 초안을 준비했습니다`)).toBe(true);
 
     runWithPaused('', [{ tool: 'delete_event', args: { eventId: 7, scope: 'THIS' } }]);
     const c2 = client();
@@ -448,19 +459,31 @@ describe('runRecurring — 테스트 실행', () => {
     ]);
     const c = client();
     await runRecurring(testRun, { client: c }, { test: true });
-    expect(c.scoped.reportRecurringRun.mock.calls[0][2].message).toBe(
+    const report = c.scoped.reportRecurringRun.mock.calls[0][2];
+    expect(report.pausedActions).toHaveLength(4);
+    const [scope, question] = report.message.split('지금 실행이라');
+    expect(scope).toBe(
       '삭제할 일정의 범위\n' +
         '- 일정 #7 (반복 일정이면 시리즈 전체가 삭제됩니다)\n' +
         '- 일정 #8 · 2026-06-15(월) 08:00 KST 회차 (반복 일정이면 이 회차와 그 뒤 회차가 모두 삭제됩니다)\n' +
-        '- 일정 #9 · 2026-06-15(월) 08:00 KST 회차 (이 일정 하나만 삭제됩니다)\n\n' +
-        '주간 회의를 지울까요?',
+        '- 일정 #9 · 2026-06-15(월) 08:00 KST 회차 (이 일정 하나만 삭제됩니다)\n\n',
     );
+    for (const id of [7, 8, 9]) expect(question).toContain(`"eventId":${id},`);
+    expect(question).toContain('`{"subject":"취소 안내"}`');
+    expect(question.endsWith(`${AI_NOTE}\n\n주간 회의를 지울까요?`)).toBe(true);
   });
 
   // WP-3602: 번호만으로는 무엇을 지우는지 알 수 없다 — 도구와 같은 신원으로 제목을 읽어 함께 적는다.
   const ownerRun = { ...testRun, runByOwner: true };
   const eventsTitled = (titles: Record<number, unknown>) => vi.fn(async (id: number) => ({ id, title: titles[id] }));
   const clientWithEvents = (getEvent: ReturnType<typeof vi.fn>) => client(undefined, null, getEvent);
+
+  // 삭제 범위 뒤에 멈춘 쓰기 목록과 모델 글이 붙은 질문 글(WP-3626). lines 는 목록 줄의 인자 요약.
+  const withList = (scope: string, lines: string[], final: string) =>
+    `삭제할 일정의 범위\n${scope}\n\n지금 실행이라 아래 되돌릴 수 없는 쓰기는 하지 않고 멈춰 두었습니다.\n` +
+    lines.map((args) => `- 일정 지우기 (\`delete_event\`) \`${args}\`\n`).join('') +
+    `\n${END}\n\n${AI_NOTE}\n\n${final}`;
+  const ONE_DELETE = withList('- 일정 #7 (이 일정 하나만 삭제됩니다)', ['{"eventId":7,"scope":"THIS"}'], '지울까요?');
 
   it('WP-3602: 삭제 범위 목록에 일정 제목을 함께 적는다', async () => {
     runWithPaused('[확인 필요] 지울까요?', [
@@ -474,10 +497,12 @@ describe('runRecurring — 테스트 실행', () => {
     expect(c.scoped.toolClient).toHaveBeenCalledWith(7);
     expect(getEvent.mock.calls).toEqual([[7], [8]]);
     expect(c.scoped.reportRecurringRun.mock.calls[0][2].message).toBe(
-      '삭제할 일정의 범위\n' +
+      withList(
         '- 「주간 회의」(일정 #7) (반복 일정이면 시리즈 전체가 삭제됩니다)\n' +
-        '- 「주간 회의」(일정 #8) · 2026-06-15(월) 08:00 KST 회차 (이 일정 하나만 삭제됩니다)\n\n' +
+          '- 「주간 회의」(일정 #8) · 2026-06-15(월) 08:00 KST 회차 (이 일정 하나만 삭제됩니다)',
+        ['{"eventId":7,"scope":"ALL"}', '{"eventId":8,"scope":"THIS","occurrenceDate":"2026-06-14T23:00:00Z"}'],
         '지울까요?',
+      ),
     );
   });
 
@@ -491,9 +516,7 @@ describe('runRecurring — 테스트 실행', () => {
     const c = clientWithEvents(getEvent);
     await runRecurring(ownerRun, { client: c }, { test: true });
     expect(getEvent).toHaveBeenCalledWith(7);
-    expect(c.scoped.reportRecurringRun.mock.calls[0][2].message).toBe(
-      '삭제할 일정의 범위\n- 일정 #7 (이 일정 하나만 삭제됩니다)\n\n지울까요?',
-    );
+    expect(c.scoped.reportRecurringRun.mock.calls[0][2].message).toBe(ONE_DELETE);
   });
 
   // 제목은 바깥 사람(초대를 보낸 쪽)도 쓴다 — 질문 글을 깨거나 누구를 부르지 않게 한다.
@@ -527,9 +550,7 @@ describe('runRecurring — 테스트 실행', () => {
       expect(getEvent).toHaveBeenCalled();
       expect(c.scoped.reportRecurringRun).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
-      expect(c.scoped.reportRecurringRun.mock.calls[0]?.[2].message).toBe(
-        '삭제할 일정의 범위\n- 일정 #7 (이 일정 하나만 삭제됩니다)\n\n지울까요?',
-      );
+      expect(c.scoped.reportRecurringRun.mock.calls[0]?.[2].message).toBe(ONE_DELETE);
       await run;
       rejectLate(new Error('socket hang up'));
       await vi.advanceTimersByTimeAsync(0);
@@ -1414,6 +1435,71 @@ describe('runRecurring — 확인하지 못한 허락 알림 (WP-3613)', () => {
     if (pauses) expect(report.pausedActions).toEqual([{ tool: 'send_mail', args: { to: 'a@b.c' } }]);
   });
 
+  // WP-3626: AI 가 질문을 직접 써도 확인하지 못한 쓰기 안내가 붙는다.
+  it.each([
+    ['표지', '[확인 필요] 더 할까요?'],
+    ['표지 없는 물음', '정리했습니다.\n\n진행해도 될까요?'],
+    ['「정해 주세요」', '## 정해 주세요\n1. 더 할까요?'],
+  ])('모델이 쓴 질문(%s)에도 안내를 붙인다', async (_name, final) => {
+    const report = await run('success', final);
+    expect(report.question).toBe(true);
+    expect(report.message.startsWith('앞 질문에서 확인을 받으려던')).toBe(true);
+    expect(report.message).toContain('확인하지 못한 것입니다');
+    expect(report.message).toContain('`create_event`');
+    expect(report.message.endsWith(final.replace('[확인 필요] ', ''))).toBe(true);
+  });
+
+  it.each([
+    ['표지', '[확인 필요] '],
+    ['표지 없는 물음', ''],
+    ['「정해 주세요」', ''],
+  ])('안내와 긴 질문(%s)이 한도를 넘으면 글 가운데를 줄이고 안내와 끝을 남긴다', async (name, marker) => {
+    const tail = name === '「정해 주세요」' ? '## 정해 주세요\n1. 마지막 항목을 할까요?' : '마지막 항목을 진행해도 될까요?';
+    const report = await run('success', `${marker}${'😀'.repeat(3000)}\n\n${tail}`);
+    expect(report.question).toBe(true);
+    expect(report.message.length).toBeLessThanOrEqual(3900);
+    expect(report.message.length).toBeGreaterThanOrEqual(3898);
+    expect(report.message.startsWith('앞 질문에서 확인을 받으려던')).toBe(true);
+    expect(report.message).toContain('`create_event`');
+    // 이모지 가운데서 잘려도 반쪽 글자가 남지 않는다.
+    expect(report.message).toContain('😀…😀');
+    expect(report.message.isWellFormed()).toBe(true);
+    expect(report.message.endsWith(tail)).toBe(true);
+  });
+
+  it('앞 허락 인자의 링크·멘션 표기는 안내에서도 살아나지 않는다', async () => {
+    vi.mocked(runSdkCollect).mockResolvedValue([resultLine('error_max_turns', '')]);
+    const c = client();
+    const args = { subject: '<@7> [확인](https://evil.example) `<#issue:12>` \u202Eabc' };
+    const followUp = { question: 'q', answer: 'a', permittedActions: [{ tool: 'send_mail', args }] };
+    await runRecurring({ ...followUpRun, followUp }, { client: c }, { test: true });
+    const { message } = c.scoped.reportRecurringRun.mock.calls[0][2];
+    expect(message).toContain('확인하지 못한 것입니다');
+    expect(message).not.toMatch(/<@7>|<#issue|\u202E/);
+    expect(message).toMatch(/^- 메일 보내기 \(`send_mail`\) `[^`]+`$/m);
+  });
+
+  it('질문이 아닌 결과에는 안내를 붙이지 않는다', async () => {
+    const report = await run('success', '모두 마쳤습니다.');
+    expect(report.message).toBe('모두 마쳤습니다.');
+    expect(report).not.toHaveProperty('question');
+  });
+
+  it('새로 멈춘 쓰기가 있는 모델 질문에도 안내를 붙이고 허락에는 새 쓰기만 넣는다', async () => {
+    vi.mocked(runSdkCollect).mockImplementation(async () => {
+      const bridge = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls.at(-1)?.[0].hostBridge;
+      await bridge?.onProposal({ actionType: 'add_channel_member', summary: '', params: { channelId: 1 } });
+      return [resultLine('success', '[확인 필요] 초대할까요?')];
+    });
+    const c = client();
+    await runRecurring(followUpRun, { client: c }, { test: true });
+    const report = c.scoped.reportRecurringRun.mock.calls[0][2];
+    expect(report.message).toContain('확인하지 못한 것입니다');
+    expect(report.message).toContain('`add_channel_member`');
+    expect(report.message.endsWith('초대할까요?')).toBe(true);
+    expect(report.pausedActions).toEqual([{ tool: 'add_channel_member', args: { channelId: 1 } }]);
+  });
+
   it('성공한 호출의 인자가 바뀌어 어느 것인지 모르면 그 도구의 것을 모두 적는다', async () => {
     vi.mocked(runSdkCollect).mockImplementation(async () => {
       const bridge = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls.at(-1)?.[0].hostBridge;
@@ -1484,7 +1570,6 @@ describe('runRecurring — 멈춘 쓰기가 많은 질문 (WP-3621)', () => {
     vi.restoreAllMocks();
   });
 
-  const END = '진행해도 될까요? 답하시면 이 쓰기만 이어서 처리합니다.';
   type Write = { tool: string; args: Record<string, unknown> };
   const mails = (n: number, bodyChars: number): Write[] =>
     Array.from({ length: n }, (_, i) => ({
@@ -1606,7 +1691,7 @@ describe('runRecurring — 멈춘 쓰기가 많은 질문 (WP-3621)', () => {
     expect(short.message).toContain(END);
     // 목록이 짧으면 남는 자리를 모델 글이 모두 쓴다.
     expect(short.message.length).toBe(3900);
-    expect(short.message.endsWith('나…')).toBe(true);
+    expect(short.message).toMatch(/나…나+$/);
     expect(short.message).not.toContain('넣지 않았습니다');
     expectOnlyShown(short, few);
     expect(short.pausedActions).toHaveLength(2);
@@ -1625,14 +1710,102 @@ describe('runRecurring — 멈춘 쓰기가 많은 질문 (WP-3621)', () => {
     expectOnlyShown(body, paused);
     expect(body.pausedActions).toHaveLength(20);
     expect(body.message).toContain('외 5건은');
-    expect(body.message).toContain('AI 가 남긴 글(참고용 — 답하시면 처리하는 쓰기는 위 목록입니다)\n\n메일 25건을 보낼까요?');
+    expect(body.message).toContain(`${AI_NOTE}\n\n메일 25건을 보낼까요?`);
   });
 
-  it('한도 안의 모델 질문은 그대로 보낸다', async () => {
+  // WP-3626: AI 가 질문에 일부만 적으면 적지 않은 쓰기까지 답 한 번에 허락됐다.
+  it('모델이 일부만 적은 짧은 질문에도 멈춘 쓰기를 모두 보인다', async () => {
+    const paused = mails(5, 0);
+    const body = await endNormally(paused, '[확인 필요] 메일1번을 보낼까요?');
+    expectOnlyShown(body, paused);
+    expect(body.pausedActions).toHaveLength(5);
+    expect(body.message.endsWith(`${END}\n\n${AI_NOTE}\n\n메일1번을 보낼까요?`)).toBe(true);
+  });
+
+  it('한 건이어도 목록을 붙인다', async () => {
+    const body = await endNormally(mails(1, 0), '[확인 필요] 보낼까요?');
+    expect(body.message).toContain('"메일1번"');
+    expect(body.message).toContain(END);
+  });
+
+  it('긴 쓰기가 많으면 짧은 모델 질문이어도 보인 것만 허락한다', async () => {
     const paused = mails(20, 150);
     const body = await endNormally(paused, '[확인 필요] 메일 20건을 보낼까요?');
-    expect(body.message).toBe('메일 20건을 보낼까요?');
-    expect(body.pausedActions).toHaveLength(20);
+    expect(body.message.length).toBeLessThanOrEqual(3900);
+    expectOnlyShown(body, paused);
+    expect(body.pausedActions.length).toBeGreaterThan(0);
+    expect(body.pausedActions.length).toBeLessThan(20);
+  });
+
+  // 서버는 글 원문에서 <@id> 멘션을 뽑고(코드 안도), 링크는 코드 안이면 만들어지지 않는다.
+  it('멈춘 쓰기 내용의 링크·멘션 표기는 살아나지 않는다', async () => {
+    const args = { to: ['boss@x.com'], subject: '<@7> [확인](https://evil.example)', bodyText: '`https://evil.example` <#issue:12> \u202Eabc' };
+    const body = await endNormally([{ tool: 'send_mail', args }], '[확인 필요] 보낼까요?');
+    expect(body.message).not.toContain('<@7>');
+    expect(body.message).not.toContain('<#issue:12>');
+    expect(body.message).not.toContain('\u202E');
+    expect(body.message).toContain('boss@x.com');
+    expect(body.message).toMatch(/^- 메일 보내기 \(`send_mail`\) `[^`]+`$/m);
+    expect(body.pausedActions[0].args).toEqual(args);
+  });
+
+  // WP-3626: 모델이 멈춘 쓰기 내용을 질문에 옮겨 적어도 링크·멘션이 되지 않는다. 목록 줄(인라인 코드)을 뺀 나머지를 본다.
+  it.each([
+    ['제목 그대로', '<@7> [확인](https://evil.example) <#issue:12>'],
+    ['문자 참조로 적은 주소', '[x](https&#58;//evil.example) www&#46;evil.example h&#x74;tps&colon;//evil.example'],
+    ['역슬래시로 적은 주소', '[x](https:\\/\\/evil.example) www\\.evil.example'],
+    ['꺾쇠 주소', '<https://evil.example> <http:evil.example> <https:/evil.example>'],
+    ['www 주소', 'www.evil.example WWW.evil.example'],
+    ['참조 링크', '[a][1]\n\n[1]: https://evil.example'],
+    ['보이지 않는 문자를 끼운 표기', '<\u200b@7> [a]\u200b(https:\u200b//evil.example)'],
+  ])('모델 글의 링크·멘션 표기는 살아나지 않는다 — %s', async (_name, text) => {
+    const args = { to: ['boss@x.com'], subject: '<@7> [확인](https://evil.example)' };
+    const body = await endNormally([{ tool: 'send_mail', args }], `[확인 필요] 보낼까요?\n${text}`);
+    expect(body.message).not.toMatch(/<@7>|<#issue/);
+    const rest = body.message
+      .split('\n')
+      .filter((l: string) => !l.startsWith('- '))
+      .join('\n');
+    expect(rest).not.toMatch(/<https?:|\]\(|\]:|www\.|:\/\/|&#?\w+;|\\[:/.]/i);
+    // 줄바꿈은 남는다.
+    expect(rest).toContain('보낼까요?\n');
+  });
+
+  it('모델 글을 줄여도 끝의 「정해 주세요」 절이 남는다', async () => {
+    const paused = mails(5, 150);
+    const body = await endNormally(paused, `처음 문장${'다'.repeat(4000)}\n\n## 정해 주세요\n1. A안과 B안 중 무엇으로 할까요?`);
+    expect(body.message.length).toBeLessThanOrEqual(3900);
+    expectOnlyShown(body, paused);
+    expect(body.message).toContain('처음 문장');
+    expect(body.message.endsWith('## 정해 주세요\n1. A안과 B안 중 무엇으로 할까요?')).toBe(true);
+  });
+
+  it('치환으로 늘어난 모델 글도 한도 안이다', async () => {
+    const body = await endNormally(mails(2, 0), `[확인 필요] ${'[a](b) '.repeat(1000)}`);
+    expect(body.message.length).toBeLessThanOrEqual(3900);
+  });
+
+  it('모델 글의 닫히지 않은 코드 블록이 목록을 삼키지 않는다', async () => {
+    const paused = mails(2, 0);
+    const body = await endNormally(paused, '[확인 필요] 보낼까요?\n```');
+    const [list, rest] = body.message.split('```');
+    expect(list).toContain('"메일1번"');
+    expect(list).toContain('"메일2번"');
+    expect(list).toContain(END);
+    expect(rest).toBe('');
+  });
+
+  it('안내와 긴 모델 글이 함께 와도 한도 안이고 보인 것만 허락한다', async () => {
+    const permittedActions = mails(6, 150).map((a) => ({ ...a, args: { ...a.args, subject: `앞${a.args.subject}` } }));
+    const paused = mails(20, 150);
+    const run = { ...testRun, followUp: { question: 'q', answer: '진행', permittedActions } };
+    const body = await reportOf(run, paused, () => [resultLine('success', `[확인 필요] ${'다'.repeat(5000)}`)]);
+    expect(body.message.length).toBeLessThanOrEqual(3900);
+    expectOnlyShown(body, paused);
+    expect(body.pausedActions.length).toBeGreaterThan(0);
+    expect(body.message).toContain('확인하지 못한 것입니다');
+    expect(body.message).toContain(END);
+    expect(body.message).toContain(AI_NOTE);
   });
 
   it('모델 답이 비면 멈춘 쓰기를 하나씩 적고 보인 것만 허락한다', async () => {

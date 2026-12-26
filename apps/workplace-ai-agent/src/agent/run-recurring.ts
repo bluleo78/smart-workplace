@@ -5,7 +5,8 @@
 // WP-1312: 회차가 남긴 질문에 반복을 저장한 사람이 답하면 API 가 같은 이벤트를 followUp(질문·답)과 함께 보낸다 — 이 함수가 그대로 같은 신원·권한·프로필로
 // 돌리고 지시문만 이어 처리용(buildRecurringRunMessage 가 고른다)이다. 보고는 이벤트의 runId(이어 처리 id)로 같은 경로에 보낸다.
 // WP-1313: 「지금 실행」(테스트 실행, issue.recurring_test_run)과 그 질문의 이어 처리도 이 함수가 돌린다 — recurring-test 프로필로 되돌릴 수
-// 없는 쓰기를 멈추고(도구 래퍼가 호스트 브리지로 멈춘 쓰기를 알린다), 하나라도 멈췄으면 결과를 질문으로 보고하면서 멈춘 쓰기 목록을 함께 보낸다. 이어
+// 없는 쓰기를 멈추고(도구 래퍼가 호스트 브리지로 멈춘 쓰기를 알린다), 하나라도 멈췄으면 결과를 질문으로 보고하면서 멈춘 쓰기 목록을 함께 보낸다.
+// WP-3626: 답하면 보낸 목록이 모두 허락되므로, 질문을 AI 가 써도 코드가 만든 목록을 늘 앞에 둔다(AI 가 일부만 적으면 안 적은 쓰기까지 허락된다). 이어
 // 처리는 답을 받은 테스트 질문이 멈춘 쓰기(followUp.permittedActions)만 실행을 허락받는다.
 // WP-3613: 허락은 그 답에만 유효하다 — 다시 물을 때 앞 허락은 넘기지 않고 이번에 멈춘 쓰기만 넘긴다. 없으면 허락 없음 표지를 넘겨 계속 막는다.
 // WP-1407: 반복 실행은 대화형(5분·30턴)과 따로의 상한(기본 30분·60턴)을 쓴다 — 이슈 수십 개를 고치는 회차가 5분에 끊겨 연속 실패로 멈췄다.
@@ -18,7 +19,7 @@ import { RECURRING_QUESTION_MARKER, RECURRING_RUN_SYSTEM_PROMPT, RECURRING_TEST_
 import { hasDecisionSection } from './decision-section.js';
 import { buildRecurringRunMessage, formatKst, isGatedRecurringRun, LEFT_OUT_NOTICE, TEST_GATED_LABELS } from './user-message.js';
 import { defaultSleep } from './sleep.js';
-import { clip, oneLine } from './text-format.js';
+import { clip, clipMiddle, oneLine } from './text-format.js';
 import { withSharedMemory } from './shared-memory-block.js';
 import { fetchAgentInstructions, withAgentInstructions } from './agent-instructions.js';
 import { runnerFor, type ProviderCredential } from './agent-runner.js';
@@ -59,8 +60,9 @@ const REPORT_MAX_CHARS = 8000;
 // WP-3621: 멈춘 쓰기를 허락받는 질문 글의 상한 — API 챗 글 한도 4000자에서 앞에 붙는 「**[지금 실행]** 」 여유 100자를 뺐다.
 // 넘으면 API 가 뒤를 잘라, 누른 사람이 보지 못한 쓰기까지 답 한 번에 허락된다.
 const QUESTION_MAX_CHARS = 3900;
-// WP-3621: 모델이 쓴 질문을 쓰기 목록과 함께 보일 때 모델 글에 적어도 남기는 길이 — 목록이 짧으면 남는 자리를 모두 쓴다.
-const MODEL_QUESTION_MIN_CHARS = 1200;
+// WP-3621: 모델이 쓴 질문을 쓰기 목록 뒤에 보일 때 모델 글에 적어도 남기는 길이 — 목록이 짧으면 남는 자리를 모두 쓴다.
+// WP-3626: 목록을 늘 붙이므로 짧게 둔다 — 길게 잡으면 참고용 글 때문에 물을 수 있는 쓰기가 질문에서 빠진다.
+const MODEL_QUESTION_MIN_CHARS = 600;
 
 // 결과 보고를 다시 보내기 전 기다림(WP-1118) — 처음 보낸 뒤 실패하면 이 간격으로 다시 보낸다(합 약 4분, 최대 7번). API 재시작·롤링
 // 배포(수십 초)를 넘기고, 결과 대기 시간 초과(API 기본 40분 — 반복 상한 30분 + 이 재시도)보다는 짧다. 같은 runId 를 다시 보내도 API 가 한 번만 반영한다(멱등).
@@ -212,7 +214,7 @@ export async function runRecurring(
   const done: PausedAction[] = [];
   const note = () => unconfirmedNote(asked, done);
   // WP-3622: 앞 질문 뒤에 다른 실행이 돌아 허락을 거둔 이어 처리가 쓰기를 다시 물을 때 앞에 붙이는 까닭 — 까닭이 없으면 사람이 같은 질문이 되풀이된 줄
-  // 알고 허락해 같은 쓰기가 또 나간다. 모델이 쓴 질문에도 붙인다(모델이 빠뜨릴 수 있다).
+  // 알고 허락해 같은 쓰기가 또 나간다. 모델이 쓴 질문에도 붙인다(모델이 빠뜨릴 수 있다). WP-3626: 확인하지 못한 쓰기 안내(note)도 같다.
   const askedAgain = revokedPermits(p.followUp?.permittedActions ?? []) ? LATER_RUN_NOTE : '';
   const hostBridge: HostBridge | undefined = gated
     ? {
@@ -361,16 +363,11 @@ export async function runRecurring(
   if (paused.length > 0) {
     logTrace('question', snap);
     const question = asking ? (splitQuestion(asking) ?? asking) : '';
-    // WP-3622: 다시 묻는 까닭(askedAgain)은 코드가 만든 질문에도 모델 질문에도 맨 앞에 둔다. WP-3621: 그 길이도 앞에 쓴 글(used)로 세어 한도를 넘지 않게 한다.
+    // WP-3622·WP-3626: 다시 묻는 까닭(askedAgain)과 확인하지 못한 쓰기 안내(note)는 코드가 만든 질문에도 모델 질문에도 맨 앞에 둔다.
+    // WP-3621: 그 길이도 앞에 쓴 글(used)로 세어 한도를 넘지 않게 한다.
     const head = askedAgain + note();
-    await report(
-      true,
-      question
-        ? (shown, left, used) => askedAgain + modelQuestion(question)(shown, left, used + askedAgain.length)
-        : (shown, left) => head + pausedQuestion(shown, left),
-      true,
-      paused,
-    );
+    const ask: QuestionBuilder = question ? modelQuestion(question) : pausedQuestion;
+    await report(true, (shown, left, used) => head + ask(shown, left, used + head.length), true, paused);
     return;
   }
   if (!text) {
@@ -386,8 +383,10 @@ export async function runRecurring(
   const decision = hasDecisionSection(asking);
   const unmarked = question == null && !decision && looksLikeUnmarkedQuestion(text);
   logTrace(question != null || decision || unmarked ? 'question' : 'ok', snap);
+  // WP-3626: 모델이 쓴 질문에도 확인하지 못한 쓰기 안내를 앞에 붙인다 — 아래 세 질문 경로가 함께 쓴다.
+  const reportQuestion = (body: string) => report(true, withNote(note(), body), true);
   if (question != null) {
-    await report(true, question || asking, true);
+    await reportQuestion(question || asking);
     return;
   }
   // WP-1408: 모델이 표지 없이 진행 여부를 물은 회차 — 질문으로 보고하지 않으면 사람의 답(「진행」)이 이어 처리(쓰기 도구 있음)가 아니라
@@ -395,12 +394,13 @@ export async function runRecurring(
   // 「정해 주세요」 절이 있는 결과는 아래 그 경로로 같은 질문이 된다.
   if (unmarked) {
     console.warn('[run-recurring] 표지 없이 진행 여부를 묻는 결과 — 질문으로 보고합니다', { issueKey: p.issueKey, runId: p.runId });
-    await report(true, text, true);
+    await reportQuestion(text);
     return;
   }
   // WP-1376: 사용자가 정해야 할 항목을 결과 맨 끝 「정해 주세요」 절에 적은 회차 — 결과 전체를 그대로 질문으로 보고한다(같은 질문 경로로 답을 받아
   // 이어 처리가 답이 고른 항목만 처리한다). 이어 처리 결과도 같은 규칙이라, 다시 물으면 질문으로 다시 남고 절이 없으면 질문이 닫힌 채로 끝난다.
-  await report(true, decision ? asking : text, decision);
+  if (decision) await reportQuestion(asking);
+  else await report(true, text);
 }
 
 // WP-1408(리뷰): 표지(`[확인 필요]`)나 「정해 주세요」 절이 든 마지막 조각 — 없으면 undefined(호출부가 결과 글을 쓴다).
@@ -525,14 +525,14 @@ function pausedQuestion(shown: PausedAction[], left: number): string {
   );
 }
 
-// WP-3621: 모델이 쓴 질문 — 한도나 20건을 넘을 때만 코드가 만든 목록을 앞에 두고, 모델 글은 남는 자리만큼 줄여 뒤에 붙인다. 모델 글을 앞에 두면
-// 잘린 마크다운(닫히지 않은 코드 블록 등)이 목록을 삼킬 수 있다. 모델 글에는 뺀 쓰기도 적혀 있을 수 있어 참고용이라고 밝힌다.
+// WP-3621·WP-3626: 모델이 쓴 질문 — 늘 코드가 만든 목록을 앞에 두고, 모델 글은 남는 자리만큼 줄여 뒤에 참고로 붙인다. 모델이 받는 사람·대상을
+// 틀리거나 빠뜨려도 코드는 글이 맞는지 판정할 수 없어, 한 건이어도 목록을 붙인다. 모델 글을 앞에 두면 잘린 마크다운(닫히지 않은 코드 블록 등)이
+// 목록을 삼킬 수 있다. 모델 글에는 뺀 쓰기도 적혀 있을 수 있어 참고용이라고 밝힌다.
 function modelQuestion(question: string): QuestionBuilder {
+  const inert = inertText(question);
   return (shown, left, used) => {
-    if (left === 0 && used + question.length <= QUESTION_MAX_CHARS) return question;
     const head = `${pausedQuestion(shown, left)}\n\nAI 가 남긴 글(참고용 — 답하시면 처리하는 쓰기는 위 목록입니다)\n\n`;
-    // clip 이 붙이는 「…」 한 글자를 뺀다.
-    return head + clip(question, Math.max(MODEL_QUESTION_MIN_CHARS, QUESTION_MAX_CHARS - used - head.length - 1));
+    return head + clipMiddle(inert, Math.max(MODEL_QUESTION_MIN_CHARS, QUESTION_MAX_CHARS - used - head.length));
   };
 }
 
@@ -565,9 +565,10 @@ async function deleteScopeLines(
 
 // 질문에 적는 일정 제목 길이 상한.
 const EVENT_TITLE_SHOWN_CHARS = 60;
-// 제목에서 빼는 글자 — 낫표, 방향 제어·보이지 않는 문자(이모지 사이의 U+200D 는 빼지 않는다), 공백이 아닌 제어 문자.
-const HIDDEN_IN_TITLE =
-  /[「」]|(?!(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f])\u200d\p{Extended_Pictographic})\p{Cf}|(?!\s)\p{Cc}/gu;
+// 질문 글에서 빼는 글자 — 방향 제어·보이지 않는 문자(이모지 사이의 U+200D 는 빼지 않는다), 공백이 아닌 제어 문자.
+const HIDDEN_CHARS = /(?!(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f])\u200d\p{Extended_Pictographic})\p{Cf}|(?!\s)\p{Cc}/gu;
+// 제목에서는 감싸는 표시와 겹치는 낫표도 뺀다.
+const HIDDEN_IN_TITLE = new RegExp(`[「」]|${HIDDEN_CHARS.source}`, 'gu');
 // WP-3602: 제목 조회를 기다리는 상한 — 조회에는 요청 시간 상한이 없어, 응답이 없으면 결과 보고가 나가지 못한다.
 const EVENT_TITLE_TIMEOUT_MS = 5_000;
 
@@ -595,11 +596,10 @@ async function shownEventTitle(eventId: unknown, getEvent: (eventId: number) => 
   try {
     const title = ((await withinTitleTimeout(getEvent(eventId))) as { title?: unknown } | undefined)?.title;
     if (typeof title !== 'string') return '';
-    return clip(oneLine(title.replace(HIDDEN_IN_TITLE, '')), EVENT_TITLE_SHOWN_CHARS)
+    const shown = clip(oneLine(title.replace(HIDDEN_IN_TITLE, '')), EVENT_TITLE_SHOWN_CHARS)
       .replace(/[\\`*_~[\]<>&]/g, '\\$&')
-      .replace(/@/g, '＠')
-      .replace(/:\/\//g, '：//')
-      .replace(/(www)\./gi, '$1．');
+      .replace(/@/g, '＠');
+    return breakBareUrls(shown);
   } catch {
     return '';
   }
@@ -644,11 +644,47 @@ function unconfirmedNote(asked: PausedAction[], done: PausedAction[]): string {
   );
 }
 
+// WP-3626: 인자 요약(바깥 사람이 쓴 글이 섞인다)을 링크·멘션이 되지 않는 글로 — 인라인 코드로 감싸면 링크가 만들어지지 않는다. 백틱은 코드를
+// 일찍 닫으므로 바꾸고, 서버는 코드 안의 <@id> 도 멘션으로 읽으므로(<# 참조도 같이) 기호를 전각으로 바꾼다. 메일 주소의 @ 는 그대로 둔다.
+// 보이지 않는 문자는 받는 사람이 뒤집혀 보이게 하거나 아래 치환을 비켜 가므로 먼저 뺀다. 길이는 늘리지 않는다.
+function inertArgs(shown: string): string {
+  return inertTokens(shown).replace(/`/g, "'");
+}
+
+// 인자 요약과 모델 글이 함께 쓰는 치환 — 보이지 않는 문자(줄바꿈·탭은 남는다)를 먼저 빼고 멘션·참조 토큰을 깬다. 길이는 늘리지 않는다.
+function inertTokens(text: string): string {
+  return text.replace(HIDDEN_CHARS, '').replace(/<@/g, '<＠').replace(/<#/g, '<＃');
+}
+
+// WP-3626: 목록 뒤에 붙는 모델 글(멈춘 쓰기 내용을 옮겨 적을 수 있다)을 링크·멘션이 되지 않게 — 코드로 감싸지 않으므로 링크 문법(`](`·`]:`·`<http:…>`)과
+// 맨 주소(`://`·`www.`)를 깬다. 문자 참조(`https&#58;//`)·역슬래시(`www\.`)는 화면에서 풀린 뒤 맨 주소 링크가 되므로 `&`·`\` 도 전각으로 바꾼다.
+// 길이가 늘 수 있어 줄이기(clip) 전에 한 번만 적용한다.
+function inertText(text: string): string {
+  const unlinked = inertTokens(text)
+    .replace(/&(?=#?\w+;)/g, '＆')
+    .replace(/\\(?=[:/.])/g, '＼')
+    .replace(/<(?=[a-z][a-z0-9+.-]*:)/gi, '＜')
+    .replace(/\]\(/g, '] (')
+    .replace(/\]:/g, '] :');
+  return breakBareUrls(unlinked);
+}
+
+// 맨 주소가 링크가 되지 않게 쌍점과 점을 전각으로 바꾼다 — 일정 제목(shownEventTitle)과 모델 글이 함께 쓴다.
+function breakBareUrls(text: string): string {
+  return text.replace(/:\/\//g, '：//').replace(/(www)\./gi, '$1．');
+}
+
+// WP-3626: 멈춘 쓰기가 없는 질문 앞에 확인하지 못한 쓰기 안내를 붙인다. 한도를 넘으면 API 가 뒤를 자르므로 글을 줄인다. 안내가 없으면 글을
+// 그대로 보낸다.
+function withNote(note: string, text: string): string {
+  return note ? note + clipMiddle(text, QUESTION_MAX_CHARS - note.length) : text;
+}
+
 // 쓰기 목록 — 사람 말 이름·도구 이름·인자 요약.
 function actionLines(actions: PausedAction[], maxArgs = PAUSED_ARGS_SHOWN_CHARS): string {
   const lines = actions.slice(0, PAUSED_ACTIONS_MAX).map((a) => {
     const label = TEST_GATED_LABELS[a.tool];
-    const shown = a.args && Object.keys(a.args).length ? shownArgs(a.args, maxArgs) : '';
+    const shown = a.args && Object.keys(a.args).length ? `\`${inertArgs(shownArgs(a.args, maxArgs))}\`` : '';
     return `- ${label ? `${label} (\`${a.tool}\`)` : `\`${a.tool}\``}${shown ? ` ${shown}` : ''}`;
   });
   return lines.join('\n');
