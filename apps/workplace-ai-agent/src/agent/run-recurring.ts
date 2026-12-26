@@ -30,7 +30,7 @@ import { log } from '../logger.js';
 import type { IssueRecurringRunPayload } from '../types/issue-events.js';
 import type { WorkplaceApiClient } from '../clients/workplace-api.js';
 import { DELETE_SCOPE_NOTICE, RECURRING_TEST_GATED_TOOLS, type HostBridge } from '../mcp/tools.js';
-import { checksTarget, hasOccurrence, NO_PERMIT, takePermit } from '../mcp/recurring-permits.js';
+import { checksTarget, hasOccurrence, NO_PERMIT, revokedPermits, takePermit } from '../mcp/recurring-permits.js';
 
 // WP-1407: 반복 실행 상한 — 대화형 실행(WORKPLACE_AI_TIMEOUT_MS 5분·WORKPLACE_AI_MAX_TURNS 30)과 따로 둔다. 정기 회차·이어 처리·테스트
 // 실행 모두 이 값이다. 시간 상한을 바꾸면 API 의 결과 대기(WORKPLACE_RECURRENCE_PENDING_TIMEOUT, 기본 40분)를 (이 값 + 약 5분) 이상으로 맞춘다.
@@ -205,6 +205,9 @@ export async function runRecurring(
     .map((a) => ({ tool: a.tool, args: a.args ?? undefined }));
   const done: PausedAction[] = [];
   const note = () => unconfirmedNote(asked, done);
+  // WP-3622: 앞 질문 뒤에 다른 실행이 돌아 허락을 거둔 이어 처리가 쓰기를 다시 물을 때 앞에 붙이는 까닭 — 까닭이 없으면 사람이 같은 질문이 되풀이된 줄
+  // 알고 허락해 같은 쓰기가 또 나간다. 모델이 쓴 질문에도 붙인다(모델이 빠뜨릴 수 있다).
+  const askedAgain = revokedPermits(p.followUp?.permittedActions ?? []) ? LATER_RUN_NOTE : '';
   const hostBridge: HostBridge | undefined = gated
     ? {
         onProposal: (x) => {
@@ -268,7 +271,7 @@ export async function runRecurring(
     logTrace(outcome, snap);
     const why = failureText(cause, snap);
     // 안내는 질문 앞에 — 긴 글은 API 가 뒤를 자르고, 「진행해도 될까요?」 뒤에 두면 그 답에 포함된 것처럼 읽힌다.
-    const head = note();
+    const head = (paused.length > 0 ? askedAgain : '') + note();
     if (paused.length > 0) await report(true, (shown, left) => head + endedEarlyQuestion(why, shown, left), true, paused);
     else await report(false, head + why);
   };
@@ -352,7 +355,7 @@ export async function runRecurring(
   if (paused.length > 0) {
     logTrace('question', snap);
     const question = asking ? (splitQuestion(asking) ?? asking) : '';
-    await report(true, question || note() + pausedFallback(paused), true, paused);
+    await report(true, askedAgain + (question || note() + pausedFallback(paused)), true, paused);
     return;
   }
   if (!text) {
@@ -492,6 +495,9 @@ export function looksLikeUnmarkedQuestion(text: string): boolean {
   const sentence = last.slice(cut + 1);
   return hasConfirmEnding(sentence) && !isRhetorical(sentence);
 }
+
+// WP-3622: 허락을 거둔 질문의 쓰기를 다시 묻는 까닭.
+const LATER_RUN_NOTE = '앞 질문 뒤에 다른 실행이 돌아, 그 실행이 이 일을 이미 했을 수 있습니다. 이미 했는지 확인하고 답해 주세요.\n\n';
 
 // WP-1313: 멈춘 쓰기는 있는데 모델 답이 비었을 때 대신 남기는 질문 — 무엇을 멈췄는지만 알린다.
 function pausedFallback(paused: PausedAction[]): string {

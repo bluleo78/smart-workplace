@@ -31,6 +31,17 @@ const CHECKED_ARGS: Readonly<Record<string, readonly [string, ...string[]]>> = {
  */
 export const NO_PERMIT: Readonly<RecurringPermit> = { tool: 'no_permit' };
 
+/**
+ * 질문 뒤에 쓰기를 멈추지 않는 다른 실행이 돌아 API 가 허락을 거뒀으면, 거둔 쓰기를 돌려준다(WP-3622) — 이미 한 일인지 대조하는 데만 쓰고 허락으로
+ * 쓰지 않는다. 멈춘 쓰기 없이 물은 질문이었으면 빈 목록, 거둔 적이 없으면 undefined.
+ */
+export function revokedPermits(permits: readonly RecurringPermit[]): RecurringPermit[] | undefined {
+  const raw = permits.find((p) => p.tool === NO_PERMIT.tool && p.args?.revoked !== undefined)?.args?.revoked;
+  if (raw === undefined) return undefined;
+  const parsed = z.array(recurringPermitSchema).safeParse(raw);
+  return parsed.success ? parsed.data : [];
+}
+
 /** 허락과 호출의 대상을 대조하는 도구인가 — 아니면 이름만 본다. */
 export function checksTarget(tool: string): boolean {
   return Object.hasOwn(CHECKED_ARGS, tool);

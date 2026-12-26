@@ -1390,6 +1390,30 @@ describe('runRecurring — 확인하지 못한 허락 알림 (WP-3613)', () => {
     expect(report).not.toHaveProperty('pausedActions');
   });
 
+  // WP-3622: 앞 질문 뒤에 다른 실행이 돌아 허락을 거뒀으면, 어떻게 끝나든 다시 묻는 질문 앞에 까닭을 붙인다.
+  const revokedArgs = { revoked: [{ tool: 'send_mail', args: { to: 'a@b.c' } }] };
+  it.each([
+    ['모델이 질문을 씀', revokedArgs, 'success', '[확인 필요] 메일을 보낼까요?', true, true],
+    ['답이 빔', revokedArgs, 'success', '', true, true],
+    ['중간에 끝남', revokedArgs, 'error_max_turns', '하는 중', true, true],
+    ['멈춘 쓰기 없이 끝남', revokedArgs, 'success', '이미 보냈습니다.', false, false],
+    ['허락을 거둔 적 없음', undefined, 'success', '[확인 필요] 메일을 보낼까요?', true, false],
+  ])('WP-3622: 허락을 거둔 이어 처리 — %s', async (_name, args, subtype, final, pauses, noted) => {
+    vi.mocked(runSdkCollect).mockImplementation(async () => {
+      const bridge = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls.at(-1)?.[0].hostBridge;
+      if (pauses) await bridge?.onProposal({ actionType: 'send_mail', params: { to: 'a@b.c' } } as never);
+      return [resultLine(subtype, final)];
+    });
+    const c = client();
+    const followUp = { question: '보낼까요?', answer: '응', permittedActions: [{ tool: 'no_permit', args }] };
+    await runRecurring({ ...followUpRun, followUp }, { client: c }, { test: true });
+    const report = c.scoped.reportRecurringRun.mock.calls[0][2];
+    expect(report.message.startsWith('앞 질문 뒤에 다른 실행이 돌아')).toBe(noted);
+    expect(report.question === true).toBe(pauses);
+    // 다시 물은 뒤의 허락은 새로 멈춘 쓰기뿐이다 — 거둔 목록이 허락으로 되살아나지 않는다.
+    if (pauses) expect(report.pausedActions).toEqual([{ tool: 'send_mail', args: { to: 'a@b.c' } }]);
+  });
+
   it('성공한 호출의 인자가 바뀌어 어느 것인지 모르면 그 도구의 것을 모두 적는다', async () => {
     vi.mocked(runSdkCollect).mockImplementation(async () => {
       const bridge = vi.mocked(buildInProcessWorkplaceMcpServer).mock.calls.at(-1)?.[0].hostBridge;

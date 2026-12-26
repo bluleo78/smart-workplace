@@ -760,12 +760,16 @@ public class IssueRecurrenceService {
    *
    * <p>목록은 null 로 비우지 않고 허락 없음 표지로 둔다 — ai-agent 는 직접 실행 + 맡긴 사람 + 빈 목록의 이어 처리를 「막지 않음」으로 본다. 결과를
    * 받을 때가 아니라 보낼 때 거두는 것은, 실패·결과 미수신이어도 이미 썼을 수 있고 도는 중에 일정이 바뀌면 그 실행이 쓰기를 멈췄는지 알 수 없어서다. 도는 동안의 답은
-   * 어차피 409 다.
+   * 어차피 409 다. 표지에는 거둔 쓰기를 확인용으로 실어 이어 처리가 이미 한 일인지 대조하게 한다. 이미 거둔 질문은 그대로 둔다 — 다시 거두면 그 목록을 잃는다.
+   * 길이를 줄이는 {@link #pausedJson} 은 쓰지 않는다 — 표지의 인자를 통째로 버릴 수 있고, 목록은 저장할 때 이미 줄였다.
    */
   private void revokeTestPermits(IssueRecurrenceRow row) {
     if (!row.testQuestion()) return;
+    List<RecurringPausedAction> before = readPaused(objectMapper, row.pendingQuestionActions());
+    if (before.stream().anyMatch(RecurringPausedAction::marksRevoked)) return;
     repository.revokeQuestionPermits(
-        row.issueId(), pausedJson(List.of(RecurringPausedAction.NO_PERMIT)));
+        row.issueId(),
+        objectMapper.writeValueAsString(List.of(RecurringPausedAction.revoked(before))));
   }
 
   /**

@@ -402,6 +402,39 @@ describe('buildUserMessage', () => {
     expect(m).not.toContain('답만으로 정할 수 없거나');
   });
 
+  // WP-3622: 뒤 실행이 돌아 허락을 거둔 질문 — 그 실행이 이미 했을 수 있어, 바로 하지 않고 먼저 확인하게 한다.
+  const revokedMail = [{ tool: 'no_permit', args: { revoked: [{ tool: 'send_mail', args: { to: 'a@b.c' } }] } }];
+
+  it('WP-3622: 허락을 거둔 질문의 이어 처리는 거둔 쓰기를 보이고 이미 했는지 먼저 확인하라고 한다', () => {
+    const m = followUpOf({ question: '진행할까요?', answer: '네', permittedActions: revokedMail }, { test: true });
+    expect(m).toContain('질문을 남긴 뒤 다른 실행이 돌아 허락을 거뒀습니다');
+    expect(m).toContain('확인용 목록이며 허락이 아닙니다).\n  - send_mail {"to":"a@b.c"}');
+    expect(m).toContain('이미 했는지 한 건씩 확인하세요');
+    // 거절한 답이면 다시 묻지 않는다.
+    expect(m).toContain('답이 하지 말라고 했으면 확인하거나 다시 묻지 말고');
+    // 「바로 하라」는 공통 줄과 어긋나지 않는다.
+    expect(m).not.toContain('그 쓰기를 확인 카드 없이 바로 하고');
+    expect(m).not.toContain('답이 허락하면 이 쓰기만 실행할 수 있습니다');
+    expect(m).not.toContain('no_permit');
+  });
+
+  it('WP-3622: 거둔 적 없는 허락 없음 표지에는 다른 실행이 돌았다고 적지 않는다', () => {
+    const m = followUpOf({ question: '진행할까요?', answer: '네', permittedActions: [{ tool: 'no_permit' }] }, { test: true });
+    expect(m).not.toContain('다른 실행이 돌아');
+    expect(m).toContain('그 쓰기를 확인 카드 없이 바로 하고');
+  });
+
+  // 멈춘 쓰기가 있던 질문만 확인 질문이다 — 멈춘 쓰기 없이 항목만 물은 질문은 허락을 거둬도 정해 주세요 규칙 그대로고, 되돌릴 수 있는 쓰기는 바로 한다.
+  it.each([
+    ['멈춘 쓰기 있음', revokedMail, false],
+    ['멈춘 쓰기 없음', [{ tool: 'no_permit', args: { revoked: [] } }], true],
+  ])('WP-3622: 허락을 거둔 「정해 주세요」 절이 있는 질문(%s)', (_name, permittedActions, decision) => {
+    const m = followUpOf({ question: decisionQuestion, answer: '네', permittedActions }, { test: true });
+    expect(m.includes('답이 고른 항목만')).toBe(decision);
+    expect(m.includes('답만으로 정할 수 없거나')).toBe(!decision);
+    expect(m).toContain('되돌릴 수 있는 쓰기는 답대로 바로 하고');
+  });
+
   // WP-3613: 글로만 물으면 멈춘 쓰기가 남지 않아 답을 받아도 못 한다 — 그 도구를 그대로 불러 멈추게 한다.
   it('WP-3613: 「지금 실행」 이어 처리는 그 밖의 쓰기도 도구를 그대로 부르라고 한다', () => {
     const m = buildRecurringRunMessage(
