@@ -9,7 +9,7 @@ import { useGroupMemberSearch } from '@/hooks/queries/useGroupMemberSearch'
 import { useUserGroupDetail } from '@/hooks/queries/useUserGroupDetail'
 import { useSetGroupLeader } from '@/hooks/queries/useUserGroupMutations'
 import { useAuth } from '@/hooks/useAuth'
-import { BUSY_AMBER_ICON_CLASS, BUSY_GHOST_ICON_CLASS, BUSY_ICON_CLASS, preventHeldEnter } from '@/lib/busyControl'
+import { BUSY_GHOST_ICON_CLASS, BUSY_ICON_CLASS, BUSY_WARNING_ICON_CLASS, preventHeldEnter } from '@/lib/busyControl'
 import { failedWithoutData, useNotFoundWithoutData } from '@/lib/queryFailure'
 import { SELECTED_SURFACE_CLASS } from '@/lib/selectionStyles'
 import { cn } from '@/lib/utils'
@@ -42,6 +42,8 @@ export function GroupContactView({ groupId, selected, onSelect, search = '', onS
   const found = useGroupMemberSearch(groupId, search)
   const { isAdmin } = useAuth()
   const setLeader = useSetGroupLeader()
+  // 다른 그룹으로 옮겨도 같은 훅이 이어지므로, 보고 있는 그룹의 처리 중만 잠근다.
+  const leaderBusy = setLeader.isPending && setLeader.variables.id === groupId
   // WP-3179: 멤버 목록(list)의 이름을 보이는 머리 글에서 가져온다 — 검색 중 건수·「하위 조직 포함」까지 같은 글로 읽힌다.
   const headingId = useId()
 
@@ -144,7 +146,7 @@ export function GroupContactView({ groupId, selected, onSelect, search = '', onS
                       {m.leader && (
                         <span
                           data-testid={`group-member-leader-${m.targetType}-${m.targetId}`}
-                          className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
+                          className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-warning-subtle px-1.5 py-0.5 text-xs font-medium text-warning-text"
                         >
                           <Crown className="h-3 w-3" aria-hidden />
                           리더
@@ -173,24 +175,22 @@ export function GroupContactView({ groupId, selected, onSelect, search = '', onS
                     title={m.leader ? '리더 해제' : '리더로 지정'}
                     aria-pressed={!!m.leader}
                     // 처리 중에도 disabled 를 쓰지 않는다 — 누른 단추의 초점이 body 로 빠진다(WP-3668). 알리기만 하고 누름은 직접 막는다.
-                    aria-disabled={setLeader.isPending || undefined}
-                    aria-busy={
-                      (setLeader.isPending && setLeader.variables.id === groupId && setLeader.variables.userId === m.targetId) || undefined
-                    }
+                    aria-disabled={leaderBusy || undefined}
+                    aria-busy={(leaderBusy && setLeader.variables.userId === m.targetId) || undefined}
                     // 초점이 남으므로, 누르고 있는 Enter 의 반복 입력이 지정·해제를 되풀이하지 않게 막는다.
                     onKeyDown={preventHeldEnter}
                     onClick={() => {
-                      if (setLeader.isPending) return
+                      if (leaderBusy) return
                       setLeader.mutate({ id: groupId, userId: m.targetId, leader: !m.leader })
                     }}
                     className={cn(
                       'mr-2 shrink-0',
-                      m.leader ? 'text-amber-600' : 'text-muted-foreground',
+                      m.leader ? 'text-warning-text' : 'text-muted-foreground',
                       // 옅게 하되 리더의 호박색은 지킨다 — 회색이 되면 처리하는 동안 다른 리더까지 해제된 것처럼 보인다.
-                      setLeader.isPending && [
+                      leaderBusy && [
                         'cursor-progress',
                         BUSY_GHOST_ICON_CLASS,
-                        m.leader ? BUSY_AMBER_ICON_CLASS : BUSY_ICON_CLASS,
+                        m.leader ? BUSY_WARNING_ICON_CLASS : BUSY_ICON_CLASS,
                       ],
                     )}
                   >
