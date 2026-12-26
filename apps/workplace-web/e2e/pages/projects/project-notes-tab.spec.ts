@@ -4,6 +4,7 @@ import { createProject } from '../../factories/project.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { changeCollabRole, collabNsOf, controlCollabSocket, typeAtEnd } from '../../fixtures/collab'
 import { pushHeldEvents, resourceChangedFrame } from '../../fixtures/gatedEvents'
+import { trackRequests } from '../../fixtures/requests'
 import { mockWikiPageEditor } from '../../fixtures/wiki-mock'
 
 const KEY = 'WP'
@@ -30,6 +31,34 @@ test('프로젝트 노트 탭: 탭을 누르면 트리와 첫 페이지 본문�
   await expect(page).toHaveURL(new RegExp(`/projects/${KEY}/notes/${PAGE_ID}$`))
   await expect(page.getByTestId('wiki-tree-row-22')).toBeVisible()
   await expect(page.locator('.ProseMirror')).toContainText('프로젝트 노트 본문입니다')
+})
+
+// 빈 공간에서 첫 페이지를 만들면 트리를 다시 받아 「첫 페이지로 이동」과 만들기의 이동이 겹친다. 앞의 것이 덮으면 시작할 자리 표식이 사라진다 —
+// 두 이동의 순서는 실제 브라우저의 작업 차례가 정해 jsdom 에서는 나타나지 않으므로 E2E(WP-3607).
+test('빈 프로젝트 노트에서 「AI 초안으로 시작」을 누르면 초점이 초안 주제 입력칸으로 간다', { tag: ['@input'] }, async ({ authenticatedPage: page }) => {
+  await page.route(`**/api/v1/projects/${KEY}`, (r) => r.fulfill({ json: createProject({ key: KEY, name: '워크플레이스' }) }))
+  await page.route(`**/api/v1/wiki/project-spaces/${KEY}`, (r) => r.fulfill({ json: { id: SPACE_ID, name: '워크플레이스', projectKey: KEY } }))
+  await mockWikiPageEditor(page, { spaceId: SPACE_ID, pageId: PAGE_ID, title: '', body: '' })
+  // 만든 뒤에 다시 받는 트리에는 새 페이지가 담긴다.
+  let created = false
+  await page.route(`**/api/v1/wiki/spaces/${SPACE_ID}/pages`, (r) => {
+    if (r.request().method() === 'POST') {
+      created = true
+      return r.fulfill({ status: 201, json: { id: PAGE_ID, spaceId: SPACE_ID, parentId: null, title: '' } })
+    }
+    return r.fulfill({ json: created ? [{ id: PAGE_ID, parentId: null, title: '', position: 0, aiLastUsedAt: null }] : [] })
+  })
+  const creates = trackRequests(page, 'POST', `/api/v1/wiki/spaces/${SPACE_ID}/pages`)
+
+  await page.goto(`/projects/${KEY}/notes`)
+  const button = page.getByTestId('wiki-empty-state').getByRole('button', { name: 'AI 초안으로 시작' })
+  await button.focus()
+  await expect(button).toBeFocused()
+  await page.keyboard.press('Enter')
+
+  await expect(page.getByRole('textbox', { name: '초안 주제' })).toBeFocused()
+  await expect(page).toHaveURL(new RegExp(`/projects/${KEY}/notes/${PAGE_ID}$`))
+  expect(creates.count()).toBe(1)
 })
 
 // 일반 노트의 못 보낸 글은 실제 동기화 연결이 끊긴 채 쌓인 것이라 브라우저·동기화 서버가 있어야 재현된다(WP-3477).

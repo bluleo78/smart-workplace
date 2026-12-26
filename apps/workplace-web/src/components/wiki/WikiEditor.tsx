@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { type Editor, EditorContent, useEditor } from '@tiptap/react'
 import axios from 'axios'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { useLocation,useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import { toast } from 'sonner'
 import * as Y from 'yjs'
 
@@ -19,7 +19,7 @@ import { useAutoGrowTextarea } from '@/hooks/useAutoGrowTextarea'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { useIsTouchShell } from '@/hooks/useIsTouchShell'
 import { usePersistentToggle } from '@/hooks/usePersistentToggle'
-import { useRestoreFocusOnExit } from '@/hooks/useRestoreFocusOnExit'
+import { focusLostOrDetached, useRestoreFocusOnExit } from '@/hooks/useRestoreFocusOnExit'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { appUrl, wikiPagePath } from '@/lib/appUrl'
 import { parseId } from '@/lib/historyParam'
@@ -65,6 +65,7 @@ import { useTocLayout } from './toc/useTocLayout'
 import { useWikiToc } from './toc/useWikiToc'
 import { WikiTocList } from './toc/WikiTocList'
 import { WikiTocPanel, WikiTocPopover } from './toc/WikiTocPanel'
+import type { NewWikiPageStart, NewWikiPageState } from './useCreateWikiPageAndOpen'
 import { useWikiAppLinkChips } from './useWikiAppLinkChips'
 import { useWikiAttachmentViewer } from './useWikiAttachmentViewer'
 import { registerWikiEditorView, useWikiImageUpload } from './useWikiImageUpload'
@@ -403,13 +404,25 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
   // AI 생성 진행 상태 + 진행 중 스트림 abort 핸들.
   const [aiBusy, setAiBusy] = useState(false)
   const abortRef = useRef<(() => void) | null>(null)
-  // draft 토픽 입력 다이얼로그 상태. 빈 상태의 "AI 초안으로 시작" 으로 만들어진 페이지면
-  // 라우터 state 표식(wikiAiDraft)을 보고 처음부터 열린 채로 시작한다(#733). 이 컴포넌트는
-  // key={page.id} 로 리마운트되므로 lazy 초기값으로 충분하다(effect 불필요).
+  // draft 토픽 입력 다이얼로그 상태.
+  const [draftOpen, setDraftOpen] = useState(false)
+  // 빈 화면의 단추로 만들어 연 페이지면 라우터 state 표식대로 시작한다 — 「AI 초안으로 시작」은 토픽 입력을 띄우고(#733),
+  // 「새 페이지 만들기」는 누른 단추가 사라졌으므로 제목에 초점을 준다(WP-3607).
+  // 표식은 새로 이동해 온 때(PUSH) 한 번만 쓴다 — 방문 기록에 남고 버전 기록 창처럼 주소로 여는 창이 그대로 복사해 가서,
+  // 새로고침·뒤로 가기나 창을 여닫을 때 닫은 토픽 입력이 다시 열리거나 초점이 제목으로 튄다('stale' = 지난 표식).
+  // 처음 값으로만 읽지 않는 이유: 빈 프로젝트 「노트」 탭은 첫 페이지로 먼저 옮긴 뒤 만들기가 표식을 실어 다시 옮길 수 있다.
   // 권한 게이트를 두지 않는 이유: 방금 그 스페이스에 페이지를 만든 사용자이므로 쓰기 권한이 자명하다.
-  const [draftOpen, setDraftOpen] = useState(
-    () => (location.state as { wikiAiDraft?: boolean } | null)?.wikiAiDraft === true,
-  )
+  const startMark = (location.state as NewWikiPageState | null)?.wikiStart
+  const pushed = useNavigationType() === 'PUSH'
+  const [start, setStart] = useState<NewWikiPageStart | 'stale' | null>(null)
+  if (start === null && startMark) {
+    setStart(pushed ? startMark : 'stale')
+    if (pushed && startMark === 'aiDraft') setDraftOpen(true)
+  }
+  useEffect(() => {
+    // 그사이 사용자가 옮긴 초점은 빼앗지 않는다.
+    if (start === 'title' && focusLostOrDetached()) titleFieldRef.current?.focus({ preventScroll: true })
+  }, [start])
   // 노트→이슈 다이얼로그 상태 + 캡처한 선택(제목/본문/삽입 위치).
   // insertAt 은 다이얼로그를 여는 동안 원격 편집에 밀리지 않게 상대 위치로 붙잡아 둔 값(anchorPosition).
   const [issueDialog, setIssueDialog] = useState<{

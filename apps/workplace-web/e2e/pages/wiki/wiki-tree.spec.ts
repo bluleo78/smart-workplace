@@ -1,6 +1,6 @@
 // 노트 사이드바 트리 — 하위 페이지 생성(parentId payload) + 접기/펼치기 + 삭제 다이얼로그.
 // 하위 페이지 생성 payload·400 토스트·선택 표시·접기/펼치기·행 role=listitem·aria-level(WP-2601)·삭제 확인·하위 경고·AI 배지는 src/pages/wiki/wikiSidebar.test.tsx 가 지킨다(WP-983).
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 
 import type { WikiPageDetail, WikiPageSummary, WikiSpace } from '../../../src/types/wiki'
 import { expect, test } from '../../fixtures/auth.fixture'
@@ -461,10 +461,33 @@ test.describe('깊은 트리의 제목 폭(WP-3534)', { tag: '@layout' }, () => 
   })
 })
 
+const CREATE_ERROR = '상위 페이지를 찾을 수 없습니다'
+
+/** 만들기 응답을 붙잡는 라우트를 건다 — 만드는 중의 초점을 안정적으로 본다. 푸는 함수와 요청 기록을 돌려준다(WP-3607). */
+async function holdCreate(page: Page, status: 201 | 400, tree: WikiPageSummary[]) {
+  const creates = trackRequests(page, 'POST', `/api/v1/wiki/spaces/${SPACE_ID}/pages`)
+  const held = gate()
+  await page.route(`**/api/v1/wiki/spaces/${SPACE_ID}/pages`, async (r) => {
+    if (r.request().method() !== 'POST') return r.fulfill({ json: tree })
+    await held.p
+    return r.fulfill({ status, json: status === 201 ? detail(2, '', null) : { message: CREATE_ERROR } })
+  })
+  return { creates, release: held.release }
+}
+
+/** 초점이 있는 만들기 단추를 Enter 로 누른다 — 만드는 중에 꺼지지 않아 초점이 남는지까지 본다. */
+async function pressCreate(page: Page, button: Locator, creates: { waitFor: () => Promise<unknown> }) {
+  await expect(button).toBeFocused()
+  await page.keyboard.press('Enter')
+  await creates.waitFor()
+  await expect(button).toHaveAttribute('aria-disabled', 'true')
+  await expect(button).toBeFocused()
+  // 만드는 중에 다시 눌러도 요청은 늘지 않는다(응답 뒤에 건수를 확인한다).
+  await page.keyboard.press('Enter')
+}
+
 // WP-3556: 만드는 동안 ＋ 를 disabled 로 끄면 키보드 초점이 body 로 떨어졌다 — jsdom 은 꺼진 요소의 초점을 옮기지 않아 E2E(@input).
 test.describe('「새 페이지」 단추 초점(WP-3556)', { tag: '@input' }, () => {
-  const ERROR_MESSAGE = '상위 페이지를 찾을 수 없습니다'
-
   for (const { name, path, status } of [
     { name: '페이지를 연 상태에서 성공', path: `/wiki/spaces/${SPACE_ID}/pages/1`, status: 201 },
     { name: '공간 첫 화면에서 성공', path: `/wiki/spaces/${SPACE_ID}`, status: 201 },
@@ -472,16 +495,9 @@ test.describe('「새 페이지」 단추 초점(WP-3556)', { tag: '@input' }, (
   ] as const) {
     test(`키보드로 만들면 — ${name}해도 만드는 중과 뒤에 초점이 단추에 남는다`, async ({ authenticatedPage: page }) => {
       await routeCommon(page)
-      const creates = trackRequests(page, 'POST', `/api/v1/wiki/spaces/${SPACE_ID}/pages`)
-      // 만들기 응답은 테스트가 풀 때까지 붙잡는다 — 만드는 중의 초점을 안정적으로 본다.
-      const held = gate()
-      await page.route(`**/api/v1/wiki/spaces/${SPACE_ID}/pages`, async (r) => {
-        if (r.request().method() !== 'POST') {
-          return r.fulfill({ json: [{ id: 1, parentId: null, title: '제품 문서', position: 0 }] })
-        }
-        await held.p
-        return r.fulfill({ status, json: status === 201 ? detail(2, '', null) : { message: ERROR_MESSAGE } })
-      })
+      const { creates, release } = await holdCreate(page, status, [
+        { id: 1, parentId: null, title: '제품 문서', position: 0, aiLastUsedAt: null },
+      ])
       await page.route('**/api/v1/wiki/pages/*', (r) => {
         const id = Number(new URL(r.request().url()).pathname.split('/').pop())
         return r.fulfill({ json: detail(id, id === 1 ? '제품 문서' : '', null) })
@@ -497,26 +513,89 @@ test.describe('「새 페이지」 단추 초점(WP-3556)', { tag: '@input' }, (
       const button = page.getByRole('button', { name: '새 페이지', exact: true })
       await page.getByTestId('wiki-space-menu').focus()
       await page.keyboard.press('Tab')
-      await expect(button).toBeFocused()
-      await page.keyboard.press('Enter')
-      await creates.waitFor()
-      await expect(button).toHaveAttribute('aria-disabled', 'true')
-      await expect(button).toBeFocused()
+      await pressCreate(page, button, creates)
 
-      // 만드는 중에 다시 눌러도 요청은 늘지 않는다(응답 뒤에 건수를 확인한다).
-      await page.keyboard.press('Enter')
-
-      held.release()
+      release()
       if (status === 201) {
         await expect(page).toHaveURL(new RegExp(`/wiki/spaces/${SPACE_ID}/pages/2$`))
         await expect(titleInput).toBeVisible()
         await expect(titleInput).toHaveValue('')
       } else {
-        await expect(page.getByText(ERROR_MESSAGE)).toBeVisible()
+        await expect(page.getByText(CREATE_ERROR)).toBeVisible()
       }
       await expect(button).not.toHaveAttribute('aria-disabled')
       await expect(button).toBeFocused()
       expect(creates.count()).toBe(1)
     })
   }
+})
+
+// WP-3607: 빈 화면의 만들기 단추도 만드는 동안 끄지 않는다 — 끄면 초점이 body 로 떨어지고, 실패해도 돌아오지 않았다.
+test.describe('빈 화면의 만들기 단추 초점(WP-3607)', { tag: '@input' }, () => {
+  /** 빈 공간 첫 화면을 열고, 붙잡아 둔 만들기 응답을 푸는 함수와 요청 수를 돌려준다. */
+  async function openEmptySpace(page: Page, status: 201 | 400) {
+    await routeCommon(page)
+    const hold = await holdCreate(page, status, [])
+    await page.route('**/api/v1/wiki/pages/*', (r) => r.fulfill({ json: detail(2, '', null) }))
+    await page.goto(`/wiki/spaces/${SPACE_ID}`)
+    await expect(page.getByText('표시할 페이지가 없습니다')).toBeVisible()
+    return hold
+  }
+
+  /** 빈 화면의 단추에 초점을 두고 누른다. */
+  async function pressEmptyCreate(page: Page, name: string, creates: { waitFor: () => Promise<unknown> }) {
+    const button = page.getByTestId('wiki-empty-state').getByRole('button', { name })
+    await button.focus()
+    await pressCreate(page, button, creates)
+    return button
+  }
+
+  test('「새 페이지 만들기」로 만들면 초점이 새 페이지의 제목으로 간다', async ({ authenticatedPage: page }) => {
+    const { creates, release } = await openEmptySpace(page, 201)
+    await pressEmptyCreate(page, '새 페이지 만들기', creates)
+    release()
+    await expect(page.getByRole('textbox', { name: '페이지 제목' })).toBeFocused()
+    expect(creates.count()).toBe(1)
+  })
+
+  test('「AI 초안으로 시작」으로 만들면 초점이 초안 주제 입력칸으로 간다', async ({ authenticatedPage: page }) => {
+    const { creates, release } = await openEmptySpace(page, 201)
+    await pressEmptyCreate(page, 'AI 초안으로 시작', creates)
+    release()
+    const topic = page.getByRole('textbox', { name: '초안 주제' })
+    await expect(topic).toBeFocused()
+    expect(creates.count()).toBe(1)
+
+    // 표식은 한 번만 쓴다 — 닫은 뒤 새로고침해도 초안 입력이 다시 열리지 않는다.
+    await page.keyboard.press('Escape')
+    await expect(topic).toBeHidden()
+    await page.reload()
+    await expect(page.getByRole('textbox', { name: '페이지 제목' })).toBeVisible()
+    await expect(topic).toHaveCount(0)
+  })
+
+  test('만드는 사이 옮긴 초점은 빼앗지 않는다', async ({ authenticatedPage: page }) => {
+    const { creates, release } = await openEmptySpace(page, 201)
+    await pressEmptyCreate(page, '새 페이지 만들기', creates)
+    // 응답을 기다리는 동안, 새 페이지로 옮긴 뒤에도 남는 사이드바 단추로 초점을 옮긴다.
+    const menu = page.getByTestId('wiki-space-menu')
+    await menu.focus()
+    await expect(menu).toBeFocused()
+    release()
+    await expect(page).toHaveURL(new RegExp(`/wiki/spaces/${SPACE_ID}/pages/2$`))
+    // 제목이 보인 뒤(초점을 옮길 수 있는 때가 지난 뒤)에도 초점은 옮긴 자리에 있다.
+    await expect(page.getByRole('textbox', { name: '페이지 제목' })).toBeVisible()
+    await expect(menu).toBeFocused()
+    expect(creates.count()).toBe(1)
+  })
+
+  test('만들기가 실패하면 초점이 누른 단추에 남는다', async ({ authenticatedPage: page }) => {
+    const { creates, release } = await openEmptySpace(page, 400)
+    const button = await pressEmptyCreate(page, '새 페이지 만들기', creates)
+    release()
+    await expect(page.getByText(CREATE_ERROR)).toBeVisible()
+    await expect(button).not.toHaveAttribute('aria-disabled')
+    await expect(button).toBeFocused()
+    expect(creates.count()).toBe(1)
+  })
 })

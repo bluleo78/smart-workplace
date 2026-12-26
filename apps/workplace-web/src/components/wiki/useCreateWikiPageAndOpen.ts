@@ -11,10 +11,19 @@ import { htmlImportNotice, readHtmlFile } from './wikiHtmlImportInsert'
 import { useWikiRoutes } from './WikiRoutesContext'
 
 
+/** 만든 페이지에서 시작할 자리 — 제목 칸, 또는 AI 초안 주제 입력. */
+export type NewWikiPageStart = 'title' | 'aiDraft'
+
+/** 만든 페이지를 열 때 넘기는 라우터 state — WikiEditor 가 읽는다. */
+export interface NewWikiPageState {
+  wikiStart?: NewWikiPageStart
+}
+
 /**
  * 빈 페이지를 만들고 바로 연다 — 사이드바 ＋(루트·하위), 데스크톱 본문 빈 상태, 모바일 빈 목록(WP-179)이 공유.
- * withAiDraft=true 면 라우터 state 로 표식을 넘겨, WikiEditor 가 마운트 직후 AI 초안 토픽 입력을 띄운다
- * (#733 — 초안 작성이 가장 유효한 순간이 새 페이지다).
+ * start 는 연 페이지에서 시작할 자리다 — 라우터 state 로 WikiEditor 에 넘긴다. 없으면 초점을 옮기지 않는다(＋ 처럼 누른 단추가 남는 곳).
+ * - 'aiDraft': AI 초안 주제 입력을 띄운다(#733 — 초안 작성이 가장 유효한 순간이 새 페이지다).
+ * - 'title': 「페이지 제목」에 초점을 준다 — 누른 단추가 빈 화면과 함께 사라져 초점이 본문으로 떨어지는 곳이 쓴다(WP-3607).
  *
  * createFromHtml(WP-1241) — HTML 파일을 노트로 바꿔 새 페이지로 만든다. 제목은 변환 제목(<title>·첫 h1), 없으면 파일 이름.
  * 본문은 만든 직후 그 응답 version 으로 심는다(wikiApi.seedPageBody — AI 쓰기와 같은 서버 경로라 동기화 문서에 바로 들어간다). 그래서
@@ -30,16 +39,15 @@ export function useCreateWikiPageAndOpen(spaceId: number | null) {
   // 같은 틱 중복 호출 가드(WP-2893) — isPending 은 렌더 값이라 두 번째 클릭이 들어오는 시점엔 아직 false 다.
   // 레퍼런스로 잡아 두 번째 dispatch 가 mutateAsync 까지 못 가게 막는다(＋ 단추의 createPending 판정은 re-render 후에야 반영된다).
   const creatingRef = useRef(false)
-  const create = async (parentId: number | null, withAiDraft = false) => {
+  const create = async (parentId: number | null, start?: NewWikiPageStart) => {
     if (spaceId == null) return
     if (creatingRef.current) return // 진행 중 — 더블클릭 등 같은 틱 중복 요청은 받지 않는다.
     creatingRef.current = true
     try {
       // 실제 저장값은 빈 문자열 — "제목 없음"은 표시용 폴백일 뿐 초기 상태 값이 아니다.
       const created = await createPage.mutateAsync({ parentId, title: '' })
-      navigate(routes.pagePath(spaceId, created.id), {
-        state: withAiDraft ? { wikiAiDraft: true } : undefined,
-      })
+      const state: NewWikiPageState | undefined = start && { wikiStart: start }
+      navigate(routes.pagePath(spaceId, created.id), { state })
     } finally {
       // 성공·실패 모두 해제한다 — 실패(400 등) 뒤에도 다음 시도가 살아나게(finally).
       creatingRef.current = false

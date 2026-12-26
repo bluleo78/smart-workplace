@@ -1,8 +1,8 @@
 // 프로젝트 「노트」 탭(WP-1481) — 프로젝트의 노트 공간(트리 + 페이지)을 탭 본문에 가로 둘로 띄운다.
 // 노트 컴포넌트는 그대로 쓰고, 주소 규칙(WikiRoutesProvider)만 `/projects/:key/notes[/:pageId]` 로 바꿔 끼운다.
 // 공간이 없으면(404, 멤버 아님·공간 없음) 탭이 없는 것과 같아 프로젝트 이슈 탭으로 보낸다. 개인 프로젝트는 ProjectTabsLayout 이 먼저 돌려보내므로 여기 오지 않는다.
-import { useMemo } from 'react'
-import { Navigate, useNavigate, useParams } from 'react-router-dom'
+import { useEffect, useMemo } from 'react'
+import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
 
 import { SidebarOpenerScope } from '@/components/layout/sidebar/SidebarOpenButton'
 import { LoadErrorState } from '@/components/LoadErrorState'
@@ -57,6 +57,19 @@ function NotesSpace() {
     return <p className="w-full p-6 text-muted-foreground">로딩 중…</p>
   }
   return <NotesBody projectKey={project.key} spaceId={space.data.id} />
+}
+
+/**
+ * 첫 페이지로 replace 이동한다. 그사이 만들기가 새 페이지로 이미 옮겼으면(주소는 바뀌었고 렌더는 아직) 옮기지 않는다 —
+ * 덮으면 만들기가 실은 표식(AI 초안·제목에서 시작)이 사라져 초안 입력이 열리지 않고 초점이 본문으로 떨어진다(WP-3607).
+ */
+function OpenFirstPage({ to }: { to: string }) {
+  const navigate = useNavigate()
+  const { pathname } = useLocation()
+  useEffect(() => {
+    if (window.location.pathname === pathname) navigate(to, { replace: true })
+  }, [navigate, pathname, to])
+  return null
 }
 
 /** 공간을 알게 된 뒤의 본문 — 트리(왼쪽)와 페이지(오른쪽). 주소 규칙은 프로젝트 탭 기준. */
@@ -124,7 +137,7 @@ function NotesBody({ projectKey, spaceId }: { projectKey: string; spaceId: numbe
       <div className="flex min-h-0 flex-1" data-testid="project-notes-tab">
         {!isMobile && <WikiSidebar spaceId={spaceId} activePageId={pageId} embedded />}
         <div className="flex min-w-0 flex-1 flex-col">{pane}</div>
-        {first && <Navigate replace to={`${base}/${first.id}`} />}
+        {first && <OpenFirstPage to={`${base}/${first.id}`} />}
       </div>
     </WikiRoutesProvider>
   )
