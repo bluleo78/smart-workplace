@@ -581,7 +581,7 @@ describe('긴 공간 이름·메타 줄 툴팁', () => {
     const meta = within(row).getByTestId('drive-starred-meta-file-70')
     expect(meta.textContent).toContain(longPath)
     expect(meta).toHaveAttribute('title', meta.textContent)
-    const narrow = row.querySelector('p[class*="sm:hidden"]') as HTMLElement
+    const narrow = row.querySelector('p[class*="@min-[44rem]:hidden"]') as HTMLElement
     expect(narrow.textContent).toContain(longSpace)
     expect(narrow).toHaveAttribute('title', narrow.textContent)
   })
