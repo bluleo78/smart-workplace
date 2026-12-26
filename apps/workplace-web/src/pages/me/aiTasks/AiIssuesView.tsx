@@ -11,6 +11,7 @@ import { LoadMoreFooter } from '@/components/ui/load-more-footer'
 import { useAiTaskCounts, useAiTasks } from '@/hooks/queries/useAiTasks'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { focusRow } from '@/hooks/useListFocusRescue'
+import { useResetOnChange } from '@/hooks/useResetOnChange'
 import { buildAiTasksContext } from '@/lib/aiScreenContext/builders/issue'
 import { failedWithoutData } from '@/lib/queryFailure'
 import { RETURN_FOCUS_RING_CLASS, toReturnPager, useIssueReturnFocus } from '@/pages/projects/hooks/useIssueReturnFocus'
@@ -65,13 +66,16 @@ export function AiIssuesView({ scrollEl }: { scrollEl: HTMLDivElement | null }) 
   // 쪽 데이터가 바뀔 때만 새 배열 — 다른 상태(칩·건수) 변화로 매번 새 배열이 되어 표가 다시 그려지지 않게(WP-2804).
   const pages = query.data?.pages
   const items = useMemo(() => pages?.flatMap((p) => p.items ?? []).filter((x) => x != null) ?? [], [pages])
-  // 마지막 페이지까지 받은 뒤에만 빈 상태 — 스트리밍 중 깜빡임 방지(InfiniteIssueList 와 같은 기준).
-  const empty = items.length === 0 && !query.hasNextPage && !query.isFetching
   // 표가 행을 나눠 붙이기를 다시 시작할 기준(WP-2804) — 지금 화면의 데이터를 낳은 조회 조건의 키.
   // keepPreviousData 가 이전 조건의 행을 아직 보이는 동안(isPlaceholderData)은 키를 바꾸지 않는다. 렌더 중 상태 갱신 패턴.
   const listKey = JSON.stringify(list)
   const [dataKey, setDataKey] = useState(listKey)
   if (!query.isPlaceholderData && dataKey !== listKey) setDataKey(listKey)
+  // 마지막 페이지까지 받은 뒤에만 빈 상태 — 받는 동안 이전 조건이나 캐시에 남은 옛 0건으로 깜빡이지 않게.
+  // 다만 이 조건의 빈 상태를 이미 보이고 있었으면 다시 받는 동안(AI 작업 보고마다)에도 둔다 — 거두면 단추에 둔 초점이 사라진다(WP-3671).
+  const [emptyShown, setEmptyShown] = useResetOnChange(listKey, false)
+  const empty = items.length === 0 && !query.hasNextPage && (!query.isFetching || emptyShown)
+  if (emptyShown !== empty) setEmptyShown(empty)
 
   // 상세를 닫고 돌아오면 열었던 행·에픽 머리에 초점을 돌린다(WP-3344). 감싼 칸은 빈 상태에서도 남아, 열었던 항목이 빠졌을 때 초점을 받는다.
   const [rootEl, setRootEl] = useState<HTMLDivElement | null>(null)
