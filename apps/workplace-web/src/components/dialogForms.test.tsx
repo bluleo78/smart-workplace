@@ -15,6 +15,7 @@ import { ExternalContactFormDialog } from '@/components/contacts/ExternalContact
 import RoleListPage from '@/pages/admin/RoleListPage'
 import { renderScreen } from '@/test/renderScreen'
 import type { Calendar, CalendarRequest } from '@/types/calendar'
+import type { ExternalContactDetail } from '@/types/contact'
 import type { RoleResponse } from '@/types/role'
 
 import { calendar as makeCalendar } from '../../e2e/factories/calendar.factory'
@@ -140,19 +141,20 @@ describe('외부 연락처 수정 — 저장된 옛 형식 이메일 (WP-2837 �
     await user.paste('010-2')
     await user.click(screen.getByTestId('c-save'))
     await waitFor(() => expect(bodies).toHaveLength(1))
-    expect(bodies[0]).toMatchObject({ name: '박외부', phone: '010-2' })
-    expect(bodies[0]).not.toHaveProperty('email')
+    // 바뀐 칸만 보낸다(WP-3637)
+    expect(bodies[0]).toEqual({ phone: '010-2' })
     expect(screen.queryByText('유효한 이메일을 입력하세요')).not.toBeInTheDocument()
   })
 
   test('중복 경고(409) 뒤 「그래도 수정」으로 강행할 때도 그대로인 이메일은 PATCH 에 없다', async () => {
     const { user, bodies, forced } = renderEdit({ duplicateFirst: true })
-    await user.click(await screen.findByTestId('c-save'))
+    await user.click(await screen.findByTestId('c-phone'))
+    await user.paste('9')
+    await user.click(screen.getByTestId('c-save'))
     await user.click(await screen.findByTestId('contact-duplicate-confirm'))
     await waitFor(() => expect(bodies).toHaveLength(2))
     expect(forced).toEqual(['false', 'true'])
-    expect(bodies[1]).toMatchObject({ name: '박외부' })
-    expect(bodies[1]).not.toHaveProperty('email')
+    expect(bodies[1]).toEqual({ phone: '010-19' })
   })
 
   test('이메일을 다른 잘못된 값으로 바꾸면 칸 아래 안내가 뜨고 요청하지 않는다', async () => {
@@ -173,6 +175,246 @@ describe('외부 연락처 수정 — 저장된 옛 형식 이메일 (WP-2837 �
     await user.click(screen.getByTestId('c-save'))
     await waitFor(() => expect(bodies).toHaveLength(1))
     expect(bodies[0]).toMatchObject({ email: 'new@x.com' })
+  })
+})
+
+describe('외부 연락처 수정 — 편집 중 다른 곳의 저장 (WP-3637)', () => {
+  const base = externalDetail({ id: 7, name: '박외부', phone: '010-1', notes: '옛 메모', visibility: 'PERSONAL' })
+
+  /**
+   * 열림 여부와 contact 를 바꿔 끼울 수 있는 래퍼 — 상세 패널이 재조회 때마다 새 객체를 넘기는 것을 흉내낸다.
+   * duplicateFirst 면 강행(force=true) 전까지 409 로 답한다.
+   */
+  function renderLive({ duplicateFirst = false, initial = base, hold = Promise.resolve() } = {}) {
+    const bodies: unknown[] = []
+    // 다른 연락처(8)로 간 PATCH — 409 강행이 엉뚱한 곳에 가지 않는지 본다.
+    const otherBodies: unknown[] = []
+    let setContact!: (c: ExternalContactDetail) => void
+    let setOpen!: (open: boolean) => void
+    function Harness() {
+      const [contact, changeContact] = useState(initial)
+      const [open, changeOpen] = useState(true)
+      setContact = changeContact
+      setOpen = changeOpen
+      return <ExternalContactFormDialog open={open} onOpenChange={changeOpen} contact={contact} />
+    }
+    const r = renderScreen(<Harness />, {
+      handlers: [
+        emptyContactFacets,
+        http.patch('/api/v1/contacts/external/7', async ({ request }) => {
+          bodies.push(await request.json())
+          await hold
+          if (duplicateFirst && new URL(request.url).searchParams.get('force') !== 'true') {
+            return HttpResponse.json({ message: '중복' }, { status: 409 })
+          }
+          return HttpResponse.json(base)
+        }),
+        http.patch('/api/v1/contacts/external/8', async ({ request }) => {
+          otherBodies.push(await request.json())
+          return HttpResponse.json(base)
+        }),
+      ],
+    })
+    /** 다른 곳에서 저장돼 재조회된 새 객체를 넘긴다. */
+    const refetch = (over: Partial<ExternalContactDetail>) =>
+      act(() => setContact({ ...initial, updatedAt: '2026-06-04T00:00:00Z', ...over }))
+    const reopen = () => {
+      act(() => setOpen(false))
+      act(() => setOpen(true))
+    }
+    /** 창을 연 채 다른 연락처로 바꿔 넘긴다. */
+    const switchTo = (next: ExternalContactDetail) => act(() => setContact(next))
+    return { ...r, bodies, otherBodies, refetch, reopen, switchTo }
+  }
+
+  /** 칸의 값을 바꾼다. */
+  const fill = (testId: string, value: string) => fireEvent.change(screen.getByTestId(testId), { target: { value } })
+  const notice = () => screen.getByTestId('c-remote-change')
+
+  test('손대지 않은 칸은 새 값으로 바꾸고, 적던 메모는 남기고, 바꾼 칸을 알린다', async () => {
+    const { refetch } = renderLive()
+    await screen.findByTestId('c-notes')
+    expect(notice()).toHaveTextContent('')
+    fill('c-notes', '적던 메모')
+    refetch({ phone: '010-9' })
+    expect(screen.getByTestId('c-notes')).toHaveValue('적던 메모')
+    expect(screen.getByTestId('c-phone')).toHaveValue('010-9')
+    expect(notice()).toHaveAttribute('role', 'status')
+    expect(notice()).toHaveTextContent('창을 연 뒤 다른 곳에서 이 연락처를 고쳤습니다.')
+    expect(notice()).toHaveTextContent('새 값으로 바꾼 칸: 전화')
+    expect(notice()).not.toHaveTextContent('입력하신 값을 남긴 칸')
+  })
+
+  test('같은 칸이 부딪히면 내 값을 남기고 덮어쓴다고 알리며, 저장하면 내 값을 보낸다', async () => {
+    const { user, bodies, refetch } = renderLive()
+    await screen.findByTestId('c-notes')
+    fill('c-notes', '내 메모')
+    refetch({ notes: '상대 메모' })
+    expect(screen.getByTestId('c-notes')).toHaveValue('내 메모')
+    expect(notice()).toHaveTextContent('입력하신 값을 남긴 칸: 메모 (저장하면 상대가 고친 값을 덮어씁니다)')
+    expect(notice()).not.toHaveTextContent('새 값으로 바꾼 칸')
+    await user.click(screen.getByTestId('c-save'))
+    await waitFor(() => expect(bodies).toEqual([{ notes: '내 메모' }]))
+  })
+
+  test('여러 번 바뀌면 목록이 쌓이고, 남긴 칸은 바꾼 칸에서 빠진다', async () => {
+    const { refetch } = renderLive()
+    await screen.findByTestId('c-notes')
+    refetch({ phone: '010-9' })
+    refetch({ phone: '010-9', notes: '상대 메모' })
+    expect(notice()).toHaveTextContent('새 값으로 바꾼 칸: 전화, 메모')
+    fill('c-phone', '010-5')
+    refetch({ phone: '010-8', notes: '상대 메모' })
+    expect(notice()).toHaveTextContent('새 값으로 바꾼 칸: 메모')
+    expect(notice()).not.toHaveTextContent('바꾼 칸: 전화')
+    expect(notice()).toHaveTextContent('입력하신 값을 남긴 칸: 전화')
+  })
+
+  test('남긴 칸이 상대도 같은 값이 되면 덮어쓴다는 안내를 거둔다', async () => {
+    const { refetch } = renderLive()
+    await screen.findByTestId('c-notes')
+    fill('c-notes', '내 메모')
+    refetch({ notes: '상대 메모' })
+    refetch({ notes: '내 메모' })
+    expect(notice()).toHaveTextContent('')
+  })
+
+  test('상대가 내 값과 같은 값을 저장한 뒤 또 바꿔도 내가 친 값은 남는다', async () => {
+    const { refetch } = renderLive()
+    await screen.findByTestId('c-phone')
+    fill('c-phone', '010-5')
+    refetch({ phone: '010-5' })
+    refetch({ phone: '010-6' })
+    expect(screen.getByTestId('c-phone')).toHaveValue('010-5')
+    expect(notice()).toHaveTextContent('입력하신 값을 남긴 칸: 전화')
+  })
+
+  test('공개 범위만 고른 뒤 재조회돼도 고른 값이 남는다', async () => {
+    const { user, refetch } = renderLive()
+    await user.click(await screen.findByTestId('c-visibility'))
+    await user.click(await screen.findByRole('option', { name: '공유' }))
+    refetch({ phone: '010-9' })
+    expect(screen.getByTestId('c-visibility')).toHaveTextContent('공유')
+    expect(notice()).not.toHaveTextContent('공개 범위')
+  })
+
+  test('칸 값이 같고 updatedAt 만 다른 재조회에는 안내가 없다', async () => {
+    const { refetch } = renderLive()
+    await screen.findByTestId('c-notes')
+    fill('c-notes', '적던 메모')
+    refetch({})
+    expect(screen.getByTestId('c-notes')).toHaveValue('적던 메모')
+    expect(notice()).toHaveTextContent('')
+  })
+
+  test('내 입력과 같은 값이 오면(내 저장의 재조회) 앞뒤 공백이 달라도 안내가 없다', async () => {
+    const { refetch } = renderLive()
+    await screen.findByTestId('c-notes')
+    fill('c-phone', '010-5')
+    fill('c-notes', '내 메모 ')
+    refetch({ phone: '010-5', notes: '내 메모' })
+    expect(notice()).toHaveTextContent('')
+  })
+
+  test('409 확인창이 뜬 사이 전화가 바뀌어도 강행 PATCH 는 제출 때 고친 칸만 보낸다', async () => {
+    const { user, bodies, refetch } = renderLive({ duplicateFirst: true })
+    await screen.findByTestId('c-notes')
+    fill('c-notes', '내 메모')
+    await user.click(screen.getByTestId('c-save'))
+    await screen.findByTestId('contact-duplicate-dialog')
+    refetch({ phone: '010-9' })
+    await user.click(screen.getByTestId('contact-duplicate-confirm'))
+    await waitFor(() => expect(bodies).toHaveLength(2))
+    expect(bodies[1]).toEqual({ notes: '내 메모' })
+  })
+
+  test('닫았다 다시 열면 최신 값이고 안내가 없다', async () => {
+    const { refetch, reopen } = renderLive()
+    await screen.findByTestId('c-notes')
+    fill('c-notes', '적던 메모')
+    refetch({ phone: '010-9', notes: '상대 메모' })
+    reopen()
+    expect(await screen.findByTestId('c-notes')).toHaveValue('상대 메모')
+    expect(screen.getByTestId('c-phone')).toHaveValue('010-9')
+    expect(notice()).toHaveTextContent('')
+  })
+
+  /**
+   * 입력 없이 칸을 지나간다. react-hook-form 은 blur 때 DOM 값을 다시 읽는데, 브라우저의 textarea 는 CRLF 를 LF 로 돌려준다.
+   * jsdom 은 textarea 를 다듬지 않아 여기서 브라우저처럼 넣는다(type=email 의 앞뒤 공백 제거는 jsdom 도 한다).
+   */
+  async function passThrough(user: ReturnType<typeof renderLive>['user'], testId: string) {
+    const field = (await screen.findByTestId(testId)) as HTMLInputElement | HTMLTextAreaElement
+    await user.click(field)
+    if (field instanceof HTMLTextAreaElement) field.value = field.value.replace(/\r\n/g, '\n')
+    await user.tab()
+  }
+
+  test.each([
+    { label: '메모', testId: 'c-notes', key: 'notes', stored: 'a\r\nb', shown: 'a\nb', next: '상대 메모' },
+    { label: '이메일', testId: 'c-email', key: 'email', stored: ' a@x.com ', shown: 'a@x.com', next: 'b@x.com' },
+  ])('$label 칸을 지나가기만 했으면 새 값으로 바꾸고 PATCH 에 넣지 않는다', async ({ label, testId, key, stored, shown, next }) => {
+    const { user, bodies, refetch } = renderLive({ initial: { ...base, [key]: stored } })
+    await passThrough(user, testId)
+    expect(screen.getByTestId(testId)).toHaveValue(shown)
+    refetch({ [key]: next })
+    expect(screen.getByTestId(testId)).toHaveValue(next)
+    expect(notice()).toHaveTextContent(`새 값으로 바꾼 칸: ${label}`)
+    expect(notice()).not.toHaveTextContent('입력하신 값을 남긴 칸')
+    fill('c-phone', '010-5')
+    await user.click(screen.getByTestId('c-save'))
+    await waitFor(() => expect(bodies).toEqual([{ phone: '010-5' }]))
+  })
+
+  test('CRLF 메모 칸을 지나가기만 하고 저장하면 메모를 보내지 않는다', async () => {
+    const { user, bodies } = renderLive({ initial: { ...base, notes: 'a\r\nb' } })
+    await passThrough(user, 'c-notes')
+    fill('c-phone', '010-5')
+    await user.click(screen.getByTestId('c-save'))
+    await waitFor(() => expect(bodies).toEqual([{ phone: '010-5' }]))
+  })
+
+  test('손대지 않은 공개 범위에는 다른 곳에서 바꾼 값이 들어온다', async () => {
+    const { refetch } = renderLive()
+    await screen.findByTestId('c-notes')
+    refetch({ visibility: 'SHARED' })
+    expect(screen.getByTestId('c-visibility')).toHaveTextContent('공유')
+    expect(notice()).toHaveTextContent('새 값으로 바꾼 칸: 공개 범위')
+  })
+
+  test('409 확인창이 뜬 채 다른 연락처로 바뀌면 확인창을 거두고 그 연락처를 새로 채운다', async () => {
+    const { user, bodies, otherBodies, refetch, switchTo } = renderLive({ duplicateFirst: true })
+    await screen.findByTestId('c-notes')
+    fill('c-notes', '내 메모')
+    refetch({ phone: '010-9' })
+    expect(notice()).toHaveTextContent('새 값으로 바꾼 칸: 전화')
+    await user.click(screen.getByTestId('c-save'))
+    await screen.findByTestId('contact-duplicate-dialog')
+    switchTo(externalDetail({ id: 8, name: '최다른', phone: '010-8', notes: '다른 메모' }))
+    await waitFor(() => expect(screen.queryByTestId('contact-duplicate-dialog')).not.toBeInTheDocument())
+    expect(screen.getByTestId('c-name')).toHaveValue('최다른')
+    expect(screen.getByTestId('c-phone')).toHaveValue('010-8')
+    expect(screen.getByTestId('c-notes')).toHaveValue('다른 메모')
+    expect(notice()).toHaveTextContent('')
+    expect(bodies).toHaveLength(1)
+    expect(otherBodies).toEqual([])
+  })
+
+  test('저장 중에 다른 연락처로 바뀐 뒤 늦게 온 409 는 확인창을 열지 않는다', async () => {
+    let release!: () => void
+    const hold = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const { user, bodies, otherBodies, switchTo } = renderLive({ duplicateFirst: true, hold })
+    await screen.findByTestId('c-notes')
+    fill('c-notes', '내 메모')
+    await user.click(screen.getByTestId('c-save'))
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    switchTo(externalDetail({ id: 8, name: '최다른' }))
+    await act(async () => release())
+    await waitFor(() => expect(screen.getByTestId('c-save')).not.toHaveAttribute('aria-busy'))
+    expect(screen.queryByTestId('contact-duplicate-dialog')).not.toBeInTheDocument()
+    expect(otherBodies).toEqual([])
   })
 })
 
