@@ -3,6 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { Editor } from '@tiptap/core'
 import { history, undo } from '@tiptap/pm/history'
+import { keymap } from '@tiptap/pm/keymap'
 import { AllSelection, NodeSelection, TextSelection } from '@tiptap/pm/state'
 import { EditorContent, useEditor } from '@tiptap/react'
 import { http, HttpResponse } from 'msw'
@@ -1266,6 +1267,256 @@ describe('HTML 블록 글자 고치기', () => {
     await mountEditor(TEXT_BODY, true)
     fireEvent.click(await screen.findByTestId('wiki-html-embed-toggle'))
     expect(screen.queryByTestId('wiki-html-embed-text-edit')).not.toBeInTheDocument()
+  })
+
+  /** 블록 화면의 글자를 누른 것처럼 — iframe 이 포커스를 받고 창이 blur 된다. */
+  const focusFrame = () =>
+    act(async () => {
+      frame().focus()
+      window.dispatchEvent(new Event('blur'))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+  /** 「완료」를 누르고 블록 문서의 답까지 보낸다. */
+  const completeTextEdit = async () => {
+    const postSpy = vi.spyOn(frame().contentWindow!, 'postMessage')
+    fireEvent.click(textEditButton())
+    sendEdit(frame(), { event: 'edits', items: [], flushed: lastFlushId(postSpy) })
+    await waitFor(() => expect(textEditButton()).toHaveAttribute('aria-pressed', 'false'))
+  }
+  /** 동료가 소스를 바꾸고, 다음 입력이 그것을 알아채 글자 고치기를 끝낸다. */
+  const endByColleague = (ed: Editor) => {
+    act(() => {
+      ed.view.dispatch(ed.state.tr.insertText('<p>동료</p>', embedTextPos(ed) + TEXT_SOURCE.length))
+    })
+    editHeading('내 고침')
+    expect(textEditButton()).toHaveAttribute('aria-pressed', 'false')
+  }
+  /** 「완료」의 답이 없어 뜬 알림의 「그대로 마치기」를 누른다 — 누른 알림 단추가 포커스를 쥔 상태를 흉내 낸다. */
+  const endByToast = async (focusBefore?: HTMLElement) => {
+    editHeading('받은 고침')
+    vi.mocked(toast.warning).mockClear()
+    fireEvent.click(textEditButton())
+    await waitForUnanswered()
+    const { action } = vi.mocked(toast.warning).mock.calls[0][1] as unknown as { action: { onClick: () => void } }
+    const toastButton = document.body.appendChild(document.createElement('button'))
+    act(() => toastButton.focus())
+    // sonner 처럼 단추에서 포커스가 빠지는 그 자리에서 알림 앞에 있던 칸으로 돌려준다.
+    if (focusBefore) toastButton.addEventListener('blur', () => focusBefore.focus())
+    act(() => action.onClick())
+    toastButton.remove()
+    expect(textEditButton()).toHaveAttribute('aria-pressed', 'false')
+  }
+
+  it('글자를 고치고 「완료」하면 편집기로 포커스가 돌아온다(WP-3641)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await startTextEdit()
+    await focusFrame()
+    editHeading('회고 가')
+    await completeTextEdit()
+    expect(ed.view.hasFocus()).toBe(true)
+  })
+
+  it('키보드로 「완료」해도 편집기로 포커스가 돌아온다(WP-3641)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await screen.findByTestId('wiki-html-embed-text-edit')
+    act(() => {
+      ed.view.focus()
+      ed.commands.setNodeSelection(embedTextPos(ed) - 1)
+    })
+    await startTextEdit()
+    await focusFrame()
+    act(() => textEditButton().focus())
+    await completeTextEdit()
+    expect(ed.view.hasFocus()).toBe(true)
+  })
+
+  /** 블록 화면에서 치던 중에 동료 편집으로 끝낸다 — iframe 이 새로 떠 포커스는 body 로 빠진다. */
+  const endByColleagueWhileTyping = async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await startTextEdit()
+    await focusFrame()
+    endByColleague(ed)
+    expect(document.activeElement).toBe(document.body)
+    return ed
+  }
+  const pressUndo = () => fireEvent.keyDown(document.activeElement!, { key: 'z', code: 'KeyZ', ctrlKey: true })
+
+  it('치던 중에 동료가 고쳐 끝나면 오래 쉰 뒤의 Backspace 도 블록을 지우지 않고, Esc 를 누르면 편집기로 돌아온다(WP-3641)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const ed = await endByColleagueWhileTyping()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000)
+      })
+      for (const init of [{ key: 'Backspace' }, { key: 'Backspace', ctrlKey: true }, { key: 'Delete' }, { key: 'Enter' }]) {
+        fireEvent.keyDown(document.activeElement!, init)
+        expect(ed.view.hasFocus()).toBe(false)
+      }
+      expect(embedSources(ed)).toHaveLength(1)
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+      expect(ed.view.hasFocus()).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('치던 중에 동료가 고쳐 끝난 뒤의 Ctrl+Z 는 편집기로 돌아와 그 키를 처리한다(WP-3641)', async () => {
+    const ed = await endByColleagueWhileTyping()
+    const undoKey = vi.fn(() => true)
+    ed.registerPlugin(keymap({ 'Mod-z': undoKey }))
+    fireEvent.keyDown(document.body, { key: 'Control', ctrlKey: true })
+    // 처리한 키는 브라우저 기본 되돌리기로 이어지지 않게 막는다(fireEvent 는 막혔으면 false)
+    expect(pressUndo()).toBe(false)
+    expect(ed.view.hasFocus()).toBe(true)
+    expect(undoKey).toHaveBeenCalledTimes(1)
+  })
+
+  it('글자를 누르지 않은 채 동료 편집으로 끝나도 저절로 돌려주지 않는다(WP-3641)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await screen.findByTestId('wiki-html-embed-text-edit')
+    act(() => {
+      ed.view.focus()
+      ed.commands.setNodeSelection(embedTextPos(ed) - 1)
+    })
+    await startTextEdit()
+    endByColleague(ed)
+    expect(ed.view.hasFocus()).toBe(false)
+    pressUndo()
+    expect(ed.view.hasFocus()).toBe(true)
+  })
+
+  it('동료 편집으로 끝난 뒤 노트 밖을 누르면(글자 선택) 되돌리기를 눌러도 포커스를 가져가지 않는다(WP-3641)', async () => {
+    const ed = await endByColleagueWhileTyping()
+    fireEvent.pointerDown(document.body)
+    pressUndo()
+    expect(ed.view.hasFocus()).toBe(false)
+  })
+
+  it('동료 편집으로 끝난 뒤 다른 칸으로 옮기면 그 칸에 남긴다(WP-3641)', async () => {
+    await endByColleagueWhileTyping()
+    const input = document.body.appendChild(document.createElement('input'))
+    try {
+      act(() => input.focus())
+      pressUndo()
+      expect(document.activeElement).toBe(input)
+    } finally {
+      input.remove()
+    }
+  })
+
+  it('동료 편집으로 끝난 뒤 글자 고치기를 다시 켜면 편집기에 주지 않는다(WP-3641)', async () => {
+    const ed = await endByColleagueWhileTyping()
+    await startTextEdit()
+    pressUndo()
+    expect(ed.view.hasFocus()).toBe(false)
+  })
+
+  it('동료 편집으로 끝난 뒤 다른 블록의 글자 고치기를 켜면 편집기에 주지 않는다(WP-3641)', async () => {
+    const ed = await endByColleagueWhileTyping()
+    act(() => {
+      const first = ed.state.doc.nodeAt(embedTextPos(ed) - 1)!
+      ed.view.dispatch(ed.state.tr.insert(ed.state.doc.content.size, first.copy(first.content)))
+    })
+    await waitFor(() => expect(screen.getAllByTestId('wiki-html-embed-text-edit')).toHaveLength(2))
+    const second = screen.getAllByTestId('wiki-html-embed-text-edit')[1]
+    fireEvent.click(second)
+    expect(second).toHaveAttribute('aria-pressed', 'true')
+    pressUndo()
+    fireEvent.keyDown(document.activeElement!, { key: 'Backspace' })
+    expect(ed.view.hasFocus()).toBe(false)
+    expect(embedSources(ed)).toHaveLength(2)
+  })
+
+  it('동료 편집으로 끝난 뒤 블록이 사라지면 편집기에 포커스를 주지 않는다(WP-3641)', async () => {
+    const ed = await endByColleagueWhileTyping()
+    const focus = vi.spyOn(ed.view, 'focus')
+    // 블록만 내려가고 편집기는 살아 있고 편집할 수 있다.
+    act(() => {
+      const at = embedTextPos(ed) - 1
+      ed.view.dispatch(ed.state.tr.delete(at, at + ed.state.doc.nodeAt(at)!.nodeSize))
+    })
+    await waitFor(() => expect(screen.queryByTestId('wiki-html-embed')).not.toBeInTheDocument())
+    pressUndo()
+    expect(focus).not.toHaveBeenCalled()
+  })
+
+  it('답을 기다리는 사이 문서가 다시 열려 끝나도 편집기로 포커스가 돌아온다(WP-3641)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await startTextEdit()
+    await focusFrame()
+    fireEvent.click(textEditButton()) // flush 답은 보내지 않는다
+    resize()
+    await act(async () => {})
+    expect(textEditButton()).toHaveAttribute('aria-pressed', 'false')
+    expect(ed.view.hasFocus()).toBe(true)
+  })
+
+  it('「그대로 마치기」로 끝나도 편집기로 포커스가 돌아온다(WP-3641)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await startTextEdit()
+    await focusFrame()
+    await endByToast()
+    expect(ed.view.hasFocus()).toBe(true)
+  })
+
+  it('그사이 다른 칸으로 옮긴 포커스는 빼앗지 않는다(WP-3641)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    const input = document.body.appendChild(document.createElement('input'))
+    try {
+      await startTextEdit()
+      await focusFrame()
+      act(() => input.focus())
+      await completeTextEdit()
+      expect(document.activeElement).toBe(input)
+
+      await startTextEdit()
+      await focusFrame()
+      act(() => input.focus())
+      endByColleague(ed)
+      expect(document.activeElement).toBe(input)
+
+      await startTextEdit()
+      await focusFrame()
+      await endByToast(input)
+      expect(document.activeElement).toBe(input)
+    } finally {
+      input.remove()
+    }
+  })
+
+  it('편집기에 포커스가 없던 채 켜고 글자를 누르지 않고 끝내면 포커스를 옮기지 않는다(WP-3641)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await startTextEdit()
+    await completeTextEdit()
+    expect(ed.view.hasFocus()).toBe(false)
+  })
+
+  it('편집할 수 없게 되어 끝나면 포커스를 주지 않는다(WP-3641)', async () => {
+    const ed = await mountEditor(TEXT_BODY, true)
+    await startTextEdit()
+    await focusFrame()
+    const focus = vi.spyOn(ed.view, 'focus')
+    act(() => ed.setEditable(false))
+    expect(screen.getByTestId('wiki-html-embed')).not.toHaveAttribute('data-text-edit')
+    expect(focus).not.toHaveBeenCalled()
+  })
+
+  it('「AI로 고치기」로 끝내면 포커스는 AI 입력 칸에 있다(WP-3641)', async () => {
+    render(
+      <WikiHtmlEmbedAiProvider value={{ pageId: 7, commit: async () => true }}>
+        <Body markdown={TEXT_BODY} editable />
+      </WikiHtmlEmbedAiProvider>,
+    )
+    await screen.findByTestId('wiki-html-embed-text-edit')
+    await startTextEdit()
+    await focusFrame()
+    editHeading('회고 가')
+    const postSpy = vi.spyOn(frame().contentWindow!, 'postMessage')
+    fireEvent.click(screen.getByTestId('wiki-html-embed-ai-toggle'))
+    sendEdit(frame(), { event: 'edits', items: [], flushed: lastFlushId(postSpy) })
+    const aiInput = await screen.findByTestId('wiki-html-embed-ai-input')
+    expect(textEditButton()).toHaveAttribute('aria-pressed', 'false')
+    expect(document.activeElement).toBe(aiInput)
   })
 })
 

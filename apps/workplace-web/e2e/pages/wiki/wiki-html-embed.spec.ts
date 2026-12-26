@@ -15,6 +15,7 @@ import type { Locator, Page } from '@playwright/test'
 import type { WikiPublicShare } from '../../../src/types/wiki'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { applyCollabMarkdown, caretAtEnd, caretBeforeChar, collabNsOf } from '../../fixtures/collab'
+import { startImeComposition } from '../../fixtures/ime'
 import { trackRequests } from '../../fixtures/requests'
 import { resizeAndAwaitReload } from '../../fixtures/wait'
 import {
@@ -582,6 +583,110 @@ test.describe('노트 HTML 블록 (WP-1242)', () => {
     await page.keyboard.type(' 최종')
     await expect(title).toHaveText('3분기 회고 최종')
     await expect.poll(() => savedMarkdown(page, pageId)).toContain('<h1 id="t">3분기 회고 최종</h1>')
+  })
+  /** 편집기에 포커스를 둔 채(블록 통째 선택) 「글자 고치기」를 켜고 제목 끝에 ` 최종` 을 쳐 저장된 것까지 본다(WP-3641). */
+  async function typeInTextEdit(page: Page, pageId: number) {
+    const source = '<h1 id="t">3분기 회고</h1>'
+    await mockWikiPageEditor(page, { spaceId: 1, pageId, title: '글자 고치기 포커스', body: ['앞 문단', '', '```html-embed', source, '```', '', '뒤 문단'].join('\n'), role: 'EDITOR' })
+    await openWikiEditor(page, { spaceId: 1, pageId })
+    const block = page.getByTestId('wiki-html-embed')
+    const title = page.frameLocator('[data-testid="wiki-html-embed-frame"]').locator('#t')
+    const button = block.getByTestId('wiki-html-embed-text-edit')
+    await block.hover()
+    await block.getByTestId('wiki-html-embed-label').click()
+    await expect(page.locator('.ProseMirror')).toBeFocused()
+    await button.click()
+    await expect(button).toHaveAttribute('aria-pressed', 'true')
+    await title.click()
+    await page.keyboard.press('End')
+    await page.keyboard.type(' 최종')
+    await expect.poll(() => savedMarkdown(page, pageId)).toContain('<h1 id="t">3분기 회고 최종</h1>')
+    return { block, button }
+  }
+  // WP-3641 — 블록 iframe 이 새로 만들어져 빠진 포커스가 실제로 편집기에 돌아오고 ⌘Z 가 닿는지는 브라우저에서만 안다(@input).
+  test('글자를 고치고 「완료」한 뒤 편집기를 누르지 않고 Ctrl+Z 를 누르면 고친 것이 되돌아간다(WP-3641)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    const pageId = 79
+    const { button } = await typeInTextEdit(page, pageId)
+    await button.click()
+    await expect(button).toHaveAttribute('aria-pressed', 'false')
+    await expect(page.locator('.ProseMirror')).toBeFocused()
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect.poll(() => savedMarkdown(page, pageId)).toContain('<h1 id="t">3분기 회고</h1>')
+  })
+  /** 글자를 치는 중에 동료가 같은 블록을 고쳐 글자 고치기가 끝나게 한다(WP-3641). */
+  async function endByColleagueWhileTyping(page: Page, pageId: number) {
+    const { block, button } = await typeInTextEdit(page, pageId)
+    const colleague = '<h1 id="t">3분기 회고 최종</h1><p>동료</p>'
+    await applyCollabMarkdown(collabNsOf(page), pageId, { body: ['앞 문단', '', '```html-embed', colleague, '```', '', '뒤 문단'].join('\n'), ai: false })
+    await expect(block.getByTestId('wiki-html-embed-source')).toHaveText(colleague)
+    // 동료가 고친 줄 모르고 이어 친다 — 이 글자를 넣으려다 글자 고치기가 끝난다.
+    await page.keyboard.type('!')
+    await expect(button).toHaveAttribute('aria-pressed', 'false')
+    return { block, button, colleague }
+  }
+  test('글자를 치는 중 동료가 고쳐 끝나면 쉬었다 누른 Backspace 도 블록을 지우지 않고, Ctrl+Z 를 누르면 내가 친 것만 되돌아간다(WP-3641)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    const pageId = 80
+    // 한참 쉰 것을 기다리지 않고 만들려고 가짜 시계를 건다 — 평소처럼 흐르다가 아래에서 앞으로 돌린다.
+    await page.clock.install()
+    const { block, colleague } = await endByColleagueWhileTyping(page, pageId)
+    // 받을 곳이 없다 — 한글 조합도 Backspace 도 블록과 다음 문단에 닿지 않는다.
+    const ime = await startImeComposition(page, '한')
+    await ime.commit('한')
+    await ime.detach()
+    await page.clock.fastForward(3000)
+    await page.keyboard.press('Backspace')
+    await page.keyboard.press('Control+Backspace')
+    await expect(page.locator('.ProseMirror')).not.toBeFocused()
+    await expect(block).toBeVisible()
+    await expect(page.locator('.ProseMirror > p')).toHaveText(['앞 문단', '뒤 문단'])
+    await expect.poll(() => savedMarkdown(page, pageId)).toContain(['```html-embed', colleague, '```'].join('\n'))
+    // ⌘Z 는 편집기로 돌아와 내가 친 것만 되돌리고 동료 글자는 둔다.
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(page.locator('.ProseMirror')).toBeFocused()
+    await expect.poll(() => savedMarkdown(page, pageId)).toContain('<h1 id="t">3분기 회고</h1><p>동료</p>')
+  })
+  test('글자를 치는 중 동료가 고쳐 끝난 뒤 글자 고치기를 다시 켜면 Esc 를 눌러도 편집기가 포커스를 가져가지 않는다(WP-3641)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    const { button, block } = await endByColleagueWhileTyping(page, 83)
+    // 단추는 포커스를 받지 않아 포커스가 아무 데도 없는 채로 켜진다 — 앞 기다림이 남으면 여기서 편집기가 가져간다.
+    await button.click()
+    await expect(button).toHaveAttribute('aria-pressed', 'true')
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Backspace')
+    await expect(page.locator('.ProseMirror')).not.toBeFocused()
+    await expect(block).toBeVisible()
+  })
+  test('답하지 않는 문서를 「그대로 마치기」로 끝내면 포커스가 돌아오고, 그사이 제목 칸으로 옮겼으면 제목 칸에 남는다(WP-3641)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    // 켜 두면 블록 문서의 「다 보냈다」 답을 버린다 — 바빠서 답하지 않는 문서와 같다.
+    await page.addInitScript(() =>
+      window.addEventListener(
+        'message',
+        (e) => {
+          if ((window as { __dropFlushed?: boolean }).__dropFlushed && (e.data as { flushed?: number } | null)?.flushed != null) e.stopImmediatePropagation()
+        },
+        true,
+      ),
+    )
+    const finishUnanswered = async (pageId: number, beforeFinish?: () => Promise<void>) => {
+      const { button } = await typeInTextEdit(page, pageId)
+      await page.evaluate(() => {
+        ;(window as { __dropFlushed?: boolean }).__dropFlushed = true
+      })
+      await button.click()
+      const finish = page.getByRole('button', { name: '그대로 마치기' })
+      await expect(finish).toBeVisible()
+      await beforeFinish?.()
+      await finish.click()
+      await expect(button).toHaveAttribute('aria-pressed', 'false')
+    }
+    await finishUnanswered(81)
+    await expect(page.locator('.ProseMirror')).toBeFocused()
+
+    const titleBox = page.getByRole('textbox', { name: '페이지 제목' })
+    await finishUnanswered(82, async () => {
+      await titleBox.click()
+      await expect(titleBox).toBeFocused()
+    })
+    await expect(titleBox).toBeFocused()
   })
   // WP-3588 — 떠날 때 편집기·노드뷰가 정리되는 순서와, 그때 넣은 글자가 동기화 서버까지 가는지는 브라우저에서만 안다(@platform).
   test('「글자 고치기」로 친 직후 다른 노트로 옮겼다 돌아와도 마지막 글자가 있다(WP-3588)', { tag: ['@platform'] }, async ({ authenticatedPage: page }) => {
