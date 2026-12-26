@@ -174,7 +174,9 @@ export default function MyTasksBody({
           variant="banner"
           title="오늘 요약을 불러오지 못했습니다"
           queries={[today]}
-          className="mb-1 rounded border-b-0 px-2 py-1 text-xs"
+          // WP-2926 리뷰 후속: 아래 간격은 부제 링크의 포인터 터치 확장(HIT_AREA_COARSE_TIGHT, 사방 5px) 이상이어야 한다 —
+          // 간격 ≥ 확장 폭(5px) 이라 mb-1(4px) 이 아니라 mb-2(8px): 띠가 보일 때 링크 ::after 가 「다시 시도」 단추 아래를 덮지 않는다.
+          className="mb-2 rounded border-b-0 px-2 py-1 text-xs"
           // 줄 안내의 다시 시도 단추를 작게 — 기본 크기(h-8)면 줄이 약 40px 로 커져 위젯 높이(WP-2076)를 민다.
           retryClassName="h-6 px-2 text-xs"
           testId="dash-mytasks-today-error"
