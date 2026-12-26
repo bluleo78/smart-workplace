@@ -34,7 +34,8 @@ async function gotoChannel(page: Page, width: number, storage: Record<string, st
     for (const [key, value] of Object.entries(entries)) window.localStorage.setItem(key, value)
   }, storage)
   await page.goto(path)
-  await expect(page.getByTestId('channel-files-button')).toBeVisible()
+  // 1024px 에서는 패널 없이도 「파일」이 ⋯ 로 접힐 수 있어(WP-3657) 머리 줄만 기다린다 — 여는 쪽(openChannelFiles)이 어느 모양인지 본다.
+  await expect(page.getByTestId('channel-header-name')).toBeVisible()
 }
 
 /** 파일 창을 열고 목록이 그려질 때까지 기다린다. */
