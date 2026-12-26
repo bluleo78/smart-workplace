@@ -1,7 +1,7 @@
 // 데스크톱 캘린더 머리 줄의 폭별 배치(WP-3582). 실제 기하(연월 잘림·겹침)는 E2E @layout 이 본다.
-import { screen, within } from '@testing-library/react'
+import { act, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, test, vi } from 'vitest'
+import { describe, expect, onTestFinished, test, vi } from 'vitest'
 
 import { CalendarDesktopHeader } from '@/components/calendar/CalendarDesktopHeader'
 import { calendarHeaderLayout } from '@/components/calendar/calendarHeaderLayout'
@@ -37,7 +37,12 @@ function renderHeader(sidebar: SidebarState | null = null) {
       <HeaderDensityProvider>
         <CalendarDesktopHeader
           title="2026년 6월"
-          nav={<button data-testid="calendar-today">오늘</button>}
+          nav={
+            <div>
+              <button data-testid="calendar-today">오늘</button>
+              <button data-testid="calendar-next">›</button>
+            </div>
+          }
           view="month"
           onViewChange={onViewChange}
         />
@@ -134,5 +139,49 @@ describe('CalendarDesktopHeader', () => {
     expect(viewButtons()).toHaveLength(5)
     expect(onViewChange).not.toHaveBeenCalled()
     expect(document.body.style.pointerEvents).not.toBe('none')
+    // 목록 안에 있던 초점도 보기 전환의 것이라 눌린 단추로 옮긴다.
+    expect(screen.getByTestId('calendar-view-month-btn')).toHaveFocus()
+  })
+
+  test('폭을 알게 되면 화면에 그리기 전에 배치를 확정한다', () => {
+    const { resize } = renderHeader()
+    // 다음 작업으로 미루면 단추 다섯 개와 잘린 연월이 한 프레임 보인다.
+    resize(528, () => {
+      expect(viewButtons()).toHaveLength(0)
+      expect(viewSelect()).toBeInTheDocument()
+    })
+  })
+
+  test('이동 단추의 초점은 아래 줄로 내려가거나 올라와도 같은 단추에 남는다', () => {
+    const { resize } = renderHeader()
+    act(() => screen.getByTestId('calendar-next').focus())
+    resize(444)
+    expect(within(screen.getByTestId('calendar-header-toolbar')).getByTestId('calendar-next')).toHaveFocus()
+    resize(684)
+    expect(within(screen.getByTestId('page-header')).getByTestId('calendar-next')).toHaveFocus()
+  })
+
+  test('보기 전환의 초점은 선택 상자와 눌린 단추 사이를 오간다', () => {
+    const { resize } = renderHeader()
+    // 눌리지 않은 단추에 있었어도 새 배치의 보기 전환으로 옮긴다.
+    act(() => screen.getByTestId('calendar-view-week-btn').focus())
+    resize(528)
+    expect(viewSelect()).toHaveFocus()
+    resize(444)
+    expect(viewSelect()).toHaveFocus()
+    resize(684)
+    expect(screen.getByTestId('calendar-view-month-btn')).toHaveFocus()
+  })
+
+  test('다른 곳에 있던 초점은 건드리지 않는다', () => {
+    const { resize } = renderHeader()
+    const outside = document.body.appendChild(document.createElement('input'))
+    onTestFinished(() => outside.remove())
+    outside.focus()
+    resize(444)
+    expect(outside).toHaveFocus()
+    outside.blur()
+    resize(684)
+    expect(document.body).toHaveFocus()
   })
 })

@@ -366,4 +366,21 @@ test.describe('좁은 캘린더 머리 줄의 보기 선택 상자', { tag: '@in
     await expect(select).toHaveText('작업주')
     await expect(select).toBeFocused()
   })
+
+  // 배치가 바뀌면 단추가 새로 그려져 초점이 본문으로 빠지던 회귀(WP-3582 리뷰 후속).
+  test('사이드바를 숨겼다 고정해 배치가 바뀌어도 › 의 초점이 남아 이어서 누를 수 있다', async ({ authenticatedPage: page }) => {
+    await gotoCalendar(page, 1100)
+    await openHelpPanel(page)
+    await expect(page.getByTestId('calendar-header-toolbar')).toBeVisible()
+    const next = page.getByTestId('calendar-next')
+    await next.focus()
+    await page.keyboard.press('Control+\\')
+    await expect(page.getByTestId('calendar-header-toolbar')).toBeHidden()
+    await expect(next).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('calendar-title')).toHaveText('2027년 1월')
+    await page.keyboard.press('Control+\\')
+    await expect(page.getByTestId('calendar-header-toolbar')).toBeVisible()
+    await expect(next).toBeFocused()
+  })
 })
