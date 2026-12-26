@@ -289,6 +289,7 @@ export default function DmPage() {
         )}
         <div ref={composerRef} className="contents">
           <MessageComposer
+            keepDraft
             channelId={dm.id}
             members={mentionMembers}
             // 받는 사람이 모두 정지됐으면 입력창 대신 안내 — 서버도 전송을 막는다(WP-723).

@@ -365,6 +365,7 @@ export default function ChannelPage() {
               {/* 아카이브 채널이면 composer 비활성. */}
               <div ref={composerRef} className="contents">
                 <ChannelMessageComposer
+                  keepDraft
                   channelId={channel.id}
                   members={mentionMembers}
                   archived={channel.archived}

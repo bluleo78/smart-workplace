@@ -6,6 +6,7 @@ import { memoryStorage, storageKeys } from '@/test/memoryStorage';
 
 import {
   beginCommentSend,
+  channelMessageDraftKey,
   clearCommentDrafts,
   draftEntryOf,
   editCommentDraftKey,
@@ -38,6 +39,24 @@ describe('초안 키', () => {
     const a = newCommentDraftKey(owner, 'WP', 1);
     expect(a).not.toBe(newCommentDraftKey({ userId: 2, tenantId: 10 }, 'WP', 1));
     expect(a).not.toBe(newCommentDraftKey({ userId: 1, tenantId: 11 }, 'WP', 1));
+  });
+});
+
+describe('채팅 초안(WP-3687)', () => {
+  it('채널·DM 입력창 키의 형식', () => {
+    expect(channelMessageDraftKey({ userId: 1, tenantId: 2 }, 7)).toBe('channel-message-draft:1:2:7');
+    expect(channelMessageDraftKey({ userId: 1, tenantId: null }, 7)).toBe('channel-message-draft:1:-:7');
+  });
+  it('로그아웃 정리는 코멘트·채팅 초안을 모두 지우고 다른 저장값은 남긴다', () => {
+    const comment = newCommentDraftKey(owner, 'WP', 1);
+    const chat = channelMessageDraftKey(owner, 7);
+    writeCommentDrafts(comment, [{ text: '코멘트', mentions: [] }]);
+    writeCommentDrafts(chat, [{ text: '채팅', mentions: [] }]);
+    localStorage.setItem('chat-format-toolbar-open', '1');
+    const before = getCommentDraftGeneration();
+    clearCommentDrafts();
+    expect(storageKeys(localStorage)).toEqual(['chat-format-toolbar-open']);
+    expect(getCommentDraftGeneration()).not.toBe(before);
   });
 });
 
