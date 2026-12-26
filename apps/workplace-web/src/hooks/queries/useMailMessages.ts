@@ -58,14 +58,19 @@ export function mailMessagesInfiniteQuery(
   const view = options?.view;
   return infiniteQueryOptions({
     queryKey: mailMessageKeys.list(accountId, folder, query, unread, category, needsReply, folderId, flagged, view),
-    queryFn: ({ pageParam }) =>
-      listMessages(accountId, folder, query || undefined, unread,
-                   category || undefined, needsReply, MAIL_PAGE_SIZE, folderId, pageParam, undefined, flagged, view),
+    queryFn: (ctx) => {
+      // 깊은 목록만 signal 을 읽는다 — 다시 받는 도중 떠나면 진행 중인 요청을 끊고 남은 페이지도 요청하지 않는다(WP-3280).
+      // 읽기만 해도 TanStack 이 떠날 때 조회를 취소하고 캐시를 조회 전으로 되돌린다. 짧은 목록까지 그러면 폴더를 빨리 오갈 때
+      // 다 받아 가던 응답과 그 사이의 읽음 표시를 버리므로, 짧은 목록은 지금처럼 끝까지 받아 캐시에 둔다.
+      const signal = isDeepList(ctx.client.getQueryData(ctx.queryKey)) ? ctx.signal : undefined;
+      return listMessages(accountId, folder, query || undefined, unread,
+                          category || undefined, needsReply, MAIL_PAGE_SIZE, folderId, ctx.pageParam, signal, flagged, view);
+    },
     initialPageParam: null as MailListCursor | null,
     getNextPageParam: (lastPage) => nextMailCursor(lastPage),
     // 백그라운드 자동 동기화로 들어온 새 메일을 주기 반영. 재조회는 받은 페이지를 모두 차례로 다시 받으므로 깊이 내린 목록은 주기 재조회를 멈춘다 —
     // 새 메일은 SSE(mail 변경 알림)·포커스 재조회가 목록을 다시 받게 한다.
-    refetchInterval: (q) => ((q.state.data?.pages.length ?? 0) > POLL_MAX_PAGES ? false : 60_000),
+    refetchInterval: (q) => (isDeepList(q.state.data) ? false : 60_000),
     refetchOnWindowFocus: true,
   });
 }
@@ -119,13 +124,18 @@ function selectFlatPages(data: InfiniteData<EmailMessageSummary[], MailListCurso
 /** 60초 주기 재조회를 하는 최대 페이지 수 — 넘게 내린 목록은 주기 재조회를 멈춘다(재조회 한 번에 페이지 수만큼 요청이 나간다). */
 const POLL_MAX_PAGES = 3;
 
+/** 깊이 내린 목록인가 — 주기 재조회를 멈추고, 떠나면 재조회를 끊고 캐시를 자르는 기준. */
+function isDeepList(data: { pages: readonly unknown[] } | undefined): boolean {
+  return (data?.pages.length ?? 0) > POLL_MAX_PAGES;
+}
+
 /**
  * WP-3280 아무도 보지 않게 된 깊은 목록을 앞 {@link POLL_MAX_PAGES}페이지로 자른다 — 무한 쿼리는 다시 받을 때 캐시의 모든 페이지를
  * 차례로 받아, 1,000통 내린 목록으로 돌아오면 요청 20번이 나간다. 받은 시각·무효화 표시는 그대로 둔다(자른다고 새 목록이 되지 않는다).
  */
 export async function trimLeftMailList(qc: QueryClient, queryKey: readonly unknown[]): Promise<void> {
   const query = qc.getQueryCache().find<InfiniteData<EmailMessageSummary[], MailListCursor | null>>({ queryKey, exact: true });
-  const isLeftDeep = () => !!query && query.getObserversCount() === 0 && (query.state.data?.pages.length ?? 0) > POLL_MAX_PAGES;
+  const isLeftDeep = () => !!query && query.getObserversCount() === 0 && isDeepList(query.state.data);
   if (!query || !isLeftDeep()) return;
   const { isInvalidated } = query.state;
   // 진행 중이던 조회의 응답이 자른 목록을 다시 깊게 덮지 않게 먼저 멈춘다.

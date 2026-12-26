@@ -110,7 +110,7 @@ describe('useMailMessages 떠난 깊은 목록 자르기 (WP-3280)', () => {
     expect(pageCount(qc)).toBe(5)
   })
 
-  it('다시 받는 중에 떠나도 응답이 자른 목록을 덮지 않는다', async () => {
+  it('다시 받는 중에 떠나면 남은 페이지를 요청하지 않고, 응답이 자른 목록을 덮지 않는다', async () => {
     const { api, qc, result, rerender } = await setup(5)
     api.hold()
     act(() => { void result.current.refetch() })
@@ -118,9 +118,22 @@ describe('useMailMessages 떠난 깊은 목록 자르기 (WP-3280)', () => {
     rerender({ query: 'x' })
     await waitFor(() => expect(pageCount(qc)).toBe(3))
     api.release()
-    // 붙잡았던 응답과 그 뒤를 이을 요청이 돌 시간을 준다 — 조회 함수가 signal 을 쓰지 않아 남은 페이지 요청은 나가지만 결과는 버려진다.
+    // 붙잡았던 응답과 그 뒤를 이을 요청이 돌 시간을 준다.
     await settleAbsence(200)
+    expect(api.calls.n).toBe(1)
     expect(pageCount(qc)).toBe(3)
+  })
+
+  it('짧은 목록은 다시 받는 중에 떠나도 끝까지 받아 캐시에 둔다', async () => {
+    const { api, qc, result, rerender } = await setup(2)
+    api.hold()
+    act(() => { void result.current.refetch() })
+    await waitFor(() => expect(api.calls.n).toBe(1))
+    const before = qc.getQueryState(KEY)?.dataUpdateCount ?? 0
+    rerender({ query: 'x' })
+    api.release()
+    await waitFor(() => expect(qc.getQueryState(KEY)?.dataUpdateCount).toBe(before + 1))
+    expect(api.calls.n).toBe(2)
   })
 
   it('무효화된 목록은 자른 뒤에도 무효화 상태다', async () => {

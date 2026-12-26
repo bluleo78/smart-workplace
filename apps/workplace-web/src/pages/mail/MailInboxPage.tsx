@@ -3136,6 +3136,7 @@ function MailInbox({ announceFirst }: { announceFirst: boolean }) {
                     pinnedIds={[selectedId, closeFocus?.rowId, sheet.open ? sheet.target?.id : null, menuRowId, dragLeadId, ...expandedConv].filter(
                       (id): id is number => id != null,
                     )}
+                    expandedIds={expandedConv}
                     estimate={estimateRow}
                     renderRow={(m, position, setSize) => {
                       // WP-2982 대화 묶음 대표 행 — 보통 행과 같은 props 에 펼침·펼친 메일 열기를 더한다(props 객체로 묶으면 React Compiler 가 최적화를 건너뛰어 그대로 펼쳐 쓴다).

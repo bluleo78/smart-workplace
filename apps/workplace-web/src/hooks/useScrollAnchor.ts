@@ -6,7 +6,7 @@ import { useLayoutEffect, useRef } from 'react'
 import { anchorScrollTop, firstVisibleEntry, resolveAnchor, type ScrollAnchor } from '@/lib/rowWindow'
 
 /** 보정이 무시하는 오차(px) — 소수 픽셀 반올림 차이로 scroll 이 되먹임되지 않게 한다. */
-const SCROLL_EPSILON_PX = 1
+export const SCROLL_EPSILON_PX = 1
 
 /**
  * 스크롤 영역(scrollEl)에서 화면 맨 위 첫 항목의 키와 위치(화면 맨 위에서 떨어진 거리)를 scroll 마다 기록하고,

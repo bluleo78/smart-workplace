@@ -27,8 +27,8 @@ const row = (id: number): EmailMessageSummary =>
   })
 
 /** 계정·목록·상세를 모킹하고 받은편지함을 연다. 돌려준 rows 앞에 메일을 넣으면 다음 재조회부터 보인다. */
-async function open(page: Page) {
-  const rows = Array.from({ length: COUNT }, (_, i) => row(COUNT - i))
+async function open(page: Page, count = COUNT) {
+  const rows = Array.from({ length: count }, (_, i) => row(count - i))
   await mockApi(page, 'GET', '/api/v1/mail/accounts', [mailAccount()])
   await mockApi(page, 'GET', '/api/v1/mail/accounts/1/unread-counts', {
     classificationActive: true,
@@ -45,7 +45,7 @@ async function open(page: Page) {
     (route, req) => route.fulfill({ json: detail({ id: Number(new URL(req.url()).pathname.split('/').pop()) }) }),
   )
   await page.goto('/mail/1')
-  await expect(page.getByTestId(`mail-row-${COUNT}`)).toBeVisible()
+  await expect(page.getByTestId(`mail-row-${count}`)).toBeVisible()
   return { rows, scroller: page.getByTestId('mail-list-scroll') }
 }
 
@@ -146,6 +146,26 @@ test.describe('메일 목록 창 렌더링(WP-3280)', { tag: '@layout' }, () => 
     await expect(page.getByTestId('mail-row-55')).toHaveAttribute('aria-setsize', '150')
     await nextFrame(page)
     expect(Math.abs((await topOf(page, '55')) - before)).toBeLessThanOrEqual(2)
+  })
+
+  // 창이 켜지는 커밋에서는 창 렌더링의 앵커가 아직 없다. 위 테스트처럼 overflow-anchor 를 꺼 브라우저가 가리지 않게 한다.
+  test('내려 보는 중에 새 메일이 와 100통이 101통이 되어도 보던 행이 튀지 않는다', async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.clock.install({ time: new Date('2026-10-21T00:00:00Z') })
+    const { rows, scroller } = await open(page, 100)
+    await scroller.evaluate((el) => el.style.setProperty('overflow-anchor', 'none'))
+    await scrollBy(page, 3000)
+    const id = '60'
+    await expect(page.getByTestId(`mail-row-${id}`)).toBeInViewport()
+    await expect(page.getByTestId(`mail-row-${id}`)).not.toHaveAttribute('aria-setsize')
+    const before = await topOf(page, id)
+
+    // 새 메일 — 60초 폴링 재조회로 목록 맨 앞에 끼어든다.
+    rows.unshift(row(101))
+    await page.clock.fastForward(61_000)
+    await expect(page.getByTestId(`mail-row-${id}`)).toHaveAttribute('aria-setsize', '101')
+    await nextFrame(page)
+    expect(Math.abs((await topOf(page, id)) - before)).toBeLessThanOrEqual(2)
   })
 
   test('휴대폰에서 상세를 열었다 닫아도 보던 자리다', async ({ authenticatedPage: page }) => {

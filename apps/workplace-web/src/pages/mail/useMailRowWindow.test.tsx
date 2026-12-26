@@ -4,6 +4,8 @@ import { act, render } from '@testing-library/react'
 import { useCallback, useLayoutEffect, useMemo, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
+import { summary } from '../../../e2e/factories/mail.factory'
+import { MailRowList } from './MailRowList'
 import { useMailRowWindow } from './useMailRowWindow'
 
 const ESTIMATE = 81
@@ -64,11 +66,25 @@ type Result = ReturnType<typeof useMailRowWindow>
 type Probe = { result?: Result; firstRowCount?: number }
 
 /** 훅을 메일 목록처럼 잇는 작은 화면 — 스크롤 영역 > 목록 > 행(data-index)·spacer. */
-function Harness({ keys, pinnedKeys, probe, estimate = ESTIMATE }: { keys: readonly string[]; pinnedKeys: readonly string[]; probe: Probe; estimate?: number }) {
+function Harness({
+  keys,
+  pinnedKeys,
+  probe,
+  estimate = ESTIMATE,
+  heightKeys = keys,
+  resetKey = '',
+}: {
+  keys: readonly string[]
+  pinnedKeys: readonly string[]
+  probe: Probe
+  estimate?: number
+  heightKeys?: readonly string[]
+  resetKey?: string
+}) {
   const [scrollEl, setScrollEl] = useState<HTMLElement | null>(null)
   const [listEl, setListEl] = useState<HTMLElement | null>(null)
   const estimates = useMemo(() => new Array<number>(keys.length).fill(estimate), [keys, estimate])
-  const result = useMailRowWindow({ keys, estimates, scrollEl, listEl, pinnedKeys, resetKey: '' })
+  const result = useMailRowWindow({ keys, heightKeys, estimates, scrollEl, listEl, pinnedKeys, resetKey })
 
   /** 스크롤 영역에 clientHeight·scrollTop·scrollTo 를 붙인다. */
   const attach = useCallback((el: HTMLDivElement | null) => {
@@ -125,7 +141,11 @@ function setup(count: number, pinnedKeys: readonly string[] = []) {
   const setKeys = (next: readonly string[]) => view.rerender(<Harness keys={next} pinnedKeys={pinnedKeys} probe={probe} />)
   /** 어림 높이가 달라진 같은 목록(보기 전환)으로 다시 그린다. */
   const setEstimate = (estimate: number) => view.rerender(<Harness keys={keys} pinnedKeys={pinnedKeys} probe={probe} estimate={estimate} />)
-  return { probe, view, zone, rows, row, scrollTo, prepend, keys, setKeys, setEstimate }
+  /** 높이 키만 달라진 같은 목록(대화 펼침·접힘)으로 다시 그린다. */
+  const setHeightKeys = (heightKeys: readonly string[]) => view.rerender(<Harness keys={keys} heightKeys={heightKeys} pinnedKeys={pinnedKeys} probe={probe} />)
+  /** 다른 목록(메일함·검색)으로 바꿔 그린다. */
+  const switchList = (next: readonly string[]) => view.rerender(<Harness keys={next} pinnedKeys={pinnedKeys} probe={probe} resetKey="other" />)
+  return { probe, view, zone, rows, row, scrollTo, prepend, keys, setKeys, setEstimate, setHeightKeys, switchList }
 }
 
 describe('useMailRowWindow', () => {
@@ -283,6 +303,74 @@ describe('useMailRowWindow', () => {
     expect(offsets[100]).toBe((ESTIMATE + 2) * 100)
   })
 
+  /** 100행을 모두 어림보다 10px 높게 재어 둔 목록 — 창은 꺼져 있다. */
+  function setupOff() {
+    const h = setup(100)
+    for (const key of h.keys) layout.rowHeights.set(key, ESTIMATE + 10)
+    for (const el of h.rows()) resize(el)
+    return h
+  }
+
+  test('100행에서 새 행이 맨 앞에 와 창이 켜져도 보던 행이 제자리다', () => {
+    layout.head = 200
+    const { probe, zone, row, scrollTo, prepend } = setupOff()
+    scrollTo(200 + (ESTIMATE + 10) * 50 + 7)
+    prepend()
+    expect(probe.result?.segments).not.toBeNull()
+    // 새 행은 아직 재지 않아 어림 높이다.
+    expect(zone.scrollTop).toBe(200 + (ESTIMATE + 10) * 50 + 7 + ESTIMATE)
+    expect(row(51)!.dataset.key).toBe('50')
+  })
+
+  test('창이 켜지는 갱신에 화면 위쪽 행이 함께 커져도 보던 행이 제자리다', () => {
+    const { zone, row, scrollTo, prepend } = setupOff()
+    scrollTo((ESTIMATE + 10) * 50)
+    layout.rowHeights.set('48', ESTIMATE + 50)
+    prepend()
+    expect(zone.scrollTop).toBe((ESTIMATE + 10) * 50 + ESTIMATE + 40)
+    expect(row(51)!.dataset.key).toBe('50')
+  })
+
+  test('숨은 동안 새 행이 두 번에 나눠 와 창이 켜졌어도 다시 보일 때 보던 행에 맞춘다', () => {
+    const { zone, scrollTo, keys, setKeys } = setupOff()
+    // 99행을 보다가 숨고, 한 행이 와 100행(꺼짐), 또 한 행이 와 101행(켜짐)이 된다.
+    const shown = keys.slice(0, 99)
+    setKeys(shown)
+    scrollTo((ESTIMATE + 10) * 50)
+    layout.viewport = 0
+    setKeys(['new-a', ...shown])
+    setKeys(['new-b', 'new-a', ...shown])
+    layout.viewport = VIEWPORT_H
+    resize(zone)
+    expect(zone.scrollTop).toBe((ESTIMATE + 10) * 50 + ESTIMATE * 2)
+  })
+
+  test('창이 켜질 때 맨 위에 있었거나 다른 목록이면 스크롤을 옮기지 않는다', () => {
+    const top = setupOff()
+    top.prepend()
+    expect(top.zone.scrollTop).toBe(0)
+    top.view.unmount()
+
+    const other = setupOff()
+    other.scrollTo((ESTIMATE + 10) * 50)
+    other.switchList(['new', ...other.keys])
+    expect(other.zone.scrollTop).toBe((ESTIMATE + 10) * 50)
+  })
+
+  test('높이 키가 다르면(대화 펼침) 잰 높이를 나눠 쓰지 않고, 되돌아오면 전에 잰 높이를 쓴다', () => {
+    layout.rowHeights.set('0', 101)
+    const { probe, row, scrollTo, keys, setHeightKeys } = setup(1000)
+    setHeightKeys(['0:expanded', ...keys.slice(1)])
+    layout.rowHeights.set('0', 501)
+    resize(row(0)!)
+    expect(probe.result!.offsets[1]).toBe(501)
+    // 화면 밖이라 다시 재지 못해도 접힌 높이로 돌아온다.
+    scrollTo(ESTIMATE * 500)
+    expect(row(0)).toBeNull()
+    setHeightKeys(keys)
+    expect(probe.result!.offsets[1]).toBe(101)
+  })
+
   test('숨은 동안 맨 위에 보이던 행이 사라지고 새 행이 오면, 그 아래 살아남은 행이 보던 자리다', () => {
     const { zone, row, scrollTo, keys, setKeys } = setup(1000)
     scrollTo(ESTIMATE * 500)
@@ -294,5 +382,34 @@ describe('useMailRowWindow', () => {
     // '501' 은 화면 맨 위에서 한 행 아래였다 — 새 목록의 502번째가 같은 자리에 온다.
     expect(row(502)!.dataset.key).toBe('501')
     expect(zone.scrollTop).toBe(ESTIMATE * 501)
+  })
+})
+
+describe('MailRowList', () => {
+  test('펼친 채 떠난 대화가 접혀 돌아오면 화면 밖에서도 접힌 높이로 자리를 둔다', () => {
+    const conversation = summary({ id: 140, conversation: { messageCount: 2, unread: false, folderMessageIds: [140, 1140], participants: [], folderMessageTruncated: false } })
+    const others = Array.from({ length: 149 }, (_, i) => summary({ id: i < 139 ? i + 1 : i + 2 }))
+    const messages = [...others.slice(0, 139), conversation, ...others.slice(139)]
+    layout.rowHeights.set('140', 500)
+    const list = (rows: typeof messages, expanded: readonly number[]) => (
+      <MailRowList
+        messages={rows}
+        scrollEl={null}
+        resetKey=""
+        pinnedIds={expanded}
+        expandedIds={new Set(expanded)}
+        estimate={() => ESTIMATE}
+        renderRow={(m, position) => <div data-index={position} data-key={m.id} />}
+      />
+    )
+    const view = render(list(messages, [140]))
+    /** 그린 행 수 × 어림 높이 + 빈 자리 = 목록 전체 높이(그린 대화는 펼친 높이). */
+    const spacers = () => view.getAllByTestId('mail-list-spacer').reduce((sum, el) => sum + parseFloat(el.style.height), 0)
+    const drawn = () => view.container.querySelectorAll('[data-index]').length
+    expect(spacers()).toBe((150 - drawn()) * ESTIMATE)
+    view.rerender(list(others, []))
+    view.rerender(list(messages, []))
+    expect(view.container.querySelector('[data-key="140"]')).toBeNull()
+    expect(spacers()).toBe((150 - drawn()) * ESTIMATE)
   })
 })

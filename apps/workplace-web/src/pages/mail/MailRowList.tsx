@@ -2,6 +2,7 @@
 // 행 JSX 는 페이지가 renderRow 로 준다(행에 붙는 동작은 페이지의 것).
 import { Fragment, type ReactNode, useMemo, useState } from 'react'
 
+import { isConversationRow } from '@/lib/mailConversation'
 import type { EmailMessageSummary } from '@/types/mailMessage'
 
 import { useMailRowWindow } from './useMailRowWindow'
@@ -15,6 +16,8 @@ type Props = {
   resetKey: string
   /** 범위 밖이어도 그릴 메일 id. */
   pinnedIds: readonly number[]
+  /** 펼친 대화의 대표 메일 id — 펼친 높이와 접힌 높이를 따로 기억한다. 바뀔 때만 새 집합을 준다. */
+  expandedIds: ReadonlySet<number>
   /** 아직 재지 않은 행의 어림 높이 — 렌더마다 새로 만들지 않는 함수를 준다. */
   estimate: (m: EmailMessageSummary) => number
   /** 행 하나 — position(0부터)·setSize 는 창 렌더링이 켜졌을 때만 온다. 반환 요소에 key 는 필요 없다. */
@@ -22,15 +25,21 @@ type Props = {
 }
 
 /** 메일 행 목록을 그린다 — 100통 이하면 전부, 넘으면 보이는 행만. */
-export function MailRowList({ messages, scrollEl, resetKey, pinnedIds, estimate, renderRow }: Props) {
+export function MailRowList({ messages, scrollEl, resetKey, pinnedIds, expandedIds, estimate, renderRow }: Props) {
   const [listEl, setListEl] = useState<HTMLDivElement | null>(null)
   // 키·어림 높이·고정 키는 메모한다 — 렌더마다 새 배열이면 스크롤 구독이 다시 걸리거나(키·높이) 그릴 행을 다시 계산한다(고정 키).
   const keys = useMemo(() => messages.map((m) => String(m.id)), [messages])
+  // 펼친 채 다른 보기로 갔다 오면 접혀 있다 — 펼친 때 잰 높이를 접힌 행에 쓰면 그만큼 빈 자리가 남는다.
+  const heightKeys = useMemo(
+    () => messages.map((m) => (isConversationRow(m) && expandedIds.has(m.id) ? `${m.id}:expanded` : String(m.id))),
+    [messages, expandedIds],
+  )
   const estimates = useMemo(() => messages.map(estimate), [messages, estimate])
   const pinned = pinnedIds.join(',')
   const pinnedKeys = useMemo(() => (pinned === '' ? [] : pinned.split(',')), [pinned])
   const { segments, offsets, onFocusCapture, onBlurCapture } = useMailRowWindow({
     keys,
+    heightKeys,
     estimates,
     scrollEl,
     listEl,
