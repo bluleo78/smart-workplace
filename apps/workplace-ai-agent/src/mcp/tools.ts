@@ -43,7 +43,7 @@ import { hasOccurrence, isReadableOccurrence, takePermit, type RecurringPermit }
 import { findThreadAttachmentMeta } from '../agent/attachment-source.js';
 import { fileKind } from '../agent/attachment-presenter.js';
 import { oneLine } from '../agent/memory-block.js';
-import { stripHiddenChars } from '../agent/text-format.js';
+import { formatEventRange, stripHiddenChars } from '../agent/text-format.js';
 import { buildReadChatAttachmentTool } from './home-attachment-tool.js';
 import { buildConversationSearchTool } from './conversation-search-tool.js';
 import { buildMemorySearchTool, buildMemoryTools } from './memory-tools.js';
@@ -1164,6 +1164,28 @@ export function buildTools(
     return `채널: ${name ?? '이름 없음'}(${visibility === 'PUBLIC' ? '공개' : '비공개'}, #${channelId})`;
   };
 
+  /**
+   * WP-3627: 확인 카드의 일정 줄 — 실행기에 넘기는 eventId 로 서버에서 읽은 제목·시각. 읽지 못하면 projectLine 과 같다.
+   * 제목은 남이 쓴 글이라 시각을 흉내 낼 수 있어, 제목과 시각을 다른 줄로 둔다.
+   */
+  const eventLines = async (eventId: number): Promise<string[]> => {
+    const { title, startsAt, endsAt, allDay, recurrenceRule } = (await sc.getEvent(eventId)) as {
+      title?: unknown;
+      startsAt?: unknown;
+      endsAt?: unknown;
+      allDay?: unknown;
+      recurrenceRule?: unknown;
+    };
+    // writeProposal 과 같은 다듬기 뒤 남는 글자가 없으면(보이지 않는 문자뿐 등) 카드에서 빈 줄이 되므로 제목이 없는 것으로 본다.
+    const shownTitle = typeof title === 'string' ? oneLine(stripHiddenChars(title)) : '';
+    const lines = [`일정: ${shownTitle || `제목 없음(#${eventId})`}`];
+    if (typeof startsAt === 'string' && typeof endsAt === 'string') {
+      const repeat = recurrenceRule ? ' (반복이 시작된 시각 — 모든 회차에 적용됩니다)' : '';
+      lines.push(`시각: ${formatEventRange(startsAt, endsAt, allDay === true)}${repeat}`);
+    }
+    return lines;
+  };
+
   // #333 M3: 외부 연락처 삭제는 제안(생성·수정은 공유 도구 create_external_contact·update_external_contact 로 직접 실행) — assistant 프로파일 전용.
   const proposeDeleteContactTool: McpTool = {
     name: 'propose_delete_contact',
@@ -1262,7 +1284,8 @@ export function buildTools(
     inputSchema: proposeDeleteProjectInput,
     async handler(args) {
       const { summary, projectKey } = proposeDeleteProjectInput.parse(args);
-      return await writeProposal('project.delete_project', summary, { key: projectKey });
+      // WP-3627: 어느 프로젝트를 지우는지 AI 문구와 다른 줄로 보인다(실행기에 넘기는 키로 서버에서 읽는다).
+      return await writeProposal('project.delete_project', summary, { key: projectKey }, [await projectLine(projectKey)]);
     },
   };
   const proposeAddProjectMemberTool: McpTool = {
@@ -1306,6 +1329,7 @@ export function buildTools(
       if ('error' in resolved) return resolved.error;
       if (!resolved.ids) return NO_ATTENDEE_TO_ADD;
       return await writeProposal('calendar.add_attendees', summary, { id: eventId, userIds: resolved.ids }, [
+        ...(await eventLines(eventId)),
         `초대: ${resolved.names.join(', ')}`,
       ]);
     },
@@ -1323,6 +1347,7 @@ export function buildTools(
       const r = await resolveAttendeeToRemove(sc, username, agentId);
       if ('error' in r) return r.error;
       return await writeProposal('calendar.remove_attendee', summary, { id: eventId, userId: r.member.userId }, [
+        ...(await eventLines(eventId)),
         `제거: ${r.member.name}(${username})`,
       ]);
     },
@@ -1357,12 +1382,12 @@ export function buildTools(
       const { projectKey, username, summary } = proposeRemoveProjectMemberInput.parse(args);
       const { member, error } = await requireMemberFor(username);
       if (error) return error;
-      return await writeProposal(
-        'project.remove_member',
-        summary,
-        { key: projectKey, userId: member!.userId },
-        [`(${member!.name}(${username}) 이 담당한 이 프로젝트 이슈의 담당자 지정도 해제됩니다)`],
-      );
+      // WP-3627: 프로젝트·대상은 AI 문구와 다른 줄로 보인다 — 대상 이름은 대상 줄에 있으므로 담당 해제 안내는 「이 사람」으로 가리킨다.
+      return await writeProposal('project.remove_member', summary, { key: projectKey, userId: member!.userId }, [
+        await projectLine(projectKey),
+        targetLine(member!),
+        '(이 사람이 담당한 이 프로젝트 이슈의 담당자 지정도 해제됩니다)',
+      ]);
     },
   };
 

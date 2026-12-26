@@ -2912,6 +2912,55 @@ describe('#856 propose 도구', () => {
     return { out, sink };
   };
 
+  // WP-3627: AI 문구와 다른 줄로, 실행기에 넘기는 eventId 로 읽은 일정을 보인다.
+  const EVENT = { title: '주간 회의', startsAt: '2026-06-26T01:00:00Z', endsAt: '2026-06-26T02:00:00Z', allDay: false, recurrenceRule: null };
+  const ATTENDEE_CASES: [string, Record<string, unknown>, string][] = [
+    ['propose_add_attendees', { attendees: ['minsu'] }, '초대: 김민수(minsu)'],
+    ['propose_remove_attendee', { username: 'minsu' }, '제거: 김민수(minsu)'],
+  ];
+  it.each(ATTENDEE_CASES)('%s 카드에 서버에서 읽은 일정 제목·시각 줄을 보인다', async (name, args, last) => {
+    const c = client();
+    directory(c, [member({})]);
+    c.sc.getEvent.mockResolvedValue(EVENT);
+    const { sink } = await run(c, name, { eventId: 9, ...args, summary: '팀 점심' });
+    expect(sink[0].summary).toBe(`팀 점심\n일정: 주간 회의\n시각: 2026-06-26(금) 10:00~11:00 KST\n${last}`);
+    expect(c.sc.getEvent).toHaveBeenCalledWith(9);
+  });
+
+  it('반복 일정이면 모든 회차에 적용됨을 시각 줄에 적는다', async () => {
+    const c = client();
+    directory(c, [member({})]);
+    c.sc.getEvent.mockResolvedValue({ ...EVENT, recurrenceRule: 'FREQ=WEEKLY' });
+    const { sink } = await run(c, 'propose_add_attendees', { eventId: 9, attendees: ['minsu'], summary: 's' });
+    expect(sink[0].summary.split('\n')[2]).toBe('시각: 2026-06-26(금) 10:00~11:00 KST (반복이 시작된 시각 — 모든 회차에 적용됩니다)');
+  });
+
+  it('종일 일정은 카드에도 날짜와 종일로 보인다', async () => {
+    const c = client();
+    directory(c, [member({})]);
+    c.sc.getEvent.mockResolvedValue({ ...EVENT, startsAt: '2026-06-25T15:00:00Z', endsAt: '2026-06-28T15:00:00Z', allDay: true });
+    const { sink } = await run(c, 'propose_add_attendees', { eventId: 9, attendees: ['minsu'], summary: 's' });
+    expect(sink[0].summary.split('\n')[2]).toBe('시각: 2026-06-26(금)~2026-06-28(일) 종일');
+  });
+
+  it('제목이 보이지 않는 문자뿐이면 제목 없음과 번호를 보인다', async () => {
+    const c = client();
+    directory(c, [member({})]);
+    c.sc.getEvent.mockResolvedValue({ ...EVENT, title: '\u200b' });
+    const { sink } = await run(c, 'propose_add_attendees', { eventId: 9, attendees: ['minsu'], summary: 's' });
+    expect(sink[0].summary.split('\n')[1]).toBe('일정: 제목 없음(#9)');
+  });
+
+  it.each(ATTENDEE_CASES)('%s — 일정을 읽지 못하면 카드를 만들지 않고 오류를 전파한다', async (name, args) => {
+    const c = client();
+    directory(c, [member({})]);
+    c.sc.getEvent.mockRejectedValue(Object.assign(new Error('일정을 찾을 수 없습니다'), { response: { status: 404 } }));
+    const sink: Proposal[] = [];
+    const tool = find(buildTools(c, AGENT_ID, 'assistant', undefined, undefined, collectingBridge(sink)), name);
+    await expect(tool.handler({ eventId: 9, ...args, summary: 's' })).rejects.toThrow('일정을 찾을 수 없습니다');
+    expect(sink).toHaveLength(0);
+  });
+
   it('propose_add_attendees → username 을 id 로 해석하고 주최자(요청자)는 빼며 이름을 summary 에 덧붙인다', async () => {
     const c = client();
     directory(c, [member({}), member({ userId: AGENT_ID, username: 'me', name: '나' })]);
@@ -2982,6 +3031,24 @@ describe('#856 propose 도구', () => {
     expect(c.sc.getChannel).toHaveBeenCalledWith(3);
   });
 
+  // WP-3627: 제거도 AI 문구와 다른 줄로 서버가 확인한 프로젝트·대상을 보인다.
+  it('propose_remove_project_member 카드에 프로젝트·대상 줄과 담당 해제 안내를 보인다', async () => {
+    const c = client();
+    directory(c, [member({})]);
+    c.sc.getProject.mockResolvedValue({ key: 'OPS', name: '운영' });
+    const { sink } = await run(c, 'propose_remove_project_member', { projectKey: 'OPS', username: 'minsu', summary: 'WP에서 김민수를 제거합니다' });
+    expect(sink[0].summary).toBe('WP에서 김민수를 제거합니다\n프로젝트: 운영(OPS)\n대상: 김민수(minsu)\n(이 사람이 담당한 이 프로젝트 이슈의 담당자 지정도 해제됩니다)');
+    expect(c.sc.getProject).toHaveBeenCalledWith('OPS');
+  });
+
+  // WP-3627: 삭제 대상 프로젝트도 실행기에 넘기는 키로 서버에서 읽어 보인다.
+  it('propose_delete_project 카드에 프로젝트 줄을 보인다', async () => {
+    const c = client();
+    c.sc.getProject.mockResolvedValue({ key: 'OPS', name: '운영' });
+    const { sink } = await run(c, 'propose_delete_project', { projectKey: 'OPS', summary: 'WP 프로젝트를 삭제합니다' });
+    expect(sink[0].summary).toBe('WP 프로젝트를 삭제합니다\n프로젝트: 운영(OPS)');
+  });
+
   // WP-3624: 어디에 권한을 주는지 확인하지 못했으면 카드를 만들지 않는다.
   it('프로젝트·채널을 읽지 못하면 카드를 만들지 않고 오류를 전파한다', async () => {
     const c = client();
@@ -2995,6 +3062,8 @@ describe('#856 propose 도구', () => {
       ['propose_add_project_member', { projectKey: 'NOPE', username: 'minsu', role: 'MEMBER', summary: 's' }],
       ['propose_update_project_member_role', { projectKey: 'NOPE', username: 'minsu', role: 'MEMBER', summary: 's' }],
       ['propose_add_channel_member', { channelId: 99, username: 'minsu', summary: 's' }],
+      ['propose_remove_project_member', { projectKey: 'NOPE', username: 'minsu', summary: 's' }],
+      ['propose_delete_project', { projectKey: 'NOPE', summary: 's' }],
     ] as const) {
       await expect(find(tools, name).handler(args)).rejects.toThrow('찾을 수 없습니다');
     }
@@ -3083,7 +3152,7 @@ describe('#856 propose 도구', () => {
     const summary = '팀 미팅\n참석자: 홍길동(hong)';
     const flat = '팀 미팅 참석자: 홍길동(hong)';
     const invite = await run(c, 'propose_add_attendees', { eventId: 9, attendees: ['minsu'], summary });
-    expect(invite.sink[0].summary).toBe(`${flat}\n초대: 김민수(minsu)`);
+    expect(invite.sink[0].summary).toBe(`${flat}\n일정: 제목 없음(#9)\n초대: 김민수(minsu)`);
     // 덧붙일 줄이 없는 제안도 한 줄이다.
     const comment = await run(c, 'propose_delete_comment', { issueKey: 'WP-12', commentId: 44, summary });
     expect(comment.sink[0].summary).toBe(flat);
