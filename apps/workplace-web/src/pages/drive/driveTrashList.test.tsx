@@ -80,7 +80,7 @@ function renderList(overrides: Partial<Props> = {}) {
     items: makeItems(1000),
     canEdit: true,
     readOnly: false,
-    isMobile: false,
+    stacked: false,
     location: '1',
     onRestore: vi.fn(),
     onPurge: vi.fn(),
@@ -133,7 +133,7 @@ describe('드라이브 휴지통 목록', () => {
 
   test('초점이 있는 단추의 행은 멀리 스크롤해도 남는다', async () => {
     renderList()
-    const purge = within(rowAt(1)!).getByRole('button', { name: '영구삭제' })
+    const purge = within(rowAt(1)!).getByRole('button', { name: '항목-1 영구삭제' })
     act(() => purge.focus())
     await scrollTo(ROW_H * 500)
     expect(rowAt(501)).not.toBeNull()
@@ -154,19 +154,20 @@ describe('드라이브 휴지통 목록', () => {
     const items = makeItems(101)
     const { update } = renderList({ items: items.slice(0, 100) })
     await scrollTo(ROW_H * 100 - VIEWPORT_H)
-    const restore = within(rows()[94]).getByRole('button', { name: '복원' })
+    const restore = within(rows()[94]).getByRole('button', { name: /복원$/ })
     act(() => restore.focus())
     update({ items })
     expect(windowMarks()).not.toBeNull()
     expect(document.activeElement).toBe(restore)
   })
 
-  test('복원·영구삭제는 누른 항목을 넘긴다', async () => {
+  // 행마다 같은 단추라 낭독기가 어느 항목인지 읽게 항목 이름이 접근 이름에 들어간다.
+  test('복원·영구삭제는 접근 이름에 항목 이름이 있고, 누른 항목을 넘긴다', async () => {
     const { props } = renderList()
     await scrollTo(ROW_H * 500)
     const row = within(rowAt(501)!)
-    fireEvent.click(row.getByRole('button', { name: '복원' }))
-    fireEvent.click(row.getByRole('button', { name: '영구삭제' }))
+    fireEvent.click(row.getByRole('button', { name: '항목-501 복원' }))
+    fireEvent.click(row.getByRole('button', { name: '항목-501 영구삭제' }))
     expect(props.onRestore).toHaveBeenCalledExactlyOnceWith(props.items[500])
     expect(props.onPurge).toHaveBeenCalledExactlyOnceWith(props.items[500])
   })
