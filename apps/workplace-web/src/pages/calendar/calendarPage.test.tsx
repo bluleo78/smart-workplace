@@ -22,7 +22,7 @@ import { stubHeaderResize } from '@/test/kits/calendar/headerResize'
 import { controllableEvents, resourceChangedFrame } from '@/test/kits/projects/issueDetailEvents'
 
 import { calendar, calendarEvent, recurringCalendarEvent } from '../../../e2e/factories/calendar.factory'
-import { createIssue } from '../../../e2e/factories/issue.factory'
+import { createIssue, createIssueSearchResponse } from '../../../e2e/factories/issue.factory'
 
 fixClock()
 
@@ -859,5 +859,102 @@ describe('작업주 보기 (WP-1815)', () => {
         count: 1,
       }),
     )
+  })
+})
+
+describe('목록 보기는 머리에 쓴 달 (WP-3699)', () => {
+  // 지금 = 2026-06-10. 일정 목은 범위를 거르지 않고 모두 돌려주므로 화면의 거르기까지 함께 본다.
+  const events = [
+    calendarEvent({ id: 1, title: '6월 첫날', startsAt: '2026-06-01T00:00:00Z', endsAt: '2026-06-01T01:00:00Z' }),
+    calendarEvent({ id: 2, title: '6월 말', startsAt: '2026-06-28T01:00:00Z', endsAt: '2026-06-28T02:00:00Z' }),
+    calendarEvent({ id: 3, title: '7월 첫날', startsAt: '2026-07-01T01:00:00Z', endsAt: '2026-07-01T02:00:00Z' }),
+    calendarEvent({ id: 4, title: '5월 말 종일', allDay: true, startsAt: '2026-05-31T00:00:00Z', endsAt: '2026-06-01T00:00:00Z' }),
+  ]
+  const issues = [
+    dueIssue('2026-06-30'),
+    createIssue({ id: 8, projectKey: 'WP', number: 43, title: '7월 마감', status: 'TODO', dueDate: '2026-07-01' }),
+  ]
+  const openAgenda = async (user: Awaited<ReturnType<typeof renderCalendar>>['user']) => {
+    await user.click(screen.getByTestId('calendar-view-agenda-btn'))
+    return screen.findByTestId('calendar-view-agenda')
+  }
+  const rowIds = (agenda: HTMLElement) =>
+    within(agenda)
+      .queryAllByTestId(/^calendar-(event|issue-due)-\d+$/)
+      .map((el) => el.dataset.testid)
+
+  test('그 달 1일~말일의 일정과 마감만 보이고 ‹ › 는 한 달씩 옮긴다', async () => {
+    const ranges: string[] = []
+    const { user } = await renderCalendar(
+      { events, issues },
+      {
+        handlers: [
+          // 마감 조회는 서버처럼 dueFrom~dueTo 를 양끝 포함으로 거른다 — 다음 달 1일 마감이 딸려 오는 것까지 같게 한다.
+          http.get('/api/v1/me/issues', ({ request }) => {
+            const q = new URL(request.url).searchParams
+            const inRange = issues.filter((i) => i.dueDate! >= q.get('dueFrom')! && i.dueDate! <= q.get('dueTo')!)
+            return HttpResponse.json(createIssueSearchResponse(inRange))
+          }),
+          // 보낸 조회 범위를 모으고 응답은 아래 기본 목에 맡긴다.
+          http.get('/api/v1/calendar/events', ({ request }) => {
+            const q = new URL(request.url).searchParams
+            ranges.push(`${q.get('from')}~${q.get('to')}`)
+          }),
+        ],
+      },
+    )
+    const agenda = await openAgenda(user)
+    expect(screen.getByTestId('calendar-title')).toHaveTextContent('2026년 6월')
+    await waitFor(() =>
+      expect(rowIds(agenda)).toEqual(['calendar-event-1', 'calendar-event-2', 'calendar-issue-due-7']),
+    )
+    // 6월 1일 00:00 ~ 7월 1일 00:00 (KST)
+    expect(ranges).toContain('2026-05-31T15:00:00.000Z~2026-06-30T15:00:00.000Z')
+    expect(screen.getByTestId('calendar-prev')).toHaveAccessibleName('이전 달')
+    expect(screen.getByTestId('calendar-next')).toHaveAccessibleName('다음 달')
+
+    await user.click(screen.getByTestId('calendar-next'))
+    expect(screen.getByTestId('calendar-title')).toHaveTextContent('2026년 7월')
+    await waitFor(() =>
+      expect(rowIds(screen.getByTestId('calendar-view-agenda'))).toEqual(['calendar-issue-due-8', 'calendar-event-3']),
+    )
+  })
+
+  test('31일에서 › 를 눌러도 짧은 달을 건너뛰지 않는다', async () => {
+    vi.setSystemTime(new Date('2027-01-31T03:00:00Z'))
+    const { user } = await renderCalendar()
+    await openAgenda(user)
+    for (const month of ['2027년 2월', '2027년 3월']) {
+      await user.click(screen.getByTestId('calendar-next'))
+      expect(screen.getByTestId('calendar-title')).toHaveTextContent(month)
+    }
+  })
+
+  // 목록은 기준일 행부터 보이므로 기준일이 달 중간이면 앞선 일정이 가려진다 — 이번 달은 오늘, 다른 달은 1일로 둔다.
+  test('월 보기에서 넘어오면 기준일이 이번 달은 오늘, 다른 달은 1일이다', async () => {
+    const { user } = await renderCalendar()
+    const dayHeading = async () => {
+      await user.click(screen.getByTestId('calendar-view-day-btn'))
+      return screen.findByTestId('calendar-view-day')
+    }
+    await openAgenda(user)
+    expect(await dayHeading()).toHaveTextContent('6.10')
+    await user.click(screen.getByTestId('calendar-view-month-btn'))
+    await user.click(screen.getByTestId('calendar-next'))
+    await openAgenda(user)
+    expect(await dayHeading()).toHaveTextContent('7.1 ')
+  })
+
+  test('이웃 달 일정만 있으면 빈 상태를 보인다', async () => {
+    const { user } = await renderCalendar({ events: [events[2], events[3]] })
+    const agenda = await openAgenda(user)
+    expect(await within(agenda).findByTestId('calendar-agenda-empty')).toBeInTheDocument()
+  })
+
+  test('AI 화면 참고의 일정 수는 화면의 일정 행 수와 같다', async () => {
+    const { user } = await renderCalendar({ events }, {}, withScreenContextProbe(<CalendarPage />))
+    const agenda = await openAgenda(user)
+    await waitFor(() => expect(rowIds(agenda)).toEqual(['calendar-event-1', 'calendar-event-2']))
+    await waitFor(() => expect(currentScreenContext()?.scope).toMatchObject({ label: '목록 보기', count: 2 }))
   })
 })

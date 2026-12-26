@@ -194,6 +194,19 @@ export function agendaProgress(
   return { loadedChunks, eventCount, trailingEmpty }
 }
 
+/**
+ * 데스크톱 목록에서 맨 위에 보일 행의 순번(WP-3699) — 달 전체가 한 목록이라 기준일(「오늘」·작은 달력에서 고른 날) 자리로 내려야 옮긴 것이 보인다.
+ * 1일이면 맨 앞(전달에서 이어지는 일정까지 보이게), 그 밖엔 기준일 이후 첫 행, 그런 행이 없으면 마지막 행. 행이 없으면 -1.
+ * times 는 행마다의 시작 시각(ms, 오름차순).
+ */
+export function agendaStartIndex(times: number[], anchor: Date): number {
+  if (times.length === 0) return -1
+  if (anchor.getDate() === 1) return 0
+  const from = startOfDay(anchor).getTime()
+  const index = times.findIndex((t) => t >= from)
+  return index === -1 ? times.length - 1 : index
+}
+
 // 날짜 머리글 — 오늘이면 "오늘 · 10월 13일 (화)", 아니면 "10월 14일 (수)".
 export function agendaTitle(day: Date, today: Date): string {
   const label = format(day, 'M월 d일 (EEE)', { locale: ko })

@@ -9,6 +9,7 @@ import {
   allDayLocalDate,
   CALENDAR_VIEWS,
   type CalendarLayers,
+  calendarStepUnit,
   dayKey,
   dragSlotRange,
   EDIT_HINT_ATTENDEES_TO_OUTLOOK,
@@ -180,6 +181,36 @@ describe('visibleRange', () => {
   it('month 뷰는 from<to ISO 범위', () => {
     const { from, to } = visibleRange('month', new Date('2026-06-15T00:00:00'))
     expect(new Date(from).getTime()).toBeLessThan(new Date(to).getTime())
+  })
+})
+
+// 목록 보기는 머리에 쓴 달(WP-3699) — 1일 00:00 ~ 다음 달 1일 00:00.
+describe('visibleRange agenda (WP-3699)', () => {
+  const january = {
+    from: new Date('2027-01-01T00:00:00').toISOString(),
+    to: new Date('2027-02-01T00:00:00').toISOString(),
+  }
+
+  it.each(['2027-01-01T00:00:00', '2027-01-26T10:00:00', '2027-01-31T23:00:00'])('기준일 %s 는 그 달 전체', (d) => {
+    expect(visibleRange('agenda', new Date(d))).toEqual(january)
+  })
+
+  it('잇단 달의 범위는 맞닿는다', () => {
+    expect(visibleRange('agenda', new Date('2027-01-31T00:00:00')).to).toBe(
+      visibleRange('agenda', new Date('2027-02-28T00:00:00')).from,
+    )
+  })
+})
+
+describe('calendarStepUnit (WP-3699)', () => {
+  it.each([
+    ['month', 'month'],
+    ['agenda', 'month'],
+    ['week', 'week'],
+    ['workweek', 'week'],
+    ['day', 'day'],
+  ] as const)('%s 보기의 이동 단위는 %s', (view, unit) => {
+    expect(calendarStepUnit(view)).toBe(unit)
   })
 })
 

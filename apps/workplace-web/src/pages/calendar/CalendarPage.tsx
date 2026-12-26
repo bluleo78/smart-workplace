@@ -74,6 +74,7 @@ import { busyDestructiveProps } from '@/lib/busyControl'
 import {
   CALENDAR_VIEWS,
   type CalendarLayers,
+  calendarStepUnit,
   eventsOnDay,
   isEventVisible,
   loadLayers,
@@ -86,9 +87,11 @@ import {
   workWeekDays,
   workWeekNewStart,
 } from '@/lib/calendar'
+import { duesWithinLoaded } from '@/lib/calendarAgenda'
 import { CONFIRM_DELETE_DIALOG_TESTID, keepPendingWhileFocused } from '@/lib/calendarFocusRestore'
 import { canMoveEvent, type MovedRange, moveRequestBody } from '@/lib/calendarMove'
 import { isOtherOccurrence } from '@/lib/calendarOccurrence'
+import { eventsInRange } from '@/lib/calendarRange'
 import { RECURRING_TAGS_NOTE } from '@/lib/calendarTag'
 import { isEventConflict } from '@/lib/eventConflict'
 import { hasAnyOpenMark, parseId, readOpenMark } from '@/lib/historyParam'
@@ -666,7 +669,7 @@ export function CalendarPage() {
 
   // anchor·view 변경 시에만 from/to 재계산
   const { from, to } = useMemo(() => visibleRange(view, anchor), [view, anchor])
-  // 모바일 목록은 청크 조회(useAgendaChunks)가 따로 하므로 본문 범위 조회를 끈다(일요일 시작 30일 범위를 헛되이 받지 않게).
+  // 모바일 목록은 청크 조회(useAgendaChunks)가 따로 하므로 본문 범위 조회를 끈다(달 범위를 헛되이 받지 않게).
   const eventsQuery = useCalendarEvents(from, to, { enabled: !mobileAgenda })
   const { data: events = [] } = eventsQuery
   // 내게 할당된 이슈 마감일을 같은 가시 범위로 조회해 읽기전용 오버레이.
@@ -674,7 +677,7 @@ export function CalendarPage() {
   const { data: issueDues = [] } = issueDuesQuery
   // 쉬는 날 색·공휴일 이름(WP-3033) — 보이는 범위의 공휴일. 조회 범위의 to 는 배타 끝(다음 날 00:00)이라
   // 서버의 포함 범위(yyyy-MM-dd)로 보낼 땐 하루를 빼 마지막 보이는 날로 맞춘다(holidayEndDateKey).
-  // 모바일 목록은 본문 범위(주 시작 +30일)가 아니라 청크로 이어 불러오는 범위를 쓴다 — 시작일(anchor)부터 최대 청크(12개 = 360일,
+  // 모바일 목록은 본문 범위(달)가 아니라 청크로 이어 불러오는 범위를 쓴다 — 시작일(anchor)부터 최대 청크(12개 = 360일,
   // 서버 1년 제한 안)까지 한 번에 받아 키를 고정한다. 청크마다 범위를 늘리면 키가 바뀌어 이미 칠한 공휴일이 한 틱 비는 깜박임이 생긴다.
   // 공휴일 범위 — 첫 진입 미리 요청과 같은 함수로 정한다. 보기·기준일·폭이 같으면 다시 계산하지 않는다
   const holidayRange = useMemo(() => calendarQueryRanges(view, anchor, isMobile).holidays, [view, anchor, isMobile])
@@ -698,6 +701,18 @@ export function CalendarPage() {
   )
 
   const visibleEvents = useMemo(() => events.filter(filterByCalendar), [events, filterByCalendar])
+
+  // 데스크톱 목록은 머리에 쓴 달만 보인다(WP-3699) — 조회에 딸려 온 이웃 달 일정·마감(dueTo 는 포함 범위)을 날짜로 거른다.
+  // 화면과 AI 일정 수가 같은 배열을 쓰고, 다른 보기는 받은 배열을 그대로 넘긴다(참조 유지).
+  const desktopAgenda = view === 'agenda' && !isMobile
+  const shownEvents = useMemo(
+    () => (desktopAgenda ? eventsInRange(visibleEvents, from, to) : visibleEvents),
+    [desktopAgenda, visibleEvents, from, to],
+  )
+  const shownDues = useMemo(
+    () => (desktopAgenda ? duesWithinLoaded(issueDues, to) : issueDues),
+    [desktopAgenda, issueDues, to],
+  )
 
   // 모바일 일정 목록 — anchor(기본 오늘)부터 30일 청크를 이어 조회. 목록 보기가 아니면 조회하지 않는다.
   const agenda = useAgendaChunks(anchor, {
@@ -743,16 +758,16 @@ export function CalendarPage() {
   // 모바일 목록 보기는 실제로 불러온 범위(첫 청크 시작 ~ 마지막 청크 끝)와 그 범위의 일정 수를 싣는다.
   // loadedRange 는 렌더마다 새 객체라 원시값으로 풀어 memo 의존성에 넣는다(안 그러면 매 렌더 컨텍스트를 다시 등록).
   // 작업주는 조회 범위가 주와 같아(일~토) 토·일 일정도 받아 오므로, 컨텍스트 기간은 화면(월~금)에 맞추고 일정 수도 그 날들에 걸친 것만 센다.
-  // 그 외 보기는 screenRange === visibleRange 이고 받은 일정이 모두 그 범위라 기존처럼 visibleEvents.length.
+  // 그 외 보기는 screenRange === visibleRange 이고 화면에 그리는 일정(shownEvents) 수를 그대로 싣는다.
   const screenSpan = screenRange(view, anchor)
   const ctxFrom = mobileAgenda ? agenda.loadedRange.from : screenSpan.from
   const ctxTo = mobileAgenda ? agenda.loadedRange.to : screenSpan.to
   // 작업주 일정 수는 렌더마다 다시 세지 않게 일정·보기·기준일이 바뀔 때만 센다. 월~금 날짜는 한 번만 만든다.
   const screenCount = useMemo(() => {
-    if (view !== 'workweek') return visibleEvents.length
+    if (view !== 'workweek') return shownEvents.length
     // 날마다 eventsOnDay 로 모은 뒤 Set 으로 겹친 일정(여러 날 걸친 일정)을 한 번만 센다.
-    return new Set(workWeekDays(anchor).flatMap((d) => eventsOnDay(visibleEvents, d))).size
-  }, [view, anchor, visibleEvents])
+    return new Set(workWeekDays(anchor).flatMap((d) => eventsOnDay(shownEvents, d))).size
+  }, [view, anchor, shownEvents])
   const ctxCount = mobileAgenda ? agenda.count : hasRangeData(eventsQuery) ? screenCount : undefined
 
   // 점 찍을 날 — 미니 캘린더가 보여 주는 달 기준, 표시 토글을 존중.
@@ -788,10 +803,13 @@ export function CalendarPage() {
   )
 
   // 방향(dir)과 현재 뷰에 따라 anchor 이동
+  const stepUnit = calendarStepUnit(view)
   const step = (dir: 1 | -1) =>
-    setAnchor((a) =>
-      view === 'month' ? addMonths(a, dir) : addDays(a, view === 'day' ? dir : 7 * dir),
-    )
+    setAnchor((a) => {
+      // 목록은 기준일 행부터 보인다 — 넘긴 달은 1일로 두어 처음부터 보이게 한다(WP-3699).
+      if (view === 'agenda') return startOfMonth(addMonths(a, dir))
+      return stepUnit === 'month' ? addMonths(a, dir) : addDays(a, stepUnit === 'day' ? dir : 7 * dir)
+    })
 
   // 모바일 월·주·작업주·일 본문 좌우 스와이프(WP-136) — 왼쪽으로 밀면 다음 기간, 오른쪽이면 이전 기간. 목록 보기에는 걸지 않는다(무한 스크롤).
   const swipe = useHorizontalSwipe((dir) => step(dir === 'next' ? 1 : -1))
@@ -809,19 +827,17 @@ export function CalendarPage() {
     if (mobileAgenda) resetAgenda()
   }
 
-  // 보기 전환(모바일 select). 목록으로 들어오면 청크를 1개로 되돌린다(불러 둔 뒤 청크를 다시 받지 않게).
+  // 보기 전환. 모바일은 목록으로 들어오면 청크를 1개로 되돌린다(불러 둔 뒤 청크를 다시 받지 않게).
   // 월 보기에서 들어오면 그 달 기준(이번 달이면 오늘, 아니면 1일 — anchor 그대로면 그 달 앞부분이 숨는다), 주·일에선 anchor 그대로.
   const changeView = (next: CalendarViewType) => {
     setView(next)
     // 목록에서 나갈 땐 헤더가 보여 주던 날(맨 위 묶음) 기준 — 목록 시작을 쓰면 헤더 「12월」인데 월 보기가 10월로 뜬다.
     if (mobileAgenda && next !== 'agenda') setAnchor(startOfDay(headerMonth))
-    if (isMobile && next === 'agenda') {
-      if (view === 'month') {
-        const today = startOfDay(new Date())
-        setAnchor(isSameMonth(anchor, today) ? today : startOfMonth(anchor))
-      }
-      resetAgenda()
+    if (view === 'month' && next === 'agenda') {
+      const today = startOfDay(new Date())
+      setAnchor(isSameMonth(anchor, today) ? today : startOfMonth(anchor))
     }
+    if (isMobile && next === 'agenda') resetAgenda()
   }
 
   // 헤더 미니 달력 펼침/접힘(펼칠 때의 달은 panelMonth 가 맞춘다).
@@ -1496,8 +1512,8 @@ export function CalendarPage() {
   // 이 메모는 값(anchor·events 등)이 바뀔 때만 다시 만든다(Task 2·3).
   const viewProps = useMemo(
     () => ({
-      events: visibleEvents,
-      issueDues: layers.issueDues ? issueDues : [],
+      events: shownEvents,
+      issueDues: layers.issueDues ? shownDues : [],
       anchor,
       holidays,
       todayKey: viewTodayKey,
@@ -1508,7 +1524,7 @@ export function CalendarPage() {
       onMoveEvent: isMobile ? undefined : moveEvent,
       canMoveEvent: (e: CalendarEvent) => canMoveEvent(e, calendars),
     }),
-    [visibleEvents, layers.issueDues, issueDues, anchor, holidays, viewTodayKey, openEdit, openIssue, openNew, isMobile, moveEvent, calendars],
+    [shownEvents, layers.issueDues, shownDues, anchor, holidays, viewTodayKey, openEdit, openIssue, openNew, isMobile, moveEvent, calendars],
   )
 
   // 오늘/이전/다음 — 데스크톱은 CalendarDesktopHeader 가 헤더 제목 앞(icon 슬롯)에, 아주 좁으면 헤더 아래 줄에 둔다(WP-3582). 모바일은 헤더 아래 도구 줄 왼쪽.
@@ -1536,8 +1552,8 @@ export function CalendarPage() {
             size="sm"
             data-testid={dir < 0 ? 'calendar-prev' : 'calendar-next'}
             className={arrowBtnClass}
-            // 글리프만으로는 이름이 무의미해 뷰별 단위를 붙인다(#818) — step() 은 month=한 달, day=하루, 그 외(주·작업주)=7일.
-            aria-label={`${dir < 0 ? '이전' : '다음'} ${view === 'month' ? '달' : view === 'day' ? '날' : '주'}`}
+            // 글리프만으로는 이름이 무의미해 뷰별 단위를 붙인다(#818) — step() 과 같은 calendarStepUnit 을 쓴다(월·목록=한 달, 일=하루, 주·작업주=7일).
+            aria-label={`${dir < 0 ? '이전' : '다음'} ${stepUnit === 'month' ? '달' : stepUnit === 'day' ? '날' : '주'}`}
             onClick={() => step(dir)}
           >
             {dir < 0 ? '‹' : '›'}
@@ -1615,7 +1631,7 @@ export function CalendarPage() {
             <Page.Header title={title} />
           ) : (
             // 데스크톱은 머리 줄 폭에 따라 보기 전환의 모양·자리가 바뀐다(WP-3582).
-            <CalendarDesktopHeader title={title} nav={navControls} view={view} onViewChange={setView} />
+            <CalendarDesktopHeader title={title} nav={navControls} view={view} onViewChange={changeView} />
           )}
           {isMobile && (
             // 제목 버튼 설명(aria-describedby 대상) — h1 밖에 두어 제목 텍스트·이름에 섞이지 않게 한다. 화면엔 보이지 않는다.
