@@ -32,7 +32,7 @@ function gp(over: Partial<GraphProblems> = {}): GraphProblems {
   return { problems: [], checking: false, failed: false, stale: false, onRetry: () => {}, ...over }
 }
 
-let puts: { kind: string; key: string; userIds: number[] }[]
+let puts: { kind: string; key: string; userIds: number[]; expectedUserIds?: number[] }[]
 let putStatusByKey: Record<string, number>
 beforeEach(() => { puts = []; putStatusByKey = {}; vi.restoreAllMocks() })
 
@@ -132,8 +132,8 @@ it('지정으로 옮기기는 지정표 활성 구성원에 합쳐 저장하고 
   await userEvent.click(await moveButton())
   await waitFor(() => expect(onChange).toHaveBeenCalled())
   expect(puts).toEqual([
-    { kind: 'ROLE', key: 'dev', userIds: [2, 1] },
-    { kind: 'ROLE', key: 'qa', userIds: [1] },
+    { kind: 'ROLE', key: 'dev', userIds: [2, 1], expectedUserIds: [2] },
+    { kind: 'ROLE', key: 'qa', userIds: [1], expectedUserIds: [] },
   ])
   expect(onChange.mock.calls[0][0]).not.toContain('members')
   expect(info).toHaveBeenCalledWith('1명(ghost)은 프로젝트 구성원이 아니라 옮기지 않았습니다')

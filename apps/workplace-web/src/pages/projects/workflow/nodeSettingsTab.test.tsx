@@ -383,7 +383,7 @@ const members = [
 const DIRECT = YAML.replace('  plain:\n    type: agent_task\n    name: 정리\n    role: dev\n', '  plain:\n    type: agent_task\n    name: 정리\n    assign: direct\n')
 const u = (id: number, name: string, active = true) => ({ id, username: 'u' + id, name, active })
 
-let puts: { kind: string; key: string; userIds: number[] }[]
+let puts: { kind: string; key: string; userIds: number[]; expectedUserIds?: number[] }[]
 let nodeUsers: ReturnType<typeof u>[]
 /** true 면 지정표에 NODE 줄이 없다 — 서버가 아직 모르는 노드 */
 let noNodeEntry = false
@@ -462,7 +462,7 @@ it('direct_pickAi_putsNodeEntry_andShowsChip', async () => {
   expect(await screen.findByText('직접 지정할 사람을 고르세요')).toHaveClass('text-destructive')
   await user.click(screen.getByRole('button', { name: '사람 고르기' }))
   await user.click(await screen.findByRole('option', { name: /리뷰봇/ }))
-  await waitFor(() => expect(puts).toEqual([{ kind: 'NODE', key: 'plain', userIds: [9] }]))
+  await waitFor(() => expect(puts).toEqual([{ kind: 'NODE', key: 'plain', userIds: [9], expectedUserIds: [] }]))
   const field = within(drawer()).getByRole('region', { name: '담당' })
   expect(await within(field).findByText('리뷰봇')).toBeInTheDocument()
   expect(within(field).getByRole('button', { name: '바꾸기' })).toBeInTheDocument()
@@ -471,12 +471,16 @@ it('direct_pickAi_putsNodeEntry_andShowsChip', async () => {
 })
 
 it('direct_leftPerson_strikethroughChip_andReselectLabel', async () => {
-  setupAssign()
+  const { user } = setupAssign()
   nodeUsers = [u(5, '나간이', false)]
   const field = within(drawer()).getByRole('region', { name: '담당' })
   expect(await within(field).findByText('나간이')).toHaveClass('line-through')
   expect(within(field).getByText('프로젝트를 나간 사람입니다 — 다시 고르세요')).toBeInTheDocument()
   expect(within(field).getByRole('button', { name: '다시 고르기' })).toBeEnabled()
+  // 다시 고르면 화면이 본 담당(나간 사람)도 함께 보낸다(WP-3639)
+  await user.click(within(field).getByRole('button', { name: '다시 고르기' }))
+  await user.click(await screen.findByRole('option', { name: /리뷰봇/ }))
+  await waitFor(() => expect(puts).toEqual([{ kind: 'NODE', key: 'plain', userIds: [9], expectedUserIds: [5] }]))
 })
 
 it('direct_notInSavedDraft_showsSaveFirst_andDisablesPicker', async () => {

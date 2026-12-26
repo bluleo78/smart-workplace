@@ -492,7 +492,106 @@ class WorkflowAssignmentApiTest extends IntegrationTestBase {
     ok(putAssign(draft, "ROLE", "owner", List.of(memberId)), ownerId);
   }
 
+  // ───────────────────── 기준 담당 비교(WP-3639) ─────────────────────
+
+  @Test
+  @DisplayName("화면이 본 뒤 다른 사람이 담당을 넣었으면 409 이고 그 담당은 덮이지 않는다 — 역할·노드 모두")
+  void staleExpected_conflict() {
+    long id = create(yaml("owner"));
+    for (var target : List.of(List.of("ROLE", "owner"), List.of("NODE", "pick"))) {
+      String kind = target.get(0);
+      String k = target.get(1);
+      ok(putAssign(id, kind, k, List.of(memberId)), ownerId);
+
+      JsonNode res = expect(putAssignSeen(id, kind, k, List.of(otherId), List.of()), ownerId, 409);
+
+      assertThat(res.path("errors").path("code").asString(""))
+          .isEqualTo("WORKFLOW_ASSIGNMENT_CONFLICT");
+      JsonNode view = ok(get(path(id) + "/assignments"), ownerId);
+      assertThat(ids(view.get(kind.equals("ROLE") ? "roles" : "nodes").get(0)))
+          .containsExactly(memberId);
+    }
+  }
+
+  @Test
+  @DisplayName("그사이 다른 사람이 담당을 뺐으면 409 이고 뺀 사람이 되살아나지 않는다")
+  void staleExpected_removedByOther_conflict() {
+    long id = create(yaml("owner"));
+    ok(putAssign(id, "ROLE", "owner", List.of(memberId, otherId)), ownerId);
+    ok(putAssign(id, "ROLE", "owner", List.of(memberId)), ownerId);
+
+    JsonNode res =
+        expect(
+            putAssignSeen(
+                id,
+                "ROLE",
+                "owner",
+                List.of(memberId, otherId, ownerId),
+                List.of(memberId, otherId)),
+            ownerId,
+            409);
+
+    assertThat(res.path("errors").path("code").asString(""))
+        .isEqualTo("WORKFLOW_ASSIGNMENT_CONFLICT");
+    assertThat(ids(ok(get(path(id) + "/assignments"), ownerId).get("roles").get(0)))
+        .containsExactly(memberId);
+  }
+
+  @Test
+  @DisplayName("본 담당이 지금과 같으면 저장된다 — 중복·순서는 따지지 않고, 다른 키의 변경은 충돌이 아니다")
+  void freshExpected_ok() {
+    long id = create(yaml("owner"));
+    ok(putAssign(id, "ROLE", "owner", List.of(memberId)), ownerId);
+    ok(
+        putAssignSeen(id, "ROLE", "owner", List.of(memberId, otherId), List.of(memberId, memberId)),
+        ownerId);
+
+    ok(putAssign(id, "NODE", "pick", List.of(memberId)), ownerId);
+    JsonNode view =
+        ok(
+            putAssignSeen(id, "ROLE", "owner", List.of(otherId), List.of(otherId, memberId)),
+            ownerId);
+
+    assertThat(ids(view.get("roles").get(0))).containsExactly(otherId);
+    assertThat(ids(view.get("nodes").get(0))).containsExactly(memberId);
+  }
+
+  @Test
+  @DisplayName("본 담당이 낡았어도 지금 담당이 요청 값과 같으면 성공한다(응답을 잃고 다시 보낸 요청)")
+  void staleExpected_sameResult_ok() {
+    long id = create(yaml("owner"));
+    ok(putAssign(id, "ROLE", "owner", List.of(memberId)), ownerId);
+
+    JsonNode view = ok(putAssignSeen(id, "ROLE", "owner", List.of(memberId), List.of()), ownerId);
+
+    assertThat(ids(view.get("roles").get(0))).containsExactly(memberId);
+  }
+
+  @Test
+  @DisplayName("담당 중 프로젝트를 나간 사람까지 본 목록은 충돌이 아니다")
+  void expectedIncludesLeftMember_ok() {
+    long id = create(yaml("owner"));
+    ok(putAssign(id, "ROLE", "owner", List.of(memberId, otherId)), ownerId);
+    projectService.removeMember(ownerId, key, memberId);
+    TenantContext.set(1L);
+
+    JsonNode view =
+        ok(
+            putAssignSeen(
+                id, "ROLE", "owner", List.of(otherId, ownerId), List.of(memberId, otherId)),
+            ownerId);
+
+    // 요청 값이 지금 담당과 달라, 나간 사람을 빼고 비교하면 409 가 된다.
+    assertThat(ids(view.get("roles").get(0))).containsExactlyInAnyOrder(otherId, ownerId);
+  }
+
   // ───────────────────────── 보조 ─────────────────────────
+
+  private MockHttpServletRequestBuilder putAssignSeen(
+      long id, String kind, String k, List<Long> users, List<Long> expected) {
+    return put(path(id) + "/assignments")
+        .content(body("kind", kind, "key", k, "userIds", users, "expectedUserIds", expected));
+  }
 
   /** 그 사람을 owner 역할·pick 노드로 지정해 게시하고 켠 정의(기본 트리거: 담당 지정 시작). */
   private long enabledPublished(String name, long person) {

@@ -3,7 +3,8 @@ import { screen, waitFor, within } from '@testing-library/react'
 import { delay, http, HttpResponse } from 'msw'
 import { beforeEach, expect, it, vi } from 'vitest'
 
-import type { AssignmentEntry, WorkflowAssignments, WorkflowProblem } from '@/lib/workflows'
+import { type AssignmentEntry, type WorkflowAssignments, workflowKeys, type WorkflowProblem } from '@/lib/workflows'
+import { server } from '@/test/msw/server'
 import { renderScreen } from '@/test/renderScreen'
 
 import { parseWorkflowGraph, readRoles } from './graphYaml'
@@ -45,7 +46,7 @@ const baseView = (): WorkflowAssignments => ({
   warnings: [],
 })
 
-let puts: { kind: string; key: string; userIds: number[] }[]
+let puts: { kind: string; key: string; userIds: number[]; expectedUserIds?: number[] }[]
 let gets: number
 let view: WorkflowAssignments
 
@@ -181,7 +182,7 @@ it('「+ 구성원」은 이미 있는 사람을 빼고 보이며 고르면 id �
   expect(within(list).queryByText('김개발')).not.toBeInTheDocument()
   expect(within(list).queryByText('리뷰봇')).not.toBeInTheDocument()
   await user.click(within(list).getByText('한디자인'))
-  await waitFor(() => expect(puts).toEqual([{ kind: 'ROLE', key: 'dev', userIds: [1, 2, 7] }]))
+  await waitFor(() => expect(puts).toEqual([{ kind: 'ROLE', key: 'dev', userIds: [1, 2, 7], expectedUserIds: [1, 2] }]))
   expect(onChange).not.toHaveBeenCalled()
 })
 
@@ -254,7 +255,7 @@ it('1명인 역할에 더하면 payload 는 {ROLE, dev, [1,7]}', async () => {
   await user.click(await findHead(/개발자/))
   await user.click(screen.getByRole('button', { name: '+ 구성원' }))
   await user.click(within(screen.getByRole('listbox')).getByText('한디자인'))
-  await waitFor(() => expect(puts).toEqual([{ kind: 'ROLE', key: 'dev', userIds: [1, 7] }]))
+  await waitFor(() => expect(puts).toEqual([{ kind: 'ROLE', key: 'dev', userIds: [1, 7], expectedUserIds: [1] }]))
   expect(onChange).not.toHaveBeenCalled()
 })
 
@@ -265,7 +266,7 @@ it('나간 사람이 섞인 역할에 더하면 그 사람은 payload 에서 빠
   expect(screen.getByText('프로젝트를 나간 사람이 있습니다 — 저장하면 빠집니다')).toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: '+ 구성원' }))
   await user.click(within(screen.getByRole('listbox')).getByText('한디자인'))
-  await waitFor(() => expect(puts).toEqual([{ kind: 'ROLE', key: 'dev', userIds: [1, 7] }]))
+  await waitFor(() => expect(puts).toEqual([{ kind: 'ROLE', key: 'dev', userIds: [1, 7], expectedUserIds: [1, 3] }]))
   expect(await screen.findByText('나간 사람 1명(박)은 지정에서 빠졌습니다')).toBeInTheDocument()
 })
 
@@ -275,14 +276,14 @@ it('나간 사람 칩은 취소선으로 보이고 빼면 payload 에 그 사람
   await user.click(await findHead(/개발자/))
   expect(screen.getByText('박')).toHaveClass('line-through')
   await user.click(screen.getByRole('button', { name: '박 빼기' }))
-  await waitFor(() => expect(puts).toEqual([{ kind: 'ROLE', key: 'dev', userIds: [1] }]))
+  await waitFor(() => expect(puts).toEqual([{ kind: 'ROLE', key: 'dev', userIds: [1], expectedUserIds: [1, 3] }]))
 })
 
 it('마지막 활성 사람을 빼면 userIds 는 빈 배열', async () => {
   const { user } = setup()
   await user.click(await findHead(/혼자/))
   await user.click(screen.getByRole('button', { name: '이기획 빼기' }))
-  await waitFor(() => expect(puts).toEqual([{ kind: 'ROLE', key: 'solo', userIds: [] }]))
+  await waitFor(() => expect(puts).toEqual([{ kind: 'ROLE', key: 'solo', userIds: [], expectedUserIds: [3] }]))
 })
 
 it('AI 구성원 칩에는 Bot 아이콘이 붙는다', async () => {
@@ -300,6 +301,52 @@ it('서버가 거절하면 메시지를 보이고 지정표를 다시 받는다'
   await user.click(screen.getByRole('button', { name: '이기획 빼기' }))
   expect(await screen.findByText('프로젝트의 활성 구성원이 아닌 사용자는 지정할 수 없습니다.')).toBeInTheDocument()
   await waitFor(() => expect(gets).toBeGreaterThan(before))
+})
+
+it('그사이 다른 사람이 담당을 넣었으면 저장하지 않고 알린 뒤 최신 담당을 보이며, 다시 고르면 둘 다 보낸다(WP-3639)', async () => {
+  const message = '그사이 담당 지정이 바뀌었습니다. 최신 담당을 확인한 뒤 다시 시도해 주세요.'
+  const { user } = setup()
+  // 첫 저장은 그사이 이기획이 들어간 것으로 409, 그 뒤 저장은 성공한다
+  server.use(http.put('/api/v1/workflows/42/assignments', async ({ request }) => {
+    puts.push((await request.json()) as (typeof puts)[number])
+    if (puts.length > 1) return HttpResponse.json(view)
+    view = { ...view, roles: view.roles.map((r) => (r.key === 'idle' ? entry('idle', [u(3, '이기획')]) : r)) }
+    return HttpResponse.json({ status: 409, message, errors: { code: 'WORKFLOW_ASSIGNMENT_CONFLICT' } }, { status: 409 })
+  }))
+  const pickHan = async () => {
+    await user.click(screen.getByRole('button', { name: '+ 구성원' }))
+    await user.click(within(screen.getByRole('listbox')).getByText('한디자인'))
+  }
+  await user.click(await findHead(/안 씀/))
+  await pickHan()
+  expect(await screen.findByText(message)).toBeInTheDocument()
+  expect(await screen.findByRole('button', { name: '이기획 빼기' })).toBeInTheDocument()
+  expect(puts[0]).toEqual({ kind: 'ROLE', key: 'idle', userIds: [7], expectedUserIds: [] })
+  await waitFor(() => expect(screen.getByRole('button', { name: '+ 구성원' })).toBeEnabled())
+  await pickHan()
+  await waitFor(() => expect(puts[1]).toEqual({ kind: 'ROLE', key: 'idle', userIds: [3, 7], expectedUserIds: [3] }))
+})
+
+it('저장 전에 시작한 느린 지정표 조회가 늦게 와도 저장 결과를 되돌리지 않는다(WP-3639)', async () => {
+  const { user, queryClient } = setup()
+  await user.click(await findHead(/안 씀/))
+  // 옛 목록을 읽은 조회가 저장 응답보다 늦게 돌아온다
+  let slowDone = false
+  server.use(
+    http.get('/api/v1/workflows/42/assignments', async () => {
+      await delay(400)
+      slowDone = true
+      return HttpResponse.json(baseView())
+    }),
+    http.put('/api/v1/workflows/42/assignments', () => HttpResponse.json({ ...baseView(), roles: [entry('idle', [u(7, '한디자인')])] })),
+  )
+  void queryClient.invalidateQueries({ queryKey: workflowKeys.assignments(42) })
+  await user.click(screen.getByRole('button', { name: '+ 구성원' }))
+  await user.click(within(screen.getByRole('listbox')).getByText('한디자인'))
+  expect(await screen.findByRole('button', { name: '한디자인 빼기' })).toBeInTheDocument()
+  await waitFor(() => expect(slowDone).toBe(true))
+  await delay(50)
+  expect(screen.getByRole('button', { name: '한디자인 빼기' })).toBeInTheDocument()
 })
 
 it('저장된 초안에 없는 새 역할은 「초안 저장 뒤 지정」 안내와 함께 고르기·빼기가 꺼진다', async () => {
@@ -380,17 +427,44 @@ it('쓰이지 않는 지정 — 옮기기는 대상 역할에 합쳐 저장한 �
   await user.selectOptions(within(row).getByRole('combobox', { name: 'old 옮길 역할' }), 'dev')
   await user.click(within(row).getByRole('button', { name: 'old 옮기기' }))
   await waitFor(() => expect(puts).toEqual([
-    { kind: 'ROLE', key: 'dev', userIds: [2, 1] },
-    { kind: 'ROLE', key: 'old', userIds: [] },
+    { kind: 'ROLE', key: 'dev', userIds: [2, 1], expectedUserIds: [2] },
+    { kind: 'ROLE', key: 'old', userIds: [], expectedUserIds: [1, 3] },
   ]))
   expect(await screen.findByText('1명(박)은 프로젝트를 나가 옮기지 않았습니다')).toBeInTheDocument()
+})
+
+it.each([
+  ['한 명을 뺐으면', [entry('old', [u(1, '김개발')], true)]],
+  ['모두 비웠으면', []],
+])('쓰이지 않는 지정 — 옮기기 전에 다른 사람이 옛 지정에서 %s 대상에 저장하지 않고 알린다(WP-3639)', async (_name, changed) => {
+  view.roles = [entry('dev', []), entry('old', [u(1, '김개발'), u(2, '리뷰봇')], true)]
+  const { user } = setup()
+  const row = (await screen.findByText('old')).closest('li')!
+  await user.selectOptions(within(row).getByRole('combobox', { name: 'old 옮길 역할' }), 'dev')
+  view = { ...view, roles: [entry('dev', []), ...changed] }
+  await user.click(within(row).getByRole('button', { name: 'old 옮기기' }))
+  expect(await screen.findByText('그사이 담당 지정이 바뀌었습니다. 최신 담당을 확인한 뒤 다시 시도해 주세요.')).toBeInTheDocument()
+  expect(puts).toEqual([])
+})
+
+it('쓰이지 않는 지정 — 대상에 옮긴 뒤 옛 지정을 비우지 못하면 이미 옮긴 것을 알린다(WP-3639)', async () => {
+  view.roles = [entry('dev', []), entry('old', [u(1, '김개발')], true)]
+  const { user } = setup()
+  server.use(http.put('/api/v1/workflows/42/assignments', async ({ request }) => {
+    puts.push((await request.json()) as (typeof puts)[number])
+    return puts.length === 1 ? HttpResponse.json(view) : HttpResponse.json({ status: 409, message: '그사이 바뀜' }, { status: 409 })
+  }))
+  const row = (await screen.findByText('old')).closest('li')!
+  await user.selectOptions(within(row).getByRole('combobox', { name: 'old 옮길 역할' }), 'dev')
+  await user.click(within(row).getByRole('button', { name: 'old 옮기기' }))
+  expect(await screen.findByText('개발자 역할에는 이미 옮겼습니다 — old 지정은 남아 있습니다')).toBeInTheDocument()
 })
 
 it('쓰이지 않는 지정 — 지우기는 옛 키를 빈 목록으로 한 번 저장한다', async () => {
   view.roles = [entry('dev', []), entry('old', [u(1, '김개발')], true)]
   const { user } = setup()
   await user.click(await screen.findByRole('button', { name: 'old 지우기' }))
-  await waitFor(() => expect(puts).toEqual([{ kind: 'ROLE', key: 'old', userIds: [] }]))
+  await waitFor(() => expect(puts).toEqual([{ kind: 'ROLE', key: 'old', userIds: [], expectedUserIds: [1] }]))
 })
 
 it('쓰이지 않는 지정 — 노드 줄(직접 지정을 다른 방식으로 바꾼 노드)은 노드 이름으로 보이고 지우기만 있어 NODE 빈 목록으로 저장한다', async () => {
@@ -402,7 +476,7 @@ it('쓰이지 않는 지정 — 노드 줄(직접 지정을 다른 방식으로 
   expect(within(row).getByText('김개발')).toBeInTheDocument()
   expect(within(row).queryByRole('button', { name: /옮기기/ })).not.toBeInTheDocument()
   await user.click(within(row).getByRole('button', { name: '개발 노드 지정 지우기' }))
-  await waitFor(() => expect(puts).toEqual([{ kind: 'NODE', key: 'build', userIds: [] }]))
+  await waitFor(() => expect(puts).toEqual([{ kind: 'NODE', key: 'build', userIds: [], expectedUserIds: [1] }]))
 })
 
 it('쓰이지 않는 지정 — 초안에서 지운 노드의 줄은 키로 보이고 읽기 전용이면 지우기가 꺼진다', async () => {

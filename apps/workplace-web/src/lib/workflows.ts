@@ -202,15 +202,25 @@ export function useWorkflowAssignments(id: number | undefined) {
   })
 }
 
+/** 지정 한 줄 저장 요청 — expectedUserIds 는 화면이 본 담당(나간 사람 포함). 그사이 바뀌었으면 서버가 409 로 거절한다(WP-3639). */
+export interface UpdateAssignmentBody {
+  kind: AssignmentKind
+  key: string
+  userIds: number[]
+  expectedUserIds: number[]
+}
+
 /**
  * 지정 한 줄 저장 — 성공하면 응답(전체 지정표)을 캐시에 넣고, 서버가 거절(4xx 등)하면 메시지를 보인 뒤
- * 지정표를 다시 받아 서버 상태로 되돌린다. 호출부는 mutateAsync 로 성공 여부를 안다(오류는 다시 던져진다).
+ * 지정표를 다시 받아 서버 상태로 되돌린다. 409(그사이 담당이 바뀜, WP-3639)도 이 길로 알리고 되돌린다. 호출부는 mutateAsync 로 성공 여부를 안다(오류는 다시 던져진다).
  */
 export function useUpdateAssignment(id: number) {
   const qc = useQueryClient()
   return useMutation({
     mutationKey: workflowKeys.assignmentUpdate(id),
-    mutationFn: (body: { kind: AssignmentKind; key: string; userIds: number[] }) => workflowApi.updateAssignments(id, body),
+    mutationFn: (body: UpdateAssignmentBody) => workflowApi.updateAssignments(id, body),
+    // 도는 중인 지정표 조회를 거둔다 — 저장 전에 읽은 응답이 늦게 와 저장 결과를 덮으면, 다음 저장이 낡은 담당을 기준으로 보내 409 가 난다(WP-3639)
+    onMutate: () => qc.cancelQueries({ queryKey: workflowKeys.assignments(id) }),
     onSuccess: (data) => {
       qc.setQueryData(workflowKeys.assignments(id), data)
       // 담당 지정 변화는 서버의 「담당 지정 없음」 검사 결과(상세의 draftProblems)를 바꾼다(WP-2473) — 상세를 다시 받아 문제 목록·배지를 갱신.
@@ -302,7 +312,7 @@ export const workflowApi = {
   /** 워크플로우 삭제(숨김) — 진행 중 실행이 있으면 409 WORKFLOW_HAS_ACTIVE_RUNS(본문 code 로 구분). */
   delete: (id: number) => client.delete(`/workflows/${id}`).then(() => undefined),
   /** 지정 한 줄을 통째로 바꾼다 — userIds 는 활성 구성원만(아니면 400 WORKFLOW_ASSIGNMENT_INVALID). */
-  updateAssignments: (id: number, body: { kind: AssignmentKind; key: string; userIds: number[] }) =>
+  updateAssignments: (id: number, body: UpdateAssignmentBody) =>
     client.put<WorkflowAssignments>(`/workflows/${id}/assignments`, body).then((r) => r.data),
   restoreDraft: (id: number, no: number, expectedDraftUpdatedAt: string) =>
     client.post<WorkflowDetail>(`/workflows/${id}/versions/${no}/restore-draft`, { expectedDraftUpdatedAt }).then((r) => r.data),

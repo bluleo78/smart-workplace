@@ -16,6 +16,7 @@ import {
   resolveMembers,
   roleSummary,
   savedAssignableKeys,
+  viewedIds,
 } from './assignmentModel'
 
 const u = (id: number, name: string, active = true): AssignmentUser => ({ id, username: name, name, active })
@@ -37,6 +38,18 @@ describe('assignmentModel', () => {
     const users = [u(1, '가'), u(2, '나', false)]
     expect(activeIds(users)).toEqual([1])
     expect(inactiveNames(users)).toEqual(['나'])
+  })
+
+  it('viewedIds 는 화면이 본 담당 — 나간 사람도 포함하고 줄이 없으면 빈 목록(WP-3639)', () => {
+    const view: WorkflowAssignments = {
+      roles: [{ key: 'dev', name: '개발', users: [u(1, '가'), u(2, '나', false)], unused: false }],
+      nodes: [{ key: 'plain', name: '정리', users: [u(3, '다')], unused: false }],
+      warnings: [],
+    }
+    expect(viewedIds(view, 'ROLE', 'dev')).toEqual([1, 2])
+    expect(viewedIds(view, 'NODE', 'plain')).toEqual([3])
+    expect(viewedIds(view, 'ROLE', 'plain')).toEqual([])
+    expect(viewedIds(undefined, 'ROLE', 'dev')).toEqual([])
   })
 
   it('roleSummary', () => {

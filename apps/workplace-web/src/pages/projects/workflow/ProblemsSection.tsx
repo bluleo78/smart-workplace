@@ -7,7 +7,7 @@ import { useProjectMembers } from '@/hooks/queries/useProjectMembers'
 import { sameUsername } from '@/lib/utils'
 import { useIsAssignmentSaving, useUpdateAssignment, useWorkflowAssignments, type WorkflowProblem } from '@/lib/workflows'
 
-import { activeIds, canAssign, entryOf, mergeIds, notMemberNotice, resolveMembers, savedAssignableKeys } from './assignmentModel'
+import { activeIds, canAssign, entryOf, mergeIds, notMemberNotice, resolveMembers, savedAssignableKeys, viewedIds } from './assignmentModel'
 import { type GraphProblems, nodeLabel, sameKeys } from './drawerModel'
 import { DrawerSection } from './DrawerShell'
 import { readRoles, removeRoleMembers, type RoleEntry, type WorkflowGraph } from './graphYaml'
@@ -66,7 +66,7 @@ function MoveMembersButton({ disabled, yaml, savedYaml, workflowId, projectKey, 
         const { ids, missing: gone } = resolveMembers(role.members, members.data ?? [])
         for (const name of gone) if (!missing.some((m) => sameUsername(m, name))) missing.push(name)
         const current = activeIds(entryOf(assignments.data, 'ROLE', role.key)?.users ?? [])
-        await update.mutateAsync({ kind: 'ROLE', key: role.key, userIds: mergeIds(current, ids) })
+        await update.mutateAsync({ kind: 'ROLE', key: role.key, userIds: mergeIds(current, ids), expectedUserIds: viewedIds(assignments.data, 'ROLE', role.key) })
         moved.push(role.key)
       }
     } catch {
