@@ -59,7 +59,7 @@ function isUnchangedEmail(value: string, storedEmail: string | null | undefined)
 /**
  * 외부 연락처 폼 스키마를 만든다. storedEmail 은 수정 때 이미 저장된 이메일이다(만들기는 생략).
  * 이메일이 저장된 값 그대로면 형식 판정을 건너뛴다(WP-2837 리뷰 후속) — 규칙을 좁히기 전에 저장된 따옴표 로컬 파트(`"a"@x.com`) 같은
- * 값은 새 규칙에 맞지 않아, 전화·메모만 고쳐도 이메일을 바꿔야 저장되던 것을 막는다. 그대로인 이메일은 PATCH 에서도 빼므로
+ * 값은 새 규칙에 맞지 않아, 전화·메모만 고쳐도 이메일을 바꿔야 저장되던 것을 막는다. 그대로인 이메일은 PATCH 에서도 빠지므로
  * ({@link toUpdateContactBody}) 서버 판정에도 걸리지 않는다. 길이 상한은 저장된 값도 넘지 않으므로 그대로 둔다.
  */
 export function buildExternalContactSchema(storedEmail?: string | null) {
@@ -97,15 +97,28 @@ export const externalContactSchema = buildExternalContactSchema()
 export type ExternalContactFormData = z.infer<typeof externalContactSchema>
 
 /**
- * 수정 폼 값을 PATCH 바디로 바꾼다 — 이메일이 저장된 값 그대로면 뺀다(서버는 생략한 필드를 현재 값으로 둔다, #839).
- * 그대로 보내면 서버의 새 형식 규칙(WP-2837)이 옛 규칙으로 저장된 이메일을 400 으로 거절해 다른 칸을 고칠 수 없다.
+ * 두 칸 값이 같은가 — 줄바꿈 표기(CRLF·CR → LF)와 앞뒤 공백 차이는 같은 값으로 본다(WP-3637).
+ * 브라우저 칸은 blur 때 값을 다듬어 돌려줘(textarea 는 줄바꿈, type=email 은 앞뒤 공백), 글자 그대로 견주면 지나가기만 한 칸이 고친 칸이 된다.
+ */
+export function isSameFieldValue(a: string, b: string): boolean {
+  const normalize = (value: string) => value.replace(/\r\n?/g, '\n').trim()
+  return normalize(a) === normalize(b)
+}
+
+/**
+ * 수정 폼 값을 PATCH 바디로 바꾼다 — base(창에 마지막으로 채운 값)와 다른 칸만 담는다(WP-3637, 서버는 생략한 필드를 현재 값으로 둔다, #839).
+ * 손대지 않은 칸을 보내면 그사이 다른 곳에서 고친 값을 옛 값으로 덮는다. 문자열은 {@link isSameFieldValue} 로 비교한다.
+ * 이메일이 그대로면 빠지므로, 옛 규칙으로 저장된 이메일을 서버의 새 형식 규칙(WP-2837)이 400 으로 거절하지도 않는다.
  */
 export function toUpdateContactBody(
   data: ExternalContactFormData,
-  storedEmail: string | null | undefined,
+  base: ExternalContactFormData,
 ): UpdateExternalContactRequest {
-  if (!isUnchangedEmail(data.email, storedEmail)) return data
-  const body: UpdateExternalContactRequest = { ...data }
-  delete body.email
+  const body: UpdateExternalContactRequest = {}
+  if (!isUnchangedEmail(data.email, base.email)) body.email = data.email
+  for (const key of ['name', 'phone', 'organization', 'title', 'notes'] as const) {
+    if (!isSameFieldValue(data[key], base[key])) body[key] = data[key]
+  }
+  if (data.visibility !== base.visibility) body.visibility = data.visibility
   return body
 }
