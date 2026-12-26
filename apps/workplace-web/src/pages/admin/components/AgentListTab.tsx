@@ -32,6 +32,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { TableEmptyRow } from '@/components/ui/table-empty';
 import { useToggleSet } from '@/hooks/useToggleSet';
 import { useSortableItem } from '@/lib/dnd/useSortableItem';
+import { findHeaderOpener } from '@/lib/findHeaderOpener';
 import { formatDateOnly } from '@/lib/formatters';
 import { ROW_ENTRY_LINK_CLASS } from '@/lib/rowEntryLink';
 import { cn } from '@/lib/utils';
@@ -55,7 +56,6 @@ import type { AgentGroup, AgentResponse } from '../../../types/agent';
 import type { AgentAccountResponse } from '../../../types/agentAccount';
 import { AgentGroupCreateRow, AgentGroupEmptyRow, AgentGroupHeaderRow } from './agent-list/AgentGroupHeaderRow';
 import { AgentGroupMenu } from './agent-list/AgentGroupMenu';
-import { findHeaderOpener } from './agent-list/findHeaderOpener';
 import { useNewGroupMenuFocus } from './agent-list/useNewGroupMenuFocus';
 import { useNewGroupRow } from './agent-list/useNewGroupRow';
 import { AgentAccountCell, AgentMobileRuntime, AgentRunLocationCell, AgentRunModeCell, AgentRunStateCell, AgentTypeBadge } from './AgentRuntimeCell';

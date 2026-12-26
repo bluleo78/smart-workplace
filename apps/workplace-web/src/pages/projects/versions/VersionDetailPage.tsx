@@ -32,6 +32,7 @@ import type { IssueResponse } from '../../../types/issue';
 import { IssueStatusBadge } from '../components/IssueStatusBadge';
 import { ProjectUnavailableState } from '../components/ProjectUnavailableState';
 import { useVersionActions } from './useVersionActions';
+import { useVersionStatusFocus } from './useVersionStatusFocus';
 import { VersionFormDialog } from './VersionFormDialog';
 import { VersionProgressBar } from './VersionProgressBar';
 import { VersionReleaseDialog } from './VersionReleaseDialog';
@@ -49,7 +50,8 @@ export default function VersionDetailPage() {
   const fixIssues = useVersionIssues(key, 'fixVersion', id);
   const affectsIssues = useVersionIssues(key, 'affectsVersion', id);
   const actions = useVersionActions(key);
-  // 상태 배지는 늘 한 곳에만 보인다 — 데스크톱은 머리 줄(meta), 본문 폭이 40rem 미만이면 머리 줄에서 빼고 본문 기간 줄 위(WP-3652).
+  // 상태 배지는 늘 한 곳에만 보인다 — 데스크톱은 머리 줄(meta), 본문 폭이 58rem(928px) 미만이면 머리 줄에서 빼고 본문 기간 줄 위(WP-3652).
+  // 58rem 은 잰 값이다 — AI 단추까지 있으면 본문 860px 에서도 배지가 「2026년 1월 정기 배포」 길이의 이름을 자르고, 920px 부터 온전하다.
   // 모바일 헤더는 meta 를 그리지 않아 모바일에선 폭과 상관없이 본문 배지를 보인다(WP-1089).
   // 헤더가 모바일 모양으로 바뀌는 판정(useIsMobile)과 같은 훅을 써야 두 곳에 함께 보이거나 둘 다 빠지는 폭이 없다.
   const isMobile = useIsMobile();
@@ -58,6 +60,8 @@ export default function VersionDetailPage() {
   const [releasing, setReleasing] = useState(false);
 
   const version = (versions.data ?? []).find((v) => v.id === id) ?? null;
+  // 출시·출시 취소·복원 뒤 누른 단추가 사라져도 포커스를 잃지 않게 한다(WP-3652).
+  const statusFocus = useVersionStatusFocus(version?.status);
   const today = kstDateKey(new Date());
   useDocumentTitle([version?.name ?? '버전', project.data?.name]);
   // AI 화면 컨텍스트 — 조기 반환 앞에서 한 번만 등록한다(버전을 못 찾으면 null).
@@ -90,17 +94,31 @@ export default function VersionDetailPage() {
       </Button>
       {/* 상태마다 자리를 따로 둔다 — 한 자리에서 바꾸면 같은 단추가 재사용돼, 출시 뒤 돌아온 초점이 「출시 취소」에 놓인다. */}
       {manageable.status === 'UNRELEASED' && (
-        <Button onClick={() => setReleasing(true)} data-testid="version-release">
+        <Button
+          onClick={() => {
+            statusFocus.remember();
+            setReleasing(true);
+          }}
+          data-testid="version-release"
+        >
           출시
         </Button>
       )}
       {manageable.status === 'RELEASED' && (
-        <Button variant="outline" onClick={() => actions.cancelRelease(manageable)} data-testid="version-unrelease">
+        <Button
+          variant="outline"
+          {...statusFocus.actionProps((onFailed) => actions.cancelRelease(manageable, onFailed))}
+          data-testid="version-unrelease"
+        >
           출시 취소
         </Button>
       )}
       {manageable.status === 'ARCHIVED' && (
-        <Button variant="outline" onClick={() => actions.restore(manageable)} data-testid="version-restore">
+        <Button
+          variant="outline"
+          {...statusFocus.actionProps((onFailed) => actions.restore(manageable, onFailed))}
+          data-testid="version-restore"
+        >
           복원
         </Button>
       )}
@@ -120,7 +138,7 @@ export default function VersionDetailPage() {
         meta={
           statusBadge && (
             // 좁으면 버전 이름 자리를 남기려고 머리 줄에서 숨긴다(WP-3652).
-            <div className="shrink-0 @max-[40rem]/version-page:hidden" data-testid="version-status-header">
+            <div className="shrink-0 @max-[58rem]/version-page:hidden" data-testid="version-status-header">
               {statusBadge}
             </div>
           )
@@ -142,7 +160,7 @@ export default function VersionDetailPage() {
         ) : (
           <div className="space-y-6">
             <section className="space-y-2">
-              <div className={isMobile ? undefined : 'hidden @max-[40rem]/version-page:block'} data-testid="version-status-body">
+              <div className={isMobile ? undefined : 'hidden @max-[58rem]/version-page:block'} data-testid="version-status-body">
                 {statusBadge}
               </div>
               <p className="text-sm text-muted-foreground" data-testid="version-period">
@@ -187,7 +205,12 @@ export default function VersionDetailPage() {
       </Page.Body>
 
       <VersionFormDialog projectKey={key} open={editing} target={version} onClose={() => setEditing(false)} />
-      <VersionReleaseDialog projectKey={key} version={releasing ? version : null} onClose={() => setReleasing(false)} />
+      <VersionReleaseDialog
+        projectKey={key}
+        version={releasing ? version : null}
+        onClose={() => setReleasing(false)}
+        onReleased={statusFocus.released}
+      />
     </Page>
   );
 }

@@ -76,6 +76,7 @@ import { accountLabel } from '@/lib/agentAccount';
 import { checkedText, lastUsedText } from '@/lib/agentAccountUsage';
 import { extractApiErrorCode, handleApiError, isConflictError } from '@/lib/api-error';
 import { useSortableItem } from '@/lib/dnd/useSortableItem';
+import { findHeaderOpener } from '@/lib/findHeaderOpener';
 import { EMPTY_GLYPH } from '@/lib/formatters';
 import { failedWithoutData } from '@/lib/queryFailure';
 import { cn } from '@/lib/utils';
@@ -83,7 +84,6 @@ import type { AgentAccountBoundAgent, AgentAccountGroup, AgentAccountResponse } 
 
 import { AgentGroupCreateRow, AgentGroupEmptyRow, AgentGroupHeaderRow } from './agent-list/AgentGroupHeaderRow';
 import { AgentGroupMenu } from './agent-list/AgentGroupMenu';
-import { findHeaderOpener } from './agent-list/findHeaderOpener';
 import { useNewGroupMenuFocus } from './agent-list/useNewGroupMenuFocus';
 import { useNewGroupRow } from './agent-list/useNewGroupRow';
 import { AgentAccountDialog } from './AgentAccountDialog';
