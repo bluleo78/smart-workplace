@@ -102,6 +102,7 @@ function Canvas({ yaml, readOnly, isLayoutHeld, onChange, graph, drawer, onDrawe
   const measuredNarrow = useNarrowWidth(rootEl)
   // 서랍이 열려 있는 동안은 연 순간의 narrow 값을 붙들어 둔다(WP-2178) — 서랍이 열린 채 폭이 바뀌어(예: AI 옆 패널이 열림)
   // aside ↔ 아래 시트가 갈리면 서랍 안 컴포넌트가 다시 마운트되어 열어 둔 지시 편집 창·입력 중인 글이 사라진다.
+  // 붙드는 것은 요소의 갈래(aside/모달 시트)뿐이다 — 넓을 때 연 aside 는 좁아지면 요소 그대로 CSS 로 바닥 시트 모양이 된다(WP-3703).
   // 닫았다 다시 열면 그때의 폭으로 다시 정한다. (렌더 중 상태 조정 — 서랍 열림/닫힘 전환 때만 한 번 갱신)
   const [latchedNarrow, setLatchedNarrow] = useState<boolean | null>(null)
   // 폭을 잰 뒤에만 붙든다 — 다른 보기에 다녀와 편집기가 다시 마운트되면 서랍은 열린 채인데 폭은 아직 모르므로,
@@ -112,6 +113,9 @@ function Canvas({ yaml, readOnly, isLayoutHeld, onChange, graph, drawer, onDrawe
   const drawerNarrow = latchedNarrow ?? (measuredNarrow === true)
   // 아래 시트가 떠 있는지 — 시트는 캔버스 크기를 바꾸지 않고 그 위를 덮으므로 노드를 시트 위 띠 안으로 들여야 한다(WP-2178)
   const sheetOpen = drawer !== null && drawerNarrow
+  // 바닥 시트가 떠 있는지(WP-3703) — 넓을 때 연 aside 가 좁아져 CSS 로 캔버스 바닥을 덮는 상태. 모달 시트처럼 덮은 만큼 노드를 위로 드러내야 한다
+  const dockedSheet = drawer !== null && !drawerNarrow && measuredNarrow === true
+  const coveringSheet = sheetOpen || dockedSheet
   // 서랍 요소(넓으면 aside, 좁으면 시트 내용) — DrawerShell 이 shellRef 로 알려 준다(WP-2178). 이벤트·효과는 ref 로 바로 읽고,
   // 시트 높이 관측은 요소를 상태로도 들어 요소가 생기고 사라질 때 관측을 걸고 푼다.
   const drawerElRef = useRef<HTMLElement | null>(null)
@@ -173,13 +177,14 @@ function Canvas({ yaml, readOnly, isLayoutHeld, onChange, graph, drawer, onDrawe
     if (event.target instanceof Element && event.target.closest('.react-flow__minimap')) markViewTouched()
   }, [markViewTouched])
   const { fit: fitFromButton, cancel: cancelFit } = useFitButton(fitNow, viewTouched, fitMode)
-  // 좁은 폭 아래 시트를 닫을 때 사용자가 시야를 만지지 않았으면 처음 맞춤으로 돌린다(WP-2178) — 시트 위로 노드를 보이게 하려고 올린 시야가
+  // 좁은 폭 아래 시트·바닥 시트(WP-3703)를 닫을 때 사용자가 시야를 만지지 않았으면 처음 맞춤으로 돌린다(WP-2178) — 시트 위로 노드를 보이게 하려고 올린 시야가
   // 닫은 뒤에도 남아 노드가 왼쪽 위 도구 밑에 깔렸고, 시트를 연 동안 고쳐 바닥 저장 줄이 붙으면 캔버스도 줄어 있다(390×844 실화면).
+  // 실제로 닫혔을 때만 — 바닥 시트가 넓어져 옆 서랍이 되는 것은 닫기가 아니며 아래 바닥 시트 전환 effect 가 맡는다(WP-3703)
   const sheetWasOpen = useRef(false)
   useEffect(() => {
-    if (sheetWasOpen.current && !sheetOpen && !viewTouched.current) fitNow()
-    sheetWasOpen.current = sheetOpen
-  }, [sheetOpen, fitNow])
+    if (sheetWasOpen.current && drawer === null && !viewTouched.current) fitNow()
+    sheetWasOpen.current = coveringSheet
+  }, [drawer, coveringSheet, fitNow])
   // 노드별 가장 센 검사 등급 — 숨은 질문 노드의 문제는 그 질문을 낸 노드에 단다(WP-2091)
   // 질문 경로(ask) 펼침 여부 — 보기만 바꾸는 지역 상태라 읽기 전용이어도 켤 수 있다(기본은 접힘).
   const [showAsk, setShowAsk] = useState(false)
@@ -263,9 +268,16 @@ function Canvas({ yaml, readOnly, isLayoutHeld, onChange, graph, drawer, onDrawe
     const fullRect = canvas.getBoundingClientRect()
     // 좁은 폭의 아래 시트가 떠 있으면 캔버스 아래쪽이 시트에 덮인다 — 시트 높이(레이아웃 높이: 슬라이드 인 애니메이션의 transform 에 흔들리지 않게 offsetHeight)를
     // 재어 보이는 띠로 줄인다. 아직 안 그려졌으면(0) 보수적 비율을 쓴다. 시트 아래 모서리는 뷰포트 아래라 캔버스가 뷰포트보다 위에서 끝나면 그 차는 덮이지 않는다.
-    const canvasRect = sheetOpenRef.current
-      ? visibleAboveSheet(fullRect, drawerElRef.current?.offsetHeight ?? null, { sheetBottomGap: Math.max(0, window.innerHeight - fullRect.bottom) })
-      : fullRect
+    // 바닥 시트(WP-3703)는 캔버스 줄 바닥에 붙는데, 낮은 창에서는 캔버스(최소 24rem)가 줄 아래로 넘쳐 덮인 높이가 시트 높이보다 크다 —
+    // 그래서 캔버스 아래 끝에서 시트 위 끝까지를 실제 사각형으로 잰다(바닥 시트에는 슬라이드 애니메이션이 없다). 상태(dockedSheet)가 아니라 지금 CSS 모양으로 본다 —
+    // 폭이 바뀌면 캔버스 크기 관찰자가 다시 그리기 전에 돌아, 옆 서랍으로 돌아온 aside 의 전체 높이를 덮인 높이로 빼 버린다.
+    const modal = sheetOpenRef.current
+    const drawerNow = drawerElRef.current
+    const docked = !modal && drawerNow !== null && getComputedStyle(drawerNow).position === 'absolute'
+    const covered = modal || docked
+    const sheetHeight = docked ? fullRect.bottom - drawerNow.getBoundingClientRect().top : drawerNow?.offsetHeight ?? null
+    const sheetBottomGap = modal ? Math.max(0, window.innerHeight - fullRect.bottom) : 0
+    const canvasRect = covered ? visibleAboveSheet(fullRect, sheetHeight, { sheetBottomGap }) : fullRect
     const bounds = flow.getNodesBounds([key])
     // 계산 기준 시야 — 이전 이동이 아직 진행 중이면 그 목표 시야를 쓴다(지금 시야는 보간 중이라 배율이 잠깐 낮다, WP-2189)
     const current = flow.getViewport()
@@ -276,12 +288,37 @@ function Canvas({ yaml, readOnly, isLayoutHeld, onChange, graph, drawer, onDrawe
     // 노드 화면 사각형은 기준 시야로 환산한다(배율 포함 — WP-2039)
     const nodeRect = nodeScreenRect(bounds, base, origin)
     // 위쪽은 왼쪽 위 도구 패널(TOOLS_TOP_INSET)이 덮는 만큼 비운다. 시트가 떠 있어 보이는 띠가 노드보다 낮으면 세로로는 옮기지 않는다(WP-2178).
-    const { dx, dy } = revealOffset(canvasRect, nodeRect, undefined, { topInset: TOOLS_TOP_INSET, holdIfCramped: sheetOpenRef.current })
+    const { dx, dy } = revealOffset(canvasRect, nodeRect, undefined, { topInset: TOOLS_TOP_INSET, holdIfCramped: covered })
     if (dx !== 0 || dy !== 0) {
       // 배율은 기준 시야 그대로 둔다 — 이동만 더한다
       animateTo({ x: base.x + dx, y: base.y + dy, zoom: base.zoom }, duration)
     }
   }, [flow, sheetOpenRef, animateTo])
+  // 만지지 않은 시야를 지금 캔버스에 다시 맞춘 뒤 그 노드를 드러낸다 — 크기 변화 관찰자와 바닥 시트 전환이 함께 쓴다.
+  // 노드가 스토어에 있을 때만 — 없으면 맞추지도 않는다(아직 그려지기 전)
+  const refitReveal = useCallback((key: string): void => {
+    if (!flow.getInternalNode(key)) return
+    const fitted = fitNow(0)
+    if (fitted) {
+      markInitialRefitDone()
+      applyReveal(key, fitted, 0)
+    }
+  }, [flow, fitNow, markInitialRefitDone, applyReveal])
+  // 바닥 시트 ↔ 옆 서랍이 바뀐 순간 시야를 다시 정한다(WP-3703). AI 옆 패널(기본 폭이 서랍과 같은 380px)을 여닫으면
+  // 캔버스 크기가 그대로라 아래 관찰자가 돌지 않는다. 닫힘은 위의 닫기 effect 가 맡는다.
+  // 시트가 되면 고른 노드를 시트 위로 — 만지지 않은 시야는 다시 맞추고, 만진 시야는 최소한만 옮긴다(개요 서랍은 고른 노드가 없어 그대로).
+  // 옆 서랍이 되면 만지지 않은 시야만 다시 맞춘다 — 만진 시야는 덮던 것이 사라질 뿐이라 옮기지 않는다. 개요 서랍도 맞춘다
+  // (시트 위로 올려 둔 채 개요로 바꾸면 올린 시야가 남아 있다)
+  const wasDocked = useRef(false)
+  useEffect(() => {
+    const changed = wasDocked.current !== dockedSheet
+    wasDocked.current = dockedSheet
+    if (!changed || drawer === null) return
+    if (viewTouched.current) {
+      if (dockedSheet && selected) applyReveal(selected, undefined, 0)
+    } else if (selected) refitReveal(selected)
+    else if (!dockedSheet) fitNow(0)
+  }, [dockedSheet, drawer, selected, applyReveal, refitReveal, fitNow])
   // 서랍을 연 직후 크기 변화에서 다시 맞출 노드와 그 마감 시각
   const lateReveal = useRef<{ key: string } | null>(null)
   // 「+ 노드」로 더한 노드가 보이지 않으면 최소한만큼 시야를 옮긴다 — ReactFlow 의 fitView 는 처음 그릴 때 한 번뿐이라 그 뒤로는 화면을 따라가지 않는다.
@@ -329,16 +366,9 @@ function Canvas({ yaml, readOnly, isLayoutHeld, onChange, graph, drawer, onDrawe
           // 여기서 맞췄으면 노드를 다 잰 뒤 한 번 하는 처음 맞춤도 끝난 것으로 친다 — 남겨 두면 뒤늦은 노드 변화가 시야를 다시 튀게 한다(WP-2282 리뷰)
           if (fitNow(0)) markInitialRefitDone()
           return
-        case 'fitReveal': {
-          // 노드가 스토어에 있을 때만 — 없으면 맞추지도 않는다(아직 그려지기 전)
-          if (!flow.getInternalNode(action.key)) return
-          const fitted = fitNow(0)
-          if (fitted) {
-            markInitialRefitDone()
-            applyReveal(action.key, fitted, 0)
-          }
+        case 'fitReveal':
+          refitReveal(action.key)
           return
-        }
         case 'reveal':
           // 서랍을 연 직후 한 번 일어나는 이동은 기본 250ms, 연달아 바뀌는 크기 변화(창 끝 끌기)는 0 — 판정은 resizeRefitAction 의 animate
           if (flow.getInternalNode(action.key)) applyReveal(action.key, undefined, action.animate ? undefined : 0)
@@ -347,10 +377,10 @@ function Canvas({ yaml, readOnly, isLayoutHeld, onChange, graph, drawer, onDrawe
     })
     observer.observe(canvas)
     return () => observer.disconnect()
-  }, [flow, applyReveal, drawerOpenRef, selectedRef, sheetOpenRef, fitNow, markInitialRefitDone])
-  // 좁은 폭의 아래 시트는 캔버스 위에 뜰 뿐 캔버스를 줄이지 않아 위 관찰자가 못 본다 — 시트 본문이 늦게 차 높이가 자라는 때도
+  }, [flow, applyReveal, refitReveal, drawerOpenRef, selectedRef, sheetOpenRef, fitNow, markInitialRefitDone])
+  // 바닥 시트(WP-3703)도 캔버스 위를 덮으므로 함께 본다. 좁은 폭의 아래 시트는 캔버스 위에 뜰 뿐 캔버스를 줄이지 않아 위 관찰자가 못 본다 — 시트 본문이 늦게 차 높이가 자라는 때도
   // 같은 마감 안에서 노드를 다시 시트 위 띠로 맞춘다(WP-2178). 시트 요소는 서랍을 그린 커밋 뒤에 문서에 있다.
-  useObservedHeight(sheetOpen ? drawerEl : null, (height) => {
+  useObservedHeight(coveringSheet ? drawerEl : null, (height) => {
     const late = lateReveal.current
     if (height !== null && late && flow.getInternalNode(late.key)) applyReveal(late.key)
   })
@@ -575,8 +605,9 @@ function Canvas({ yaml, readOnly, isLayoutHeld, onChange, graph, drawer, onDrawe
     // 이름을 붙여 둔다(WP-2190 리뷰): 안쪽 캔버스 div 도 범례용 컨테이너(@container/canvas)라, 이름 없는 @3xl: 은 가장 가까운 캔버스 폭을 재
     // 넓은 화면에서 서랍을 열면(캔버스 약 720px) 확대 도구가 아래로 내려가고 미니맵이 숨었다 — 편집기 폭으로 가르는 것은 모두 @3xl/editor: 로 쓴다.
     <div ref={setRootEl} className="@container/editor flex h-full min-h-0 min-w-0 flex-col rounded-md border">
-      {/* 서랍은 편집기가 넓을 때(@3xl/editor 이상)만 캔버스 옆 aside, 좁으면 아래 시트라 이 줄에는 캔버스만 남는다(WP-2178) */}
-      <div className="flex min-h-0 flex-1 flex-col @3xl/editor:flex-row">
+      {/* 편집기가 넓으면(@3xl/editor 이상) 서랍 aside 가 캔버스 옆에 선다. 좁을 때 열면 모달 아래 시트(WP-2178), 넓을 때 연 채 좁아지면
+          aside 가 흐름에서 빠져 이 줄(relative) 바닥에 겹치는 시트가 된다(WP-3703) — 어느 쪽이든 좁으면 이 줄의 흐름에는 캔버스만 남는다 */}
+      <div className="relative flex min-h-0 flex-1">
         {/* ReactFlow 가 쓰는 `.react-flow` 는 `height: 100%` 이라 부모 높이가 확정(definite)이 아니면 0 으로 풀려 캔버스가 통째로 사라진다.
             그래서 높이는 `h-full`(부모를 채움)로 확정하고 min-h 로 눌리지 않게 한다 — 서랍이 아래에 쌓이지 않으므로(좁으면 시트) 남은 높이를 모두 쓴다. */}
         <div ref={canvasRef} className="@container/canvas relative h-full min-h-[24rem] min-w-0 flex-1" data-testid="workflow-graph-canvas" onPointerDownCapture={markMinimapTouched} onWheelCapture={markMinimapTouched}>

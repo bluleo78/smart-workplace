@@ -7,7 +7,9 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { isImeComposing } from '@/lib/imeKey'
+import { cn } from '@/lib/utils'
 
+import { DOCKED_TOUCH } from './dockedSheet'
 import { useWorkflowRename } from './useWorkflowRename'
 
 /**
@@ -78,14 +80,14 @@ export function WorkflowDrawerHeader({ name, readOnly, narrow = false, onRename,
       ) : (
         <>
           <h3 className="ml-1 min-w-0 self-center truncate text-sm font-semibold">{name}</h3>
-          <Button ref={pencilRef} type="button" variant="ghost" size={iconSize} className="shrink-0 text-muted-foreground" aria-label="이름 바꾸기" disabled={readOnly} onClick={start}>
+          <Button ref={pencilRef} type="button" variant="ghost" size={iconSize} className={cn('shrink-0 text-muted-foreground', DOCKED_TOUCH)} aria-label="이름 바꾸기" disabled={readOnly} onClick={start}>
             <Pencil className="size-3.5" />
           </Button>
         </>
       )}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button type="button" variant="ghost" size={iconSize} className="ml-auto shrink-0" aria-label="워크플로우 메뉴" disabled={readOnly}>
+          <Button type="button" variant="ghost" size={iconSize} className={cn('ml-auto shrink-0', DOCKED_TOUCH)} aria-label="워크플로우 메뉴" disabled={readOnly}>
             <Ellipsis />
           </Button>
         </DropdownMenuTrigger>

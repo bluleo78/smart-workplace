@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { cn } from '@/lib/utils'
 import type { WorkflowProblem } from '@/lib/workflows'
 
 import { DecisionConditionsSection } from './DecisionConditionsSection'
@@ -129,7 +130,8 @@ export function NodeDrawer({ yaml, graph, nodeKey, tab, onTabChange, readOnly, o
         >
           {/* 좁은 폭(아래 시트)은 손가락으로 누르므로 탭 단추를 넉넉히 — 목록 기본 높이(h-9)가 orientation 선택자로 걸려 있어 같은 선택자로 덮는다.
               48px = 단추 43 + 목록 상하 패딩 2·2 + border-b 1(WP-3124 — 트리거가 목록 안쪽을 h-full 로 꽉 채워 40px 터치 목표를 넘는다) */}
-          <TabsList className={(narrow ? 'group-data-[orientation=horizontal]/tabs:h-12' : '') + ' w-full border-b px-3'}>
+          {/* 넓을 때 연 서랍이 바닥 시트 모양이 된 동안에도 같은 높이(WP-3703) */}
+          <TabsList className={cn('w-full border-b px-3', narrow ? 'group-data-[orientation=horizontal]/tabs:h-12' : '@max-3xl/editor:group-data-[orientation=horizontal]/tabs:h-12')}>
             <TabsTrigger value="settings">설정</TabsTrigger>
             <TabsTrigger value="flow">흐름</TabsTrigger>
             <TabsTrigger value="runs">실행</TabsTrigger>

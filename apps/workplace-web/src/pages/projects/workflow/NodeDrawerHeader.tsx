@@ -8,7 +8,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useSingleLineEnter } from '@/hooks/useSingleLineEnter'
 import { preventHeldEnter } from '@/lib/busyControl'
+import { cn } from '@/lib/utils'
 
+import { DOCKED_TOUCH } from './dockedSheet'
 import { WORKFLOW_NAME_MAX } from './nodeFields'
 import { NodeKindIcon } from './NodePanel'
 
@@ -122,7 +124,7 @@ export function NodeDrawerHeader({ type, name, readOnly, onRename, menu, narrow 
             type="button"
             variant="ghost"
             size={iconSize}
-            className="shrink-0 text-muted-foreground"
+            className={cn('shrink-0 text-muted-foreground', DOCKED_TOUCH)}
             aria-label="이름 고치기"
             disabled={readOnly}
             onClick={start}
@@ -136,7 +138,7 @@ export function NodeDrawerHeader({ type, name, readOnly, onRename, menu, narrow 
       {menu.length > 0 && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button type="button" variant="ghost" size={iconSize} className="ml-auto shrink-0" aria-label="노드 메뉴" disabled={readOnly}>
+            <Button type="button" variant="ghost" size={iconSize} className={cn('ml-auto shrink-0', DOCKED_TOUCH)} aria-label="노드 메뉴" disabled={readOnly}>
               <Ellipsis />
             </Button>
           </DropdownMenuTrigger>

@@ -2452,3 +2452,235 @@ test('workflowGraph_drawerOpen_narrowWindow_keepsSelectedNodeInCanvas', { tag: '
     return n.x >= c.x && n.x + n.width <= c.x + c.width && n.x + n.width <= p.x
   }, { timeout: 5000, message: '고른 노드가 줄어든 캔버스 안(서랍 왼쪽)에 있어야 한다' }).toBe(true)
 })
+
+/**
+ * 서랍이 캔버스 줄(캔버스의 부모) 바닥에 붙은 시트인지 잰다(WP-3703) — 가로를 꽉 채우고, 아래 끝이 같고, 위로는 캔버스 띠가 남는다.
+ * 폭 전환 직후의 배치가 가라앉도록 조건 대기로 본다.
+ */
+async function expectBottomSheet(page: Page, drawer: Locator) {
+  const row = page.getByTestId('workflow-graph-canvas').locator('..')
+  await expect.poll(async () => {
+    const d = await drawer.boundingBox()
+    const r = await row.boundingBox()
+    if (!d || !r) return null
+    return {
+      left: Math.abs(d.x - r.x) <= 2,
+      width: Math.abs(d.width - r.width) <= 2,
+      bottom: Math.abs(d.y + d.height - (r.y + r.height)) <= 2,
+      belowTop: d.y > r.y,
+    }
+  }).toEqual({ left: true, width: true, bottom: true, belowTop: true })
+  // 시트는 손가락으로도 누르므로 「서랍 닫기」가 40px 터치 대상이다
+  await expectTouchSize(drawer.getByRole('button', { name: '서랍 닫기' }))
+}
+
+/** 단추가 40×40px 터치 대상인지 잰다(WP-3703) */
+async function expectTouchSize(button: Locator) {
+  await expect.poll(async () => {
+    const box = await button.boundingBox()
+    return box && { width: box.width, height: box.height }
+  }).toEqual({ width: 40, height: 40 })
+}
+
+// WP-3703 — 넓을 때 연 노드 서랍은 편집기가 좁아지면(768px 미만) 같은 요소 그대로 바닥 시트가 되어 모든 내용에 닿고, 넓어지면 옆 서랍으로 돌아온다.
+test('workflowGraph_drawerOpen_narrowEditor_becomesBottomSheet', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockWorkflow(page)
+  await page.setViewportSize({ width: 1440, height: 800 })
+  await page.goto('/projects/WP/workflow')
+  await page.locator('.react-flow__node[data-id="review"]').click({ position: { x: 8, y: 8 } })
+  const drawer = page.getByRole('complementary', { name: '노드 설정' })
+  await expect(drawer).toBeVisible()
+  await expect.poll(async () => (await drawer.boundingBox())?.width).toBe(380)
+
+  // 높이 600 — 서랍 내용이 시트 높이 상한을 넘어 안에서 스크롤해야 하는 창
+  await page.setViewportSize({ width: 1024, height: 600 })
+  await expectBottomSheet(page, drawer)
+  await expect(page.getByRole('dialog', { name: '노드 설정' })).toHaveCount(0)
+  // 머리의 다른 단추와 탭도 모달 시트와 같은 터치 크기다
+  const pencil = drawer.getByRole('button', { name: '이름 고치기' })
+  const menu = drawer.getByRole('button', { name: '노드 메뉴' })
+  const tabList = drawer.getByRole('tablist')
+  await expectTouchSize(pencil)
+  await expectTouchSize(menu)
+  await expect.poll(async () => (await measureBox(tabList)).height).toBe(48)
+
+  // 서랍 안을 끝까지 내리면 마지막 내용이 화면 안에 들어온다 — 넘치지 않으면 아래 스크롤 단언이 헛돌므로 먼저 넘침을 확인한다
+  await expect.poll(() => drawer.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+  await drawer.hover()
+  await page.mouse.wheel(0, 2000)
+  await expect.poll(() => drawer.evaluate((el) => Math.abs(el.scrollTop + el.clientHeight - el.scrollHeight) <= 2)).toBe(true)
+  const sheetBox = await measureBox(drawer)
+  expect(sheetBox.y + sheetBox.height).toBeLessThanOrEqual(600)
+  await expect(drawer.locator(':scope > :last-child')).toBeInViewport()
+  await page.mouse.wheel(0, -2000)
+  await expect(drawer.getByRole('button', { name: '서랍 닫기' })).toBeInViewport()
+
+  await page.setViewportSize({ width: 1440, height: 800 })
+  await expect.poll(async () => {
+    const d = await drawer.boundingBox()
+    const c = await page.getByTestId('workflow-graph-canvas').boundingBox()
+    if (!d || !c) return null
+    return { width: d.width, beside: d.x >= c.x + c.width - 1 }
+  }).toEqual({ width: 380, beside: true })
+  // 옆 서랍으로 돌아오면 「서랍 닫기」는 원래 크기다
+  expect((await measureBox(drawer.getByRole('button', { name: '서랍 닫기' }))).width).toBeLessThan(40)
+  expect((await measureBox(pencil)).width).toBeLessThan(40)
+  expect((await measureBox(menu)).width).toBeLessThan(40)
+  expect((await measureBox(tabList)).height).toBeLessThan(48)
+})
+
+/** 노드가 바닥 시트 위에 남은 캔버스 띠 안에 다 보이는지 잰다(WP-3703) — 시야 이동이 끝나도록 조건 대기로 본다 */
+async function expectNodeAboveSheet(page: Page, node: Locator, drawer: Locator) {
+  const canvas = page.getByTestId('workflow-graph-canvas')
+  await expect.poll(async () => {
+    const n = await node.boundingBox()
+    const d = await drawer.boundingBox()
+    const c = await canvas.boundingBox()
+    if (!n || !d || !c) return null
+    return { aboveSheet: n.y + n.height <= d.y, belowCanvasTop: n.y >= c.y }
+  }).toEqual({ aboveSheet: true, belowCanvasTop: true })
+}
+
+/** 캔버스 상자를 벗어난 노드의 키 — 비어 있으면 모두 보인다(여백 1px 허용) */
+async function nodesOutsideCanvas(page: Page) {
+  return page.getByTestId('workflow-graph-canvas').evaluate((canvas) => {
+    const c = canvas.getBoundingClientRect()
+    return Array.from(canvas.querySelectorAll('.react-flow__node'))
+      .filter((el) => {
+        const r = el.getBoundingClientRect()
+        return r.left < c.left - 1 || r.right > c.right + 1 || r.top < c.top - 1 || r.bottom > c.bottom + 1
+      })
+      .map((el) => el.getAttribute('data-id'))
+  })
+}
+
+/** 세로로 늘어선 네 노드 — 시트가 아래쪽 노드를 덮는 그래프(WP-3703) */
+const VERTICAL_CHAIN = 'name: 작업 정리\nnodes:\n  first:\n    type: agent_task\n    outcomes:\n      ok: { to: second }\n  second:\n    type: agent_task\n    outcomes:\n      ok: { to: third }\n  third:\n    type: agent_task\n    outcomes:\n      ok: { to: last }\n  last:\n    type: agent_task\nlayout:\n  first: { x: 0, y: 0 }\n  second: { x: 0, y: 150 }\n  third: { x: 0, y: 300 }\n  last: { x: 0, y: 450 }'
+
+// WP-3703 — 낮은 창에서는 캔버스 줄이 캔버스 최소 높이(24rem=384px)보다 낮아져 캔버스가 줄 아래로 넘친다.
+// 바닥 시트는 줄 바닥에 붙으므로 덮은 높이는 시트 높이보다 넘친 만큼 크다 — 그래도 고른 노드는 시트 위에 보여야 한다.
+test('workflowGraph_narrowEditor_dockedSheet_shortWindow_keepsNodeAboveSheet', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  const chain = 'name: 작업 정리\nnodes:\n  first:\n    type: agent_task\n    outcomes:\n      ok: { to: second }\n  second:\n    type: agent_task\n    outcomes:\n      ok: { to: third }\n  third:\n    type: agent_task\n    outcomes:\n      ok: { to: done }\n  done:\n    type: end\nlayout:\n  first: { x: 0, y: 0 }\n  second: { x: 0, y: 150 }\n  third: { x: 0, y: 300 }\n  done: { x: 0, y: 450 }'
+  await mockWorkflow(page, chain)
+  await page.setViewportSize({ width: 1440, height: 1200 })
+  await page.goto('/projects/WP/workflow')
+  // 종료 노드 서랍은 이름만 있어 시트가 낮다 — 시트 위에 노드가 다 들어갈 띠가 남는다
+  const done = page.locator('.react-flow__node[data-id="done"]')
+  await done.click({ position: { x: 8, y: 8 } })
+  const drawer = page.getByRole('complementary', { name: '노드 설정' })
+  await expect(drawer).toBeVisible()
+  // eslint-disable-next-line playwright/no-wait-for-timeout -- 앱 내부 800ms 드러내기 마감(lateReveal)이 지나기를 기다리는 대기라 조건으로 바꿀 수 없다
+  await page.waitForTimeout(1000)
+
+  await page.setViewportSize({ width: 1024, height: 650 })
+  const row = page.getByTestId('workflow-graph-canvas').locator('..')
+  await expect.poll(async () => (await row.boundingBox())?.height).toBeLessThan(384)
+  await expectNodeAboveSheet(page, done, drawer)
+})
+
+// WP-3703 — 바닥 시트가 된 서랍은 캔버스 아래쪽을 덮는다. 고른 노드는 시트 위 띠로 올라오고, 다시 넓어지거나 닫으면 전체가 다시 보인다.
+test('workflowGraph_narrowEditor_dockedSheet_keepsNodeAboveSheet', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockWorkflow(page, VERTICAL_CHAIN)
+  await page.setViewportSize({ width: 1440, height: 1200 })
+  await page.goto('/projects/WP/workflow')
+  const last = page.locator('.react-flow__node[data-id="last"]')
+  const second = page.locator('.react-flow__node[data-id="second"]')
+  await last.click({ position: { x: 8, y: 8 } })
+  const drawer = page.getByRole('complementary', { name: '노드 설정' })
+  await expect(drawer).toBeVisible()
+  // 서랍을 연 직후 800ms 의 드러내기 마감(lateReveal) 안에서는 크기 변화가 원래도 노드를 드러낸다 — 지난 뒤를 본다.
+  // eslint-disable-next-line playwright/no-wait-for-timeout -- 앱 내부 800ms 마감이 지나기를 기다리는 대기라 조건으로 바꿀 수 없다
+  await page.waitForTimeout(1000)
+
+  await page.setViewportSize({ width: 1024, height: 1200 })
+  await expectNodeAboveSheet(page, last, drawer)
+
+  // 시트가 뜬 채 다른 노드를 연다 — 띠 밖의 노드라 마우스로는 누를 수 없어 키보드로 고른다
+  await second.focus()
+  await page.keyboard.press('Enter')
+  await expectNodeAboveSheet(page, second, drawer)
+
+  // 다시 넓어지면 옆 서랍이 되고, 만지지 않은 시야는 전체 맞춤으로 돌아온다(시트를 뺀 띠 기준으로 밀어 올리지 않는다).
+  // 1150 은 탭 머리 줄이 좁은 배치 그대로라 캔버스 크기가 한 번만 바뀌는 폭이다 — 뒤이은 크기 변화가 시야를 대신 바로잡아 주지 않는다
+  await page.setViewportSize({ width: 1150, height: 1200 })
+  await expect.poll(async () => (await drawer.boundingBox())?.width).toBe(380)
+  await expect.poll(() => nodesOutsideCanvas(page)).toEqual([])
+  await expect(drawer).toBeVisible()
+
+  await page.setViewportSize({ width: 1024, height: 1200 })
+  await expectNodeAboveSheet(page, second, drawer)
+  await drawer.getByRole('button', { name: '서랍 닫기' }).click()
+  await expect(drawer).toBeHidden()
+  await expect.poll(() => nodesOutsideCanvas(page)).toEqual([])
+})
+
+// WP-3703 — AI 옆 패널의 기본 폭은 서랍 폭(380px)과 같아, 패널을 여닫으면 캔버스 크기는 그대로인 채 서랍만 바닥 시트 ↔ 옆 서랍으로 바뀐다.
+// 캔버스 크기 관찰자가 돌지 않아도 시트 위로 올렸다가, 덮은 것이 사라지면 전체 맞춤으로 돌아와야 한다.
+test('workflowGraph_aiPanelToggle_sameCanvasSize_revealsAndRefits', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockWorkflow(page, VERTICAL_CHAIN)
+  // 편집기 폭이 768 이상 1000 미만인 창 — 패널 앞뒤로 탭 머리 줄 배치가 같아 캔버스 높이도 그대로다
+  await page.setViewportSize({ width: 1150, height: 1200 })
+  await page.goto('/projects/WP/workflow')
+  const canvas = page.getByTestId('workflow-graph-canvas')
+  const last = page.locator('.react-flow__node[data-id="last"]')
+  await last.click({ position: { x: 8, y: 8 } })
+  const drawer = page.getByRole('complementary', { name: '노드 설정' })
+  await expect(drawer).toBeVisible()
+  await expect.poll(async () => (await drawer.boundingBox())?.width).toBe(380)
+  // eslint-disable-next-line playwright/no-wait-for-timeout -- 앱 내부 800ms 드러내기 마감(lateReveal)이 지나기를 기다리는 대기라 조건으로 바꿀 수 없다
+  await page.waitForTimeout(1000)
+  const canvasSize = async () => {
+    const box = await measureBox(canvas)
+    return { width: box.width, height: box.height }
+  }
+  const before = await canvasSize()
+  const ai = page.getByTestId('ai-side-panel')
+  const openAi = async () => {
+    await page.getByTestId('chat-launcher').click()
+    await expect(ai).toBeVisible()
+    await expectBottomSheet(page, drawer)
+    await expect.poll(canvasSize).toEqual(before)
+  }
+  const closeAi = async (open: Locator) => {
+    await ai.getByRole('button', { name: '닫기', exact: true }).click()
+    await expect(ai).toBeHidden()
+    await expect.poll(async () => (await open.boundingBox())?.width).toBe(380)
+    await expect.poll(canvasSize).toEqual(before)
+  }
+
+  await openAi()
+  await expectNodeAboveSheet(page, last, drawer)
+  await closeAi(drawer)
+  await expect.poll(() => nodesOutsideCanvas(page)).toEqual([])
+
+  // 시트 위로 올린 시야에서 개요로 바꾼 뒤(고른 노드 없음) 패널을 닫아도 전체가 다시 보인다
+  await openAi()
+  await expectNodeAboveSheet(page, last, drawer)
+  const canvasBox = await measureBox(canvas)
+  const sheetBox = await measureBox(drawer)
+  await page.mouse.click(canvasBox.x + canvasBox.width * 0.9, canvasBox.y + (sheetBox.y - canvasBox.y) * 0.8)
+  const overview = page.getByRole('complementary', { name: '워크플로우 개요' })
+  await expect(overview).toBeVisible()
+  await closeAi(overview)
+  await expect.poll(() => nodesOutsideCanvas(page)).toEqual([])
+})
+
+// WP-3703 — 개요 서랍도 같은 바닥 시트가 된다
+test('workflowGraph_overviewOpen_narrowEditor_becomesBottomSheet', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockWorkflow(page)
+  await page.setViewportSize({ width: 1440, height: 800 })
+  await page.goto('/projects/WP/workflow')
+  await expect(page.locator('.react-flow__node[data-id="review"]')).toBeVisible()
+  // 노드·도구·미니맵과 겹치지 않는 빈 곳(오른쪽 위쪽)을 눌러 개요를 연다
+  const box = await measureBox(page.getByTestId('workflow-graph-canvas'))
+  await page.mouse.click(box.x + box.width * 0.85, box.y + box.height * 0.35)
+  const drawer = page.getByRole('complementary', { name: '워크플로우 개요' })
+  await expect(drawer).toBeVisible()
+  await expect.poll(async () => (await drawer.boundingBox())?.width).toBe(380)
+
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await expectBottomSheet(page, drawer)
+  await expect(page.getByRole('dialog', { name: '워크플로우 개요' })).toHaveCount(0)
+  await expectTouchSize(drawer.getByRole('button', { name: '이름 바꾸기' }))
+  await expectTouchSize(drawer.getByRole('button', { name: '워크플로우 메뉴' }))
+})
