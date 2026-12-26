@@ -265,7 +265,8 @@ export function CustomFieldManagement({
                     <DeleteConfirmDialog
                       entityName="프로젝트 필드"
                       itemName={f.name}
-                      description="이 필드는 이슈 값들과 함께 삭제됩니다. 이 작업은 되돌릴 수 없습니다. 정말 진행하시겠습니까?"
+                      // 무엇을 지우는지 창에서 확인할 수 있게 필드 이름을 넣는다(WP-3664).
+                      description={`「${f.name}」 필드는 이슈 값들과 함께 삭제됩니다. 이 작업은 되돌릴 수 없습니다. 정말 진행하시겠습니까?`}
                       contentTestId="custom-field-delete-dialog"
                       confirmTestId="custom-field-delete-confirm"
                       data-help="project-settings.fields"

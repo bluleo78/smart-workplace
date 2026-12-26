@@ -8,7 +8,7 @@ import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
 import { expectHelpTarget } from '@/test/kits/help/expectHelpTarget'
-import { renderScreen } from '@/test/renderScreen'
+import { renderScreen, type ScreenUser } from '@/test/renderScreen'
 import { mockViewport } from '@/test/viewport'
 import type { ProjectStatus } from '@/types/projectStatus'
 
@@ -40,6 +40,12 @@ async function open() {
       http.get(`${BASE}/issues/group-counts`, () =>
         HttpResponse.json({ groupBy: 'statusId', groups: Object.entries({ 1: 4, 2: 1204, 12: 3, 13: 0, 3: 9, 4: 1 }).map(([key, count]) => ({ key, count })) })),
       http.get(`${BASE}/statuses`, () => HttpResponse.json(list)),
+      http.get(`${BASE}/statuses/:id/deletion-impact`, () =>
+        HttpResponse.json({ issueCount: 0, savedViewCount: 0, emptiedFilterViewCount: 0, blockedEpicCount: 0 })),
+      http.delete(`${BASE}/statuses/:id`, ({ params }) => {
+        list = list.filter((s) => s.id !== Number(params.id))
+        return new HttpResponse(null, { status: 204 })
+      }),
       http.put(`${BASE}/statuses/order`, async ({ request }) => {
         const { category, statusIds } = (await request.json()) as { category: string; statusIds: number[] }
         orders.push({ category, statusIds })
@@ -58,6 +64,13 @@ const rowIds = (category: string) =>
   Array.from(screen.getByTestId(`status-category-${category}`).querySelectorAll('[data-testid^="status-row-"]')).map((el) =>
     Number(el.getAttribute('data-testid')!.replace('status-row-', '')),
   )
+
+/** 그 상태의 ⋯ 시트에서 「삭제」를 골라 삭제 시트를 연다. */
+async function openDeleteSheet(user: ScreenUser, id: number) {
+  await user.click(screen.getByTestId(`status-menu-${id}`))
+  await user.click(within(await screen.findByTestId('status-row-sheet')).getByTestId('mobile-action-status-delete'))
+  await screen.findByTestId('status-delete-dialog')
+}
 
 describe('모바일 상태 섹션', () => {
   test('⋯ 시트는 포털이어도 상태 도움말 절로 이어진다(WP-1508)', async () => {
@@ -97,5 +110,24 @@ describe('모바일 상태 섹션', () => {
     expect(within(sheet).getByTestId('mobile-action-status-move-down')).toBeDisabled()
     expect(within(sheet).getByTestId('mobile-action-status-delete')).toBeDisabled()
     expect(sheet).toHaveTextContent('범주의 마지막 상태는 지울 수 없습니다')
+  })
+
+  // WP-3664: 삭제 시트를 연 「삭제」는 먼저 닫힌 행 시트 안에 있어, 닫힐 때 돌아갈 곳을 따로 정하지 않으면 초점이 body 로 빠진다.
+  test.each(['취소', 'Esc'])('삭제 시트를 %s 로 닫으면 초점이 그 상태의 ⋯ 로 돌아온다(WP-3664)', async (close) => {
+    const { user } = await open()
+    await openDeleteSheet(user, 13)
+    if (close === 'Esc') await user.keyboard('{Escape}')
+    else await user.click(screen.getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(screen.queryByTestId('status-delete-dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('status-menu-13')).toHaveFocus())
+  })
+
+  test('삭제 시트에서 지우면 초점이 그 자리에 온 이웃의 ⋯ 로 간다(WP-3664)', async () => {
+    const { user } = await open()
+    await openDeleteSheet(user, 13)
+    await waitFor(() => expect(screen.getByTestId('status-delete-confirm')).toBeEnabled())
+    await user.click(screen.getByTestId('status-delete-confirm'))
+    await waitFor(() => expect(screen.queryByTestId('status-row-13')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('status-menu-3')).toHaveFocus())
   })
 })

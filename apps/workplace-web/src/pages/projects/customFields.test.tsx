@@ -224,7 +224,8 @@ describe('커스텀 필드 — 설정 화면', () => {
     )
     await user.click(screen.getByTestId('custom-field-delete-200'))
     const dialog = await screen.findByTestId('custom-field-delete-dialog')
-    expect(dialog).toHaveTextContent('이슈 값들과 함께 삭제')
+    // 무엇을 지우는지 창에서 이름으로 확인한다(WP-3664).
+    expect(dialog).toHaveTextContent('「삭제필드」 필드는 이슈 값들과 함께 삭제')
     expect(deletes).toEqual([])
     await user.click(screen.getByTestId('custom-field-delete-confirm'))
     await waitFor(() => expect(deletes).toEqual(['DELETE']))

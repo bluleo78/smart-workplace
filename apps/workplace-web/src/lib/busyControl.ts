@@ -72,6 +72,11 @@ export function busyOutlineProps(busy: boolean) {
   return busyProps(busy, BUSY_OUTLINE_CLASS)
 }
 
+/** ghost 아이콘 단추의 속성 — busyPrimaryProps 와 같고 모양만 다르다(WP-3664). */
+export function busyGhostIconProps(busy: boolean, unavailable = false) {
+  return busyProps(busy, BUSY_GHOST_ICON_CLASS, unavailable)
+}
+
 /** 처리하는 동안의 빨간 채움 단추 속성 — busyPrimaryProps 와 같다(WP-3566). */
 export function busyDestructiveProps(busy: boolean) {
   return busyProps(busy, BUSY_DESTRUCTIVE_CLASS)

@@ -242,8 +242,9 @@ test.describe('좁은 캘린더 머리 줄의 연월', { tag: '@layout' }, () =>
   })
 
   // 앞 요소 몫을 푸는 문턱에도 더하면 칩이 동그라미로 남는다 — 레일 폭에 따라 남는 창 폭이 달라 함께 본다(WP-3539).
+  // 앱은 시스템 글꼴로 그려 글자 폭이 컴퓨터마다 다르다 — 1200px 은 맥에서 칩이 1.7px 차이로 줄지 않아 1190px 로 본다(WP-3664).
   for (const { width, rail } of [
-    { width: 1200, rail: false },
+    { width: 1190, rail: false },
     { width: 1280, rail: false },
     { width: 1366, rail: true },
     { width: 1440, rail: true },
@@ -263,19 +264,29 @@ test.describe('좁은 캘린더 머리 줄의 연월', { tag: '@layout' }, () =>
     })
   }
 
-  // 칩이 처음부터 동그라미인 폭 — 패널을 열면 헤더로 들어갔다가 닫으면 가운데로 나와야 한다(WP-3539).
-  // 칩 폭은 내내 32px 라 들어갔는지(docked)를 본다. 사이드바 여는 단추가 자리를 먹고 보기 단추 다섯 개가 그대로인
-  // 폭에서만 칩이 헤더로 들어간다(WP-3582) — 1024·1100px 에서 사이드바를 숨기면 열린 동안 머리 줄이 608·684px 다.
-  for (const width of [1024, 1100]) {
-    test(`사이드바를 숨긴 ${width}px — 도움말을 열었다 닫으면 상단 단추가 헤더에서 가운데로 돌아온다`, async ({ authenticatedPage: page }) => {
+  // 사이드바 여는 단추가 자리를 먹고 보기 단추 다섯 개가 그대로인 폭(WP-3582) — 1024·1100px 에서 열린 동안 머리 줄이 608·684px 다.
+  // 패널을 열면 칩이 동그라미로 줄고, 그래도 좁으면 헤더로 들어간다. 닫으면 원래 폭·자리로 나와야 한다(WP-3539).
+  // 1100px 에서 헤더까지 들어가는지는 글꼴 폭에 달려(맥은 7px 남아 떠 있고 리눅스는 들어간다) 1024px 에서만 본다(WP-3664).
+  for (const { width, docks } of [
+    { width: 1024, docks: true },
+    { width: 1100, docks: false },
+  ]) {
+    test(`사이드바를 숨긴 ${width}px — 도움말을 열었다 닫으면 상단 단추가 원래 폭·자리로 돌아온다`, async ({ authenticatedPage: page }) => {
       await hideSidebar(page)
       await gotoCalendar(page, width)
-      expect((await expectTitleShown(page, '2026년 12월', true)).chip.docked, '열기 전 헤더 넣기').toBe(false)
+      const before = (await expectTitleShown(page, '2026년 12월', true)).chip
+      expect(before.docked, '열기 전 헤더 넣기').toBe(false)
       await openHelpPanel(page)
-      expect((await expectTitleShown(page, '2026년 12월', true)).chip.docked, '열린 동안 헤더 넣기').toBe(true)
+      // 열린 동안 칩이 실제로 줄어야 아래의 「돌아온다」가 뜻이 있다.
+      const opened = (await expectTitleShown(page, '2026년 12월', true)).chip
+      expect(opened.width, `도움말이 열린 동안의 칩 폭(열기 전 ${before.width})`).toBeLessThan(before.width)
+      if (docks) expect(opened.docked, '열린 동안 헤더 넣기').toBe(true)
       await page.getByTestId('help-toggle').click()
       await expect(page.getByTestId('help-panel')).toBeHidden()
-      expect((await expectTitleShown(page, '2026년 12월', true)).chip.docked, '닫은 뒤 헤더 넣기').toBe(false)
+      const closed = (await expectTitleShown(page, '2026년 12월', true)).chip
+      expect(closed.docked, '닫은 뒤 헤더 넣기').toBe(false)
+      expect(Math.abs(closed.width - before.width), `닫은 뒤 칩 폭 ${closed.width}, 열기 전 ${before.width}`).toBeLessThanOrEqual(1)
+      expect(Math.abs(closed.left - before.left), `닫은 뒤 칩 자리 ${closed.left}, 열기 전 ${before.left}`).toBeLessThanOrEqual(1)
     })
   }
 

@@ -1,11 +1,11 @@
 // 이슈 템플릿 설정 절(WP-2310) — OWNER 의 추가·고치기·순서·삭제, 구성원에게는 쓰기 단추가 없음, 유형 삭제 확인의 템플릿 수.
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse, type RequestHandler } from 'msw'
 import { describe, expect, test } from 'vitest'
 
 import { IssueTemplateManagement } from '@/pages/projects/components/IssueTemplateManagement'
 import { IssueTypeManagement } from '@/pages/projects/components/IssueTypeManagement'
-import { expectHeldEnterIgnored } from '@/test/dialogSubmit'
+import { createGate, expectBusyButton, expectHeldEnterIgnored, settle } from '@/test/dialogSubmit'
 import { deleteByKeyboard, waitForDeleted } from '@/test/keyboardDelete'
 import { renderScreen } from '@/test/renderScreen'
 import type { IssueTemplateResponse } from '@/types/issueTemplate'
@@ -198,10 +198,56 @@ describe('설정 — 이슈 템플릿', () => {
       }),
     ])
     await screen.findByTestId('issue-template-row-1')
-    expect(screen.getByRole('button', { name: 'A 위로' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'B 아래로' })).toBeDisabled()
+    // 끄지 않고 알리기만 한다 — 초점이 남고, 눌러도 보내지 않는다(WP-3664).
+    for (const name of ['A 위로', 'B 아래로']) {
+      const atEnd = screen.getByRole('button', { name })
+      expect(atEnd).toBeEnabled()
+      expect(atEnd).toHaveAttribute('aria-disabled', 'true')
+      await user.click(atEnd)
+    }
     await user.click(screen.getByRole('button', { name: 'A 아래로' }))
     await waitFor(() => expect(puts).toEqual([{ typeId: BUG, ids: [2, 1] }]))
+  })
+
+  test('키보드로 순서를 바꾸는 동안과 끝에 닿은 뒤에도 초점이 누른 단추에 남고, 새 순서가 올 때까지 다시 보내지 않는다(WP-3664)', async () => {
+    const puts: number[][] = []
+    const list = [template({ id: 1, name: 'A', position: 0 }), template({ id: 2, name: 'B', position: 1 }), template({ id: 3, name: 'C', position: 2 })]
+    let current = list
+    const refetch = createGate()
+    const { user } = renderSection(true, [], [
+      http.get(`${BASE}/issue-templates`, async () => {
+        if (puts.length === 1) await refetch.opened
+        return HttpResponse.json(current)
+      }),
+      http.put(`${BASE}/issue-templates/order`, async ({ request }) => {
+        const { ids } = (await request.json()) as { ids: number[] }
+        puts.push(ids)
+        current = ids.map((id, position) => ({ ...list.find((t) => t.id === id)!, position }))
+        return HttpResponse.json([])
+      }),
+    ])
+    const down = await screen.findByRole('button', { name: 'A 아래로' })
+    expectHeldEnterIgnored(down)
+    act(() => down.focus())
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(puts).toEqual([[2, 1, 3]]))
+    // 저장은 끝났지만 새 순서가 아직 오지 않았다 — 옛 순서로 다시 보내지 않는다.
+    await settle()
+    expectBusyButton(down)
+    await user.keyboard('{Enter}')
+    await settle()
+    expect(puts).toHaveLength(1)
+    expect(down).toHaveFocus()
+
+    refetch.release()
+    await waitFor(() => expect(down).not.toHaveAttribute('aria-disabled'))
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(puts).toEqual([[2, 1, 3], [2, 3, 1]]))
+    // 끝에 닿아 더 내려갈 곳이 없어도 초점은 그대로다.
+    await waitFor(() => expect(screen.getAllByTestId(/^issue-template-row-/).map((el) => el.dataset.testid)).toEqual(['issue-template-row-2', 'issue-template-row-3', 'issue-template-row-1']))
+    expect(screen.getByRole('button', { name: 'A 아래로' })).toHaveFocus()
+    expect(down).toHaveAttribute('aria-disabled', 'true')
+    expect(down).not.toHaveAttribute('aria-busy')
   })
 
   test('삭제는 확인 뒤 DELETE', async () => {

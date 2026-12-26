@@ -3,7 +3,7 @@
 // 순서 단추·「이 유형의 기본」 지정은 OWNER 에게만 보인다(서버도 403).
 
 import { ArrowDown, ArrowUp } from 'lucide-react';
-import { useCallback, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useRef, useState } from 'react';
 
 import { EmptyState } from '@/components/layout/EmptyState';
 import { SettingsSection } from '@/components/layout/SettingsSection';
@@ -22,7 +22,7 @@ import {
 import { useIssueTypes } from '../../../hooks/queries/useIssueTypes';
 import { useLabels } from '../../../hooks/queries/useLabels';
 import { useListFocusRescue } from '../../../hooks/useListFocusRescue';
-import { preventHeldEnter } from '../../../lib/busyControl';
+import { busyGhostIconProps, preventHeldEnter } from '../../../lib/busyControl';
 import { ISSUE_PRIORITY_LABEL } from '../../../lib/issueGrouping';
 import type { IssueTemplateResponse } from '../../../types/issueTemplate';
 import { type IssueTemplateDialogTarget,IssueTemplateEditDialog } from './IssueTemplateEditDialog';
@@ -33,6 +33,34 @@ const TEMPLATE_ROW_SELECTOR = '[data-issue-template-row]';
 /** 줄의 「삭제」 단추 — 지운 자리에 온 템플릿에서 초점이 갈 곳. 손댈 수 없는 줄에는 없어 줄 자체가 받는다(WP-3664). */
 function templateRowDelete(row: HTMLElement): HTMLElement | null {
   return row.querySelector<HTMLElement>('[data-issue-template-delete]');
+}
+
+/**
+ * 순서 단추 하나 — 목록 끝이거나 순서를 저장하는 동안에도 disabled 로 끄지 않고 알리기만 한다.
+ * 끄면 누른 단추에서 키보드 초점이 빠져 한 칸 옮길 때마다 자리를 잃는다(WP-3664).
+ */
+function MoveButton({ label, atEnd, busy, onMove, children }: {
+  label: string;
+  /** 그 방향으로 더 갈 곳이 없음. */
+  atEnd: boolean;
+  /** 순서를 저장하는 중 — 어느 줄이든 겹쳐 보내지 않는다. */
+  busy: boolean;
+  onMove: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-label={label}
+      {...busyGhostIconProps(busy, atEnd)}
+      onClick={() => {
+        if (!atEnd && !busy) onMove();
+      }}
+    >
+      {children}
+    </Button>
+  );
 }
 
 export function IssueTemplateManagement({
@@ -122,20 +150,17 @@ export function IssueTemplateManagement({
                         <div className="flex shrink-0 gap-1">
                           {isOwner && (
                             <>
-                              <Button
-                                variant="ghost" size="icon-sm" aria-label={`${t.name} 위로`}
-                                disabled={i === 0 || reorder.isPending}
-                                onClick={() => move(type.id, items, i, -1)}
-                              >
+                              <MoveButton label={`${t.name} 위로`} atEnd={i === 0} busy={reorder.isPending} onMove={() => move(type.id, items, i, -1)}>
                                 <ArrowUp />
-                              </Button>
-                              <Button
-                                variant="ghost" size="icon-sm" aria-label={`${t.name} 아래로`}
-                                disabled={i === items.length - 1 || reorder.isPending}
-                                onClick={() => move(type.id, items, i, 1)}
+                              </MoveButton>
+                              <MoveButton
+                                label={`${t.name} 아래로`}
+                                atEnd={i === items.length - 1}
+                                busy={reorder.isPending}
+                                onMove={() => move(type.id, items, i, 1)}
                               >
                                 <ArrowDown />
-                              </Button>
+                              </MoveButton>
                             </>
                           )}
                           {t.viewerCanManage && (

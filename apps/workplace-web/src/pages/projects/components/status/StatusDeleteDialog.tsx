@@ -33,11 +33,15 @@ import {
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { useDeleteProjectStatus } from '@/hooks/queries/useProjectStatuses'
+import { DialogOpenerProbe, noOtherDialogCovers, useDialogFocusRestore } from '@/hooks/useDialogFocusRestore'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { extractApiError } from '@/lib/api-error'
 import { defaultMoveTarget, deletionWarning, moveTargetGroups } from '@/lib/projectStatuses'
 import { directionParticle } from '@/lib/utils'
 import type { ProjectStatus, StatusDeletionImpact } from '@/types/projectStatus'
+
+/** 모바일 시트의 초점 복원 — 닫힌 행 시트를 거슬러 그 시트를 연 단추까지 찾는다. */
+const SHEET_RESTORE_OPTIONS = { followClosedDialogs: true }
 
 /** 완료 범주로 옮기면 미완료 하위가 있는 에픽이 「완료」가 돼 WP-689 불변식이 깨진다 — 그때만 막는다(원래 완료 범주면 이미 완료). */
 function blocksEpics(deleting: ProjectStatus, target: ProjectStatus | undefined, impact: StatusDeletionImpact): boolean {
@@ -114,6 +118,10 @@ function DeleteBody({
   const [list] = useState(statuses)
   const [moveToId, setMoveToId] = useState<number | undefined>(() => defaultMoveTarget(list, status)?.id)
   const [error, setError] = useState<string | null>(null)
+
+  // 시트를 연 「삭제」는 먼저 닫힌 행 시트 안에 있어 사라진다 — 취소하면 그 행 시트를 연 ⋯ 단추로 거슬러 돌려준다(WP-3664).
+  // 지운 뒤에는 ⋯ 도 없어 그대로 두고, 이웃 줄로 옮기는 일은 목록이 맡는다. 데스크톱 확인창은 공용 창이 스스로 돌려준다.
+  const focusRestore = useDialogFocusRestore(undefined, undefined, noOtherDialogCovers, SHEET_RESTORE_OPTIONS)
 
   const data = impact.data
   const n = data?.issueCount ?? issueCount ?? 0
@@ -239,8 +247,11 @@ function DeleteBody({
         data-layout="sheet"
         // 시트도 포털이라 화면 쪽 data-help 를 물려받지 못한다 — 열려 있는 동안 도움말 패널이 상태 절을 보이게 직접 단다(WP-1508).
         data-help="project-settings.statuses"
+        onOpenAutoFocus={focusRestore.onOpenAutoFocus}
+        onCloseAutoFocus={focusRestore.onCloseAutoFocus}
         className="max-h-[85dvh] gap-0 overflow-y-auto rounded-t-2xl px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))]"
       >
+        <DialogOpenerProbe onMount={focusRestore.captureOpener} />
         <div className="mx-auto mb-3 h-1 w-9 rounded-full bg-muted-foreground/30" />
         <SheetHeader className="p-0 pb-3 text-left">
           <SheetTitle className="break-words">{title}</SheetTitle>
