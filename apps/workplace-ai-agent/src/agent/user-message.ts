@@ -6,16 +6,14 @@ import { KOREAN_ONLY_RULE, RECURRING_DECISION_HEADING, RECURRING_QUESTION_MARKER
 import { hasDecisionSection } from './decision-section.js';
 import { checksTarget, NO_PERMIT, revokedPermits, type RecurringPermit } from '../mcp/recurring-permits.js';
 import { RECURRING_TEST_GATED_TOOLS } from '../mcp/tools.js';
-import { clip, formatKstShort, kstParts, oneLine } from './text-format.js';
-
-const KST_WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+import { clip, dateWithWeekday, formatKstShort, kstParts, oneLine } from './text-format.js';
 
 // WP-989: 회차 시각(ISO)을 한국 시각 "YYYY-MM-DD(요일) HH:mm KST" 로 — 서버 시간대와 무관하게 +9시간으로 계산한다.
 // 읽을 수 없는 값이면 원문 그대로 둔다(지시문이 깨지지 않게).
 export function formatKst(iso: string): string {
   const k = kstParts(iso);
   if (!k) return iso;
-  return `${k.date}(${KST_WEEKDAYS[k.weekday]}) ${k.time} KST`;
+  return `${dateWithWeekday(k)} ${k.time} KST`;
 }
 
 // WP-1375: 이슈챗 글 상한 — API 와 같은 값(방어: API 가 이미 지키지만 구 버전·이상 값이 와도 지시문이 부풀지 않게 agent 도 자른다).

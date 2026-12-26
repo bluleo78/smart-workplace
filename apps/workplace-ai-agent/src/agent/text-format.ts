@@ -38,6 +38,38 @@ export function kstParts(iso: string): { date: string; time: string; weekday: nu
   };
 }
 
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+
+// 「2026-06-26(금)」 — 지시문의 회차 시각(formatKst)과 확인 카드의 일정 시각이 같은 날짜 표기를 쓴다.
+export function dateWithWeekday(d: { date: string; weekday: number }): string {
+  return `${d.date}(${WEEKDAYS[d.weekday]})`;
+}
+
+// WP-3627: 확인 카드의 일정 시각 문구(KST). 읽을 수 없으면 원문.
+// 종일 일정의 날짜는 웹(allDayLocalDate)·API 와 같게 (시각 + 12시간)의 UTC 날짜다 — 한국 자정 저장(앱)과 UTC 자정 저장(M365),
+// 자정이 아닌 끝(23:59)까지 같은 날짜가 나온다. 끝 날짜는 배타적이라 그 전날이 마지막 날이고, 시작보다 이르면 시작 날 하루다.
+export function formatEventRange(startsAt: string, endsAt: string, allDay: boolean): string {
+  const start = kstParts(startsAt);
+  const endMs = Date.parse(endsAt);
+  if (!start || Number.isNaN(endMs)) return `${startsAt} ~ ${endsAt}`;
+  if (allDay) {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    // 그 날짜의 UTC 자정.
+    const dateMs = (ms: number) => Math.floor((ms + DAY_MS / 2) / DAY_MS) * DAY_MS;
+    const first = dateMs(Date.parse(startsAt));
+    const last = Math.max(first, dateMs(endMs) - DAY_MS);
+    const label = (ms: number) => {
+      const d = new Date(ms);
+      return dateWithWeekday({ date: d.toISOString().slice(0, 10), weekday: d.getUTCDay() });
+    };
+    return last > first ? `${label(first)}~${label(last)} 종일` : `${label(first)} 종일`;
+  }
+  const end = kstParts(endsAt)!;
+  return start.date === end.date
+    ? `${dateWithWeekday(start)} ${start.time}~${end.time} KST`
+    : `${dateWithWeekday(start)} ${start.time} ~ ${dateWithWeekday(end)} ${end.time} KST`;
+}
+
 // 이슈챗 글 시각용 "yyyy-MM-dd HH:mm"(KST, 요일 없음). 읽을 수 없으면 원문.
 export function formatKstShort(iso: string): string {
   const k = kstParts(iso);
