@@ -255,6 +255,10 @@ describe('프로젝트 노트 탭', () => {
     await waitFor(() => expect(location()).toBe(`/projects/${KEY}/notes/31`))
     const input = await screen.findByRole('textbox', { name: target }, { timeout: PAGE_LOAD_TIMEOUT })
     await waitFor(() => expect(input).toHaveFocus())
+    if (target !== '초안 주제') return
+    // 연 단추가 빈 화면과 함께 사라졌으므로, 초안 창을 취소하면 초점은 제목으로 간다.
+    await user.click(screen.getByRole('button', { name: '취소' }))
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '페이지 제목' })).toHaveFocus())
   })
 })
 

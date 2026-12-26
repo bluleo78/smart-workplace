@@ -423,6 +423,18 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
     // 그사이 사용자가 옮긴 초점은 빼앗지 않는다.
     if (start === 'title' && focusLostOrDetached()) titleFieldRef.current?.focus({ preventScroll: true })
   }, [start])
+  // 빈 화면의 「AI 초안으로 시작」으로 연 토픽 입력은 누른 단추가 사라져 닫으면 초점이 본문으로 떨어진다 — 제목으로 보낸다(WP-3607).
+  // 연 단추로 되돌리는 기본 복원이 끝난 뒤(마이크로태스크)에 보므로, 단추·메뉴로 연 창은 그 자리로 돌아간 채 건드리지 않는다.
+  // 주제를 확인해 닫은 때는 보내지 않는다 — 초안이 들어가며 초점이 본문으로 가므로, 제목에 치던 글자가 본문에 섞인다.
+  const draftConfirmedRef = useRef(false)
+  const focusTitleIfLost = useCallback(() => {
+    const confirmed = draftConfirmedRef.current
+    draftConfirmedRef.current = false
+    if (confirmed) return
+    queueMicrotask(() => {
+      if (focusLostOrDetached()) titleFieldRef.current?.focus({ preventScroll: true })
+    })
+  }, [])
   // 노트→이슈 다이얼로그 상태 + 캡처한 선택(제목/본문/삽입 위치).
   // insertAt 은 다이얼로그를 여는 동안 원격 편집에 밀리지 않게 상대 위치로 붙잡아 둔 값(anchorPosition).
   const [issueDialog, setIssueDialog] = useState<{
@@ -1626,8 +1638,12 @@ function WikiEditorBody({ page, spaceId, share }: WikiEditorProps) {
       {/* draft 토픽 입력 — 확인 시 prompt 로 draft 액션 실행. 상한·안내(서버 WikiAiRequest.prompt 상한 4000자)는 WikiAiDraftDialog 가 정한다(WP-2675). */}
       <WikiAiDraftDialog
         open={draftOpen}
-        onConfirm={(topic) => runAction('draft', topic)}
+        onConfirm={(topic) => {
+          draftConfirmedRef.current = true
+          runAction('draft', topic)
+        }}
         onClose={() => setDraftOpen(false)}
+        onCloseAutoFocus={focusTitleIfLost}
       />
       <WikiDeletePageDialog
         open={confirmDelete}
