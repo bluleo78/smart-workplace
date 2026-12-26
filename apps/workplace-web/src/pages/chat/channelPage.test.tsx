@@ -823,6 +823,8 @@ describe('채널 파일 드로워 (#76)', () => {
     await expectDrawerClosed()
     await waitFor(() => expect(location()).not.toContain('files='))
     expect(location().split('?')[0]).toBe(`/chat/channels/${CHANNEL_ID}`)
+    // 돌려줄 단추가 없으면 문서 맨 위가 아니라 대화 칸이 초점을 받는다(WP-3635 리뷰 후속).
+    await waitFor(() => expect(screen.getByTestId('channel-column')).toHaveFocus())
   })
 
   // WP-207: 드로워 안 폴더 이동은 상위 주소에 folderId 를 남기지 않는다(별도 키).
@@ -1385,6 +1387,27 @@ describe('참여하지 않은 공개 채널 (WP-3635)', () => {
     return { state, handlers, channel: channel() }
   }
 
+  /** 다른 사람이 이 채널의 구성원을 바꿨다는 서버 이벤트. */
+  const pushChannelChanged = (events: ReturnType<typeof chatEvents>) =>
+    events.push('resource.changed', {
+      resource: 'channel',
+      op: 'updated',
+      scopeType: 'CHANNEL',
+      scopeId: CHANNEL_ID,
+      channelId: CHANNEL_ID,
+      actorId: 99,
+    })
+
+  /** 파일 공간 보장 요청 수를 센다 — 서랍 안의 화면은 보지 않으므로 실패로 답한다. */
+  function driveSpaceCounter() {
+    let count = 0
+    const handler = http.post(`${API}/messaging/channels/${CHANNEL_ID}/drive-space`, () => {
+      count += 1
+      return HttpResponse.json({ message: 'x' }, { status: 500 })
+    })
+    return { handler, count: () => count }
+  }
+
   /** 안내만 남고 메시지·오류·입력창·스레드 칸이 없는지. */
   function expectOnlyNotice() {
     expect(screen.getByTestId('channel-join-notice')).toBeInTheDocument()
@@ -1485,10 +1508,82 @@ describe('참여하지 않은 공개 채널 (WP-3635)', () => {
       expect(queryClient.getQueryData(messagingKeys.detail(CHANNEL_ID))).toMatchObject({ member: false })
       await new Promise((r) => setTimeout(r, 50))
       expect(screen.queryByTestId('channel-join-notice')).not.toBeInTheDocument()
+      // 열려 있는 멤버 창에도 「채널 참여」가 비치지 않는다 — 눌리면 방금 나간 채널에 다시 들어간다.
+      expect(screen.queryByTestId('channel-join-btn')).not.toBeInTheDocument()
+      expect(screen.getByTestId('channel-files-button')).toBeInTheDocument()
     } finally {
       held.release()
     }
     await waitFor(() => expect(location()).toBe('/chat'))
+  })
+
+  test('나간 채널을 곧바로 다시 열면 상세 재조회를 기다리지 않고 옛 대화 대신 참여 안내가 보인다', async () => {
+    const held = gate()
+    const { state, handlers, channel } = server(true)
+    const { user, location } = openChannel(channel, {
+      handlers: [
+        http.post(`${API}/messaging/channels/${CHANNEL_ID}/leave`, () => {
+          state.member = false
+          return new HttpResponse(null, { status: 204 })
+        }),
+        // 나간 뒤의 상세 재조회는 늦게 온다.
+        http.get(`${API}/messaging/channels/${CHANNEL_ID}`, async () => {
+          if (!state.member) await held.promise
+          return HttpResponse.json({ ...channel, member: state.member, role: state.member ? 'MEMBER' : null })
+        }),
+        ...handlers,
+      ],
+    })
+    await screen.findByText(root.body)
+    await user.click(screen.getByTestId('channel-members-btn'))
+    await user.click(await screen.findByTestId('channel-leave-btn'))
+    await user.click(await screen.findByTestId('channel-leave-confirm'))
+    await waitFor(() => expect(location()).toBe('/chat'))
+    await waitFor(() => expect(screen.queryByTestId('channel-column')).not.toBeInTheDocument())
+    try {
+      await goBack()
+      await screen.findByTestId('channel-column')
+      expectOnlyNotice()
+    } finally {
+      held.release()
+    }
+  })
+
+  test('파일 서랍을 연 채 내보내지면 서랍이 닫혀 참여 안내가 드러나고 초점이 대화 칸으로 간다', async () => {
+    const events = chatEvents()
+    const { state, handlers, channel } = server(true)
+    const driveSpace = driveSpaceCounter()
+    const { user, location } = openChannel(channel, {
+      events: events.handler,
+      handlers: [...handlers, driveSpace.handler],
+    })
+    await user.click(await screen.findByTestId('channel-files-button'))
+    await screen.findByTestId('drive-space-drawer')
+    await waitFor(() => expect(driveSpace.count()).toBe(1))
+    state.member = false
+    await pushChannelChanged(events)
+    await screen.findByTestId('channel-join-notice')
+    await waitFor(() => expect(screen.queryByTestId('drive-space-drawer')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('channel-column')).toHaveFocus())
+
+    // 주소의 열림 표시도 지워, 다시 참여한 순간 서랍이 저절로 열리지 않는다.
+    await waitFor(() => expect(location()).toBe(`/chat/channels/${CHANNEL_ID}`))
+    await user.click(screen.getByTestId('channel-join-notice-btn'))
+    expect(await screen.findByText(root.body)).toBeInTheDocument()
+    expect(screen.queryByTestId('drive-space-drawer')).not.toBeInTheDocument()
+    expect(driveSpace.count()).toBe(1)
+  })
+
+  test('구성원이 아니면 주소에 ?files=1 이 있어도 서랍을 열지도 공간을 요청하지도 않는다', async () => {
+    const { handlers, channel } = server(false)
+    const driveSpace = driveSpaceCounter()
+    renderChat(`/chat/channels/${CHANNEL_ID}?files=1`, {
+      channels: [channel],
+      handlers: [...handlers, driveSpace.handler],
+    })
+    await screen.findByTestId('channel-join-notice')
+    expect(screen.queryByTestId('drive-space-drawer')).not.toBeInTheDocument()
+    expect(driveSpace.count()).toBe(0)
   })
 
   test('보던 중 내보내지면 옛 메시지·스레드·입력창이 사라지고 안내로 바뀌며, 다시 초대되면 메시지가 돌아온다', async () => {
@@ -1496,15 +1591,7 @@ describe('참여하지 않은 공개 채널 (WP-3635)', () => {
     const { state, handlers, channel } = server(true)
     renderChat(`/chat/channels/${CHANNEL_ID}?thread=${root.id}`, { channels: [channel], handlers, events: events.handler })
     expect(await screen.findByTestId('thread-panel')).toBeInTheDocument()
-    const changed = () =>
-      events.push('resource.changed', {
-        resource: 'channel',
-        op: 'updated',
-        scopeType: 'CHANNEL',
-        scopeId: CHANNEL_ID,
-        channelId: CHANNEL_ID,
-        actorId: 99,
-      })
+    const changed = () => pushChannelChanged(events)
 
     const input = await within(screen.getByTestId('channel-column')).findByTestId('message-composer-input')
     act(() => input.focus())

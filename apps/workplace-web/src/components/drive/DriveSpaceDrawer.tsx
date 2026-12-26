@@ -12,6 +12,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { DialogOpenerProbe, noOtherDialogCovers, useDialogFocusRestore } from '@/hooks/useDialogFocusRestore'
+import { focusLostOrDetached } from '@/hooks/useRestoreFocusOnExit'
 
 import { DrivePage } from '../../pages/drive/DrivePage'
 
@@ -27,12 +28,15 @@ export function DriveSpaceDrawer({
   failed,
   title,
   onClose,
+  onFocusLost,
 }: {
   open: boolean
   spaceId: number | null
   failed: boolean
   title: string
   onClose: () => void
+  /** 닫힌 뒤 초점을 돌려줄 연 요소가 없어 초점이 갈 곳을 잃었을 때 부른다(WP-3635). */
+  onFocusLost: () => void
 }) {
   const navigate = useNavigate()
   // WP-3563: SheetTrigger 없이 open 상태로 열어 Radix 기본 닫힘 복원(triggerRef)이 비어 있다 — 연 단추를 직접 잡아 두고 돌려준다.
@@ -44,7 +48,13 @@ export function DriveSpaceDrawer({
         className="flex w-full flex-col gap-0 p-0 sm:max-w-[32rem]"
         data-testid="drive-space-drawer"
         onOpenAutoFocus={focusRestore.onOpenAutoFocus}
-        onCloseAutoFocus={focusRestore.onCloseAutoFocus}
+        onCloseAutoFocus={(e) => {
+          focusRestore.onCloseAutoFocus(e)
+          // 연 요소로 돌려줬으면 defaultPrevented 다.
+          if (e.defaultPrevented || !focusLostOrDetached()) return
+          e.preventDefault()
+          onFocusLost()
+        }}
       >
         {/* 서랍 안으로 초점이 옮겨 가기 전에 연 요소를 잡는다(ui/DialogContent 와 같다). */}
         <DialogOpenerProbe onMount={focusRestore.captureOpener} />

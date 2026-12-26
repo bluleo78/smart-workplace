@@ -10,6 +10,7 @@ vi.mock('../../lib/api-error', async (orig) => ({ ...(await orig<object>()), han
 
 import { messagingApi } from '../../api/messaging';
 import { handleApiError } from '../../lib/api-error';
+import { gate } from '../../test/loadErrorRetry';
 import { messagingKeys } from './messagingKeys';
 import { useLeaveChannel } from './useChannelMutations';
 
@@ -41,9 +42,39 @@ describe('useLeaveChannel', () => {
       JSON.stringify(['messaging-summary']),
       // 나간 채널을 다시 열면 비멤버로 새로 받게 상세도 낡음 표시한다(WP-3635).
       JSON.stringify(messagingKeys.detail(7)),
+      JSON.stringify(messagingKeys.members(7)),
+      JSON.stringify(messagingKeys.discoverAll()),
       JSON.stringify(messagingKeys.channels()),
     ]);
     expect(handleApiError).not.toHaveBeenCalled();
+  });
+
+  it('성공하면 받아 둔 상세를 비구성원으로 고치고 낡음 표시를 남긴다(WP-3635)', async () => {
+    vi.mocked(messagingApi.leaveChannel).mockResolvedValueOnce({ data: undefined } as never);
+    const qc = new QueryClient();
+    qc.setQueryData(messagingKeys.detail(7), { id: 7, member: true, role: 'MEMBER' });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+    const { result } = renderHook(() => useLeaveChannel(), { wrapper });
+    await act(() => result.current.mutateAsync(7));
+    expect(qc.getQueryData(messagingKeys.detail(7))).toEqual({ id: 7, member: false, role: null });
+    expect(qc.getQueryState(messagingKeys.detail(7))?.isInvalidated).toBe(true);
+  });
+
+  it('나가기 전에 보낸 상세 요청이 늦게 와도 비구성원 표시를 되돌리지 않는다(WP-3635)', async () => {
+    vi.mocked(messagingApi.leaveChannel).mockResolvedValueOnce({ data: undefined } as never);
+    const qc = new QueryClient();
+    const member = { id: 7, member: true, role: 'MEMBER' };
+    qc.setQueryData(messagingKeys.detail(7), member);
+    const held = gate();
+    const late = qc
+      .fetchQuery({ queryKey: messagingKeys.detail(7), queryFn: () => held.promise.then(() => member) })
+      .catch(() => undefined);
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+    const { result } = renderHook(() => useLeaveChannel(), { wrapper });
+    await act(() => result.current.mutateAsync(7));
+    held.release();
+    await late;
+    expect(qc.getQueryData(messagingKeys.detail(7))).toEqual({ id: 7, member: false, role: null });
   });
 
   it('409(소유권 이전 필요)는 여전히 오류로 처리한다', async () => {

@@ -4,6 +4,7 @@ import { Hash } from 'lucide-react'
 import { emptyStateIconClass } from '@/components/layout/empty-state'
 import { Button } from '@/components/ui/button'
 import { useJoinChannel } from '@/hooks/queries/useJoinChannel'
+import { busyPrimaryProps } from '@/lib/busyControl'
 
 import { ChatEmptyState } from './ChatEmptyState'
 
@@ -15,6 +16,12 @@ interface ChannelJoinNoticeProps {
 
 export function ChannelJoinNotice({ channelId, onJoined }: ChannelJoinNoticeProps) {
   const join = useJoinChannel()
+
+  const onJoin = () => {
+    if (join.isPending) return
+    // mutate 의 onSuccess 는 이 안내가 먼저 사라지면(실시간 이벤트로 상세가 응답보다 먼저 바뀜) 불리지 않아 mutateAsync 로 잇는다. 실패 토스트는 훅이 띄운다.
+    void join.mutateAsync(channelId).then(() => onJoined?.(), () => {})
+  }
 
   return (
     <div
@@ -31,10 +38,9 @@ export function ChannelJoinNotice({ channelId, onJoined }: ChannelJoinNoticeProp
             type="button"
             size="sm"
             data-testid="channel-join-notice-btn"
-            // 성공하면 훅이 상세 캐시를 곧바로 멤버로 고쳐 이 안내가 사라진다 — 보내는 동안만 잠근다.
-            disabled={join.isPending}
-            // mutate 의 onSuccess 는 이 안내가 먼저 사라지면(실시간 이벤트로 상세가 응답보다 먼저 바뀜) 불리지 않아 mutateAsync 로 잇는다. 실패 토스트는 훅이 띄운다.
-            onClick={() => join.mutateAsync(channelId).then(() => onJoined?.(), () => {})}
+            onClick={onJoin}
+            // disabled 로 끄면 키보드로 누른 뒤 실패했을 때 초점을 잃는다 — 보내는 동안의 누르기는 onJoin 이 무시한다.
+            {...busyPrimaryProps(join.isPending)}
           >
             참여
           </Button>
