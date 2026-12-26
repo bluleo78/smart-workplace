@@ -100,6 +100,14 @@ export function isNetworkError(error: unknown): boolean {
 }
 
 /**
+ * 요청 제한 시간을 넘겨 끊긴 오류인가 — 응답을 받지 못했을 뿐 서버에서는 처리됐을 수 있어, 쓰기 요청은 「실패」로 단정하지 않는다(WP-3619).
+ * Axios 는 설정에 따라 ECONNABORTED 또는 ETIMEDOUT 을 준다.
+ */
+export function isTimeoutError(error: unknown): boolean {
+  return axios.isAxiosError(error) && !error.response && (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT');
+}
+
+/**
  * 백엔드 도메인 오류 코드(ErrorResponse.errors.code — 예: AI_MEMORY_FULL) — 없으면 null.
  * 문구 대신 코드로 분기해야 하는 화면(메모리 되돌리기 토스트 등)이 쓴다.
  */
