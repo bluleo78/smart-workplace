@@ -3903,3 +3903,182 @@ test.each([
       hold.resolve()
     }
   }))
+
+// 지워졌거나 볼 수 없게 된 문서(WP-3636) — 상세 다시 받기가 404·403 이면 문서 대신 안내를 둔다.
+
+/** 상세 GET 의 응답을 도중에 바꾼다 — reply(status) 뒤 다시 받으면 그 상태로 답한다. */
+function switchableDetail() {
+  let status = 200
+  const handler = http.get(`/api/v1/wiki/pages/${PAGE_ID}`, () =>
+    status === 200 ? HttpResponse.json(wikiHtmlPageDetail({ id: PAGE_ID, version: 3 })) : rejected(status),
+  )
+  const reply = (next: number) => {
+    status = next
+  }
+  return { handler, reply }
+}
+
+/** 404 안내가 묻는 공유 조회(WP-987) — 덮는 공유가 없다. asked 는 물은 횟수. */
+function noShareEntry() {
+  const calls = { asked: 0 }
+  const handler = http.get(`/api/v1/wiki/pages/${PAGE_ID}/entry`, () => {
+    calls.asked++
+    return rejected(404)
+  })
+  return { handler, calls }
+}
+
+/** 다른 사람이 이 문서를 지웠다는 알림(SSE)을 받는다. */
+const receiveDeleted = (queryClient: QueryClient) =>
+  act(() => handleWikiEvent(queryClient, 'wiki.page.deleted', { spaceId: 1, pageId: PAGE_ID }))
+
+const refetchDetail = (queryClient: QueryClient) => act(() => queryClient.invalidateQueries({ queryKey: wikiKeys.page(PAGE_ID) }))
+
+/** 상세 다시 받기가 실패로 끝날 때까지 기다린다. */
+const detailFailed = (queryClient: QueryClient) =>
+  waitFor(() => expect(queryClient.getQueryState(wikiKeys.page(PAGE_ID))?.status).toBe('error'))
+
+async function expectUnavailable() {
+  expect(await screen.findByTestId('wiki-page-unavailable')).toHaveTextContent('페이지를 불러올 수 없습니다')
+  expect(screen.queryByTestId('wiki-html-document')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('wiki-html-frame')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('wiki-html-mode-edit')).not.toBeInTheDocument()
+}
+
+test('보던 HTML 문서가 지워지면 문서와 단추 대신 안내를 보인다(WP-3636)', async () => {
+  const detail = switchableDetail()
+  const { queryClient } = open({ handlers: [detail.handler, noShareEntry().handler] })
+  await screen.findByTestId('wiki-html-frame')
+  detail.reply(404)
+  receiveDeleted(queryClient)
+  await expectUnavailable()
+})
+
+test('볼 권한이 없어지면(403) 공유를 묻지 않고 안내를 보인다(WP-3636)', async () => {
+  const detail = switchableDetail()
+  const entry = noShareEntry()
+  const { queryClient } = open({ handlers: [detail.handler, entry.handler] })
+  await screen.findByTestId('wiki-html-frame')
+  detail.reply(403)
+  await refetchDetail(queryClient)
+  await expectUnavailable()
+  expect(entry.calls.asked).toBe(0)
+})
+
+test('다시 받기가 서버 오류면 문서를 그대로 둔다(WP-3636)', async () => {
+  const detail = switchableDetail()
+  const { queryClient } = open({ handlers: [detail.handler] })
+  await screen.findByTestId('wiki-html-frame')
+  detail.reply(500)
+  await refetchDetail(queryClient)
+  await detailFailed(queryClient)
+  expect(screen.getByTestId('wiki-html-frame')).toBeInTheDocument()
+  expect(screen.queryByTestId('wiki-page-unavailable')).not.toBeInTheDocument()
+})
+
+test('지워졌다가 되살아나 다시 받아지면 문서가 돌아온다(WP-3636)', async () => {
+  const detail = switchableDetail()
+  const { queryClient } = open({ handlers: [detail.handler, noShareEntry().handler] })
+  await screen.findByTestId('wiki-html-frame')
+  detail.reply(404)
+  receiveDeleted(queryClient)
+  await expectUnavailable()
+  detail.reply(200)
+  await refetchDetail(queryClient)
+  expect(await screen.findByTestId('wiki-html-frame')).toBeInTheDocument()
+  expect(screen.queryByTestId('wiki-page-unavailable')).not.toBeInTheDocument()
+})
+
+test('편집 중에 지워지면 고치던 소스를 남기고, 취소하면 안내로 바뀐다(WP-3636)', async () => {
+  const detail = switchableDetail()
+  const release = vi.fn(() => rejected(404))
+  const { user, queryClient } = open({
+    handlers: [detail.handler, noShareEntry().handler, http.delete(`/api/v1/wiki/pages/${PAGE_ID}/html-lock`, release)],
+  })
+  await user.click(await screen.findByTestId('wiki-html-mode-edit'))
+  await toSource(user)
+  setSource('<p>고치던 글</p>')
+  detail.reply(404)
+  receiveDeleted(queryClient)
+  // 신호가 거절되기를 기다리지 않고 바로 저장되지 않는다고 알린다.
+  expect(await screen.findByTestId('wiki-html-access-lost')).toHaveTextContent(ACCESS_LOST_TEXT)
+  expect(sourceValue()).toBe('<p>고치던 글</p>')
+  expect(screen.queryByTestId('wiki-page-unavailable')).not.toBeInTheDocument()
+  await user.click(screen.getByTestId('wiki-html-source-cancel'))
+  await expectUnavailable()
+  // 지워진 문서의 잠금 풀기도 거절되지만 편집은 끝났으니 실패로 알리지 않는다.
+  await waitFor(() => expect(release).toHaveBeenCalledTimes(1))
+  await settleAbsence()
+  expect(screen.queryByText('편집을 취소하지 못했습니다')).not.toBeInTheDocument()
+  expect(screen.queryByText('접근할 수 없습니다')).not.toBeInTheDocument()
+})
+
+test('저장이 거절돼 볼 수 없게 된 것을 알았으면, 취소한 뒤 옛 문서 대신 안내를 보인다(WP-3636)', async () => {
+  const detail = switchableDetail()
+  const { user } = open({ handlers: [detail.handler, http.put(`/api/v1/wiki/pages/${PAGE_ID}/html`, () => rejected(403))] })
+  await user.click(await screen.findByTestId('wiki-html-mode-edit'))
+  await toSource(user)
+  setSource('<p>고치던 글</p>')
+  detail.reply(403)
+  await user.click(screen.getByTestId('wiki-html-source-save'))
+  await screen.findByTestId('wiki-html-access-lost')
+  await user.click(screen.getByTestId('wiki-html-source-cancel'))
+  await expectUnavailable()
+})
+
+test('이어 고칠지 묻는 동안 지워지면 창을 그대로 둔다(WP-3636)', async () => {
+  const detail = switchableDetail()
+  const { user, queryClient } = open({ draft: MY_DRAFT, handlers: [detail.handler] })
+  await user.click(await screen.findByTestId('wiki-html-mode-edit'))
+  await screen.findByTestId('wiki-html-resume-dialog')
+  detail.reply(404)
+  receiveDeleted(queryClient)
+  await detailFailed(queryClient)
+  expect(screen.getByTestId('wiki-html-resume-dialog')).toBeInTheDocument()
+  expect(screen.queryByTestId('wiki-page-unavailable')).not.toBeInTheDocument()
+})
+
+test('삭제 알림을 놓쳤어도 「편집」이 404 로 거절되면 안내로 바뀐다(WP-3636)', async () => {
+  const detail = switchableDetail()
+  const { user } = open({
+    handlers: [detail.handler, noShareEntry().handler, http.post(`/api/v1/wiki/pages/${PAGE_ID}/html-lock`, () => rejected(404))],
+  })
+  await screen.findByTestId('wiki-html-frame')
+  detail.reply(404)
+  await user.click(screen.getByTestId('wiki-html-mode-edit'))
+  await expectUnavailable()
+})
+
+test('안내가 뜬 뒤 다시 받기가 서버 오류여도 문서가 되살아나지 않고, 성공해야 돌아온다(WP-3636)', async () => {
+  const detail = switchableDetail()
+  const entry = noShareEntry()
+  const { queryClient } = open({ handlers: [detail.handler, entry.handler] })
+  await screen.findByTestId('wiki-html-frame')
+  detail.reply(404)
+  receiveDeleted(queryClient)
+  await expectUnavailable()
+  // 다시 연결될 때의 따라잡기처럼 상세를 또 받는데 서버가 잠깐 실패한다 — 안내의 종류(공유를 물은 404)도 그대로라 다시 묻지 않는다.
+  detail.reply(500)
+  await refetchDetail(queryClient)
+  await waitFor(() => expect(queryClient.getQueryState(wikiKeys.page(PAGE_ID))?.error).toMatchObject({ response: { status: 500 } }))
+  await expectUnavailable()
+  expect(entry.calls.asked).toBe(1)
+  detail.reply(200)
+  await refetchDetail(queryClient)
+  expect(await screen.findByTestId('wiki-html-frame')).toBeInTheDocument()
+})
+
+test('편집 중에 지워진 뒤 다시 받기가 서버 오류여도 취소하면 안내로 바뀐다(WP-3636)', async () => {
+  const detail = switchableDetail()
+  const { user, queryClient } = open({ handlers: [detail.handler, noShareEntry().handler] })
+  await user.click(await screen.findByTestId('wiki-html-mode-edit'))
+  await toSource(user)
+  detail.reply(404)
+  receiveDeleted(queryClient)
+  await detailFailed(queryClient)
+  detail.reply(500)
+  await refetchDetail(queryClient)
+  await waitFor(() => expect(queryClient.getQueryState(wikiKeys.page(PAGE_ID))?.error).toMatchObject({ response: { status: 500 } }))
+  await user.click(screen.getByTestId('wiki-html-source-cancel'))
+  await expectUnavailable()
+})

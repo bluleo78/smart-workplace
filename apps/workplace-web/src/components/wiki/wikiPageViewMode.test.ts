@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { holdEditorMount, isConfirmedLoad, trackConfirmedLoad, trackNetworkArrival, wikiPageViewMode } from './wikiPageViewMode'
+import { holdEditorMount, isConfirmedLoad, trackConfirmedLoad, trackGoneError, trackNetworkArrival, wikiPageViewMode } from './wikiPageViewMode'
 
 // 노트 본문 자리 분기 — 특히 이 화면에서 불러온 노트가 재조회에서 실패(삭제 SSE 뒤 404 등)해도 에디터를 갈아치우지 않는다(WP-296).
 describe('wikiPageViewMode', () => {
@@ -113,5 +113,23 @@ describe('holdEditorMount — 에디터 마운트 지연(WP-2790)', () => {
 
   it('미룬 값이 따라잡았거나 이전 노트면 미루지 않는다', () => {
     expect(holdEditorMount({ sawLoading: true, deferredPageId: 10 })).toBe(false)
+  })
+})
+
+// 지워졌거나 볼 수 없게 된 실패는 성공할 때까지 남는다(WP-3636) — 잠깐의 서버 오류로 지워진 HTML 문서가 되살아나지 않게.
+describe('trackGoneError', () => {
+  const notFound = new Error('404')
+  const forbidden = new Error('403')
+  const gone = { pageId: 7, error: notFound }
+
+  it('없음·권한 없음 실패를 기억하고, 새로 온 것으로 바꾼다', () => {
+    expect(trackGoneError({ pageId: 7, error: null }, { pageId: 7, isSuccess: false, goneError: notFound })).toEqual(gone)
+    expect(trackGoneError(gone, { pageId: 7, isSuccess: false, goneError: forbidden })).toEqual({ pageId: 7, error: forbidden })
+  })
+  it('그 뒤 다른 실패에는 그대로 둔다 — 같은 객체라 다시 그리지 않는다', () =>
+    expect(trackGoneError(gone, { pageId: 7, isSuccess: false, goneError: null })).toBe(gone))
+  it('조회가 성공하거나 노트가 바뀌면 버린다', () => {
+    expect(trackGoneError(gone, { pageId: 7, isSuccess: true, goneError: null })).toEqual({ pageId: 7, error: null })
+    expect(trackGoneError(gone, { pageId: 8, isSuccess: false, goneError: null })).toEqual({ pageId: 8, error: null })
   })
 })

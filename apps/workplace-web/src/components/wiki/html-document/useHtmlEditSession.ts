@@ -96,7 +96,7 @@ type LockSession = { token: string; holderId: number | null; acquiredAt: string 
  *   화면을 떠날 때 마지막 입력이 남은 것을 확인하지 못하면 잠금을 풀고 알림으로 넘긴다(WP-3523, notifyHtmlLeftUnsent).
  *   다만 서버가 mine=false 라 답했고 화면의 소스가 서버에 남은 것으로 알 수 없으면 끝내지 않고 lost='lock' 으로 둔다(WP-3476).
  * - answerResume: 이어 고치기든 새로 시작이든 첫 신호를 간격까지 기다리지 않고 바로 보낸다 — 앞 저장본이 곧바로 이 세션의 것이 된다(WP-3501).
- * - markAccessLost: 신호·저장이 403·404 로 거절됐다(WP-3469). 감싼 화면이 접근을 잃은 때(WP-3477)도 같다. 그 뒤로는 신호를 보내지 않고, 10분 무입력·잠금 잃음으로도 끝내지 않는다 —
+ * - markAccessLost: 신호·저장이 403·404 로 거절됐다(WP-3469). 감싼 화면이 접근을 잃은 때(WP-3477)·편집 중인 문서가 지워진 것을 안 때(WP-3636)도 같다. 그 뒤로는 신호를 보내지 않고, 10분 무입력·잠금 잃음으로도 끝내지 않는다 —
  *   서버에 더 남길 수 없어 화면의 내용을 복사해 둘 수 있게. 화면은 editing.lost 로 알린다.
  * - inputBlocked: 끝내기 전 마지막 신호의 결과를 기다리는 중 — 화면은 그동안 입력을 막는다(잠금을 이미 잃었으면 그사이 입력은 남길 곳이 없다).
  *   신호가 연결 끊김·5xx 로 실패하면 끝내지 않고 이어 고치게 두며 다음 간격에 다시 보낸다(잠금을 이미 잃었으면 그때까지 입력은 계속 막는다).
@@ -175,10 +175,13 @@ export function useHtmlEditSession(
   })
 
   // 서버가 권한 없음·문서 없음으로 거절했다 — 편집 중일 때만 표시한다(까닭은 HtmlEditing.lost).
+  // 상세도 다시 받는다(WP-3636) — 삭제 알림이 없었어도 「취소」한 뒤 옛 문서 대신 안내가 보이게.
   const markAccessLost = useCallback(() => {
     const cur = editingRef.current
-    if (cur) setEditing({ ...cur, lost: 'access' })
-  }, [setEditing])
+    if (!cur) return
+    setEditing({ ...cur, lost: 'access' })
+    void qc.invalidateQueries({ queryKey: wikiKeys.page(pageId) })
+  }, [pageId, qc, setEditing])
 
   // 화면의 소스가 서버에 남은 것으로 알 수 없는지(WP-3476) — 응답 전에 지워지는 unsent 로는 가릴 수 없다.
   const hasUnkeptInput = useCallback(() => {
@@ -544,6 +547,8 @@ export function useHtmlEditSession(
     },
     onError: (e, _, visit) => {
       void qc.invalidateQueries({ queryKey: wikiKeys.htmlLock(pageId) })
+      // 지워졌거나 볼 수 없게 된 문서(WP-3636) — 삭제 알림을 놓쳤어도 상세를 다시 받아 화면이 안내로 바뀌게 한다.
+      if (isNotFoundOrForbiddenError(e)) void qc.invalidateQueries({ queryKey: wikiKeys.page(pageId) })
       // 떠난 뒤의 실패는 다른 화면에 알리지 않는다(WP-3523). 다시 받기는 돌아왔을 때를 위해 그대로 한다.
       const left = visit?.left === true
       // 화면이 낡아 잠금을 못 본 사이 누가 잠갔다(WP-3210) — 「잠긴 페이지」로 알리고 상세를 다시 받아 띠·막힘을 맞춘다.
