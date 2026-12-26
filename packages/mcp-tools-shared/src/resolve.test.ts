@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   defaultListAssignee,
   fieldDefByName,
+  hasVisibleChar,
   resolveAssigneeIds,
   resolveCycleIds,
   resolveMilestoneId,
@@ -424,5 +425,14 @@ describe('resolveVersionNames (WP-888)', () => {
 
   it('빈 이름이면 구성요소 문구 없이 throw 한다', () => {
     expect(() => resolveVersionIds([' '], existing)).toThrow('버전 이름이 비어 있습니다.');
+  });
+});
+
+describe('hasVisibleChar (WP-3627)', () => {
+  it.each(['', ' \n', '\u200b', '\u3164', '\u2800', '\u0301'])('%j 은(는) 보이는 글자가 없다', (s) => {
+    expect(hasVisibleChar(s)).toBe(false);
+  });
+  it.each(['주간 회의', '\u3164a', '👩\u200d💻'])('%j 은(는) 보이는 글자가 있다', (s) => {
+    expect(hasVisibleChar(s)).toBe(true);
   });
 });

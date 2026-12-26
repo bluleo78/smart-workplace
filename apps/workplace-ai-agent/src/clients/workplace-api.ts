@@ -176,6 +176,8 @@ export interface WorkplaceApiClient {
   // #842: 확인카드 사전검증(dry-run). 승인 시점과 같은 권한·매핑·도메인 검증만 서버에서 수행한다.
   //   실패는 AxiosError 로 던져지고 message 는 인터셉터가 서버 사유(describeApiError)로 채운다.
   validateAction(agentId: number, actionType: string, params: Record<string, unknown>): Promise<void>;
+  // WP-3627: 멤버를 제거하면 담당이 풀리는 이슈 수 — 부서로도 멤버인 사람은 담당이 남으므로 서버가 0 을 준다.
+  countAssignedIssues(agentId: number, projectKey: string, userId: number): Promise<number>;
   // WP-1311: 확인 카드 작업을 카드 없이 바로 실행한다 — 반복 회차(recurring 프로필)만 쓴다. 사람이 카드를 승인할 때와 같은 서버 경로
   //   (POST /actions/confirm)라 권한·매핑·도메인 검증이 같고, 대행하는 사람(agentId = 소유자) 권한으로 돈다. 결과 객체를 돌려준다.
   executeAction(agentId: number, actionType: string, params: Record<string, unknown>): Promise<unknown>;
@@ -430,6 +432,14 @@ export function createWorkplaceApiClient(opts: {
     // #842: 확인카드 사전검증 — 성공은 204(본문 없음), 실패는 승인 때와 동일한 4xx 로 사유가 내려온다.
     async validateAction(agentId, actionType, params) {
       await http.post('/actions/validate', { actionType, params }, onBehalfOf(agentId));
+    },
+
+    async countAssignedIssues(agentId, projectKey, userId) {
+      const res = await http.get<{ count: number }>(
+        `/projects/${encodeURIComponent(projectKey)}/members/${userId}/assigned-issue-count`,
+        onBehalfOf(agentId),
+      );
+      return res.data.count;
     },
 
     // WP-1311: 반복 회차의 카드 없는 실행 — 확인 카드 승인과 같은 엔드포인트. 생성형은 201 + 결과 객체, 그 밖은 본문 없을 수 있다.

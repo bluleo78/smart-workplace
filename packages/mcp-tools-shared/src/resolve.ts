@@ -308,6 +308,8 @@ export const isLowSurrogateAt = (s: string, i: number): boolean => {
 };
 /** 서버 PersonNames.VISIBLE — 보이지 않는 문자·제어 문자·홀로 그려지지 않는 결합 문자(\p{Mn}·\p{Me})가 아닌 글자 하나. */
 const VISIBLE_CHAR = new RegExp(String.raw`[^\s\p{Cc}\p{Mn}\p{Me}${INVISIBLE_CLASS}]`, 'u');
+/** 화면에 그려지는 글자가 하나라도 있는지 — 확인 카드가 빈 줄로 보일 제목을 가려낸다(WP-3627). */
+export const hasVisibleChar = (s: string): boolean => VISIBLE_CHAR.test(s);
 
 /** 대소문자를 무시하는 이름 비교 키(WP-2657) — normName 뒤 소문자(서버 유일 제약 lower(name) 과 같은 기준). 새로 만들 라벨 이름이 같은지 비교할 때 쓴다. */
 export const nameKey = (x: string) => normName(x).toLowerCase();

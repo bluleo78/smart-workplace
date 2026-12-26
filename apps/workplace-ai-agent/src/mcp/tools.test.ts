@@ -310,6 +310,7 @@ function client(): TestClient {
     // #842: 확인카드 사전검증 — propose_* 는 카드 등록 전에 반드시 이 호출을 통과해야 한다.
     validateAction: vi.fn().mockResolvedValue(undefined),
     executeAction: vi.fn().mockResolvedValue(null),
+    countAssignedIssues: vi.fn().mockResolvedValue(0),
     unassignSelf: vi.fn().mockResolvedValue(undefined),
     getProviderCredential: vi.fn(),
     getChatMessages: vi.fn().mockResolvedValue([]),
@@ -2943,10 +2944,15 @@ describe('#856 propose 도구', () => {
     expect(sink[0].summary.split('\n')[2]).toBe('시각: 2026-06-26(금)~2026-06-28(일) 종일');
   });
 
-  it('제목이 보이지 않는 문자뿐이면 제목 없음과 번호를 보인다', async () => {
+  it.each([
+    ['폭 없는 공백', '\u200b'],
+    ['한글 채움 문자', '\u3164'],
+    ['점자 빈칸', '\u2800'],
+    ['결합 문자만', ' \u0301'],
+  ])('제목이 %s뿐이면 제목 없음과 번호를 보인다', async (_, title) => {
     const c = client();
     directory(c, [member({})]);
-    c.sc.getEvent.mockResolvedValue({ ...EVENT, title: '\u200b' });
+    c.sc.getEvent.mockResolvedValue({ ...EVENT, title });
     const { sink } = await run(c, 'propose_add_attendees', { eventId: 9, attendees: ['minsu'], summary: 's' });
     expect(sink[0].summary.split('\n')[1]).toBe('일정: 제목 없음(#9)');
   });
@@ -2998,14 +3004,13 @@ describe('#856 propose 도구', () => {
     expect(chg.sink[0]).toMatchObject({ actionType: 'project.update_member_role', params: { key: 'WP', userId: 5, role: 'VIEWER' } });
   });
 
-  it('propose_update_project_member_role / propose_remove_project_member → key·userId 로 매핑, 제거는 담당자 해제를 알린다', async () => {
+  it('propose_update_project_member_role / propose_remove_project_member → key·userId 로 매핑', async () => {
     const c = client();
     directory(c, [member({})]);
     const role = await run(c, 'propose_update_project_member_role', { projectKey: 'WP', username: 'minsu', role: 'OWNER', summary: 's' });
     expect(role.sink[0]).toMatchObject({ actionType: 'project.update_member_role', params: { key: 'WP', userId: 5, role: 'OWNER' } });
     const rm = await run(c, 'propose_remove_project_member', { projectKey: 'WP', username: 'minsu', summary: '민수 제외' });
     expect(rm.sink[0]).toMatchObject({ actionType: 'project.remove_member', params: { key: 'WP', userId: 5 } });
-    expect(rm.sink[0].summary).toContain('담당자 지정도 해제');
   });
 
   // WP-3624: AI 문구와 role 이 달라도 카드에는 실행기에 넘기는 role 이 보인다.
@@ -3032,13 +3037,34 @@ describe('#856 propose 도구', () => {
   });
 
   // WP-3627: 제거도 AI 문구와 다른 줄로 서버가 확인한 프로젝트·대상을 보인다.
-  it('propose_remove_project_member 카드에 프로젝트·대상 줄과 담당 해제 안내를 보인다', async () => {
+  it('propose_remove_project_member 카드에 프로젝트·대상 줄과 서버가 센 담당 해제 이슈 수를 보인다', async () => {
     const c = client();
+    vi.mocked(c.countAssignedIssues).mockResolvedValue(3);
     directory(c, [member({})]);
     c.sc.getProject.mockResolvedValue({ key: 'OPS', name: '운영' });
     const { sink } = await run(c, 'propose_remove_project_member', { projectKey: 'OPS', username: 'minsu', summary: 'WP에서 김민수를 제거합니다' });
-    expect(sink[0].summary).toBe('WP에서 김민수를 제거합니다\n프로젝트: 운영(OPS)\n대상: 김민수(minsu)\n(이 사람이 담당한 이 프로젝트 이슈의 담당자 지정도 해제됩니다)');
+    expect(sink[0].summary).toBe('WP에서 김민수를 제거합니다\n프로젝트: 운영(OPS)\n대상: 김민수(minsu)\n(이 사람이 지금 담당 중인 이 프로젝트 이슈 3개에서 담당자 지정도 해제됩니다)');
     expect(c.sc.getProject).toHaveBeenCalledWith('OPS');
+    expect(c.countAssignedIssues).toHaveBeenCalledWith(AGENT_ID, 'OPS', 5);
+  });
+
+  // 부서로도 멤버면 제거해도 담당이 남아 서버가 0 을 준다(WP-1057) — 풀리지 않을 담당을 풀린다고 알리지 않는다.
+  it('propose_remove_project_member — 풀리는 담당이 없으면 안내 줄이 없다', async () => {
+    const c = client();
+    directory(c, [member({})]);
+    c.sc.getProject.mockResolvedValue({ key: 'OPS', name: '운영' });
+    const { sink } = await run(c, 'propose_remove_project_member', { projectKey: 'OPS', username: 'minsu', summary: '제거합니다' });
+    expect(sink[0].summary).toBe('제거합니다\n프로젝트: 운영(OPS)\n대상: 김민수(minsu)');
+  });
+
+  it('propose_remove_project_member — 담당 이슈 수를 읽지 못하면 카드를 만들지 않고 오류를 전파한다', async () => {
+    const c = client();
+    directory(c, [member({})]);
+    vi.mocked(c.countAssignedIssues).mockRejectedValue(new Error('일시적인 오류입니다'));
+    const sink: Proposal[] = [];
+    const tool = find(buildTools(c, AGENT_ID, 'assistant', undefined, undefined, collectingBridge(sink)), 'propose_remove_project_member');
+    await expect(tool.handler({ projectKey: 'OPS', username: 'minsu', summary: 's' })).rejects.toThrow('일시적인 오류입니다');
+    expect(sink).toHaveLength(0);
   });
 
   // WP-3627: 삭제 대상 프로젝트도 실행기에 넘기는 키로 서버에서 읽어 보인다.

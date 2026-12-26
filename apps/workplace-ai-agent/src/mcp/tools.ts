@@ -24,6 +24,7 @@ import {
   READ_ATTACHMENT_DEFAULT_LIMIT,
   readRangeShape,
   requireActiveMember as requireActiveMemberShared,
+  hasVisibleChar,
   requireMember,
   resolveAttendees as resolveAttendeesShared,
   resolveAttendeeToRemove,
@@ -1176,9 +1177,9 @@ export function buildTools(
       allDay?: unknown;
       recurrenceRule?: unknown;
     };
-    // writeProposal 과 같은 다듬기 뒤 남는 글자가 없으면(보이지 않는 문자뿐 등) 카드에서 빈 줄이 되므로 제목이 없는 것으로 본다.
+    // writeProposal 과 같은 다듬기 뒤 그려지는 글자가 없으면(보이지 않는 문자·채움 문자뿐) 카드에서 빈 제목으로 보이므로 제목이 없는 것으로 본다.
     const shownTitle = typeof title === 'string' ? oneLine(stripHiddenChars(title)) : '';
-    const lines = [`일정: ${shownTitle || `제목 없음(#${eventId})`}`];
+    const lines = [`일정: ${hasVisibleChar(shownTitle) ? shownTitle : `제목 없음(#${eventId})`}`];
     if (typeof startsAt === 'string' && typeof endsAt === 'string') {
       const repeat = recurrenceRule ? ' (반복이 시작된 시각 — 모든 회차에 적용됩니다)' : '';
       lines.push(`시각: ${formatEventRange(startsAt, endsAt, allDay === true)}${repeat}`);
@@ -1376,18 +1377,19 @@ export function buildTools(
     name: 'propose_remove_project_member',
     description:
       '프로젝트 멤버 제거를 제안합니다. 직접 제거하지 않고 확인 카드용 제안만 만듭니다. 프로젝트 OWNER 만 할 수 있고 마지막 OWNER 는 제거할 수 없습니다. ' +
-      '제거되면 그 사람이 담당한 이 프로젝트 이슈의 담당자 지정도 함께 풀립니다. username 은 get_project 의 members 중 한 명입니다.',
+      '제거되면 그 사람이 담당한 이 프로젝트 이슈의 담당자 지정도 함께 풀리고(부서로도 멤버면 그대로 남습니다), 풀리는 이슈 수는 카드에 붙습니다. username 은 get_project 의 members 중 한 명입니다.',
     inputSchema: proposeRemoveProjectMemberInput,
     async handler(args) {
       const { projectKey, username, summary } = proposeRemoveProjectMemberInput.parse(args);
       const { member, error } = await requireMemberFor(username);
       if (error) return error;
       // WP-3627: 프로젝트·대상은 AI 문구와 다른 줄로 보인다 — 대상 이름은 대상 줄에 있으므로 담당 해제 안내는 「이 사람」으로 가리킨다.
-      return await writeProposal('project.remove_member', summary, { key: projectKey, userId: member!.userId }, [
-        await projectLine(projectKey),
-        targetLine(member!),
-        '(이 사람이 담당한 이 프로젝트 이슈의 담당자 지정도 해제됩니다)',
-      ]);
+      const { userId } = member!;
+      const lines = [await projectLine(projectKey), targetLine(member!)];
+      // 부서로도 멤버인 사람은 제거해도 담당이 남아 서버가 0 을 준다(WP-1057) — 풀리지 않을 담당을 풀린다고 알리지 않게 센 값으로만 적는다.
+      const unassigned = await client.countAssignedIssues(agentId, projectKey, userId);
+      if (unassigned > 0) lines.push(`(이 사람이 지금 담당 중인 이 프로젝트 이슈 ${unassigned}개에서 담당자 지정도 해제됩니다)`);
+      return await writeProposal('project.remove_member', summary, { key: projectKey, userId }, lines);
     },
   };
 

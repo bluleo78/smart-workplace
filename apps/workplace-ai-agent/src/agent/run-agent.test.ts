@@ -24,6 +24,7 @@ function client(token: string | Error): WorkplaceApiClient {
     withOnBehalfOfTenant: () => c,
     // #842: propose 사전검증 — 이 스위트는 이슈 이벤트 경로만 다루므로 통과 스텁으로 충분.
     validateAction: vi.fn().mockResolvedValue(undefined),
+    countAssignedIssues: vi.fn().mockResolvedValue(0),
     executeAction: vi.fn().mockResolvedValue(null),
     // #846: 공유 도구용 클라이언트 — 도구 핸들러는 실행하지 않는다. WP-1368: 지시 조회(getMember)만 쓰며 기본은 지시 없음.
     toolClient: vi.fn(() => ({ getMember: vi.fn().mockResolvedValue({ userId: 201, instructions: null }) })) as never,
