@@ -19,6 +19,7 @@ import type { AuthContextValue } from '@/hooks/auth-context-value'
 import { useAuth } from '@/hooks/useAuth'
 import { onIdentityChange } from '@/lib/auth/identityChange'
 import { issueBodyDraftKey, readIssueBodyDraft, writeIssueBodyDraftEntries } from '@/lib/issueBodyDraft'
+import { channelMessageDraftKey, newCommentDraftKey, readCommentDrafts, writeCommentDrafts } from '@/lib/issueCommentDraft'
 import { beginPushLogout } from '@/lib/push/subscription'
 import { files } from '@/pages/drive/uploadTestUtils'
 import { gate } from '@/test/loadErrorRetry'
@@ -193,6 +194,31 @@ describe('로그아웃 때 푸시 정리 (WP-410)', () => {
     await act(async () => {
       await done
     })
+  })
+
+  test('서버 로그아웃이 끝나지 않아도 쓰던 채널 글·코멘트 초안은 이미 지워져 있고, 기다리는 동안 쓴 것도 끝나면 지운다 (WP-3687)', async () => {
+    const t = setup()
+    await flush()
+    fakePushLogout()
+    const owner = { userId: 7, tenantId: 1 }
+    const keys = [channelMessageDraftKey(owner, 3), newCommentDraftKey(owner, 'WP', 1)]
+    for (const key of keys) writeCommentDrafts(key, [{ text: '쓰던 글', mentions: [] }])
+    const stored = () => keys.map((key) => readCommentDrafts(key).length)
+    expect(stored()).toEqual([1, 1])
+    const { promise, release } = gate()
+    vi.mocked(authApi.logout).mockReturnValue(promise as never)
+    let done!: Promise<void>
+    act(() => {
+      done = t.auth.current!.logout()
+    })
+    expect(stored()).toEqual([0, 0])
+    // 기다리는 동안 새로 뜬 칸이 쓴 초안 — 로그아웃이 끝날 때 한 번 더 지운다.
+    writeCommentDrafts(keys[0], [{ text: '늦게 쓴 글', mentions: [] }])
+    release()
+    await act(async () => {
+      await done
+    })
+    expect(stored()).toEqual([0, 0])
   })
 
   test('푸시 정리 요청이 멈춰도 3초 뒤 서버 로그아웃이 진행된다', async () => {

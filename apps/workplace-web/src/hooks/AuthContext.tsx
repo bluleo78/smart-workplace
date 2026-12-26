@@ -56,6 +56,20 @@ function deduplicatedRefresh() {
   return pendingRefresh;
 }
 
+/**
+ * 로그아웃 때 이 기기에서 지울 사용자 데이터 — 같은 기기의 다음 사용자에게 보이지 않게 한다.
+ * 로그아웃은 이것을 기다리기 전과 끝날 때 두 번 부른다. 목록을 한곳에 두어, 새 저장값을 한쪽에만 더하는 일을 막는다(WP-3687).
+ */
+function clearDeviceUserData() {
+  clearWorkflowDraftSessions();
+  // WP-139: 빈 AI 대화 추천(사용자별).
+  clearStarterStorage();
+  // WP-699: 저장 안 한 이슈 본문 초안.
+  clearIssueBodyDrafts();
+  // WP-3472: 등록하지 않은 코멘트 초안과 보내지 않은 채널·DM 글.
+  clearCommentDrafts();
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserResponse | null>(null);
   const [roles, setRoles] = useState<RoleResponse[]>([]);
@@ -349,10 +363,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // WP-1534: 로그아웃을 누른 그 순간 사용자에 묶인 작업(업로드 큐 등)을 동기로 끊는다 — 아래 푸시 정리·서버 로그아웃을
     // 기다리는 몇 초 동안, 그리고 토큰을 비운 뒤 user 가 다시 그려지기 전까지 다음 파일이 나가지 않게.
     setIsLoggingOut(true);
-    clearWorkflowDraftSessions();
     // 아래 기다리기는 끝나지 않을 수 있다(공유 쿠키가 다른 사용자의 것이면 새로고침된다) — 이 기기에 남기지 않을 것은 먼저 지운다(WP-3461).
-    clearStarterStorage();
-    clearIssueBodyDrafts();
+    clearDeviceUserData();
     emitIdentityChange();
     // 워크스페이스를 고르기 전이면 user 가 아직 없어 토큰에서 읽는다(WP-3461).
     const push = beginPushLogout(userId ?? userIdClaimOf(getAccessToken()));
@@ -368,16 +380,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // 기다리는 동안 시작된 푸시 요청까지 끊는다 — 토큰을 비운 뒤 다음 사용자의 토큰으로 나가지 않게 먼저 한다(WP-3461).
       push.finish();
       // 로그아웃 요청이 지연되는 동안 입력된 초안도 지우고 그 사이 시작된 쓰기 응답을 무효화한다.
-      clearWorkflowDraftSessions();
+      clearDeviceUserData();
       setAccessToken(null);
       setConnectionError(false);
       localStorage.removeItem(AUTH_FLAG_KEY);
-      // WP-139: 빈 AI 대화 추천 저장(사용자별)을 지운다 — 같은 기기의 다음 사용자에게 보이지 않게.
-      clearStarterStorage();
-      // WP-699: 저장 안 한 이슈 본문 초안도 같은 기기의 다음 사용자에게 남지 않게 지운다.
-      clearIssueBodyDrafts();
-      // WP-3472: 등록하지 않은 코멘트 초안도 함께 지운다.
-      clearCommentDrafts();
       writeActiveTenant(null);
       setActiveTenant(null);
       setTenantOptions(null);
