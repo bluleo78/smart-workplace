@@ -50,11 +50,12 @@ export function useRefetchGroupsIfUnknown(groupIds: readonly (number | null | un
   }, [missingKey, qc]);
 }
 
-/** 두 목록(에이전트·그룹)을 다시 읽게 한다 — 돌려준 약속은 두 목록을 다 받으면 끝난다. */
+/** 두 목록(에이전트·그룹)을 다시 읽게 한다 — 돌려준 약속은 그룹 목록을 받으면 끝난다. 에이전트 목록은 기다리지 않는다. */
 function refetchBoth(qc: QueryClient) {
   // 구성원 응답이 그룹 이름·순서를 실으므로 고르는 곳 목록도 다시 읽는다(WP-2917).
   invalidateAllProjectMembers(qc);
-  return Promise.all([qc.invalidateQueries({ queryKey: agentKeys.all }), qc.invalidateQueries({ queryKey: agentGroupKeys.all })]);
+  void qc.invalidateQueries({ queryKey: agentKeys.all });
+  return qc.invalidateQueries({ queryKey: agentGroupKeys.all });
 }
 
 /** 두 목록을 다시 읽게 한다 — 기다리지 않는다. */
@@ -147,7 +148,8 @@ export function useDeleteAgentGroup() {
     mutationFn: (id: number) => deleteAgentGroup(id),
     onSuccess: () => {
       toast.success("그룹을 지웠습니다");
-      // 목록을 다시 받을 때까지 끝난 것으로 보지 않는다 — 그동안 남아 있는 머리줄에서 또 지우지 않게(WP-3674).
+      // 그룹 목록을 다시 받을 때까지 끝난 것으로 보지 않는다 — 그동안 남아 있는 머리줄에서 또 지우지 않게(WP-3674).
+      // 머리줄은 그룹 목록만 와도 사라지므로, 늦은 에이전트 목록까지 기다리면 그사이 초점이 body 에 있다.
       return refetchBoth(qc);
     },
     onError: (e) => handleApiError(e, "그룹을 지우지 못했습니다"),

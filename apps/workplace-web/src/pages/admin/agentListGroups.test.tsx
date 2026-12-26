@@ -50,9 +50,11 @@ interface Setup {
   deleteHold?: Promise<void>
   /** 지운 뒤 그룹 목록 재조회를 붙잡는 약속 — 풀기 전까지 지운 머리줄이 남아 있다. */
   refetchHold?: Promise<void>
+  /** 지운 뒤 에이전트 목록 재조회를 붙잡는 약속 — 그룹 목록만 먼저 온다. */
+  agentsRefetchHold?: Promise<void>
 }
 
-function render({ agents, groups = [], orderStatus = 200, createStatus = 201, deleteStatus = 204, deleteHold, refetchHold }: Setup = {}) {
+function render({ agents, groups = [], orderStatus = 200, createStatus = 201, deleteStatus = 204, deleteHold, refetchHold, agentsRefetchHold }: Setup = {}) {
   const list = agents ?? [agent(1, '에이전트A', null), agent(2, '에이전트B', null), agent(3, '에이전트C', null)]
   const calls: { method: string; url: string; body: unknown }[] = []
   // 지운 그룹 — 서버처럼 다음 조회부터 그룹에서 빼고 소속 에이전트는 그룹 없음으로 돌려준다.
@@ -65,9 +67,13 @@ function render({ agents, groups = [], orderStatus = 200, createStatus = 201, de
   const view = renderScreen(<AgentManagementPage />, {
     path: '/settings/agents',
     handlers: [
-      http.get('/api/v1/admin/agents', ({ request }) =>
-        HttpResponse.json(new URL(request.url).searchParams.get('includePersonal') === 'true' ? current() : current().filter((a) => a.type !== 'PERSONAL')),
-      ),
+      http.get('/api/v1/admin/agents', async ({ request }) => {
+        // 붙잡았던 응답은 이름을 바꿔 준다 — 늦게 온 목록이 그려졌는지 알 수 있게.
+        const late = deleted.size > 0 && agentsRefetchHold
+        if (late) await late
+        const all = late ? current().map((a) => ({ ...a, name: `${a.name} 다시` })) : current()
+        return HttpResponse.json(new URL(request.url).searchParams.get('includePersonal') === 'true' ? all : all.filter((a) => a.type !== 'PERSONAL'))
+      }),
       http.get('/api/v1/admin/agent-groups', async () => {
         if (deleted.size > 0) await refetchHold
         return HttpResponse.json(groups.filter((g) => !deleted.has(g.id)))
@@ -448,6 +454,18 @@ test('headerMenu_deleteOnlyGroup_movesFocusToGroupAdd', async () => {
   await deleteGroupByKeyboard(user, 1)
   await headerGone(1)
   await waitFor(() => expect(screen.getByTestId('agent-group-add')).toHaveFocus())
+})
+
+// 머리줄은 그룹 목록만 와도 사라진다 — 에이전트 목록이 늦어도 그때 바로 옮기고, 늦게 온 목록이 그 초점을 흔들지 않는다.
+test('headerMenu_delete_slowAgentList_movesFocusWhenHeaderGoes', async () => {
+  const { promise: agentsRefetchHold, release } = gate()
+  const { user } = render({ agents: grouped, groups: twoGroups, agentsRefetchHold })
+  await deleteGroupByKeyboard(user, 1)
+  await headerGone(1)
+  await waitFor(() => expect(screen.getByTestId('agent-group-menu-2')).toHaveFocus())
+  release()
+  await waitFor(() => expect(screen.getByTestId('agent-row-1')).toHaveTextContent('에이전트A 다시'))
+  expect(screen.getByTestId('agent-group-menu-2')).toHaveFocus()
 })
 
 test('headerMenu_delete_failure_keepsFocusOnItsMenu', async () => {

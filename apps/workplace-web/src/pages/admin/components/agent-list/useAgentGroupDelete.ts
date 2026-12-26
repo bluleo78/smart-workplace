@@ -7,7 +7,7 @@ import { useNeighborFocusAfterDelete } from '@/hooks/useNeighborFocusAfterDelete
 import { findGroupAddOpener } from './findGroupAddOpener';
 
 /**
- * - remove: 삭제 요청(mutateAsync) — 목록을 다시 받은 뒤 끝난다. 실패 안내는 뮤테이션 훅이 맡는다.
+ * - remove: 삭제 요청(mutateAsync) — 그룹 목록을 다시 받은 뒤 끝난다. 실패 안내는 뮤테이션 훅이 맡는다.
  * - testIdPrefix: 그룹 부품 접두어('agent' · 'agent-account') — 머리줄 data-focus-row 와 머리 단추를 찾는 데 쓴다.
  */
 export function useAgentGroupDelete(remove: (id: number) => Promise<unknown>, testIdPrefix: string) {
