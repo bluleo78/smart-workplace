@@ -2,7 +2,7 @@
 // Phase 5: 우측 스레드 패널(ThreadPanel) — URL ?thread 로 토글(WP-207, 모바일은 전체폭).
 // A9: AI 에이전트 작업 중 유령 버블 — onMessagingProgress 구독으로 채널별 진행 상태 렌더.
 import { Hash } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useLocation, useParams } from 'react-router-dom'
 
 import { useRegisterAiScreenContext } from '@/components/ai/screen-context/useAiScreenContext'
@@ -10,6 +10,7 @@ import { AiWorkingBubble } from '@/components/chat/AiWorkingBubble'
 import { CatchupSummarizeButton } from '@/components/chat/CatchupSummarizeButton'
 import { ChannelCatchupCard } from '@/components/chat/ChannelCatchupCard'
 import { ChannelHeader } from '@/components/chat/ChannelHeader'
+import { ChannelJoinNotice } from '@/components/chat/ChannelJoinNotice'
 import { ChannelMembersPanel } from '@/components/chat/ChannelMembersPanel'
 import { ChannelMessageComposer } from '@/components/chat/ChannelMessageComposer'
 import { ChatEmptyActionButton } from '@/components/chat/ChatEmptyActionButton'
@@ -34,18 +35,22 @@ import { useMentionAgents } from '@/hooks/queries/useMentionAgents'
 import { useAiAvailable } from '@/hooks/useAiAvailable'
 import { useAiWorkingBubbles } from '@/hooks/useAiWorkingBubbles'
 import { useAuth } from '@/hooks/useAuth'
+import { useDepartingConversation } from '@/hooks/useDepartingConversation'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useEntryMaxMessageId } from '@/hooks/useEntryMaxMessageId'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { focusRow } from '@/hooks/useListFocusRescue'
 import { useConversationLinkJump } from '@/hooks/useMessageLinkJump'
 import { onChannelProgress } from '@/hooks/useMessageStream'
 import { useOpenThread } from '@/hooks/useOpenThread'
 import { useReadBaselineDetail } from '@/hooks/useReadBaselineDetail'
+import { focusLost } from '@/hooks/useRestoreFocusOnExit'
 import { buildChannelContext } from '@/lib/aiScreenContext/builders/messaging'
 import { shouldAutoShowCatchup } from '@/lib/catchupGate'
 import { catchupWatermark } from '@/lib/catchupWatermark'
 import { useChannelDetailView } from '@/lib/channelDetailState'
 import { channelHashName } from '@/lib/channelHashName'
+import { canJoinChannel } from '@/lib/channelRoles'
 import { channelEmptyAction } from '@/lib/chatEmptyAction'
 import { chatEntryAnchor } from '@/lib/chatEntryAnchor'
 import { channelMentionCandidates } from '@/lib/mentionCandidates'
@@ -102,7 +107,13 @@ export default function ChannelPage() {
   const view = useChannelDetailView(detail, validChannelId, channelId)
   // 탭 제목 — 「# {채널} · 대화」(WP-814).
   useDocumentTitle([detail.data && channelHashName(detail.data.name, ' '), '대화'])
-  const messagesQuery = useChannelMessages(channelId)
+  // 구성원이 아닌 공개 채널(WP-3635) — 메시지·입력창 대신 참여 안내를 보이고 조회를 끈다. 보던 중 내보내져도 상세 무효화로 여기에 걸린다.
+  // 데이터 유무가 아니라 구성원 여부로 가른다(캐시 비우기는 effect 라 한 번은 옛 메시지가 남는다). DM 은 비공개라 해당 없다.
+  // 스스로 나가는 중이면 뺀다 — /chat 으로 옮기기 전에 상세가 먼저 비구성원으로 바뀌어 안내가 잠깐 비치지 않게.
+  const departing = useDepartingConversation(channelId)
+  const needsJoin = detail.data != null && canJoinChannel(detail.data) && !departing
+  // 상세를 받기 전에는 메시지를 함께 받는다(구성원의 첫 진입을 늦추지 않는다).
+  const messagesQuery = useChannelMessages(channelId, !needsJoin)
   const { data } = messagesQuery
   // 메시지 목록이 데이터 없이 실패했는지(WP-3052) — 빈 영역으로 두면 「대화가 사라졌다」로 오인한다. isError 가 아니라 failedWithoutData 로
   // 판정해 다시 시도로 부르는 중(pending)에도 안내를 유지한다(WP-881).
@@ -132,7 +143,7 @@ export default function ChannelPage() {
 
   // 열린 스레드(?thread) — 판정·모바일 탭바 숨김은 DmPage 와 공용(useOpenThread, WP-207·WP-1083).
   const location = useLocation()
-  const { threadParam, openThreadParent, threadShown } = useOpenThread(messages)
+  const { threadParam, openThreadParent, threadShown } = useOpenThread(messages, !needsJoin)
   const isMobile = useIsMobile()
 
   // WP-54: 채널 화면 컨텍스트 등록 — 채널 + 열린 스레드(루트 메시지).
@@ -142,9 +153,9 @@ export default function ChannelPage() {
   const messagesLoaded = data !== undefined
   const working = useAiWorkingBubbles(channelId, onChannelProgress, messages, messagesLoaded)
 
-  // 읽음 기준점 상세 — 평소엔 지금 상세, 방문 중 멤버 창에서 참여했을 때만 참여 직전 상세를 얼린다(WP-2453).
+  // 읽음 기준점 상세 — 평소엔 지금 상세, 방문 중 멤버 창·참여 안내에서 참여했을 때만 참여 직전 상세를 얼린다(WP-2453).
   // watermark = 서버 원본(null 가능: 빈 채널 가입·비멤버) — 구분선 전용. 캐치업은 catchupSince 를 쓴다(WP-256).
-  // freezeReadBaseline = 이 화면의 멤버 창에서 참여에 성공했을 때 부른다.
+  // freezeReadBaseline = 이 화면의 멤버 창이나 참여 안내에서 참여에 성공했을 때 부른다.
   const { markSource, freeze: freezeReadBaseline } = useReadBaselineDetail(detail.data)
   const watermark = markSource?.lastReadMessageId ?? null
   const catchupSince = catchupWatermark(markSource)
@@ -152,6 +163,18 @@ export default function ChannelPage() {
   const entryMaxId = useEntryMaxMessageId(channelId, messages, messagesLoaded)
   // 미읽음 = watermark 초과 + 진입 시점 이하(라이브 제외) + 내가 보내지 않은 메시지.
   const unreadDividerBeforeId = firstUnreadMessageId(messages, watermark, user?.id, entryMaxId)
+
+  // 참여 안내와 대화가 서로 바뀌면 초점을 쥔 단추·입력창이 사라진다(WP-3635) — 다음 Tab 이 화면 맨 위부터 시작하지 않게 대화 칸으로 옮긴다.
+  // 입력창은 늦게 불러오는 데다(ChannelMessageComposer) 휴대폰에서는 키보드가 올라와 쓰지 않는다. 초점이 다른 곳에 있으면 건드리지 않는다.
+  const columnRef = useRef<HTMLDivElement>(null)
+  // 지금 그린 갈래 — 상세를 받기 전은 null 이라, 채널을 처음 열 때는 초점을 옮기지 않는다.
+  const branch = detail.data ? needsJoin : null
+  const shownBranch = useRef(branch)
+  useEffect(() => {
+    const switched = shownBranch.current != null && shownBranch.current !== branch
+    shownBranch.current = branch
+    if (switched && columnRef.current && focusLost()) focusRow(columnRef.current)
+  }, [branch])
 
   // 캐치업 카드 — 진입 시 미읽음을 AI가 요약. 진입-고정 기준점(null→0 해석) + 진입 스냅샷 사용.
   // 자동 임계 게이트용 미읽음 카운트(첫 페이지로 ≥5 판별 충분).
@@ -259,88 +282,95 @@ export default function ChannelPage() {
         {/* 채널 본문 컬럼 — 스레드 칸과 가로 분할.
             min-w-0: flex 자식의 기본 min-width:auto 때문에 긴 첨부 파일명의 min-content 폭만큼 컬럼이 부모를 넘어 커지는 것을 막는다. */}
         <div
+          ref={columnRef}
           data-testid="channel-column"
-          className={cn('flex h-full min-h-0 min-w-0 flex-1 flex-col', hideChannel && 'hidden')}
+          className={cn('flex h-full min-h-0 min-w-0 flex-1 flex-col outline-none', hideChannel && 'hidden')}
         >
           {/* 여기까지 왔다면 isError 는 받아 둔 상세 + 일시 오류뿐이다 — 화면은 두고 배너로 알린다(WP-2455). */}
           {detail.isError && (
             <LoadErrorState variant="banner" title="채널 정보를 새로 받지 못했습니다" queries={[detail]} testId="channel-detail-refetch-error" />
           )}
-          <MessageScrollArea
-            depKey={`${messages.length}:${messages[0]?.id ?? 0}`}
-            initialAnchor={entryAnchor}
-            anchorPending={!messagesLoaded}
-            // 맨 위로 올리면 앞 페이지를 받아 붙인다(WP-1471) — 링크 점프(useConversationLinkJump)와 같은 무한 조회를 공유한다.
-            older={messagesQuery}
-            contentReady={rowsComplete}
-          >
-            <MessageList
-              messages={messages}
-              // 상단 캐치업 앵커는 고정 래퍼가 먼저 있으므로 오래된 행부터 나눠 그린다. 중심 앵커는 즉시 찾아야 해 기존처럼 한 번에 그린다.
-              progressive={entryAnchor == null || entryAnchor.align === 'start'}
-              progressiveFromStart={entryAnchor?.align === 'start'}
-              markReadReady={messagesLoaded && rowsComplete && !detail.isPending}
-              onRowsComplete={setRowsComplete}
-              linkDm={false}
-              // 긴 대화는 화면에서 먼 행의 안쪽을 내린다(WP-3282).
-              windowed
-              openThreadId={openThreadParent?.id}
-              // 첫 조회 전엔 첨부 뷰어 열림 표식을 지우지 않는다(새로고침 뒤 다시 열기, WP-279).
-              ready={messagesLoaded}
-              channelId={channel.id}
-              currentUserId={me.id}
-              members={mentionMembers}
-              onOpenThread={(id) => threadParam.open(String(id))}
-              readOnly={channel.archived}
-              // 멤버가 아닌 열람자(보관된 공개 채널, WP-621)는 읽음 상태가 없다 — 읽음 표시 요청을 보내지 않는다.
-              disableMarkRead={!channel.member}
-              unreadDividerBeforeId={unreadDividerBeforeId}
-              renderCatchup={renderCatchup}
-              emptyState={
-                messagesFailed ? (
-                  <LoadErrorState title="메시지를 불러오지 못했습니다" queries={[messagesQuery]} testId="channel-messages-load-error" />
-                ) : data ? (
-                  <ChatEmptyState
-                    icon={<Hash className={emptyStateIconClass} />}
-                    title={channelHashName(channel.name)}
-                    description={`이것은 ${channelHashName(channel.name)} 채널의 시작입니다.`}
-                    action={
-                      emptyAction && (
-                        <ChatEmptyActionButton
-                          action={emptyAction}
-                          onInvite={() => setMembersOpen(true)}
-                          onCompose={focusComposer}
-                        />
-                      )
-                    }
-                  />
-                ) : undefined
-              }
-            />
-          </MessageScrollArea>
-          {/* AI 작업 중 유령 버블 — progress 이벤트 발생 시 메시지 목록 하단에 렌더 */}
-          {working.size > 0 && (
-            <ul className={cn(pageGutterClass, 'pb-1')}>
-              {[...working.values()].map((w) => (
-                <AiWorkingBubble key={w.streamId} agentName={w.agentName} steps={w.steps} />
-              ))}
-            </ul>
+          {needsJoin ? (
+            <ChannelJoinNotice channelId={channel.id} onJoined={freezeReadBaseline} />
+          ) : (
+            <>
+              <MessageScrollArea
+                depKey={`${messages.length}:${messages[0]?.id ?? 0}`}
+                initialAnchor={entryAnchor}
+                anchorPending={!messagesLoaded}
+                // 맨 위로 올리면 앞 페이지를 받아 붙인다(WP-1471) — 링크 점프(useConversationLinkJump)와 같은 무한 조회를 공유한다.
+                older={messagesQuery}
+                contentReady={rowsComplete}
+              >
+                <MessageList
+                  messages={messages}
+                  // 상단 캐치업 앵커는 고정 래퍼가 먼저 있으므로 오래된 행부터 나눠 그린다. 중심 앵커는 즉시 찾아야 해 기존처럼 한 번에 그린다.
+                  progressive={entryAnchor == null || entryAnchor.align === 'start'}
+                  progressiveFromStart={entryAnchor?.align === 'start'}
+                  markReadReady={messagesLoaded && rowsComplete && !detail.isPending}
+                  onRowsComplete={setRowsComplete}
+                  linkDm={false}
+                  // 긴 대화는 화면에서 먼 행의 안쪽을 내린다(WP-3282).
+                  windowed
+                  openThreadId={openThreadParent?.id}
+                  // 첫 조회 전엔 첨부 뷰어 열림 표식을 지우지 않는다(새로고침 뒤 다시 열기, WP-279).
+                  ready={messagesLoaded}
+                  channelId={channel.id}
+                  currentUserId={me.id}
+                  members={mentionMembers}
+                  onOpenThread={(id) => threadParam.open(String(id))}
+                  readOnly={channel.archived}
+                  // 멤버가 아닌 열람자(보관된 공개 채널, WP-621)는 읽음 상태가 없다 — 읽음 표시 요청을 보내지 않는다.
+                  disableMarkRead={!channel.member}
+                  unreadDividerBeforeId={unreadDividerBeforeId}
+                  renderCatchup={renderCatchup}
+                  emptyState={
+                    messagesFailed ? (
+                      <LoadErrorState title="메시지를 불러오지 못했습니다" queries={[messagesQuery]} testId="channel-messages-load-error" />
+                    ) : data ? (
+                      <ChatEmptyState
+                        icon={<Hash className={emptyStateIconClass} />}
+                        title={channelHashName(channel.name)}
+                        description={`이것은 ${channelHashName(channel.name)} 채널의 시작입니다.`}
+                        action={
+                          emptyAction && (
+                            <ChatEmptyActionButton
+                              action={emptyAction}
+                              onInvite={() => setMembersOpen(true)}
+                              onCompose={focusComposer}
+                            />
+                          )
+                        }
+                      />
+                    ) : undefined
+                  }
+                />
+              </MessageScrollArea>
+              {/* AI 작업 중 유령 버블 — progress 이벤트 발생 시 메시지 목록 하단에 렌더 */}
+              {working.size > 0 && (
+                <ul className={cn(pageGutterClass, 'pb-1')}>
+                  {[...working.values()].map((w) => (
+                    <AiWorkingBubble key={w.streamId} agentName={w.agentName} steps={w.steps} />
+                  ))}
+                </ul>
+              )}
+              {/* 아카이브 채널이면 composer 비활성. */}
+              <div ref={composerRef} className="contents">
+                <ChannelMessageComposer
+                  channelId={channel.id}
+                  members={mentionMembers}
+                  archived={channel.archived}
+                  onSend={(body, fileIds, driveFileIds) =>
+                    create.mutateAsync({
+                      body,
+                      fileIds: fileIds.length ? fileIds : undefined,
+                      driveFileIds: driveFileIds.length ? driveFileIds : undefined,
+                    })
+                  }
+                />
+              </div>
+            </>
           )}
-          {/* 아카이브 채널이면 composer 비활성. */}
-          <div ref={composerRef} className="contents">
-            <ChannelMessageComposer
-              channelId={channel.id}
-              members={mentionMembers}
-              archived={channel.archived}
-              onSend={(body, fileIds, driveFileIds) =>
-                create.mutateAsync({
-                  body,
-                  fileIds: fileIds.length ? fileIds : undefined,
-                  driveFileIds: driveFileIds.length ? driveFileIds : undefined,
-                })
-              }
-            />
-          </div>
         </div>
         {/* 스레드 칸 — 루트를 찾았을 때만 렌더(헤더 아래 본문 안 보조 칸). 닫기(✕·‹)는 히스토리 닫기 하나로 통일(WP-207). */}
         {openThreadParent && (

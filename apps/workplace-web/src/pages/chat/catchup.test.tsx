@@ -286,9 +286,9 @@ describe('채널 캐치업 — 채널만의 판정', () => {
     expect(screen.getByTestId('catchup-yourturn-more')).toHaveTextContent('+1건 더')
   })
 
-  // 비멤버(미리보기)는 읽음 기준이 없다 — 기준점 null 이어도 카드·버튼을 띄우지 않는다.
+  // 비멤버가 메시지를 읽는 경우는 보관된 공개 채널뿐이다(WP-3635). 읽음 기준이 없으니 기준점 null 이어도 카드·버튼을 띄우지 않는다.
   test('비멤버(기준점 null)면 카드도 버튼도 없다', async () => {
-    openConv('channel', detail({ member: false, role: null, lastReadMessageId: null }), othersFromStart(CHANNEL_ID, 6))
+    openConv('channel', detail({ archived: true, member: false, role: null, lastReadMessageId: null }), othersFromStart(CHANNEL_ID, 6))
     expect(await screen.findByText('생성 후 대화 6')).toBeInTheDocument()
     expect(screen.queryByTestId('catchup-card')).not.toBeInTheDocument()
     expect(screen.queryByTestId('catchup-summarize-btn')).not.toBeInTheDocument()

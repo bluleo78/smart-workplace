@@ -39,6 +39,8 @@ describe('useLeaveChannel', () => {
     expect(await leave(apiError(404))).toEqual([
       JSON.stringify(messagingKeys.dms()),
       JSON.stringify(['messaging-summary']),
+      // 나간 채널을 다시 열면 비멤버로 새로 받게 상세도 낡음 표시한다(WP-3635).
+      JSON.stringify(messagingKeys.detail(7)),
       JSON.stringify(messagingKeys.channels()),
     ]);
     expect(handleApiError).not.toHaveBeenCalled();

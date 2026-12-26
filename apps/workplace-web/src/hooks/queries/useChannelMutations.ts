@@ -84,7 +84,7 @@ export function useLeaveChannel({ awaitRefetch = true }: { awaitRefetch?: boolea
   const qc = useQueryClient();
   return useMutation<void, unknown, number>({
     // 떠나는 DM 표시 — DmPage 가 이 키로 「나가는 중/나감」을 알아 /chat 이동 전 「대화 없음」을 그리지 않는다(WP-1677).
-    // 채널 나가기도 같은 키를 쓰지만 DmPage 는 자기 DM id 와 같은 변수만 보므로 영향이 없다.
+    // 채널 나가기도 같은 키다 — ChannelPage 가 나가는 동안 참여 안내를 그리지 않는다(WP-3635). 화면마다 자기 대화 id 와 같은 변수만 본다.
     mutationKey: [...messagingKeys.dmDeparture(), 'leave'],
     mutationFn: async (channelId) => {
       try {
@@ -95,10 +95,12 @@ export function useLeaveChannel({ awaitRefetch = true }: { awaitRefetch?: boolea
         throw e;
       }
     },
-    onSuccess: () => {
+    onSuccess: (_data, channelId) => {
       // 그룹 DM 나가기도 이 훅을 쓴다 — DM 목록·안 읽음 요약도 다시 받는다. 이 둘은 기다리지 않는다(위 awaitRefetch 설명과 같은 이유).
       qc.invalidateQueries({ queryKey: messagingKeys.dms() });
       qc.invalidateQueries({ queryKey: ['messaging-summary'], exact: true });
+      // 나간 대화의 상세는 낡음 표시만 한다(WP-3635) — 곧 떠날 화면에서 다시 받을 필요는 없고, 다시 열면 비멤버로 새로 받아야 한다.
+      qc.invalidateQueries({ queryKey: messagingKeys.detail(channelId), refetchType: 'none' });
       const channels = qc.invalidateQueries({ queryKey: messagingKeys.channels() });
       if (awaitRefetch) return channels;
     },
