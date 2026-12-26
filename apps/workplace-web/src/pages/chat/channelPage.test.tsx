@@ -17,6 +17,7 @@ import { RightDock } from '@/components/layout/RightDock'
 import { closeSearchPalette } from '@/components/search/searchPaletteStore'
 import { SearchTrigger } from '@/components/search/SearchTrigger'
 import { messagingKeys } from '@/hooks/queries/messagingKeys'
+import { channelMessageDraftKey, writeCommentDrafts } from '@/lib/issueCommentDraft'
 import { DrivePage } from '@/pages/drive/DrivePage'
 import { goBack, settleHistory } from '@/test/history'
 import { API, chatEvents, renderChat } from '@/test/kits/chat/testkit-b5'
@@ -44,6 +45,15 @@ function capture<T = unknown>(method: 'post' | 'patch' | 'delete', path: string,
   })
   return { bodies, handler }
 }
+
+describe('채널 입력창', () => {
+  // WP-3687: 보내지 않은 글은 채널마다 남아 다시 열면 입력칸에 그대로 있다.
+  test('저장해 둔 초안이 그 채널의 입력칸에 보인다', async () => {
+    writeCommentDrafts(channelMessageDraftKey({ userId: 1, tenantId: 1 }, 60), [{ text: '쓰다 만 채널 글', mentions: [] }])
+    openChannel(createChannel({ id: 60, name: '초안방', role: 'MEMBER', member: true }))
+    expect(await screen.findByTestId('message-composer-input')).toHaveTextContent('쓰다 만 채널 글')
+  })
+})
 
 describe('채널 헤더·설정', () => {
   // WP-2464: 데스크톱 멤버 수 단추도 모바일처럼 「멤버 N명」 으로 읽히고 같은 툴팁이 뜬다.

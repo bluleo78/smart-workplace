@@ -1,11 +1,14 @@
 // 코멘트 로컬 초안(WP-3472) — 등록하지 않은 새 코멘트·고치던 코멘트를 localStorage 에 두어 화면 이동·새로고침 뒤에도 남긴다.
+// 채팅(채널·DM) 입력창의 초안도 같은 저장 형식·전송 중 표시·로그아웃 정리를 쓴다(WP-3687).
 // 본문 초안(issueBodyDraft)과 같이, 키에 사용자·워크스페이스를 넣고 로그아웃 때 모두 지운다(WP-699).
 
 import type { MentionUser } from '@/components/mentions/types';
 
 import { removeLocalStorageByPrefix } from './removeLocalStorageByPrefix';
+import { userScopedKey } from './userScopedKey';
 
 const PREFIX = 'issue-comment-draft:';
+const CHANNEL_BASE = 'channel-message-draft';
 
 /** 초안 주인 — 로그인 사용자 id 와 지금 워크스페이스 id(없으면 null). */
 export interface CommentDraftOwner {
@@ -37,6 +40,11 @@ export function editCommentDraftKey(
   commentId: number,
 ): string {
   return `${PREFIX}edit:${scope(owner, projectKey, issueNumber)}:${commentId}`;
+}
+
+/** 채널·DM 입력창의 초안 키(DM 도 channelId 를 가진다). */
+export function channelMessageDraftKey(owner: CommentDraftOwner, channelId: number): string {
+  return `${userScopedKey(CHANNEL_BASE, owner)}:${channelId}`;
 }
 
 /** 저장된 멘션 하나가 모양에 맞는지 — 망가진 값이 에디터까지 가지 않게. */
@@ -90,10 +98,11 @@ export function getCommentDraftGeneration(): number {
   return clearGeneration;
 }
 
-/** 로그아웃 정리 — 이 기기의 코멘트 초안을 모두 지운다. 다른 저장값은 건드리지 않는다. */
+/** 로그아웃 정리 — 이 기기의 코멘트·채팅 초안을 모두 지운다. 다른 저장값은 건드리지 않는다. */
 export function clearCommentDrafts(): void {
   clearGeneration += 1;
   removeLocalStorageByPrefix(PREFIX);
+  removeLocalStorageByPrefix(`${CHANNEL_BASE}:`);
 }
 
 /**

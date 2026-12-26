@@ -8,6 +8,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
+import { channelMessageDraftKey, writeCommentDrafts } from '@/lib/issueCommentDraft'
 import { API, recorder, renderChat } from '@/test/kits/chat/testkit-b5'
 import { clickRetryAndExpectErrorKept, gate } from '@/test/loadErrorRetry'
 import { testAuthValue } from '@/test/renderWithProviders'
@@ -42,6 +43,13 @@ function membersHandler(content: { userId: number; name: string; username: strin
 }
 
 describe('DM 화면', () => {
+  // WP-3687: 보내지 않은 글은 DM 마다 남아 다시 열면 입력칸에 그대로 있다.
+  test('저장해 둔 초안이 그 DM 의 입력칸에 보인다', async () => {
+    writeCommentDrafts(channelMessageDraftKey({ userId: 1, tenantId: 1 }, 930), [{ text: '쓰다 만 DM 글', mentions: [] }])
+    openDm(createDm({ id: 930, participants: [createDmParticipant({ userId: 1, name: MY_NAME }), createDmParticipant({ userId: 2, name: '홍길동' })] }))
+    expect(await screen.findByTestId('message-composer-input')).toHaveTextContent('쓰다 만 DM 글')
+  })
+
   // WP-723: 정지된 상대와의 DM — 헤더 「비활성」, 입력창 대신 보낼 수 없다는 안내, 지난 대화는 읽힌다.
   test('정지된 상대 — 비활성 배지와 보낼 수 없다는 안내, 지난 메시지는 보인다', async () => {
     openDm(
