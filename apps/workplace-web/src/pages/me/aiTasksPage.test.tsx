@@ -12,6 +12,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { OFFLINE_NO_SINCE_TOOLTIP, STALE_TOOLTIP } from '@/lib/agentWork'
 import { stubFirstVisitSentinel } from '@/test/firstVisitSentinel'
+import { gate } from '@/test/loadErrorRetry'
 import { renderScreen } from '@/test/renderScreen'
 import type { IssueResponse } from '@/types/issue'
 import type { UserSummary } from '@/types/user'
@@ -77,7 +78,7 @@ const ROWS: IssueResponse[] = [
 
 /** 목록·건수 응답 + 두 요청의 검색 파라미터 기록. list 는 함수로 주면 요청마다 고른다. */
 function aiHandlers(
-  list: IssueResponse[] | ((sp: URLSearchParams) => Response) = ROWS,
+  list: IssueResponse[] | ((sp: URLSearchParams) => Response | Promise<Response>) = ROWS,
   counts = createAiTaskCounts({ all: 6, actionRequired: 4, inputRequired: 7, review: 1, blocked: 3, working: 2 }),
 ) {
   const seen = { list: [] as URLSearchParams[], counts: [] as URLSearchParams[] }
@@ -506,6 +507,46 @@ describe('AI 위임 작업 빈·실패 상태', () => {
     await waitFor(() => expect(screen.getByTestId('ai-row-empty')).toHaveTextContent('AI가 진행 중인 작업이 없습니다'))
     expect(screen.getByTestId('ai-quick-all')).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByTestId('ai-scope-all')).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  // WP-3671: 누른 단추는 빈 상태와 함께 사라진다 — 초점은 body 가 아니라 빈 상태와 목록을 감싼 칸에 있어야 한다.
+  test('「필터 지우기」를 키보드로 누르면 다시 나타난 목록으로 초점이 간다(WP-3671)', async () => {
+    const { user, location } = renderAiTasks('/me/ai-tasks?state=BLOCKED', (sp) =>
+      HttpResponse.json(createIssueSearchResponse(sp.has('agentState') ? [] : ROWS)),
+    )
+    ;(await screen.findByTestId('ai-empty-reset')).focus()
+    await user.keyboard('{Enter}')
+    await screen.findByTestId('ai-row-412')
+    expect(screen.getByTestId('ai-tasks-list')).toHaveFocus()
+    expect(location()).toBe('/me/ai-tasks')
+  })
+
+  test('지운 뒤에도 AI 작업이 없으면 초점은 목록 칸에 남는다', async () => {
+    const { user, location } = renderAiTasks('/me/ai-tasks?state=BLOCKED', [], createAiTaskCounts())
+    ;(await screen.findByTestId('ai-empty-reset')).focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.getByTestId('ai-row-empty')).toHaveTextContent('AI가 진행 중인 작업이 없습니다'))
+    expect(screen.getByTestId('ai-tasks-list')).toHaveFocus()
+    expect(location()).toBe('/me/ai-tasks')
+  })
+
+  // 응답 전에 이미 초점을 옮겨 두고, 기다리는 동안 사용자가 고른 곳은 응답이 와도 그대로 둔다(WP-3671).
+  test('목록을 받는 동안에도 초점을 잃지 않고, 그사이 옮긴 초점은 빼앗지 않는다', async () => {
+    const held = gate()
+    const { user } = renderAiTasks('/me/ai-tasks?state=BLOCKED', async (sp) => {
+      if (sp.has('agentState')) return HttpResponse.json(createIssueSearchResponse([]))
+      await held.promise
+      return HttpResponse.json(createIssueSearchResponse(ROWS))
+    })
+    ;(await screen.findByTestId('ai-empty-reset')).focus()
+    await user.keyboard('{Enter}')
+    expect(screen.getByTestId('ai-tasks-list')).toHaveFocus()
+
+    act(() => screen.getByTestId('ai-quick-all').focus())
+    held.release()
+    await screen.findByTestId('ai-row-412')
+    expect(screen.getByTestId('ai-quick-all')).toHaveFocus()
+    expect(screen.getByTestId('ai-tasks-list')).not.toHaveAttribute('tabindex')
   })
 
   test('facet(status) 하나만 걸린 주소도 조건 빈 상태와 필터 지우기를 보인다', async () => {

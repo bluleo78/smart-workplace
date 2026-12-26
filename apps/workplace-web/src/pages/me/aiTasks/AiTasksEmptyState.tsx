@@ -8,12 +8,22 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 
 import { ListEmptyState } from '@/components/issue/ListEmptyState'
 
-export function AiTasksEmptyState({ filtered, doneView }: { filtered: boolean; doneView: boolean }) {
+export function AiTasksEmptyState({
+  filtered,
+  doneView,
+  onBeforeReset,
+}: {
+  filtered: boolean
+  doneView: boolean
+  /** 「필터 지우기」가 조건을 지우기 직전에 부른다 — 누른 단추가 사라지기 전에 초점을 옮길 자리(WP-3671). */
+  onBeforeReset: () => void
+}) {
   const [, setParams] = useSearchParams()
   const navigate = useNavigate()
 
   // 빠른 필터(state)·facet(status/priority, 이 화면이 무시하는 마감 등 잔여 키 포함)을 모두 지우고 범위만 유지 — 범위는 필터가 아니라 보는 대상이라서.
   function resetFilters() {
+    onBeforeReset()
     setParams(
       (prev) => {
         const next = new URLSearchParams()

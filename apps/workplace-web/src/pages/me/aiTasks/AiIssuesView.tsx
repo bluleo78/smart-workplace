@@ -10,6 +10,7 @@ import { LoadErrorState } from '@/components/LoadErrorState'
 import { LoadMoreFooter } from '@/components/ui/load-more-footer'
 import { useAiTaskCounts, useAiTasks } from '@/hooks/queries/useAiTasks'
 import { useIsMobile } from '@/hooks/useIsMobile'
+import { focusRow } from '@/hooks/useListFocusRescue'
 import { buildAiTasksContext } from '@/lib/aiScreenContext/builders/issue'
 import { failedWithoutData } from '@/lib/queryFailure'
 import { RETURN_FOCUS_RING_CLASS, toReturnPager, useIssueReturnFocus } from '@/pages/projects/hooks/useIssueReturnFocus'
@@ -119,7 +120,15 @@ export function AiIssuesView({ scrollEl }: { scrollEl: HTMLDivElement | null }) 
             // 첫 로딩 — 표 자리 스켈레톤(DS 06 §A-2). 내 작업 목록과 같은 모양(모바일은 행이 높아 3행).
             <ListLoadingSkeleton label="AI 위임 작업 불러오는 중" />
           ) : empty ? (
-            <AiTasksEmptyState filtered={filtered} doneView={doneView} />
+            // 「필터 지우기」 초점은 빈 상태가 목록으로 바뀌어도 남는 목록 칸으로(WP-3671). 응답 뒤가 아니라 누르는 순간 옮긴다 —
+            // 받는 동안에도 초점이 body 가 아니고, 그사이 사용자가 옮긴 초점을 나중에 빼앗지 않는다.
+            <AiTasksEmptyState
+              filtered={filtered}
+              doneView={doneView}
+              onBeforeReset={() => {
+                if (rootEl) focusRow(rootEl)
+              }}
+            />
           ) : isMobile ? (
             <AiTasksMobileList items={items} />
           ) : (
