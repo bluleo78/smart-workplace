@@ -1,5 +1,7 @@
 // 메일 상세 수신자 표시(WP-400) — 저장된 받는사람·참조 문자열을 사람 단위로 나누고, 상세의 한 줄 요약을 만든다.
 
+import { CHARSET_ALIAS } from './charsetAlias'
+
 /** 수신자 한 명 — 표시 이름이 없으면 name 은 null. name 은 저장된 원문이라 인코딩돼 있을 수 있다(보일 때는 recipientDisplayName). */
 export interface MailRecipient {
   name: string | null
@@ -30,9 +32,6 @@ export function addressSeparatorIndexes(raw: string, honorQuote = true, honorAng
 /** RFC 2047 조각 하나 `=?문자셋?B|Q?내용?=` (문자셋 뒤 `*언어` 는 버린다)와, 잇닿은 조각들(사이 공백은 버린다). */
 const ENCODED_WORD = /=\?([^?*\s]+)(?:\*[^?\s]*)?\?([bq])\?([^?\s]*)\?=/gi
 const ENCODED_RUN = new RegExp(`${ENCODED_WORD.source}(?:\\s*${ENCODED_WORD.source})*`, 'gi')
-
-/** 브라우저(TextDecoder)가 모르는 문자셋 이름 → 아는 이름. 웹 표준의 euc-kr 은 CP949 확장까지 푼다. */
-const CHARSET_ALIAS: Record<string, string> = { cp949: 'euc-kr', ms949: 'euc-kr', 'x-windows-949': 'euc-kr' }
 
 /** 인코딩된 조각의 내용 → 바이트. B 는 base64, Q 는 `_`=공백·`=XX`=16진. */
 function encodedWordBytes(encoding: string, text: string): number[] {
