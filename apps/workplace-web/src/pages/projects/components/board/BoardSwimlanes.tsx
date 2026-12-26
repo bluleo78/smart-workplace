@@ -4,10 +4,10 @@
 // 드롭 처리는 상태 보드와 같은 IssueBoardView.handleDragEnd 가 맡는다 — 여기는 레인·칸(droppable)·카드만 그린다.
 // 위 상태 머리줄은 보드 스크롤 기준 sticky top, 레인 머리(접기·이름·개수)는 가로로 굴려도 보이게 sticky left 다.
 
-import { useDroppable } from '@dnd-kit/core';
+import { useDndContext, useDroppable } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { ChevronRight, Inbox } from 'lucide-react';
-import { useId, useState } from 'react';
+import { type RefObject, useEffect, useId, useRef, useState } from 'react';
 
 import { EmptyState } from '@/components/layout/EmptyState';
 import { cn } from '@/lib/utils';
@@ -22,6 +22,44 @@ import type { ProjectStatus } from '../../../../types/projectStatus';
 import { IssueCard } from '../IssueCard';
 import { boardTrackStyle } from './boardGrid';
 import { ShowAllClosedButton } from './ShowAllClosedButton';
+
+// 끄는 동안 레인 높이가 바뀌면 드롭 대상 전부를 다시 재는 간격(ms) — 자동 스크롤로 계속 바뀌어도 이보다 자주 재지 않는다.
+const LANE_REMEASURE_MS = 100;
+
+/**
+ * 끄는 동안 레인 높이가 바뀌면 드롭 대상을 모두 다시 잰다(WP-3675).
+ * 화면 밖 카드는 추정 높이로 자리만 잡고 있다가 화면에 들어올 때 실제 높이가 되어 아래 레인이 통째로 밀린다. dnd-kit 은 크기가 바뀐
+ * 대상과 같은 칸의 뒤 카드만 다시 재므로, 밀리기만 한 아래 레인은 옛 자리로 남아 강조·놓기가 다른 레인으로 갔다.
+ * useDndContext 는 포인터가 움직일 때마다 다시 그리므로 레인 전체가 따라 그려지지 않게 따로 둔다.
+ */
+function LaneRemeasure({ root }: { root: RefObject<HTMLElement | null> }) {
+  const { active, droppableContainers, measureDroppableContainers } = useDndContext();
+  const dragging = active != null;
+  const measureAll = useRef(() => {});
+  useEffect(() => {
+    measureAll.current = () => measureDroppableContainers([...droppableContainers.keys()]);
+  }, [droppableContainers, measureDroppableContainers]);
+  useEffect(() => {
+    if (!dragging || !root.current) return;
+    let timer: number | undefined;
+    // observe 직후 한 번은 크기 변화가 아니다 — 끌기를 시작할 때 dnd-kit 이 이미 다 쟀다.
+    let first = true;
+    const observer = new ResizeObserver(() => {
+      if (first) first = false;
+      else
+        timer ??= window.setTimeout(() => {
+          timer = undefined;
+          measureAll.current();
+        }, LANE_REMEASURE_MS);
+    });
+    for (const lane of root.current.querySelectorAll('[data-row-group]')) observer.observe(lane);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+    };
+  }, [dragging, root]);
+  return null;
+}
 
 /** 접힌 레인 요약 — 상태 순서대로 「할 일 2 · 진행 중 1」(0건 상태는 뺀다). 모두 0건이면 「이슈 없음」. */
 function laneSummary(columns: ProjectStatus[], byStatus: Map<number, IssueResponse[]>): string {
@@ -82,10 +120,13 @@ export function BoardSwimlanes({
     !pending && (countByStatus.get(s.id) ?? 0) === 0 ? showAllClosedFor(s.category) : undefined,
   );
 
+  const rootRef = useRef<HTMLDivElement>(null);
+
   return (
     // isolate — 안의 sticky z(머리줄 z-30)가 바깥(떠 있는 에픽 패널 z-30)과 겨루지 않게 쌓임 맥락을 가둔다.
     // min-w-0 을 두지 않는다 — 열 트랙 최소 폭(240px × 열 수)까지 늘어나야 머리줄 배경·레인 구분선이 가로로 넘친 열까지 덮는다.
-    <div className="isolate flex flex-1 flex-col gap-3" data-testid="board-swimlanes">
+    <div ref={rootRef} className="isolate flex flex-1 flex-col gap-3" data-testid="board-swimlanes">
+      <LaneRemeasure root={rootRef} />
       {/* 상태 머리줄 — 카드 ⋯(z-20) 위로 덮이게 z-30. */}
       <div className="sticky top-0 z-30 grid gap-x-3 bg-background" style={boardTrackStyle(columns.length)}>
         {columns.map((s) => (
@@ -264,6 +305,8 @@ function LaneCell({
     id: laneCellDropId(lane, status.id),
     // label: 스크린리더 드래그 안내(epicDnd.describeDropTarget)가 「레인 · 상태」 컬럼으로 읽는다.
     data: { statusId: status.id, lane, label } satisfies LaneCellDropData,
+    // 다시 재기는 LaneRemeasure 가 맡는다 — 대상마다 따로 부르면 dnd-kit 이 겹친 요청을 버릴 때가 있다(WP-3675).
+    resizeObserverConfig: { disabled: true },
   });
   const sameLane = (active?.data.current as IssueDragData | undefined)?.lane === lane;
   return (

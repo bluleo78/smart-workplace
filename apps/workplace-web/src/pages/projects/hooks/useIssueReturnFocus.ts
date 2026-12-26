@@ -25,6 +25,9 @@ export interface ReturnPager {
   loadMore: (() => void) | null;
 }
 
+/** 초점을 준 뒤 행이 화면 안에 남는지 지켜보는 프레임 수 — 화면 밖 카드의 높이가 바뀌는 것은 다음 한두 프레임이다. */
+const SETTLE_FRAMES = 5;
+
 /** 화면을 굴리는 키 — 초점을 주기 전에는 휠과 같이 사용자가 떠난 것으로 본다. */
 export const SCROLL_KEYS = new Set(['PageDown', 'PageUp', 'ArrowDown', 'ArrowUp', 'Home', 'End', ' ']);
 
@@ -194,6 +197,15 @@ export function useIssueReturnFocus({
       givenRef.current = link;
       // 보던 행이 화면에 들어오게 굴린다 — 돌아온 뒤 사용자가 직접 굴렸으면 그대로 둔다.
       link.focus({ preventScroll: scrolledRef.current });
+      // 보드의 화면 밖 카드는 굴린 다음 프레임에 추정 높이에서 실제 높이로 바뀌어, 방금 맞춘 카드가 화면 밖으로 밀릴 수 있다(WP-3675).
+      // 자리가 잡히는 몇 프레임 동안 벗어났으면 다시 들인다 — 온전히 보이면 아무 일도 없고(일부만 가려졌으면 마저 들인다), 사용자가 떠났거나 굴렸으면 그만둔다.
+      let frames = SETTLE_FRAMES;
+      const keepVisible = () => {
+        if (!pendingRef.current || scrolledRef.current || document.activeElement !== link) return;
+        row.scrollIntoView({ block: 'nearest' });
+        if (--frames > 0) requestAnimationFrame(keepVisible);
+      };
+      if (!scrolledRef.current) requestAnimationFrame(keepVisible);
     };
     const opened = rows.find((r) => groupKeyOf(r) === pending.groupKey);
     if (opened) {

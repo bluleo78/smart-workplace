@@ -4,7 +4,7 @@
 
 import { CSS } from '@dnd-kit/utilities';
 import { GripVertical, Paperclip } from 'lucide-react';
-import { type MouseEvent, useCallback, useContext } from 'react';
+import { memo, type MouseEvent, useCallback, useContext } from 'react';
 import { Link } from 'react-router-dom';
 
 import { useIsMobile } from '@/hooks/useIsMobile';
@@ -82,6 +82,8 @@ export function IssueCard({
     // lane: 그룹 보드 스윔레인(WP-1021) — 범위 키가 곧 레인이라, 같은 레인 칸·카드에 놓았을 때만 상태를 바꾼다(boardLaneDrop).
     data: { issueNumber: issue.number, status: issue.status, statusId: issue.statusId, lane: dragScope, issue, source: 'card', showType } satisfies IssueDragData,
     disabled: asOverlay || dragDisabled,
+    // 스윔레인은 레인 높이가 바뀔 때 LaneRemeasure(BoardSwimlanes)가 한꺼번에 다시 잰다 — 카드마다 부르면 요청이 겹쳐 버려진다(WP-3675).
+    ...(dragScope && { resizeObserverConfig: { disabled: true } }),
     // dnd-kit 기본 role=button 은 안의 「작업 메뉴」 버튼·「상세 보기」 링크를 button 안 중첩 컨트롤로 만든다(WCAG 4.1.2, WP-1547).
     // group 은 상호작용 자식을 허용한다. role 이 기본값(button)이 아니면 dnd-kit 은 aria-pressed 도 붙이지 않는다.
     // IssueListRow(role=row) 선례와 같은 「드래그 가능한 이슈」 설명을 쓴다. tabIndex 는 키보드 끌기·드롭 뒤 포커스 잇기 때문에 그대로 둔다.
@@ -111,10 +113,6 @@ export function IssueCard({
 
   // identifier 는 백엔드가 별도로 내려주지 않으므로 클라이언트에서 합성한다.
   const identifier = `${projectKey}-${issue.number}`;
-  // SUBTASK 여부 — 카드 헤더에 부모 식별자(└) 표시 분기에 사용.
-  const isSubtask = issue.type?.name === 'SUBTASK';
-  // 끝난 이슈(DONE·CANCELED + closedAt)는 마감일 자리에 완료일을 보인다(WP-873). null 이면(미종료·구버전 응답) 기존 마감 표기.
-  const closed = closedInfo(issue);
 
   // 링크 대상 — override(개인 drawer) 우선, 미지정 시 팀 풀페이지 상세 경로(기본).
   const linkTo = to ?? `/projects/${projectKey}/issues/${issue.number}`;
@@ -133,10 +131,14 @@ export function IssueCard({
       {...(desktopContextMenu && { onContextMenu: desktopContextMenu })}
       // 오버레이(드래그 고스트)는 불투명 표면(bg-popover)만 쓴다 — 포인터가 항상 위에 있어 hover:bg-accent/30(반투명)이
       // 배경을 덮고, 다크의 --card 는 3% 알파라 아래 에픽 패널 글자가 비쳐 보였다(11-dark-mode: 떠 있는 레이어는 솔리드).
+      // WP-3675: content-visibility:auto — 메뉴 여닫기·카드 놓기 때 문서 전체 스타일 재계산에서 화면 밖 카드의 하위 트리를 뺀다.
+      // contain-intrinsic-size 의 auto 는 한 번 그린 카드의 실제 높이를 기억한다. 48px 는 아직 안 그린 카드의 본문(패딩·테두리 제외)
+      // 추정 높이(제목 한 줄 + 담당자 있는 메타 한 줄)다. 제목 두 줄·에픽·라벨이 있는 카드는 처음 그릴 때 추정과의 차이만큼 아래가 밀린다.
+      // 드래그 고스트는 늘 화면에 있으므로 붙이지 않는다.
       className={`group relative rounded-md border p-3 text-sm transition-colors ${
         asOverlay
           ? 'bg-popover shadow-xl ring-2 ring-primary/40'
-          : `${menuOpen ? 'bg-accent/30' : 'bg-card'} shadow-sm hover:bg-accent/30${dragDisabled ? '' : ' cursor-grab active:cursor-grabbing'}${isMobile ? ' select-none [-webkit-touch-callout:none]' : ''}`
+          : `[content-visibility:auto] [contain-intrinsic-size:auto_48px] ${menuOpen ? 'bg-accent/30' : 'bg-card'} shadow-sm hover:bg-accent/30${dragDisabled ? '' : ' cursor-grab active:cursor-grabbing'}${isMobile ? ' select-none [-webkit-touch-callout:none]' : ''}`
       }`}
       // 오버레이는 별도 testid — 원본 카드와 testid 가 겹치면 드래그 중 카드 조회가 모호해진다.
       data-testid={asOverlay ? 'issue-card-drag-overlay' : `issue-card-${issue.number}`}
@@ -144,6 +146,56 @@ export function IssueCard({
       // 여러 프로젝트를 섞어 보이는 보드에서도 키가 겹치지 않게 이슈 자신의 프로젝트 키를 쓴다(목록 행과 같은 규칙).
       data-menu-origin={asOverlay ? undefined : formatIssueKey(issue.projectKey ?? projectKey, issue.number)}
     >
+      <IssueCardContent
+        projectKey={projectKey}
+        issue={issue}
+        asOverlay={asOverlay}
+        linkTo={linkTo}
+        showType={showType}
+        mobileBody={mobileBody}
+        onOpenMenu={onOpenMenu}
+        menuOpen={menuOpen}
+        today={new Date().setHours(0, 0, 0, 0)}
+      />
+    </div>
+  );
+}
+
+// 카드 안쪽 — 끌기를 시작하거나 놓으면 dnd-kit 컨텍스트가 바뀌어 보드의 모든 카드가 여러 번 다시 그려진다.
+// 그때 바뀌는 것은 루트의 위치·투명도뿐이라, 안쪽은 memo 로 떼어 내용이 그대로면 다시 그리지 않는다(WP-3675).
+// 드래그 상태(transform·isDragging)를 여기로 넘기지 않는다 — 넘기면 memo 가 듣지 않는다.
+const IssueCardContent = memo(function IssueCardContent({
+  projectKey,
+  issue,
+  asOverlay,
+  linkTo,
+  showType,
+  mobileBody,
+  onOpenMenu,
+  menuOpen,
+  today,
+}: {
+  projectKey: string;
+  issue: IssueResponse;
+  asOverlay: boolean;
+  linkTo: string;
+  showType: boolean;
+  mobileBody: boolean;
+  onOpenMenu?: OpenRowMenu;
+  menuOpen: boolean;
+  /** 오늘 로컬 자정(ms) — 자정을 넘기면 값이 바뀌어 memo 가 풀리고 「마감 지남」·날짜 표기를 새로 판정한다. */
+  today: number;
+}) {
+  const now = new Date(today);
+  const overdue = isOverdue(issue, now);
+  const identifier = `${projectKey}-${issue.number}`;
+  // SUBTASK 여부 — 카드 헤더에 부모 식별자(└) 표시 분기에 사용.
+  const isSubtask = issue.type?.name === 'SUBTASK';
+  // 끝난 이슈(DONE·CANCELED + closedAt)는 마감일 자리에 완료일을 보인다(WP-873). null 이면(미종료·구버전 응답) 기존 마감 표기.
+  const closed = closedInfo(issue);
+
+  return (
+    <>
       {/* 드래그 핸들 — hover 시만 표시. pointer-events-none 으로 클릭/드래그 방해 없음. */}
       {!asOverlay && (
         <div
@@ -276,11 +328,11 @@ export function IssueCard({
               (formatListDueDate) — 하드코딩 ISO 와 물결표(~)를 없앤다(WP-3134). */}
           {!closed && issue.dueDate && (
             <span
-              className={isOverdue(issue) ? 'whitespace-nowrap font-semibold text-destructive' : 'whitespace-nowrap'}
+              className={overdue ? 'whitespace-nowrap font-semibold text-destructive' : 'whitespace-nowrap'}
               data-testid={`issue-card-${issue.number}-due`}
             >
-              {formatListDueDate(issue.dueDate)}
-              {isOverdue(issue) && <span className="sr-only"> 마감 지남</span>}
+              {formatListDueDate(issue.dueDate, now)}
+              {overdue && <span className="sr-only"> 마감 지남</span>}
             </span>
           )}
         </div>
@@ -320,12 +372,14 @@ export function IssueCard({
           data-testid={`issue-card-${issue.number}-link`}
           // 상세를 닫고 돌아왔을 때 초점을 받는 대표 링크(WP-3283) — 카드 안 부모 칩 링크와 가른다.
           data-row-title=""
-          className="absolute inset-0"
+          // 카드의 content-visibility 가 상자 밖 그림을 자르므로 초점 윤곽은 안쪽에 그린다(WP-3675).
+          // rounded-[inherit] — 윤곽 모서리가 카드의 둥근 모서리에 잘리지 않게.
+          className="absolute inset-0 rounded-[inherit] focus-visible:-outline-offset-2"
         />
       )}
-    </div>
+    </>
   );
-}
+});
 
 // 모바일 카드 본문(WP-195) — 시안 B: 제목은 자기 줄에서 최대 2줄, 키·에픽·꼬리·담당자는 목록 행과 같은 메타 한 줄.
 // 좁은 폭에서 「WP-/1047」 처럼 ID 가 꺾이던 문제를 메타 줄(nowrap)로 옮겨 없앤다. 차단 ⛔ 자리는 pr-5 로 비운다.
