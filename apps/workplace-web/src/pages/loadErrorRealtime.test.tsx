@@ -174,6 +174,8 @@ describe('목록 불러오기 실패 상태 (WP-865)', () => {
     })
     expect(await screen.findByTestId('dashboard-attention-focus', {}, { timeout: PAGE_LOAD_TIMEOUT })).toHaveTextContent('#dev')
     expect(await screen.findByTestId('dashboard-attention-partial-error')).toHaveTextContent('일부 항목을 불러오지 못했습니다')
+    // 빠진 소스가 있으니 받은 1건을 전체 건수로 말하지 않는다(WP-3642).
+    expect(screen.getByRole('heading', { name: '먼저 볼 일' })).toBeInTheDocument()
   })
 
   // AI 우선순위만 실패해도 빈 목록을 「먼저 볼 일이 없습니다」라고 말하지 않는다 — 실패 안내와 다시 시도를 보이고,

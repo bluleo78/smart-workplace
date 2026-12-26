@@ -7,7 +7,7 @@ import type { IssueDueMarker } from '@/types/calendar'
 import type { ConversationSummaryItem, MailSummaryItem } from '@/types/dashboard'
 import type { NotificationResponse } from '@/types/notification'
 
-import { attentionDescribedBy, type AttentionRowsInput, buildAttentionRows } from './buildAttentionRows'
+import { attentionDescribedBy, type AttentionRowsInput, attentionTotal, buildAttentionRows } from './buildAttentionRows'
 
 const TODAY = '2026-06-16'
 
@@ -96,10 +96,10 @@ describe('buildAttentionRows — 마감 이슈', () => {
       ],
     })
     expect(rows.map((r) => [r.title, r.meta])).toEqual([
-      ['오늘', '오늘 마감'],
       ['지연', '마감 지남'],
+      ['오늘', '오늘 마감'],
     ])
-    expect(rows[1]).toMatchObject({ to: '/projects/WP/issues/7', ariaLabel: '이슈 열기: 지연', source: '이슈', sourceChipDescribed: false })
+    expect(rows[0]).toMatchObject({ to: '/projects/WP/issues/7', ariaLabel: '이슈 열기: 지연', source: '이슈', sourceChipDescribed: false })
   })
 })
 
@@ -114,7 +114,7 @@ describe('buildAttentionRows — 완료·취소 이슈 제외(WP-675)', () => {
         due({ issueId: 5, title: '어제-IN_PROGRESS', dueDate: '2020-01-01', status: 'IN_PROGRESS' }),
       ],
     })
-    expect(rows.map((r) => r.title)).toEqual(['오늘-TODO', '어제-IN_PROGRESS'])
+    expect(rows.map((r) => r.title)).toEqual(['어제-IN_PROGRESS', '오늘-TODO'])
   })
 })
 
@@ -242,6 +242,62 @@ describe('buildAttentionRows — 정렬', () => {
       priorityItems: [score('MENTION', '2', 180)],
     })
     expect(rows.map((r) => r.title)).toEqual(['이슈 A', '멘션 B'])
+  })
+
+  it('마감 이슈는 마감일이 이른 것부터 — 오늘 마감이 5건이어도 지난 이슈가 앞이다(WP-3642)', () => {
+    const rows = build({
+      dues: [
+        ...[1, 2, 3, 4, 5].map((n) => due({ issueId: n, title: `오늘 ${n}`, dueDate: TODAY })),
+        due({ issueId: 6, title: '어제', dueDate: '2026-06-15' }),
+        due({ issueId: 7, title: '한 달 전', dueDate: '2026-05-16' }),
+      ],
+    })
+    expect(rows.map((r) => r.title)).toEqual(['한 달 전', '어제', '오늘 1', '오늘 2', '오늘 3', '오늘 4', '오늘 5'])
+  })
+
+  it('AI 점수가 같거나 한쪽에만 있으면 마감일이 이른 것이 앞이다(WP-3642)', () => {
+    const dues = [due({ issueId: 1, title: '오늘', dueDate: TODAY }), due({ issueId: 2, title: '지난', dueDate: '2026-05-16' })]
+    const titles = (priorityItems: PriorityItem[]) => build({ dues, priorityItems }).map((r) => r.title)
+    expect(titles([score('ISSUE_DUE', '1', 50), score('ISSUE_DUE', '2', 50)])).toEqual(['지난', '오늘'])
+    expect(titles([score('ISSUE_DUE', '1', 50)])).toEqual(['지난', '오늘'])
+    // 점수가 다르면 점수순 그대로
+    expect(titles([score('ISSUE_DUE', '1', 90), score('ISSUE_DUE', '2', 50)])).toEqual(['오늘', '지난'])
+  })
+
+  it('AI 점수가 같으면 소스 고정 순위(이슈 → 멘션)로 정한다(WP-3642)', () => {
+    const rows = build({
+      dues: [due({ issueId: 1, title: '이슈 A' })],
+      notifications: [mention({ id: 2, issueTitle: '멘션 B' })],
+      priorityItems: [score('ISSUE_DUE', '1', 50), score('MENTION', '2', 50)],
+    })
+    expect(rows.map((r) => r.title)).toEqual(['이슈 A', '멘션 B'])
+  })
+})
+
+describe('attentionTotal — 받지 못한 건까지 센 전체 건수(WP-3642)', () => {
+  const mails = (needsReplyCount: number, recent = [mail({ id: 1 }), mail({ id: 2 })], classificationActive = true) => ({ unreadCount: 0, needsReplyCount, classificationActive, recent })
+  const chats = (attentionCount: number, recent: ConversationSummaryItem[]) => ({ unreadConversationCount: 0, needsReplyCount: 0, aiAttentionCount: 0, attentionCount, recent })
+  const total = (m: ReturnType<typeof mails>, c: ReturnType<typeof chats>) =>
+    attentionTotal(build({ dues: [due({})], mailRecent: m.recent, messagingRecent: c.recent }), { mail: m, messaging: c })
+
+  it('메일·대화는 서버 합계에서 이미 받은 것을 뺀 만큼 더한다', () => {
+    expect(total(mails(12), chats(3, [convo({ needsReply: true })]))).toBe(1 + 12 + 3)
+  })
+
+  it('나를 멘션한 채널은 서버 합계에 들어 있어 두 번 세지 않는다', () => {
+    // 서버의 needsReply 는 DM 에만 참이라 채널 멘션은 mentioned 만 온다.
+    expect(total(mails(2), chats(1, [convo({ mentioned: true, needsReply: false })]))).toBe(1 + 2 + 1)
+  })
+
+  it('서버 합계에 들지 않는 대화(새 답글만)는 받지 못한 수를 줄이지 않는다', () => {
+    const recent = [convo({ conversationId: 1, mentioned: true }), convo({ conversationId: 2, newThreadReplyCount: 1 }), convo({ conversationId: 3, aiReason: '질문' })]
+    // 마감 1 + 메일 2 + 받은 대화 3 + 받지 못한 확인 필요 대화 5(합계 7 중 멘션·AI 발굴 2건만 받음)
+    expect(total(mails(2), chats(7, recent))).toBe(1 + 2 + 3 + 5)
+  })
+
+  it('메일 분류가 꺼져 있거나 요약이 없으면 받은 행만 센다', () => {
+    expect(total(mails(12, [], false), chats(0, []))).toBe(1)
+    expect(attentionTotal(build({ dues: [due({})] }), { mail: undefined, messaging: undefined })).toBe(1)
   })
 })
 

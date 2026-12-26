@@ -25,8 +25,8 @@ export interface AttentionRow {
   // 출처 칩을 접근 설명에 이을지(WP-1902) — 이름(「이슈 열기」·「메일 열기」)이나 meta(「멘션 …」)가 이미 출처를 말하는 행은 false.
   // 행을 만드는 곳에서 이름·meta 와 함께 정한다 — 문구를 바꾸는 사람이 같은 자리에서 이 값도 본다.
   sourceChipDescribed: boolean
-  urgency: number // 작을수록 위(0=마감지남/오늘, 1=멘션·메시지, 2=회신 필요 메일)
-  recency: number // 동일 urgency 내 최신순(epoch ms, 클수록 위)
+  urgency: number // 작을수록 위(0=마감지남/오늘 이슈, 1=멘션·메시지, 2=회신 필요 메일)
+  order: number // 같은 urgency 안의 순서 값, 클수록 위(마감 이슈=마감일 epoch 의 음수, 그 밖=최신 시각 epoch ms)
   isAi?: boolean // AI 발굴 신호(대화 행 aiReason)
   aiScore: number | null // AI 배치 점수합산(없으면 null, 정렬 시 urgency 폴백)
 }
@@ -74,8 +74,8 @@ export function buildAttentionRows(input: AttentionRowsInput): AttentionRow[] {
         ariaLabel: `이슈 열기: ${d.title}`,
         sourceChipDescribed: false,
         urgency: 0,
-        // 마감일만 있어 recency 는 마감일 epoch(지난 게 더 위로 오게 음수 정렬은 urgency 가 처리).
-        recency: parseUtcDate(`${d.dueDate}T00:00:00Z`).getTime(),
+        // 마감일이 이른(오래 지난) 것이 위 — 오늘 마감에 밀려 지난 이슈가 빠지지 않게 epoch 를 음수로 둔다(WP-3642).
+        order: -parseUtcDate(`${d.dueDate}T00:00:00Z`).getTime(),
         aiScore: priorityScoreOf('ISSUE_DUE', String(d.issueId)),
       })
     }
@@ -101,7 +101,7 @@ export function buildAttentionRows(input: AttentionRowsInput): AttentionRow[] {
       ariaLabel: `알림 열기: ${notifLabel(n)}${count > 1 ? ` (멘션 ${count}건)` : ''}`,
       sourceChipDescribed: false,
       urgency: 1,
-      recency: parseUtcDate(n.createdAt).getTime(),
+      order: parseUtcDate(n.createdAt).getTime(),
       aiScore: scores.length > 0 ? Math.max(...scores) : null,
     })
   }
@@ -121,13 +121,13 @@ export function buildAttentionRows(input: AttentionRowsInput): AttentionRow[] {
         ariaLabel: mailOpenLabel(m),
         sourceChipDescribed: false,
         urgency: 2,
-        recency: parseUtcDate(m.receivedAt ?? '1970-01-01T00:00:00Z').getTime(),
+        order: parseUtcDate(m.receivedAt ?? '1970-01-01T00:00:00Z').getTime(),
         aiScore: priorityScoreOf('MAIL_NEEDS_REPLY', String(m.id)),
       })
     }
   }
 
-  // 4) 메시징 어텐션 대화 — urgency 1(멘션과 동렬, recency 로 교차 정렬).
+  // 4) 메시징 어텐션 대화 — urgency 1(멘션과 동렬, 최신순으로 교차 정렬).
   // 필터: 멘션·회신 대기·AI발굴·새 스레드 답글 중 하나라도 있는 것만.
   for (const c of input.messagingRecent) {
     const isAttention = c.mentioned || c.needsReply || c.aiReason != null || c.newThreadReplyCount > 0
@@ -153,21 +153,32 @@ export function buildAttentionRows(input: AttentionRowsInput): AttentionRow[] {
       ariaLabel: `대화 열기: ${c.label}`,
       sourceChipDescribed: true,
       urgency: 1,
-      recency: c.lastMessageAt ? new Date(c.lastMessageAt).getTime() : 0,
+      order: c.lastMessageAt ? new Date(c.lastMessageAt).getTime() : 0,
       isAi: c.aiReason != null,
       aiScore: priorityScoreOf('MESSAGE_ATTENTION', String(c.conversationId)),
     })
   }
 
-  // 긴급도 우선, 동일 긴급도 내 최신순 — 이었던 기존 규칙을 AI 점수합산 내림차순(동점/미매칭 시 기존
-  // urgency 폴백 → recency)으로 교체. aiScore 가 둘 다 있으면 그것으로, 하나라도 null 이면 기존 규칙.
+  // 양쪽 AI 점수가 있고 다르면 점수합산 내림차순. 그 밖(동점·한쪽이라도 null)은 urgency → order 순
+  // (마감 이슈는 마감일이 이른 것, 멘션·메시지·메일은 최신 것이 위).
   rows.sort((a, b) => {
-    if (a.aiScore != null && b.aiScore != null) {
-      return b.aiScore - a.aiScore || b.recency - a.recency
+    if (a.aiScore != null && b.aiScore != null && a.aiScore !== b.aiScore) {
+      return b.aiScore - a.aiScore
     }
-    return a.urgency - b.urgency || b.recency - a.recency
+    return a.urgency - b.urgency || b.order - a.order
   })
   return rows
+}
+
+/**
+ * 「먼저 볼 일」 전체 건수(WP-3642) — 메일·대화 요약은 최근 몇 건만 주므로, 서버 합계에서 이미 받은 것을 뺀 만큼을 행 수에 더한다.
+ * 뺄 때는 서버 합계와 같은 기준으로 센다: 회신 필요 메일(분류가 켜졌을 때만 유효), 안 읽은 DM·멘션·AI 발굴 대화.
+ * 응답의 needsReply 는 DM 에만 참이라 멘션된 채널은 mentioned 로 따로 본다. 새 스레드 답글만 있는 대화는 합계에 없다.
+ */
+export function attentionTotal(rows: AttentionRow[], { mail, messaging }: { mail: MailSummary | undefined; messaging: MessagingSummary | undefined }): number {
+  const missingMails = mail?.classificationActive ? mail.needsReplyCount - mail.recent.filter(isNeedsReply).length : 0
+  const missingChats = messaging ? messaging.attentionCount - messaging.recent.filter((c) => c.needsReply || c.mentioned || c.aiReason != null).length : 0
+  return rows.length + Math.max(0, missingMails) + Math.max(0, missingChats)
 }
 
 /**

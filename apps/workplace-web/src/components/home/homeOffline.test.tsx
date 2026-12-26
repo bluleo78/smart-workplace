@@ -141,6 +141,8 @@ describe('요약 위젯 — 연결이 끊긴 채 열기(WP-3604)', () => {
     expect(banner).not.toHaveAttribute('role')
     expect(within(banner).getByRole('button', { name: /다시 시도/ })).toHaveAttribute('aria-disabled', 'true')
     expect(screen.getByRole('link', { name: /코멘트 달린 이슈/ })).toBeInTheDocument()
+    // 받지 못한 소스가 있으니 받은 1건을 전체 건수로 말하지 않는다(WP-3642).
+    expect(screen.getByRole('heading', { name: '먼저 볼 일' })).toBeInTheDocument()
     // 배너는 alert 가 아니라 status 가 읽는다 — 낭독도 배너와 같이 「일부」라고 말한다.
     await waitFor(() => expect(pausedStatuses(PARTIAL_PAUSED)).toHaveLength(1))
     expect(pausedStatuses(LIST_PAUSED_LABEL)).toHaveLength(0)
@@ -148,6 +150,7 @@ describe('요약 위젯 — 연결이 끊긴 채 열기(WP-3604)', () => {
     goOnline()
     expect(await screen.findByRole('link', { name: '이슈 열기: 지연된 이슈' })).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByTestId('dashboard-attention-partial-error')).toBeNull())
+    expect(await screen.findByRole('heading', { name: '먼저 볼 일 (2)' })).toBeInTheDocument()
     expect(pausedStatuses(PARTIAL_PAUSED)).toHaveLength(0)
   })
 

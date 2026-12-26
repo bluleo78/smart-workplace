@@ -33,7 +33,7 @@ import type { MailSummary, MessagingSummary } from '@/types/dashboard'
 import type { NotificationResponse } from '@/types/notification'
 
 import { WidgetPausedStatus } from '../widgets/WidgetPausedAnnouncer'
-import { attentionDescribedBy, buildAttentionRows } from './buildAttentionRows'
+import { attentionDescribedBy, attentionTotal, buildAttentionRows } from './buildAttentionRows'
 import { computeSynthesisCounts } from './computeSynthesisCounts'
 import { basisDateLabel, dateFromKey, dueQueryFrom, dueQueryTo } from './synthesisDates'
 import { useSynthesisToday } from './useSynthesisToday'
@@ -250,6 +250,10 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
   const partialInterrupted = useAnyInterruptedWithoutData(previewData ? [] : attentionSources, undefined)
   const partialPaused = partialInterrupted && top.length > 0 && attentionSources.some(pausedWithoutData)
 
+  // 제목에 쓰는 전체 건수(WP-3642) — 행을 만드는 소스를 모두 받았을 때만 센다. 받는 중·실패·끊김으로 빠진 소스가 있으면 일부만 센 수라 비워 둔다.
+  const allReceived = Boolean(previewData) || attentionSources.every((q) => q.isSuccess)
+  const total = top.length > 0 && allReceived ? attentionTotal(rows, { mail: mailData, messaging: messagingData }) : null
+
   // WP-2076 — 행을 만드는 소스 중 아직 응답이 없는 게 하나라도 있고, 실패 소스가 없으며(실패 안내를 스켈레톤이 가리지 않게),
   // 아직 행을 못 만들었으면 = 아무것도 확인 못 한 상태 → 실제와 같은 자리 수의 스켈레톤으로 자리를 채운다.
   // dueLoading(카운트 셀 로딩 플래그)은 스켈레톤 조건에 따로 넣지 않는다 — 이 조건이 기준일 미확정을 바깥 !todayReady 로,
@@ -337,7 +341,12 @@ export function SynthesisLayer({ previewData }: { previewData?: SynthesisPreview
             <AlertTriangle
               className={`h-4 w-4 ${top.length > 0 ? 'text-destructive' : 'text-muted-foreground'}`}
             />
-            먼저 볼 일{top.length > 0 ? ` (${top.length})` : ''}
+            {/* 목록에 다 나오지 않았으면 옆에 알린다(WP-3642). {' '} 는 접근 이름의 낱말 경계다.
+                「급한」은 받은 행을 순서대로 잘랐을 때만 붙인다 — 자리가 남았는데 받지 못한 건은 급한 정도를 견주지 않았다. */}
+            먼저 볼 일{total != null ? ` (${total})` : ''}{' '}
+            {total != null && total > top.length && (
+              <span className="text-xs font-normal text-muted-foreground">{rows.length > top.length ? '급한 ' : ''}{top.length}건만 표시</span>
+            )}
           </h3>
           {/* WP-2076 리뷰 후속: 최소 높이는 로딩 스켈레톤·데이터 분기 안에만 둔다 — 빈 상태·오류 분기와
               미리 보기는 자연 높이를 그대로 둬 빈 자리가 남지 않게 한다(attentionMinHeight). */}
