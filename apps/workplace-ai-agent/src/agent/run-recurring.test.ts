@@ -21,6 +21,7 @@ vi.mock('./sdk-mcp-server.js', () => ({
 }));
 
 import { AxiosError, AxiosHeaders } from 'axios';
+import { hasDecisionSection } from './decision-section.js';
 import { looksLikeUnmarkedQuestion, REPORT_RETRY_DELAYS_MS, runRecurring } from './run-recurring.js';
 import { runSdkCollect, runSdkStream } from './sdk-runner.js';
 import { RunnerLimitError } from './runner-limit.js';
@@ -1778,6 +1779,19 @@ describe('runRecurring — 멈춘 쓰기가 많은 질문 (WP-3621)', () => {
     expectOnlyShown(body, paused);
     expect(body.message).toContain('처음 문장');
     expect(body.message.endsWith('## 정해 주세요\n1. A안과 B안 중 무엇으로 할까요?')).toBe(true);
+  });
+
+  // 확인하지 못한 쓰기 안내가 붙어 한도를 넘는 질문 — 절이 잘리면 이어 처리가 「고른 항목만 처리」 규칙을 쓰지 않는다.
+  it('안내가 붙어 줄인 질문에도 긴 「정해 주세요」 절이 통째로 남는다', async () => {
+    const section = `## 정해 주세요\n${Array.from({ length: 60 }, (_, i) => `${i + 1}. ${i + 1}번 거래처에 회신할까요, 보류할까요?`).join('\n')}`;
+    const run = { ...testRun, followUp: { question: 'q', answer: '진행', permittedActions: mails(2, 0) } };
+    const body = await reportOf(run, [], () => [resultLine('success', `처음 문장\n\`\`\`\n${'다'.repeat(4000)}\n\`\`\`\n\n${section}`)]);
+    expect(section.length).toBeGreaterThan(1500);
+    expect(body.question).toBe(true);
+    expect(body.message.length).toBeLessThanOrEqual(3900);
+    expect(body.message).toContain('확인하지 못한 것입니다');
+    expect(body.message.endsWith(section)).toBe(true);
+    expect(hasDecisionSection(body.message)).toBe(true);
   });
 
   it('치환으로 늘어난 모델 글도 한도 안이다', async () => {

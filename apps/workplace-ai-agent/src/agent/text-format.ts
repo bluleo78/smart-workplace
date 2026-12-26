@@ -14,14 +14,126 @@ export function clip(s: string, max: number): string {
   return s.length <= max ? s : `${headUtf16(s, max)}…`;
 }
 
-// WP-3626: 글을 max 자 안으로(「…」 포함) — 가운데를 줄여 앞(무엇을 했는지)과 끝을 남긴다. 물음과 「정해 주세요」 절은 끝에 있어 끝을 더 길게 남긴다.
-// 자른 자리가 이모지 가운데면 남은 반쪽도 버린다.
+// 코드 울타리 줄(``` 또는 ~~~, 3개 이상). 목록 표지와 같은 줄에서 여는 것(`1. ``` `, `- ``` `)도 본다. 백틱 뒤 같은 줄에 백틱이 또 있으면(```npm i``` 처럼) 인라인 코드라 울타리가 아니다.
+const FENCE_RE = /^(\s{0,3}|\s{0,3}(?:\d{1,9}[.)]|[-*+]) {1,4})(`{3,}(?!.*`)|~{3,})/;
+
+// 열려 있는 울타리. indent 는 닫는 줄에 쓸 들여쓰기다 — 목록 항목 안의 코드 블록을 들여 쓰지 않은 울타리로 닫으면 항목이 끝나고 새 코드 블록이 열린다.
+interface Fence {
+  indent: number;
+  mark: string;
+  itemColumn: number; // 목록 표지와 같은 줄에서 열었으면 항목 내용이 시작하는 칸, 아니면 0
+}
+
+// 줄 앞 공백의 칸 수(탭은 4칸으로 센다).
+function indentOf(line: string): number {
+  return /^\s*/.exec(line)![0].replace(/\t/g, '    ').length;
+}
+
+// 이 줄에도 울타리가 이어지면 그대로, 아니면 null — 항목 내용보다 덜 들여 쓴 줄이 나오면 목록 항목이 끝나고 그 안의 코드 블록도 끝난다.
+function fenceAt(fence: Fence | null, line: string): Fence | null {
+  return fence && line.trim() !== '' && indentOf(line) < fence.itemColumn ? null : fence;
+}
+
+// 열려 있는 울타리를 닫는 줄인지 — 같은 글자로 같거나 길고, 항목 내용에서(항목 밖이면 줄 처음에서) 3칸 넘게 들여 쓰지 않은 줄.
+function closesFence(fence: Fence, line: string): boolean {
+  const mark = line.trim();
+  return (
+    mark.length >= fence.mark.length &&
+    mark === fence.mark[0].repeat(mark.length) &&
+    indentOf(line) <= fence.itemColumn + 3
+  );
+}
+
+// 한 줄을 읽은 뒤 열려 있는 울타리(없으면 null).
+function nextFence(fence: Fence | null, line: string): Fence | null {
+  const open = fenceAt(fence, line);
+  if (open) return closesFence(open, line) ? null : open;
+  const m = FENCE_RE.exec(line);
+  return m && { indent: m[1].length, mark: m[2], itemColumn: m[1].trim() ? m[1].length : 0 };
+}
+
+// 글이 끝난 자리에서 열려 있는 울타리(없으면 null).
+function fenceAfter(text: string): Fence | null {
+  return text.split('\n').reduce(nextFence, null as Fence | null);
+}
+
+// 줄마다 글에서 시작하는 자리와 코드 울타리(여닫는 줄 포함) 안인지를 함께 낸다. 목록 표지와 같은 줄에서 연 울타리는 그 줄이 항목이기도 해 안으로 치지 않는다.
+export function* scanLines(text: string): Generator<{ line: string; start: number; fenced: boolean }> {
+  let fence: Fence | null = null;
+  let start = 0;
+  for (const line of text.split('\n')) {
+    const before = fenceAt(fence, line);
+    fence = nextFence(before, line);
+    yield { line, start, fenced: before != null || (fence != null && /^\s*[`~]/.test(line)) };
+    start += line.length + 1;
+  }
+}
+
+// 글이 끝난 자리에서 열려 있는 울타리(들여쓰기 + 표지, 없으면 null) — 이 글자를 그대로 한 줄로 넣으면 닫힌다.
+export function openFence(text: string): string | null {
+  const fence = fenceAfter(text);
+  return fence && ' '.repeat(fence.indent) + fence.mark;
+}
+
+// 글에서 가장 긴 울타리(들여쓰기 + 표지)의 길이(없으면 0) — 자를 때 닫고 다시 여는 줄의 자리를 남겨 두는 데 쓴다.
+export function longestFence(text: string): number {
+  return Math.max(0, ...text.split('\n').map((l) => FENCE_RE.exec(l)?.[0].length ?? 0));
+}
+
+// headUtf16 과 같되, 자른 끝줄이 울타리로 보이면 그 줄을 버린다 — 줄 처음의 인라인 코드(```npm i```)나 울타리의 반쪽이 없던 코드 블록을 열거나 닫는다.
+export function headOutsideFence(s: string, max: number): string {
+  const head = headUtf16(s, max);
+  const lineStart = head.lastIndexOf('\n') + 1;
+  return head.length < s.length && FENCE_RE.test(head.slice(lineStart)) ? head.slice(0, Math.max(0, lineStart - 1)) : head;
+}
+
+// 목록 표지와 같은 줄에서 연 코드 블록의 뒤쪽(tail)을 들여 쓰지 않은 울타리로 다시 열 때, 코드 블록이 원래 끝나던 자리에서 끝나게 한다 —
+// 4칸 넘게 들여 쓴 닫는 줄은 들여 쓰지 않고, 항목이 끝나 닫는 줄 없이 끝났으면 닫는 줄을 넣는다(뒤에 절이 붙을 수 있어 글 끝에서도 닫는다).
+// 자른 자리가 줄 가운데(midLine)면 첫 줄은 들여쓰기가 잘린 코드 줄이라 보지 않는다.
+function closeReopened(tail: string, fence: Fence, midLine: boolean): string {
+  if (fence.itemColumn === 0) return tail;
+  const lines = tail.split('\n');
+  const at = lines.findIndex((l, i) => !(midLine && i === 0) && nextFence(fence, l) !== fence);
+  if (at < 0) return `${tail}${tail.endsWith('\n') ? '' : '\n'}${fence.mark}`;
+  if (fenceAt(fence, lines[at])) lines[at] = lines[at].trim();
+  else lines.splice(at, 0, fence.mark);
+  return lines.join('\n');
+}
+
+// WP-3626: 글을 max 자 안으로(「…」 포함) — 가운데를 줄여 앞(무엇을 했는지)과 끝(물음)을 남긴다. 끝을 더 길게 남긴다.
+// 코드 블록 가운데를 자르면 앞쪽 울타리를 닫고 뒤쪽은 다시 연다 — 닫지 않으면 뒤의 물음이 코드로 보이고, 뒤쪽을 열지 않으면 코드 속 제목이 진짜 제목이 된다.
+// 끝부분이 줄 처음에서 시작하면 새 줄에 둔다(제목·목록이 「…」 뒤에 붙어 깨지지 않게). 자른 자리가 이모지 가운데면 남은 반쪽도 버린다.
 export function clipMiddle(text: string, max: number): string {
   if (text.length <= max) return text;
-  const room = Math.max(0, max - 1); // 「…」 한 글자
-  const front = Math.floor(room / 3);
-  const tail = text.slice(text.length - (room - front)).replace(/^[\udc00-\udfff]/, '');
-  return `${headUtf16(text, front)}…${tail}`;
+  const fenceMax = longestFence(text);
+  const room = Math.max(0, max - 1 - (fenceMax ? 3 * fenceMax + 5 : 0)); // 「…」 한 글자와 울타리를 닫고, 열고, 다시 닫는 줄
+  let front = Math.floor(room / 3);
+  let from = text.length - (room - front);
+  if (/^[\udc00-\udfff]/.test(text.slice(from, from + 1))) from += 1;
+  let lineStart = text.lastIndexOf('\n', from - 1) + 1;
+  const nextLine = text.indexOf('\n', from);
+  const lineEnd = nextLine < 0 ? text.length : nextLine;
+  const line = text.slice(lineStart, lineEnd);
+  let reopening = fenceAt(fenceAfter(text.slice(0, lineStart)), line);
+  // 울타리 줄 가운데면 반쪽 표지가 남지 않게 그 줄을 버린다.
+  if (from > lineStart && (reopening ? closesFence(reopening, line) : FENCE_RE.test(line))) {
+    from = Math.min(text.length, lineEnd + 1);
+    lineStart = from;
+    reopening = nextFence(reopening, line);
+  }
+  const midLine = from > lineStart;
+  // 1이 아닌 번호 항목은 글줄 바로 아래에서 목록이 되지 못한다 — 「…」(또는 잘린 줄)과의 사이에 빈 줄을 둔다.
+  const first = midLine ? lineEnd + 1 : from;
+  const gap = !reopening && /^\s{0,3}\d{1,9}[.)] /.test(text.slice(first, first + 14)) ? '\n' : '';
+  front = Math.max(0, front - (midLine ? 0 : 1) - gap.length); // 「…」 뒤 줄바꿈 자리
+  const head = headOutsideFence(text, front);
+  const closing = openFence(head);
+  const before = closing ? `\n${closing}\n` : fenceMax ? '\n' : '';
+  // 다시 여는 울타리는 들여 쓰지 않는다 — 목록 항목 안에서 열리면 들여 쓰지 않은 「…」 줄이 항목과 함께 코드 블록을 끝낸다.
+  const reopen = reopening ? `${reopening.mark}\n` : '';
+  const tail = reopening ? closeReopened(text.slice(from), reopening, midLine) : text.slice(from, first) + gap + text.slice(first);
+  const joined = head + before + (midLine ? `${reopen}…` : `…\n${reopen}`) + tail;
+  return headUtf16(joined, max); // 울타리 표지가 max 만큼 긴 글에서만 자른다
 }
 
 // KST(+9h) 환산 공통 코어 — 절대 시각(UTC Z 든 +09:00 든)을 한국 시각의 날짜·시각·요일 번호(0=일)로 쪼갠다. 읽을 수 없으면 null.
