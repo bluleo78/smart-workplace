@@ -12,10 +12,12 @@ import { Button } from '@/components/ui/button';
 import { DeleteConfirmDialog } from '@/components/ui/delete-confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { TableCell, TableRow } from '@/components/ui/table';
+import { preventHeldEnter } from '@/lib/busyControl';
 import { useSortableItem } from '@/lib/dnd/useSortableItem';
 import { cn } from '@/lib/utils';
 
 import { extractApiErrorCode } from '../../../../lib/api-error';
+import { useMenuPickFocus } from './useMenuPickFocus';
 
 /** 이름 중복(409) 서버 코드 — 입력 아래에 문구로 보인다. 에이전트(AGENT_GROUP_NAME_TAKEN)·계정(AGENT_ACCOUNT_GROUP_NAME_TAKEN) 둘 다 이 꼴이다. */
 const NAME_TAKEN_CODE = /^AGENT_(ACCOUNT_)?GROUP_NAME_TAKEN$/;
@@ -246,6 +248,20 @@ export function AgentGroupHeaderRow(p: HeaderProps) {
   });
   const [renaming, setRenaming] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const nameCellRef = useRef<HTMLTableCellElement>(null);
+  // 「이름 바꾸기」로 닫힌 메뉴는 ⋯ 대신 방금 선 입력 칸에 초점을 둔다(WP-3673).
+  const renameFocus = useMenuPickFocus(
+    () => setRenaming(true),
+    () => nameCellRef.current?.querySelector('input')?.focus(),
+  );
+
+  // 입력을 끝낸다 — 초점이 입력 칸에 남아 있을 때만 ⋯ 로 돌린다(저장을 기다리며 다른 곳으로 옮긴 초점은 둔다).
+  function endRename() {
+    const input = nameCellRef.current?.querySelector('input');
+    if (input && input === document.activeElement) menuButtonRef.current?.focus();
+    setRenaming(false);
+  }
   // 그룹 머리줄만 ⋯ 메뉴·이름 바꾸기를 가진다 — 한 번 좁혀 쓴다(그룹 없음·개인 비서는 null)
   const gid = p.groupId;
   const key = p.groupId == null ? p.rowId.replace('group:', '') : String(p.groupId);
@@ -264,15 +280,15 @@ export function AgentGroupHeaderRow(p: HeaderProps) {
       data-focus-row={!p.fixed && gid != null ? `${tid}-group-${gid}` : undefined}
     >
       <TableCell className="hidden w-8 px-1 md:table-cell" />
-      <TableCell className={nameCellClassName}>
+      <TableCell ref={nameCellRef} className={nameCellClassName}>
         {renaming && gid != null ? (
           <GroupNameInput
             initial={p.name}
             testIdPrefix={tid}
-            onCancel={() => setRenaming(false)}
+            onCancel={endRename}
             onSubmit={async (name) => {
               await p.onRename(gid, name);
-              setRenaming(false);
+              endRename();
             }}
           />
         ) : (
@@ -291,14 +307,18 @@ export function AgentGroupHeaderRow(p: HeaderProps) {
       <TableCell className="w-14">
         {p.fixed || gid == null ? null : (
           <>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label={`${p.name} 그룹 메뉴`} data-testid={`${tid}-group-menu-${gid}`}>
+            <DropdownMenu onOpenChange={renameFocus.onOpenChange}>
+              <DropdownMenuTrigger
+                asChild
+                // 이름 입력을 끝낸 Enter 를 길게 누르고 있으면 반복 입력이 ⋯ 로 넘어와 메뉴를 연다 — 반복은 무시한다.
+                onKeyDown={preventHeldEnter}
+              >
+                <Button ref={menuButtonRef} variant="ghost" size="icon" aria-label={`${p.name} 그룹 메뉴`} data-testid={`${tid}-group-menu-${gid}`}>
                   <MoreHorizontal className="size-4" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
-                <DropdownMenuItem onSelect={() => setRenaming(true)} data-testid={`${tid}-group-rename-${gid}`}>
+              <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()} onCloseAutoFocus={renameFocus.onCloseAutoFocus}>
+                <DropdownMenuItem onSelect={renameFocus.onPick} data-testid={`${tid}-group-rename-${gid}`}>
                   <Pencil />
                   이름 바꾸기
                 </DropdownMenuItem>
@@ -399,7 +419,7 @@ export function AgentGroupCreateRow({
   }, []);
 
   // 열린 줄을 다시 열라는 요청(머리 「+ 그룹」 다시 누름·다른 행의 「새 그룹…」) — 입력으로 포커스를 다시 가져온다. 한 틱 늦추는 것은 그 클릭이 끝난 뒤에 옮기기 위함이다.
-  // 행 메뉴가 닫히며 ⋯ 로 포커스를 되돌리는 것은 useNewGroupMenuFocus 가 막는다. 처음 마운트는 autoFocus 가 맡는다.
+  // 행 메뉴가 닫히며 ⋯ 로 포커스를 되돌리는 것은 useMenuPickFocus 가 막는다. 처음 마운트는 autoFocus 가 맡는다.
   const firstFocusKey = useRef(true);
   useEffect(() => {
     if (firstFocusKey.current) {

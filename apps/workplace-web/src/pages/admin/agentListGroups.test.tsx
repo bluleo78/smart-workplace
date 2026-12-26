@@ -286,7 +286,7 @@ test('rowMenuNewGroup_inputFocusedAndTyping', async () => {
   await user.click(await screen.findByTestId('agent-move-group-3-new'))
   const input = await screen.findByTestId('agent-group-name-input')
   await waitFor(() => expect(input).toHaveFocus())
-  // 행 메뉴로 연 직후 입력에 포커스가 있고 타이핑이 입력에 들어가는 흐름을 본다 — 포커스 복귀 막기 자체는 useNewGroupMenuFocus.test.tsx 가 지킨다(jsdom 은 Radix 포커스 뺏김을 재현하지 못한다).
+  // 행 메뉴로 연 직후 입력에 포커스가 있고 타이핑이 입력에 들어가는 흐름을 본다 — 포커스 복귀 막기 자체는 useMenuPickFocus.test.tsx 가 지킨다(jsdom 은 Radix 포커스 뺏김을 재현하지 못한다).
   await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
   expect(input).toHaveFocus()
   await user.keyboard('보안')
