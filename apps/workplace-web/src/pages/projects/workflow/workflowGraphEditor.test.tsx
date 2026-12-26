@@ -526,6 +526,66 @@ it('nodeDrawer_deleteFirstNode_focusesRemainingFirstNode', async () => {
   await waitFor(() => expect(first).toHaveFocus())
 })
 
+// WP-3672 — 마지막 노드를 지우면 되돌아갈 노드도 연 요소도 없다. 도구 줄의 「+ 노드」가 받아 이어서 더할 수 있다
+// (좁은 폭의 아래 시트까지 겹치는 경로는 E2E workflowGraph_deleteLastNode_focusesAddNodeButton 이 본다)
+const ONE_NODE = `schema: genia/workflow@1
+name: 노드 하나
+nodes:
+  done: { type: end }
+`
+
+it('nodeDrawer_deleteLastNode_focusesAddNodeButton', async () => {
+  renderWithProviders(<Harness initial={ONE_NODE} />)
+  const done = flowNode('done')!
+  done.focus()
+  fireEvent.click(done.querySelector('[data-shape]')!)
+  await screen.findByRole('complementary', { name: '노드 설정' })
+  await chooseNodeMenu('노드 삭제')
+  await waitFor(() => expect(document.querySelector('.react-flow__node')).toBeNull())
+  await waitFor(() => expect(screen.getByRole('button', { name: '+ 노드' })).toHaveFocus())
+  await userEvent.keyboard('{Enter}')
+  expect(await screen.findByRole('menuitem', { name: '종료' })).toBeInTheDocument()
+})
+
+// WP-3672 — 노드가 하나도 없는 그래프는 닫은 노드·첫 노드 후보가 없어 도구 줄이 마지막 자리다
+const NO_NODES = `schema: genia/workflow@1
+name: 빈 흐름
+nodes: {}
+`
+
+/** 빈 곳을 눌러 연 개요 서랍을 Esc 로 닫는다 — fireEvent 는 초점을 옮기지 않아 연 요소가 없는 경로가 된다
+ *  (실제 브라우저에서는 빈 곳 클릭이 둘러싼 탭 패널에 초점을 줘 그리로 돌아간다) */
+async function openAndEscapeOverview() {
+  expect(document.querySelector('.react-flow__node')).toBeNull()
+  expect(await openOverview()).toHaveFocus()
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('complementary', { name: '워크플로우 개요' })).toBeNull())
+}
+
+it('emptyGraph_closeOverview_focusesAddNodeButton', async () => {
+  renderWithProviders(<Harness initial={NO_NODES} />)
+  await openAndEscapeOverview()
+  await waitFor(() => expect(screen.getByRole('button', { name: '+ 노드' })).toHaveFocus())
+})
+
+// 저장·게시 중에는 「+ 노드」가 꺼져 초점을 못 받는다 — 다음 켜진 도구가 받는다
+it('emptyGraph_readOnly_closeOverview_focusesNextEnabledTool', async () => {
+  renderWithProviders(<Harness initial={NO_NODES} readOnly />)
+  await openAndEscapeOverview()
+  expect(screen.getByRole('button', { name: '+ 노드' })).toBeDisabled()
+  await waitFor(() => expect(screen.getByRole('button', { name: '질문 경로' })).toHaveFocus())
+})
+
+// 노드가 없어도 서랍을 연 요소가 도구 줄보다 앞선다
+it('emptyGraph_badgeOpened_returnsToBadge', async () => {
+  renderWithProviders(<Harness initial={NO_NODES} withBadge />)
+  await userEvent.click(screen.getByRole('button', { name: '검사 배지' }))
+  expect(await screen.findByRole('complementary', { name: '워크플로우 개요' })).toHaveFocus()
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('complementary', { name: '워크플로우 개요' })).toBeNull())
+  await waitFor(() => expect(screen.getByRole('button', { name: '검사 배지' })).toHaveFocus())
+})
+
 it('graphEditor_invalidYaml_showsHint', () => {
   const onOpenYaml = vi.fn()
   renderWithProviders(<Harness initial="nodes: [" onOpenYaml={onOpenYaml} />)

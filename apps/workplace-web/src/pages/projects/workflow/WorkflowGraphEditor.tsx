@@ -358,7 +358,7 @@ function Canvas({ yaml, readOnly, isLayoutHeld, onChange, graph, drawer, onDrawe
   // YAML 에 실제로 있는 노드의 키(가상 노드 제외)
   const realKeys = useMemo(() => new Set(graph.nodes.filter((n) => !n.virtual).map((n) => n.key)), [graph])
   // 서랍을 바꾼 뒤 포커스를 둘 곳 — 서랍이 바뀌면(effect 로 옮긴다) 옛 서랍 안에 있던 포커스가 body 로 떨어지기 때문이다.
-  // 'drawer' = 새 서랍 영역(개요↔노드로 바뀔 때), { node } = 서랍을 닫은 뒤 그 노드(없거나 지워졌으면 캔버스).
+  // 'drawer' = 새 서랍 영역(개요↔노드로 바뀔 때), { node } = 서랍을 닫은 뒤 그 노드(없거나 지워졌으면 아래 「되돌아갈 자리 순서」의 다음 자리).
   const pendingFocus = useRef<'drawer' | { node: string | null } | null>(null)
   /**
    * 서랍을 바꾸는 단 하나의 길(WP-2091) — 포커스 되돌릴 곳을 정해 두고 부모에 알린다. 노드 클릭·「+ 노드」·검사 결과 행·빈 곳 클릭·닫기가 모두 거친다.
@@ -383,7 +383,7 @@ function Canvas({ yaml, readOnly, isLayoutHeld, onChange, graph, drawer, onDrawe
   // 서랍을 연 순간 초점이 있던 캔버스 밖 요소(WP-2610) — 탭 머리의 「검사 결과」 배지처럼 캔버스 밖 단추가 연 서랍을 닫으면 그 단추로 돌아가게 한다.
   // 서랍을 처음 여는 순간(닫힘 → 열림)에만 적고, 닫고 복귀를 마치면 비운다 — 개요↔노드로 바뀌는 동안에는 처음 자리를 그대로 둔다.
   // 캔버스 안 요소(눌러 연 노드 등)는 적지 않는다 — 그 노드를 서랍에서 지우면 요소가 아직 문서에 있어 focus() 가 성공한 뒤 사라져 초점이 body 로 떨어진다.
-  // 캔버스 안에서 연 서랍의 복귀는 닫은 노드·첫 노드 후보가 맡는다.
+  // 캔버스 안에서 연 서랍의 복귀는 아래 「되돌아갈 자리 순서」의 나머지 후보가 맡는다.
   const drawerOpener = useRef<HTMLElement | null>(null)
   // 마지막으로 마우스·터치로 누른 단추류 요소(WP-2610 리뷰 후속) — Safari·macOS Firefox 는 마우스로 누른 단추에 초점을 주지 않아
   // 서랍이 열린 순간 document.activeElement 가 body 라 연 요소를 못 잡는다. 누른 요소를 따로 기억해 두었다가 그때만 대신 쓴다.
@@ -432,7 +432,7 @@ function Canvas({ yaml, readOnly, isLayoutHeld, onChange, graph, drawer, onDrawe
     // 지금 YAML 에 남은 노드의 요소만 모은다 — 방금 지운 노드의 요소는 스토어 동기가 뒤에 와서 이 시점에 아직 문서에 있고, 그 노드에 초점을 주면 곧 사라져 body 로 떨어진다.
     const nodeEls = Array.from(canvas.querySelectorAll<HTMLElement>('.react-flow__node'))
       .filter((el) => realKeys.has(el.getAttribute('data-id') ?? ''))
-    // 되돌아갈 자리 순서(WP-2610): 닫은 노드 → 서랍을 연 요소(「검사 결과」 배지 등, 캔버스 밖) → 캔버스의 (보이는) 첫 노드.
+    // 되돌아갈 자리 순서(WP-2610): 닫은 노드 → 서랍을 연 요소(「검사 결과」 배지 등, 캔버스 밖) → 캔버스의 (보이는) 첫 노드 → 도구 줄의 첫 켜진 단추.
     // 캔버스 루트(.react-flow)는 tabindex 가 없어 focus() 가 실제 브라우저에서 아무 일도 하지 않으므로(초점이 body 로 떨어졌다) 대체 자리로 쓰지 않는다 —
     // 노드(.react-flow__node)가 캔버스의 Tab 정지 지점이다. 초점을 받은 첫 자리에서 멈추므로, 앞 자리가 사라졌거나 못 받으면(문서에서 빠진·비활성 단추 등) 다음 자리를 시도한다.
     // 대체 노드는 화면에 보이는 첫 노드를 먼저 쓴다 — React Flow 는 키보드 초점을 받은 화면 밖 노드로 뷰를 옮기므로(autoPanOnNodeFocus)
@@ -442,7 +442,9 @@ function Canvas({ yaml, readOnly, isLayoutHeld, onChange, graph, drawer, onDrawe
       const r = el.getBoundingClientRect()
       return r.right >= view.left && r.left <= view.right && r.bottom >= view.top && r.top <= view.bottom
     })
-    const candidates = [nodeEls.find((el) => el.getAttribute('data-id') === target.node), opener, firstVisible ?? nodeEls[0]]
+    // 그려진 노드가 하나도 없으면(마지막 노드를 지움 등) 앞 자리가 모두 비어 초점이 body 로 떨어진다 — 도구 줄의 첫 켜진 단추(평소 「+ 노드」)가 받는다(WP-3672).
+    const firstTool = canvas.querySelector<HTMLElement>('[data-testid="workflow-graph-tools"] button:not(:disabled)')
+    const candidates = [nodeEls.find((el) => el.getAttribute('data-id') === target.node), opener, firstVisible ?? nodeEls[0], firstTool]
     for (const el of candidates) {
       el?.focus()
       if (el && document.activeElement === el) return
