@@ -2,7 +2,8 @@
 // 링크·현재 항목·접기의 기본 동작은 연락처 페이지 테스트(contactsBreadcrumb)가 지킨다.
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, test, vi } from 'vitest'
+import { act } from 'react'
+import { afterEach, expect, test, vi } from 'vitest'
 
 import { renderWithProviders } from '@/test/renderWithProviders'
 
@@ -114,6 +115,83 @@ test('「…」 메뉴 항목도 전체 이름을 title 로 보인다', async ()
   renderWithProviders(<Breadcrumb items={deepItems().map((it) => ({ ...it, title: `${it.key} 전체 이름` }))} />)
   await userEvent.click(screen.getByTestId('breadcrumb-more'))
   expect(screen.getByRole('menuitem', { name: 'B' })).toHaveAttribute('title', 'B 전체 이름')
+})
+
+/**
+ * jsdom 은 폭을 재지 못한다 — nav·측정 사본·li 의 폭을 정해 주고, ResizeObserver 알림은 돌려준 함수로 손수 보낸다.
+ * start·current 는 측정 사본의 첫·마지막 단계 폭, full 은 다 펼친 폭이다.
+ */
+function renderMeasured({
+  nav,
+  start = 60,
+  current = 63,
+  full = start + 26 + current,
+  currentWhole,
+}: {
+  nav: number
+  start?: number
+  current?: number
+  full?: number
+  currentWhole?: boolean
+}) {
+  const callbacks: (() => void)[] = []
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(cb: () => void) {
+        callbacks.push(cb)
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  )
+  // clientWidth·scrollWidth 는 jsdom 에 없어 직접 얹고 afterEach 에서 지운다.
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => nav })
+  Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get: () => full })
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.textContent === '프로젝트' ? start : this.textContent === 'WP-3649' ? current : 0
+  })
+  renderWithProviders(
+    <Breadcrumb
+      currentWhole={currentWhole}
+      items={[
+        { key: 'p', label: '프로젝트', to: '/p' },
+        { key: 'cur', label: 'WP-3649' },
+      ]}
+    />,
+  )
+  act(() => callbacks.forEach((cb) => cb()))
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  for (const key of ['clientWidth', 'scrollWidth']) delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key]
+})
+
+test('currentWhole 이면 「… › 현재」도 안 들어갈 때 「…」를 빼고 현재만 보인다(WP-3649)', () => {
+  renderMeasured({ nav: 80, currentWhole: true })
+  expect(screen.queryByTestId('breadcrumb-more')).toBeNull()
+  expect(visibleRow().getByText('WP-3649')).toHaveAttribute('aria-current', 'page')
+  expect(visibleRow().queryByText('프로젝트')).toBeNull()
+})
+
+test('currentWhole 이어도 「… › 현재」가 들어가면 「…」를 남긴다(WP-3649)', () => {
+  renderMeasured({ nav: 118, currentWhole: true })
+  expect(screen.getByTestId('breadcrumb-more')).toBeInTheDocument()
+})
+
+test('currentWhole 이 없으면 아무리 좁아도 「…」가 남는다(WP-3649)', () => {
+  renderMeasured({ nav: 80 })
+  expect(screen.getByTestId('breadcrumb-more')).toBeInTheDocument()
+})
+
+test('currentWhole 이면 시작점을 남길지도 현재 전체 폭으로 판정한다(WP-3649)', () => {
+  // 시작점 60 + 고정 80 + 최소 56 = 196 은 들어가지만, 현재 전체 100 이면 240 이라 시작점을 접는다.
+  renderMeasured({ nav: 230, start: 60, current: 100, full: 300, currentWhole: true })
+  expect(visibleRow().queryByText('프로젝트')).toBeNull()
+  expect(screen.getByTestId('breadcrumb-more')).toBeInTheDocument()
 })
 
 test('currentMissing 이면 마지막 항목도 조상 모양이고 지금 위치 표시가 없다', () => {

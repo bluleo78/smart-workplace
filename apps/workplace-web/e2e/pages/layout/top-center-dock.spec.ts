@@ -14,12 +14,12 @@ import { mockHelpBundle, openHelpPanel } from '../../fixtures/help-bundle-mock'
 import { expectInside } from '../../fixtures/layout'
 import { measureBox } from '../../fixtures/wait'
 
-/** 이슈 상세(WP-7)에 필요한 조회를 모두 막는다 — page-frame.spec 의 이슈 상세 목과 같은 구성. 프로젝트 이름은 길게 둬 경로가 자리를 다툰다. */
-async function gotoIssue(page: Page) {
+/** 이슈 상세(기본 WP-7)에 필요한 조회를 모두 막는다 — page-frame.spec 의 이슈 상세 목과 같은 구성. 프로젝트 이름은 길게 둬 경로가 자리를 다툰다. */
+async function gotoIssue(page: Page, { number = 7 }: { number?: number } = {}) {
   // 부모 크럼(WP-3)까지 둬 경로가 프로젝트 › 부모 › 현재 세 단계로 자리를 다투게 한다.
-  const base0 = createIssue({ id: 1, number: 7, projectKey: 'WP', title: '헤더 겹침 확인' })
+  const base0 = createIssue({ id: 1, number, projectKey: 'WP', title: '헤더 겹침 확인' })
   const issue = { ...base0, parent: { number: 3, title: '상위 에픽', type: base0.type! } }
-  const base = '/api/v1/projects/WP/issues/7'
+  const base = `/api/v1/projects/WP/issues/${number}`
   await mockApi(page, 'GET', '/api/v1/projects/WP', createProject({ key: 'WP', name: '스마트 워크플레이스' }))
   await mockApi(page, 'GET', base, createIssueDetail({ summary: issue }))
   for (const sub of ['watchers', 'labels', 'attachments', 'drive-links']) await mockApi(page, 'GET', `${base}/${sub}`, [])
@@ -27,7 +27,7 @@ async function gotoIssue(page: Page) {
   for (const path of ['/api/v1/projects/WP/members', '/api/v1/projects/WP/labels', '/api/v1/drive/spaces']) await mockApi(page, 'GET', path, [])
   await mockApi(page, 'GET', '/api/v1/home/sessions', { items: [], nextCursor: null })
   await mockHelpBundle(page)
-  await page.goto('/projects/WP/issues/7')
+  await page.goto(`/projects/WP/issues/${number}`)
   await expect(page.getByTestId('breadcrumb-current')).toBeVisible()
   await expect(page.getByTestId('page-header').locator('[data-ai-actions]')).toBeVisible()
 }
@@ -129,7 +129,7 @@ async function openAiPanel(page: Page) {
 }
 
 /**
- * 드라이브 머리 줄 단추가 잘리지 않고 눌리는지(WP-3514) — 오른쪽 끝이 헤더 안이고, 32×32 이상이며,
+ * 머리 줄 단추가 잘리지 않고 눌리는지(WP-3514) — 오른쪽 끝이 헤더 안이고, 32×32 이상이며,
  * 왼쪽 끝·가운데·오른쪽 끝(2px 안쪽)에 실제로 그려진 것이 그 단추다(잘리거나 덮인 부분은 점 판정에 걸리지 않는다).
  */
 async function expectHeaderButtonFits(button: Locator, name: string) {
@@ -230,6 +230,42 @@ for (const ai of [true, false]) {
       }
     })
 
+    // WP-3649: 패널을 열면 링크 복사·구독·삭제까지 선 머리 줄이 ← 와 이슈 키를 밀어냈다. 네 자리 번호·부모 있음이 가장 빡빡하다.
+    for (const panel of ai ? (['도움말', 'AI', '도움말·AI'] as const) : (['도움말'] as const)) {
+      test(`1024px 이슈 상세 + ${panel} 패널 — ← ·이슈 키·채팅·⋯ 가 잘리지 않고 눌린다(WP-3649)`, async ({ authenticatedPage: page }) => {
+        await page.setViewportSize({ width: 1024, height: 800 })
+        await gotoIssue(page, { number: 3649 })
+        if (panel !== 'AI') await openHelpPanel(page)
+        if (panel !== '도움말') await openAiPanel(page)
+        for (const id of ['issue-back', 'issue-chat-open', 'issue-link-menu']) {
+          await expectHeaderButtonFits(page.getByTestId(id), id)
+        }
+        const current = page.getByTestId('breadcrumb-current')
+        await expect(current).toHaveText('WP-3649')
+        await expect(async () => {
+          const result = await current.evaluate((el) => {
+            const r = el.getBoundingClientRect()
+            return {
+              overflow: el.scrollWidth - el.clientWidth,
+              hit: el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)),
+            }
+          })
+          expect(result.overflow, '이슈 키가 말줄임되지 않는다').toBeLessThanOrEqual(0)
+          expect(result.hit, '이슈 키 가운데가 덮이지 않는다').toBe(true)
+        }).toPass()
+        await expectNoCollision(page, ai)
+      })
+    }
+
+    test('1024px 이슈 상세 패널 닫힘 — 구독·삭제는 글자 단추 그대로다(WP-3649)', async ({ authenticatedPage: page }) => {
+      await page.setViewportSize({ width: 1024, height: 800 })
+      await gotoIssue(page, { number: 3649 })
+      for (const [id, label] of [['watch-toggle', '구독'], ['issue-delete', '삭제']]) {
+        await expect(page.getByTestId(id)).toContainText(label)
+        await expect.poll(async () => (await measureBox(page.getByTestId(id), id)).width, `${id} 폭`).toBeGreaterThanOrEqual(50)
+      }
+    })
+
     test('1440px 패널 닫힘 — 가운데 떠 있는 틀로 보인다', async ({ authenticatedPage: page }) => {
       await page.setViewportSize({ width: 1440, height: 900 })
       await gotoIssue(page)
@@ -294,6 +330,42 @@ test.describe('상단 가운데 단추 헤더 넣기 — 왕복·포커스·검�
     await expect(page.locator('[data-ai-chip]').getByTestId('global-search-toggle')).toBeAttached()
     await expect(page.getByTestId('global-search')).toBeVisible()
     await expect(input).toHaveValue('헤더')
+  })
+})
+
+// WP-3649: 좁은 머리 줄에서는 삭제가 ⋯ 안에 있다 — 메뉴 → 확인 창 → 취소 뒤 초점이 갈 곳은 실제 브라우저에서만 드러난다.
+test.describe('이슈 상세 좁은 머리 줄 — ⋯ 에서 삭제', { tag: '@input' }, () => {
+  test('⋯ → 삭제로 확인 창이 뜨고 취소하면 초점이 ⋯ 로 돌아온다(WP-3649)', async ({ authenticatedPage: page }) => {
+    await disableAssistant(page)
+    await page.setViewportSize({ width: 1024, height: 800 })
+    await gotoIssue(page)
+    await openHelpPanel(page)
+    const trigger = page.getByTestId('issue-link-menu')
+    await expect(page.getByTestId('issue-delete')).toHaveCount(0)
+    await trigger.click()
+    await page.getByTestId('menu-delete').click()
+    const dialog = page.getByRole('alertdialog')
+    await expect(dialog).toBeVisible()
+    await dialog.getByRole('button', { name: '취소' }).click()
+    await expect(dialog).toBeHidden()
+    await expect(trigger).toBeFocused()
+  })
+
+  test('채팅을 연 채 본문이 좁아져 아이콘 단추로 바뀌어도 닫으면 초점이 채팅 단추로 돌아온다(WP-3649)', async ({ authenticatedPage: page }) => {
+    await disableAssistant(page)
+    await page.setViewportSize({ width: 1440, height: 800 })
+    await gotoIssue(page)
+    await openHelpPanel(page)
+    const chat = page.getByTestId('issue-chat-open')
+    await expect(chat).toContainText('채팅')
+    await chat.click()
+    const drawer = page.getByTestId('issue-chat-drawer')
+    await expect(drawer).toBeVisible()
+    await page.setViewportSize({ width: 1300, height: 800 })
+    await expect(chat).not.toContainText('채팅')
+    await page.keyboard.press('Escape')
+    await expect(drawer).toBeHidden()
+    await expect(chat).toBeFocused()
   })
 })
 

@@ -15,6 +15,8 @@ export type { BreadcrumbItem } from './breadcrumb.helpers'
 const DEFAULT_MAX_ITEMS = 4
 /** 접은 뒤에도 현재 항목이 받아야 할 최소 폭(px) — 이것도 안 되면 시작점까지 접는다(몇 글자는 보이게, WP-304·WP-979). */
 const CURRENT_MIN_WIDTH = 56
+/** 시작점을 접으면 빠지는 구분자 하나(14)와 간격 둘(6×2) — 「… › 현재」의 고정 폭은 collapsedWidth 에서 이것을 뺀 값이다. */
+const START_SEPARATOR_WIDTH = 26
 
 /** 경로 줄의 모양 — title: Page.Header 의 제목 자리(기본), row: 본문의 작은 경로 줄. */
 type BreadcrumbVariant = 'title' | 'row'
@@ -213,6 +215,7 @@ function BreadcrumbRow({
  * - 마지막 항목만 제목 무게(onSelect 가 있으면 같은 모양의 단추), 나머지는 to 가 있으면 링크(Link — 이력에 쌓인다).
  * - maxItems 를 넘거나 폭이 모자라면 시작·마지막만 남기고 가운데를 「…」 메뉴로 접는다. 그래도 현재 항목이 몇 글자도 못 받을 만큼
  *   좁으면(헤더 왼쪽이 AI 런처 앞까지로 줄어든 1024px 등) 시작점까지 접어 「… › 현재」만 남긴다. 그 뒤로는 마지막 항목이 말줄임된다.
+ * - currentWhole 이면 현재 항목(이슈 키 같은 식별자)은 최소 폭 대신 전체 폭으로 판정하고, 「… › 현재」도 안 들어가면 「…」를 빼고 현재만 남긴다(WP-3649).
  * variant='row' 는 본문의 작은 경로 줄(Page.Header 제목 자리가 아닌 곳)에 쓴다 — 작은 글자에 조상·「…」이 줄 높이를 채운다.
  * 높이는 부모(가로 flex 줄)가 정한다.
  * 폭 판정을 하려면 nav 가 남는 폭을 받아야 한다(flex-1 min-w-0) — Page.Header 에 leadingGrow 를 함께 넘겨 좌측 그룹을 남는 폭만큼 늘린다.
@@ -227,6 +230,7 @@ export function Breadcrumb({
   trailing,
   variant = 'title',
   currentMissing = false,
+  currentWhole = false,
 }: {
   items: BreadcrumbItem[]
   /**
@@ -234,6 +238,8 @@ export function Breadcrumb({
    * (폴더를 옮긴 직후·경로 조회 실패, WP-3589).
    */
   currentMissing?: boolean
+  /** 현재 항목이 식별자라 말줄임하면 안 될 때 true — 자리를 내려고 시작점, 그다음 「…」까지 뺀다(WP-3649). */
+  currentWhole?: boolean
   /** 모양 — 기본은 제목 자리용 'title'. */
   variant?: BreadcrumbVariant
   /** 항목을 직접 그릴 때(끌어다 놓기 대상 등) — 측정 사본은 늘 기본 모양으로 그린다(폭만 재면 된다). */
@@ -251,9 +257,10 @@ export function Breadcrumb({
   const navRef = useRef<HTMLElement>(null)
   const measureRef = useRef<HTMLOListElement>(null)
   const trailingRef = useRef<HTMLDivElement>(null)
-  // 폭 부족 단계 — 0: 다 펼침, 1: 시작·현재만(가운데 접기), 2: 현재만(시작점까지 접기).
-  // 항목 수로 접히는 경우와 별개로, 다 펼친 사본의 폭이 nav 폭을 넘으면 1, 시작점을 남기면 현재가 최소 폭도 못 받으면 2.
-  const [narrow, setNarrow] = useState<0 | 1 | 2>(0)
+  // 폭 부족 단계 — 0: 다 펼침, 1: 시작·현재만(가운데 접기), 2: 「… › 현재」(시작점까지 접기), 3: 현재만(「…」도 뺌, currentWhole 전용).
+  // 항목 수로 접히는 경우와 별개로, 다 펼친 사본의 폭이 nav 폭을 넘으면 1, 시작점을 남기면 현재가 필요한 폭(최소 폭, currentWhole 이면 전체 폭)을
+  // 못 받으면 2, currentWhole 인데 「… › 현재」도 안 들어가면 3.
+  const [narrow, setNarrow] = useState<0 | 1 | 2 | 3>(0)
   // 다시 잴 때를 정하는 열쇠 — 보이는 내용(단계 key·글자 이름)이 바뀔 때만. items 배열은 렌더마다 새로 만들어지고
   // to 에는 검색어(q)가 실려, 이들로 잡으면 검색 입력 한 글자마다 다시 잰다.
   const hasTrailing = trailing != null
@@ -269,9 +276,13 @@ export function Breadcrumb({
     const check = () => {
       const room = nav.clientWidth + 0.5 - trailingWidth()
       if (measure.scrollWidth <= room) return setNarrow(0)
-      // 시작·「…」·현재 줄의 폭 — 시작점 li 폭 + 고정 폭(「…」·구분자·간격, 모양별) + 현재 최소 폭(56).
+      // 시작·「…」·현재 줄의 폭 — 시작점 li 폭 + 고정 폭(「…」·구분자·간격, 모양별) + 현재 최소 폭(56, currentWhole 이면 전체 폭).
+      // offsetWidth 는 소수점을 반올림한다 — 전체 폭은 1px 을 더해, 실제 폭이 조금 커서 경계에서 키가 말줄임되지 않게 한다.
+      const { collapsedWidth } = VARIANTS[variant]
       const startWidth = (measure.firstElementChild as HTMLElement | null)?.offsetWidth ?? 0
-      setNarrow(startWidth + VARIANTS[variant].collapsedWidth + CURRENT_MIN_WIDTH > room ? 2 : 1)
+      const currentWidth = currentWhole ? ((measure.lastElementChild as HTMLElement | null)?.offsetWidth ?? 0) + 1 : CURRENT_MIN_WIDTH
+      if (startWidth + collapsedWidth + currentWidth <= room) return setNarrow(1)
+      setNarrow(currentWhole && collapsedWidth - START_SEPARATOR_WIDTH + currentWidth > room ? 3 : 2)
     }
     // 즉시 잼을 하지 않는다 — 브라우저가 먼저 레이아웃을 계산한 뒤 ResizeObserver 가 알려 주므로 강제 재레이아웃이 없다(WP-2793).
     const ro = new ResizeObserver(check)
@@ -279,9 +290,12 @@ export function Breadcrumb({
     ro.observe(measure)
     if (trailingRef.current) ro.observe(trailingRef.current)
     return () => ro.disconnect()
-  }, [layoutKey, hasTrailing, variant])
+  }, [layoutKey, hasTrailing, variant, currentWhole])
 
-  const { visible, hidden } = collapseBreadcrumbItems(items, narrow > 0 ? 2 : maxItems, { keepStart: narrow < 2 })
+  const collapsed = collapseBreadcrumbItems(items, narrow > 0 ? 2 : maxItems, { keepStart: narrow < 2 })
+  const { visible } = collapsed
+  // 3단계는 「…」 자리도 없어 접힌 조상을 보이지 않는다.
+  const hidden = narrow === 3 ? null : collapsed.hidden
 
   return (
     <nav ref={navRef} aria-label={ariaLabel} data-testid={testId} className={cn('relative flex min-w-0 flex-1 items-center gap-2', VARIANTS[variant].stretch, className)}>

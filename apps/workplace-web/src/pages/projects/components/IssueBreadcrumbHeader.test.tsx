@@ -87,6 +87,28 @@ describe('이슈 상세 경로의 에픽 단계 (WP-1736)', () => {
   })
 })
 
+describe('좁은 머리 줄의 현재 단계 (WP-3649)', () => {
+  test('narrow 면 현재 단계의 유형 아이콘만 빠진다(WP-3649)', () => {
+    renderScreen(
+      <IssueBreadcrumbHeader
+        narrow
+        projectKey="WP"
+        projectName="Gen:iA Works"
+        parent={{ number: 1669, title: '스토리', type: STORY }}
+        number={1688}
+        type={SUBTASK}
+        onBack={() => {}}
+        actions={null}
+      />,
+      { path: '/projects/WP/issues/1688' },
+    )
+    const current = screen.getByTestId('breadcrumb-current')
+    expect(current).toHaveTextContent('WP-1688')
+    expect(current.querySelector('svg')).toBeNull()
+    expect(screen.getByTestId('breadcrumb-parent-1669').querySelector('svg')).not.toBeNull()
+  })
+})
+
 describe('프로젝트 단계 링크 (WP-2085)', () => {
   test('프로젝트 크럼은 이슈 목록 고정 주소로 간다', () => {
     renderHeader({ number: 1669, title: '스토리', type: STORY })
