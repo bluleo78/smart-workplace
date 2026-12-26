@@ -49,7 +49,8 @@ export default function VersionDetailPage() {
   const fixIssues = useVersionIssues(key, 'fixVersion', id);
   const affectsIssues = useVersionIssues(key, 'affectsVersion', id);
   const actions = useVersionActions(key);
-  // 모바일 헤더는 meta(상태 배지)를 그리지 않는다 — 모바일에선 같은 배지를 본문 기간 줄 위에 보인다(WP-1089).
+  // 상태 배지는 늘 한 곳에만 보인다 — 데스크톱은 머리 줄(meta), 본문 폭이 40rem 미만이면 머리 줄에서 빼고 본문 기간 줄 위(WP-3652).
+  // 모바일 헤더는 meta 를 그리지 않아 모바일에선 폭과 상관없이 본문 배지를 보인다(WP-1089).
   // 헤더가 모바일 모양으로 바뀌는 판정(useIsMobile)과 같은 훅을 써야 두 곳에 함께 보이거나 둘 다 빠지는 폭이 없다.
   const isMobile = useIsMobile();
   const [tab, setTab] = useState<VersionIssueKind>('fixVersion');
@@ -78,8 +79,37 @@ export default function VersionDetailPage() {
   const rel = versionDateText(version?.releaseDate);
   const statusBadge = version ? <VersionStatusBadge status={version.status} /> : undefined;
 
+  // 머리 줄 단추(WP-3652) — 편집 → 출시/출시 취소/복원 전부 보조 단추라, 제목 자리가 모자라면 ⋯ 로 접힌다.
+  // AI 패널을 열면 화면이 364px 뿐이라 「출시」 하나만 남겨도 버전 이름이 잘린다.
+  // 관리 권한이 없거나 버전이 없으면 undefined 라 빈 ⋯ 가 생기지 않는다.
+  const manageable = canManage ? (version ?? undefined) : undefined;
+  const headerButtons = manageable && (
+    <>
+      <Button variant="outline" onClick={() => setEditing(true)} data-testid="version-edit">
+        편집
+      </Button>
+      {/* 상태마다 자리를 따로 둔다 — 한 자리에서 바꾸면 같은 단추가 재사용돼, 출시 뒤 돌아온 초점이 「출시 취소」에 놓인다. */}
+      {manageable.status === 'UNRELEASED' && (
+        <Button onClick={() => setReleasing(true)} data-testid="version-release">
+          출시
+        </Button>
+      )}
+      {manageable.status === 'RELEASED' && (
+        <Button variant="outline" onClick={() => actions.cancelRelease(manageable)} data-testid="version-unrelease">
+          출시 취소
+        </Button>
+      )}
+      {manageable.status === 'ARCHIVED' && (
+        <Button variant="outline" onClick={() => actions.restore(manageable)} data-testid="version-restore">
+          복원
+        </Button>
+      )}
+    </>
+  );
+
   return (
-    <Page width="reading" data-testid="version-detail-page">
+    // 창 폭이 아니라 본문 폭(도움말·AI 패널이 열리면 줄어든다)으로 배지 자리를 정하려고 루트를 컨테이너로 둔다(WP-3652).
+    <Page width="reading" className="@container/version-page" data-testid="version-detail-page">
       <Page.Header
         icon={
           <Button variant="ghost" size="icon" aria-label="버전 목록으로 돌아가기" onClick={back}>
@@ -87,32 +117,17 @@ export default function VersionDetailPage() {
           </Button>
         }
         title={version?.name ?? '버전'}
-        meta={statusBadge}
-        actions={
-          version &&
-          canManage && (
-            <>
-              <Button variant="outline" onClick={() => setEditing(true)} data-testid="version-edit">
-                편집
-              </Button>
-              {version.status === 'UNRELEASED' && (
-                <Button onClick={() => setReleasing(true)} data-testid="version-release">
-                  출시
-                </Button>
-              )}
-              {version.status === 'RELEASED' && (
-                <Button variant="outline" onClick={() => actions.cancelRelease(version)} data-testid="version-unrelease">
-                  출시 취소
-                </Button>
-              )}
-              {version.status === 'ARCHIVED' && (
-                <Button variant="outline" onClick={() => actions.restore(version)} data-testid="version-restore">
-                  복원
-                </Button>
-              )}
-            </>
+        meta={
+          statusBadge && (
+            // 좁으면 버전 이름 자리를 남기려고 머리 줄에서 숨긴다(WP-3652).
+            <div className="shrink-0 @max-[40rem]/version-page:hidden" data-testid="version-status-header">
+              {statusBadge}
+            </div>
           )
         }
+        auxiliaryActions={headerButtons}
+        // 모바일 헤더는 auxiliaryActions 를 보지 않으므로 같은 단추 묶음을 ⋯ 메뉴에도 넘긴다.
+        mobileActions={headerButtons}
       />
       <Page.Body>
         {versions.isLoading ? (
@@ -127,9 +142,9 @@ export default function VersionDetailPage() {
         ) : (
           <div className="space-y-6">
             <section className="space-y-2">
-              {isMobile && (
-                <div data-testid="version-status-mobile">{statusBadge}</div>
-              )}
+              <div className={isMobile ? undefined : 'hidden @max-[40rem]/version-page:block'} data-testid="version-status-body">
+                {statusBadge}
+              </div>
               <p className="text-sm text-muted-foreground" data-testid="version-period">
                 {start ?? '시작일 없음'} ~ {rel ?? '출시일 없음'}
                 {dueLabel && (

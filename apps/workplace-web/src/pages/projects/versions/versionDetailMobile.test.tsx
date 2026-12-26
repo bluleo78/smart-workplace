@@ -26,8 +26,10 @@ describe('모바일 버전 상세 — 상태 표시', () => {
       path: `/projects/${KEY}/versions/1`,
       handlers: [...api.handlers, ...shellHandlers],
     })
-    const badge = await screen.findByTestId('version-status-mobile')
+    const badge = await screen.findByTestId('version-status-body')
     expect(within(badge).getByText(label)).toBeInTheDocument()
+    // 모바일은 폭과 상관없이 늘 보인다 — 헤더에 배지가 없다(WP-3652).
+    expect(badge).not.toHaveClass('hidden')
     // 기간 줄보다 앞(위)에 온다.
     expect(badge.compareDocumentPosition(screen.getByTestId('version-period')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
