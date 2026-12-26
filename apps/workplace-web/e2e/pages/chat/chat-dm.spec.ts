@@ -428,6 +428,37 @@ test.describe('messaging DM', () => {
     await expect(page.getByTestId('message-composer-input')).toBeFocused()
   })
 
+  // 칩이 빠지면 초점이 입력칸으로 옮겨가, 누른 채인 Enter 의 반복 입력이 다른 사람을 추가하던 결함(WP-3709).
+  test('받는 사람 칩의 제거 단추에서 Enter 를 누른 채 있어도 그 칩만 빠진다 (WP-3709)', { tag: '@input' }, async ({
+    authenticatedPage: page,
+  }) => {
+    await stubLists(page, [])
+    await stubMembers(page, [
+      { userId: 2, name: '밥', username: 'bob', kind: 'HUMAN' },
+      { userId: 3, name: '캐럴', username: 'carol', kind: 'HUMAN' },
+    ])
+
+    await page.goto('/chat/new')
+    const input = page.getByTestId('new-message-recipient-input')
+    await page.getByTestId('member-search-row-2').click()
+    await expect(page.getByTestId('recipient-chip-2')).toBeVisible()
+    await expect(page.getByTestId('member-search-row-3')).toBeVisible()
+
+    await page.keyboard.press('Shift+Tab')
+    await expect(page.getByRole('button', { name: '밥 제거' })).toBeFocused()
+    await page.keyboard.down('Enter')
+    await expect(input).toBeFocused()
+    // 떼지 않고 다시 down 하면 브라우저가 반복 입력(repeat)으로 보낸다. 고를 후보가 다시 떠 있을 때 보내야 결함이 드러난다.
+    await expect(page.getByTestId('member-search-row-2')).toBeVisible()
+    await page.keyboard.down('Enter')
+    await page.keyboard.up('Enter')
+    await expect(page.getByTestId('new-message-recipients').getByTestId(/^recipient-chip-/)).toHaveCount(0)
+
+    // 뗀 뒤 새로 누른 Enter 는 전처럼 강조된 사람을 추가한다.
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('new-message-recipients').getByTestId(/^recipient-chip-/)).toHaveCount(1)
+  })
+
   test('DM 생성 400 → 에러 토스트', { tag: '@input' }, async ({ authenticatedPage: page }) => {
     await stubLists(page, [])
     // 서버가 400 + 한국어 message → handleApiError 가 그 message 를 토스트로 노출.

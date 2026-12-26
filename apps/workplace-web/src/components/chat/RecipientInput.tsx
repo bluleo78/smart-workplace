@@ -29,6 +29,15 @@ type KindFilter = 'ALL' | UserKind
 
 const KIND_LABEL: Record<KindFilter, string> = { ALL: '전체', HUMAN: '사람', AGENT: '에이전트' }
 
+/**
+ * 단추에서 난 Enter 는 cmdk 루트까지 올리지 않는다(WP-3709).
+ * 루트는 올라온 Enter 를 preventDefault 하고 강조 후보를 고르므로, 그대로 두면 단추는 눌리지 않고 다른 사람이 추가된다.
+ * 여기서는 preventDefault 하지 않아야 브라우저가 단추를 누른다.
+ */
+function keepEnterOnButton(e: React.KeyboardEvent): void {
+  if (e.key === 'Enter' && (e.target as HTMLElement).closest('button')) e.stopPropagation()
+}
+
 export interface RecipientInputProps {
   selected: MemberPickerCandidate[]
   onAdd: (user: MemberPickerCandidate) => void
@@ -103,8 +112,9 @@ export function RecipientInput({
     if (isImeComposing(e.nativeEvent)) return
     if (e.key === 'Enter') {
       // 이전 검색어의 목록이 남아 있는 동안 Enter 를 누르면 엉뚱한 상대가 추가된다 — 결과가 올 때까지 무시.
+      // 누른 채 있는 Enter(repeat)도 무시한다 — 칩 제거 단추에서 누른 Enter 가 옮겨온 초점을 타고 다른 상대를 추가한다(WP-3709).
       // (cmdk 는 defaultPrevented 인 키 입력을 건너뛴다.)
-      if (isStale) e.preventDefault()
+      if (isStale || e.repeat) e.preventDefault()
     } else if (e.key === 'Home' || e.key === 'End') {
       // cmdk 가 Home/End 를 목록 처음·끝 이동으로 가로채 입력 캐럿이 움직이지 않는다 — 입력에 남겨 둔다.
       e.stopPropagation()
@@ -148,6 +158,8 @@ export function RecipientInput({
             inputRef.current?.focus()
           }
         }}
+        // 칩 제거 단추의 Enter 는 그 단추의 것(WP-3709).
+        onKeyDown={keepEnterOnButton}
       >
         {/* 모바일은 입력 글자(16px)와 격차가 커 보여 한 단계 키운다(M3). */}
         <span className="text-xs text-muted-foreground max-lg:text-sm">받는 사람:</span>
@@ -203,7 +215,12 @@ export function RecipientInput({
           ) : (
             <>
               {/* 패널 없는 필터라 탭이 아니라 눌림 토글 묶음, 이름은 한국어(WP-855). */}
-              <div className="flex gap-1 overflow-x-auto border-b p-2" role="group" aria-label="사람·에이전트 필터">
+              <div
+                className="flex gap-1 overflow-x-auto border-b p-2"
+                role="group"
+                aria-label="사람·에이전트 필터"
+                onKeyDown={keepEnterOnButton}
+              >
                 {(['ALL', 'HUMAN', 'AGENT'] as const).map((k) => (
                   <Button
                     key={k}
