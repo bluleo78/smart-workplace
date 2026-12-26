@@ -4,7 +4,7 @@ import type { Page } from '@playwright/test'
 
 import { expect, test } from '../fixtures/auth.fixture'
 import { mockApi } from '../fixtures/api-mock'
-import { measureBox } from '../fixtures/wait'
+import { gate, measureBox, startKeyboardDrag } from '../fixtures/wait'
 import type { DashboardLayout, DashboardWidgetConfig } from '../../src/types/dashboard'
 import type { NotificationResponse } from '../../src/types/notification'
 
@@ -145,4 +145,165 @@ test('3440px + AI·도움말 패널을 가장 넓게 — 상단 가운데 단추
     expect(edit.x - (helpToggle.x + helpToggle.width)).toBeCloseTo(16, 0)
     expect(chip.x).toBeGreaterThan(title.x + title.width)
   }).toPass()
+})
+
+// 본문 폭에 따른 위젯 열 수(WP-3647) — 열 수와 카드 폭은 실제 브라우저의 ResizeObserver 가 정해 늦게 반영되므로 기다려 잰다.
+
+/** 오른쪽 패널 — 상단 단추를 누르면 열리고 다시 누르면 닫힌다. */
+const SIDE_PANELS = [
+  { name: '도움말', testId: 'help-panel', toggleTestId: 'help-toggle' },
+  { name: 'AI 패널', testId: 'ai-side-panel', toggleTestId: 'chat-launcher' },
+]
+
+/** 도움말을 열고, 패널이 본문을 실제로 좁힐 때까지 기다린다 — 좁아지기 전 모습을 보고 통과하지 않게. */
+async function openHelp(page: Page) {
+  const body = page.getByTestId('page-body')
+  const before = (await measureBox(body, '본문')).width
+  await page.getByTestId('help-toggle').click()
+  await expect(page.getByTestId('help-panel')).toBeVisible()
+  await expect.poll(async () => (await measureBox(body, '본문')).width).toBeLessThan(before)
+}
+
+/** 알림 위젯 셋 — 세 열에는 하나씩, 두 열에는 첫째·셋째가 왼쪽에 놓인다. */
+const threeWidgets = () =>
+  layout(['w1', 'w2', 'w3'].map((id) => ({ id, type: 'notifications', count: 5, hidden: false })))
+
+/** 저장된 레이아웃으로 홈을 열고 위젯 본문이 그려질 때까지 기다린다. */
+async function openHome(page: Page, width: number, saved: DashboardLayout) {
+  await page.setViewportSize({ width, height: 900 })
+  await mockNotifications(page)
+  await mockApi(page, 'GET', '/api/v1/home/sessions', { items: [], nextCursor: null })
+  await mockApi(page, 'GET', '/api/v1/me/dashboard', saved)
+  await page.goto('/')
+  await expect(page.getByTestId('dash-notif').first()).toContainText('리뷰 요청 이슈')
+}
+
+/** 열마다 놓인 위젯 id(왼쪽 열부터). */
+function columnIds(page: Page) {
+  return page
+    .getByTestId('dashboard-column')
+    .evaluateAll((columns) =>
+      columns.map((column) =>
+        [...column.querySelectorAll<HTMLElement>('[data-testid="dashboard-widget"]')].map((el) => el.dataset.widgetId),
+      ),
+    )
+}
+
+for (const panel of SIDE_PANELS) {
+  test(`1024px + ${panel.name} — 위젯이 두 열로 줄고 닫으면 세 열로 돌아온다 (WP-3647)`, { tag: '@layout' }, async ({
+    authenticatedPage: page,
+  }) => {
+    await openHome(page, 1024, threeWidgets())
+    const columns = page.getByTestId('dashboard-column')
+    await expect(columns).toHaveCount(3)
+
+    await page.getByTestId(panel.toggleTestId).click()
+    await expect(page.getByTestId(panel.testId)).toBeVisible()
+    await expect(columns).toHaveCount(2)
+    await expect(async () => {
+      for (const column of await columns.all()) {
+        expect((await measureBox(column, '열')).width).toBeGreaterThanOrEqual(248)
+      }
+      expect(await page.getByTestId('page-body').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+    }).toPass()
+
+    await page.getByTestId(panel.toggleTestId).click()
+    await expect(page.getByTestId(panel.testId)).toBeHidden()
+    await expect(columns).toHaveCount(3)
+  })
+}
+
+test('1024px + 도움말 편집 — 「항목 수」가 한 줄이고 조작 단추가 카드마다 한 줄이다 (WP-3647)', { tag: '@layout' }, async ({
+  authenticatedPage: page,
+}) => {
+  await mockApi(page, 'GET', '/api/v1/me/activity', { items: [], nextCursor: null })
+  // 활동 피드는 설정 단추까지 있어 머리 단추가 가장 많은(여섯) 카드다.
+  await openHome(page, 1024, layout(['notifications', 'activity']))
+  await openHelp(page)
+  await expect(page.getByTestId('dashboard-column')).toHaveCount(2)
+  await page.getByTestId('dashboard-edit-toggle').click()
+
+  const countLabel = page.getByTestId('widget-count-select').getByText('항목 수', { exact: true })
+  await expect.poll(async () => (await measureBox(countLabel, '「항목 수」')).height).toBeLessThan(20)
+
+  for (const [id, buttonCount] of [
+    ['notifications', 5],
+    ['activity', 6],
+  ] as const) {
+    // 드래그 핸들은 제목 쪽에 있어 뺀다.
+    const buttons = page.locator(
+      `[data-widget-id="${id}"] [data-slot="card-header"] button:not([data-testid="widget-drag-handle"])`,
+    )
+    await expect(buttons).toHaveCount(buttonCount)
+    await expect(async () => {
+      const tops = []
+      for (const button of await buttons.all()) tops.push(Math.round((await measureBox(button, `${id} 단추`)).y))
+      expect(new Set(tops).size, `${id} 단추 줄 수`).toBe(1)
+    }).toPass()
+  }
+})
+
+test('1280px + 도움말 — 세 열 그대로다 (WP-3647)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await openHome(page, 1280, threeWidgets())
+  await openHelp(page)
+  await expect(page.getByTestId('dashboard-column')).toHaveCount(3)
+})
+
+test('두 열에서 키보드로 위젯을 옆 열로 옮긴다 (WP-3647)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await openHome(page, 1024, threeWidgets())
+  await openHelp(page)
+  await expect(page.getByTestId('dashboard-column')).toHaveCount(2)
+  await page.getByTestId('dashboard-edit-toggle').click()
+  await expect.poll(() => columnIds(page)).toEqual([['w1', 'w3'], ['w2']])
+
+  const handle = page.locator('[data-widget-id="w1"]').getByTestId('widget-drag-handle')
+  const liveRegion = page.locator('[id^="DndLiveRegion"]')
+  await startKeyboardDrag(handle, () => expect(liveRegion).toContainText('집었습니다'))
+  await page.keyboard.press('ArrowRight')
+  // 놓을 자리는 다음 프레임에 잡힌다 — 안내가 나온 뒤 놓는다.
+  await expect(liveRegion).toContainText('2번째 자리 위에')
+  await page.keyboard.press('Space')
+  await expect(liveRegion).toContainText('2번째 자리에 놓았습니다')
+  await expect.poll(() => columnIds(page)).toEqual([['w2', 'w3'], ['w1']])
+})
+
+test('위젯을 키보드로 집은 채 도움말을 열어도 놓을 때까지 세 열을 지키고, 놓으면 두 열이 된다 (WP-3647)', { tag: '@input' }, async ({
+  authenticatedPage: page,
+}) => {
+  await openHome(page, 1024, threeWidgets())
+  await page.getByTestId('dashboard-edit-toggle').click()
+  await expect.poll(() => columnIds(page)).toEqual([['w1'], ['w2'], ['w3']])
+
+  const liveRegion = page.locator('[id^="DndLiveRegion"]')
+  const handle = page.locator('[data-widget-id="w1"]').getByTestId('widget-drag-handle')
+  await startKeyboardDrag(handle, () => expect(liveRegion).toContainText('집었습니다'))
+  await openHelp(page)
+  expect(await columnIds(page)).toEqual([['w1'], ['w2'], ['w3']])
+
+  await page.keyboard.press('ArrowRight')
+  await expect(liveRegion).toContainText('2번째 자리 위에')
+  await page.keyboard.press('Space')
+  await expect.poll(() => columnIds(page)).toEqual([['w2', 'w3'], ['w1']])
+})
+
+test('1024px + 도움말 — 불러오는 중 자리표시자도 위젯과 같은 두 열이다 (WP-3647)', { tag: '@layout' }, async ({
+  authenticatedPage: page,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 900 })
+  await mockNotifications(page)
+  await mockApi(page, 'GET', '/api/v1/me/dashboard', threeWidgets())
+  // 저장된 배치 응답을 붙잡아 자리표시자를 보이게 한다.
+  const saved = gate()
+  await page.route('**/api/v1/me/dashboard', async (route) => {
+    await saved.p
+    await route.fallback()
+  })
+  await page.goto('/')
+  const skeleton = page.getByTestId('dashboard-skeleton')
+  const skeletonColumns = () => skeleton.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length)
+  await expect.poll(skeletonColumns).toBe(3)
+  await openHelp(page)
+  await expect.poll(skeletonColumns).toBe(2)
+  saved.release()
+  await expect(page.getByTestId('dashboard-column')).toHaveCount(2)
 })

@@ -433,7 +433,7 @@ test('카탈로그 위젯 — 띄어쓰기가 있는 긴 한글 이름은 보기
   await expectWholeWords('편집')
 })
 
-test('편집 — AI 패널을 연 1024px 의 좁은 카드에서도 제목과 단추가 카드 안에 있다 (WP-3529)', { tag: '@layout' }, async ({
+test('편집 — AI 패널을 연 1024px 의 두 열 카드에서도 제목과 단추가 카드 안에 있다 (WP-3529)', { tag: '@layout' }, async ({
   authenticatedPage: page,
 }) => {
   await page.setViewportSize({ width: 1024, height: 900 })
@@ -442,7 +442,29 @@ test('편집 — AI 패널을 연 1024px 의 좁은 카드에서도 제목과 �
   await page.getByTestId('chat-launcher').click()
   await expect(page.getByTestId('ai-side-panel')).toBeVisible()
 
-  // 패널이 본문을 밀어 카드가 단추 6개 한 줄(212px + 좌우 여백 32px)보다 좁아진 뒤에 잰다 — 겹쳐 뜨면 여기서 실패한다.
+  // 패널이 본문을 밀어 두 열(WP-3647, 카드 248px 이상)이 된 뒤에 잰다 — 겹쳐 뜨면 여기서 실패한다.
+  await expect(page.getByTestId('dashboard-column')).toHaveCount(2)
+  for (const [id] of EDIT_CARDS) {
+    await expect.poll(async () => (await widgetCardById(page, id).boundingBox())!.width, { message: `${id} 카드 폭` }).toBeLessThan(280)
+  }
+  for (const [id, buttonCount] of EDIT_CARDS) await expectHeaderInsideCard(widgetCardById(page, id), id, buttonCount)
+})
+
+test('편집 — 레일을 펼치고 AI 패널을 끝까지 넓힌 1024px 의 한 열 카드에서도 제목과 단추가 카드 안에 있다 (WP-3647)', { tag: '@layout' }, async ({
+  authenticatedPage: page,
+}) => {
+  // 한 열에는 최소 폭이 없다 — 카드가 단추 6개 한 줄(212px + 좌우 여백 32px)보다 좁아지는 화면은 이 조합뿐이다.
+  await page.addInitScript(() => {
+    window.localStorage.setItem('app-rail-expanded', 'true')
+    window.localStorage.setItem('ai-side-width', '600')
+  })
+  await page.setViewportSize({ width: 1024, height: 900 })
+  await mockApi(page, 'GET', '/api/v1/home/sessions', { items: [], nextCursor: null })
+  await openLongLabelEdit(page)
+  await page.getByTestId('chat-launcher').click()
+  await expect(page.getByTestId('ai-side-panel')).toBeVisible()
+
+  await expect(page.getByTestId('dashboard-column')).toHaveCount(1)
   for (const [id] of EDIT_CARDS) {
     await expect.poll(async () => (await widgetCardById(page, id).boundingBox())!.width, { message: `${id} 카드 폭` }).toBeLessThan(244)
   }

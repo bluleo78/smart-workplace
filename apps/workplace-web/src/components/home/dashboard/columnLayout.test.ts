@@ -1,9 +1,9 @@
-// 홈 위젯 열 배치(WP-3327) — 저장 순서를 「전체 폭 블록 / 세 열 블록」으로 나누는 규칙.
+// 홈 위젯 열 배치(WP-3327) — 저장 순서를 「전체 폭 블록 / 열 블록」으로 나누는 규칙과 폭에 따른 열 수(WP-3647).
 import { describe, expect, it } from 'vitest'
 
 import type { DashboardWidgetConfig } from '@/types/dashboard'
 
-import { HOME_COLUMN_COUNT, type LayoutBlock, layoutBlocks } from './columnLayout'
+import { HOME_COLUMN_COUNT, homeColumnCount, type LayoutBlock, layoutBlocks } from './columnLayout'
 import { resolveEntries } from './resolvedEntry'
 
 // 좁은 위젯 다섯(a..e)과 폭을 다 쓰는 위젯 둘.
@@ -52,6 +52,30 @@ describe('layoutBlocks', () => {
 
   it('빈 목록은 빈 배열', () => {
     expect(layoutBlocks([])).toEqual([])
+  })
+
+  it.each([
+    [926, 3],
+    [776, 3],
+    [775, 2],
+    [566, 2],
+    [512, 2],
+    [511, 1],
+    [186, 1],
+  ])('폭 %i 는 %i 열', (width, count) => {
+    expect(homeColumnCount(width)).toBe(count)
+  })
+
+  it('두 열이면 저장 순서대로 두 열에 돌아가며 놓고 전체 폭 위젯에서 끊는다', () => {
+    expect(shape(layoutBlocks(entries(a, b, c, 'synthesis', d), 2))).toEqual([
+      { columns: [[a, c], [b]] },
+      { wide: 'synthesis' },
+      { columns: [[d], []] },
+    ])
+  })
+
+  it('한 열이면 저장 순서 그대로다', () => {
+    expect(shape(layoutBlocks(entries(a, b, c), 1))).toEqual([{ columns: [[a, b, c]] }])
   })
 
   it('index 는 넘긴 목록에서의 자리', () => {

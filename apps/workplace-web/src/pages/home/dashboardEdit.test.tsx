@@ -9,11 +9,13 @@ import { useEffect } from 'react'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { SORTABLE_ROLE_DESCRIPTION } from '@/lib/dnd/useSortableItem'
-import { card, cardById, catalog, layout, order, renderDashboard } from '@/test/kits/home/dashboardKit-b1'
+import { stubElementResize } from '@/test/kits/elementResize'
+import { card, cardById, catalog, columnTypes, layout, order, renderDashboard } from '@/test/kits/home/dashboardKit-b1'
 import type { DashboardWidgetConfig } from '@/types/dashboard'
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.unstubAllGlobals()
   // 접기 저장 중 덮어쓰기(WP-2594)가 다음 테스트로 새지 않게 — 테스트가 실패로 끝나도 여기서 끈다.
   collapse.saving = false
   enter.forced = false
@@ -666,4 +668,19 @@ test('편집 진입이 반영되기 전(entering)에는 「편집」 단추가 a
   // 반영 전에는 onClick 이 떨어져 있어 눌러도 편집 모드로 들어가지 않는다.
   await view.user.click(toggle)
   expect(screen.queryByTestId('dashboard-edit-banner')).not.toBeInTheDocument()
+})
+
+test('편집 중 열 수가 바뀌어도 초안 순서와 초점이 남고 저장하지 않는다(WP-3647)', async () => {
+  const resize = stubElementResize('dashboard')
+  const view = await openEdit(['my_tasks', 'notifications', 'recent_chats', 'unread_mail'])
+  await view.user.click(within(card('notifications')).getByTestId('widget-move-up'))
+  const oldCard = card('recent_chats')
+  within(oldCard).getByTestId('widget-hide-toggle').focus()
+
+  resize(566)
+
+  expect(columnTypes()).toEqual([['notifications', 'recent_chats'], ['my_tasks', 'unread_mail']])
+  expect(card('recent_chats')).not.toBe(oldCard)
+  expect(within(card('recent_chats')).getByTestId('widget-hide-toggle')).toHaveFocus()
+  expect(view.dash.state.puts).toHaveLength(0)
 })

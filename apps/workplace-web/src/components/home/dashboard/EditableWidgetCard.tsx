@@ -108,7 +108,7 @@ export function EditableWidgetCard({
           </div>
           <TooltipProvider delayDuration={300}>
             {/* ml-auto: 아랫줄로 내려가도 오른쪽 끝에 남는다.
-                flex-wrap·min-w-0: AI 패널을 연 1024px 처럼 카드가 단추 한 줄보다 좁으면 단추끼리도 줄을 바꾼다 —
+                flex-wrap·min-w-0: 레일을 펼치고 옆 패널을 끝까지 넓힌 1024px 의 한 열처럼 카드가 단추 한 줄보다 좁으면 단추끼리도 줄을 바꾼다 —
                 줄지 않으면 뒤쪽 단추가 카드 밖으로 나간다(WP-3529). */}
             <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
               <WidgetControlTooltip label={`위로 이동: ${title}`}>
