@@ -1,4 +1,5 @@
-// /settings/agents/accounts — 계정 그룹으로 끌어 옮기기(WP-2905) E2E. 손잡이를 마우스로 끌어 다른 그룹의 「비어 있음」 자리·다른 그룹의 계정 줄에 놓는 실제 브라우저 입력(@input)만 지킨다.
+// /settings/agents/accounts — 계정 그룹으로 끌어 옮기기(WP-2905)와 그룹 삭제 뒤 초점(WP-3674) E2E. 손잡이를 마우스로 끌어 다른 그룹의 「비어 있음」 자리·다른 그룹의 계정 줄에 놓기,
+// 확인 창이 닫힌 뒤의 초점 이동 — 실제 브라우저 입력(@input)만 지킨다.
 // 머리줄·메뉴·그룹 만들기·삭제·이름 중복은 src/pages/admin/agentAccountGroups.test.tsx 가 지킨다.
 import { expect, test } from '../../fixtures/auth.fixture';
 import { createAccount } from '../../../src/test/kits/admin/agentAccounts';
@@ -102,4 +103,27 @@ test.describe('/settings/agents/accounts 그룹으로 끌어 옮기기', () => {
       expect(Math.abs(header.width - row.width)).toBeLessThanOrEqual(1);
     });
   }
+});
+
+test.describe('/settings/agents/accounts 그룹 삭제 뒤 초점', () => {
+  test('그룹을 키보드로 지우면 다음 그룹의 ⋯ 로 간다', { tag: '@input' }, async ({ adminPage: page }) => {
+    await mockAccounts(page, [createAccount({ id: 1, label: 'Claude 팀 A', groupId: null })]);
+    // 삭제가 204 로 답하면 다음 그룹 목록에서 그 그룹이 빠진다 — 뒤에 건 라우트가 먼저 걸린다.
+    let groups = GROUPS;
+    await page.route('**/api/v1/admin/agent-account-groups', (r) => (r.request().method() === 'GET' ? r.fulfill(json(groups)) : r.fallback()));
+    await page.route('**/api/v1/admin/agent-account-groups/*', (r) => {
+      if (r.request().method() !== 'DELETE') return r.fallback();
+      const id = Number(new URL(r.request().url()).pathname.split('/').pop());
+      groups = groups.filter((g) => g.id !== id);
+      return r.fulfill({ status: 204 });
+    });
+
+    await page.goto('/settings/agents/accounts');
+    await page.getByTestId('agent-account-group-menu-1').press('Enter');
+    await page.getByTestId('agent-account-group-delete-1').press('Enter');
+    await page.getByRole('alertdialog').getByRole('button', { name: '삭제' }).press('Enter');
+
+    await expect(page.getByTestId('agent-account-group-header-1')).toHaveCount(0);
+    await expect(page.getByTestId('agent-account-group-menu-2')).toBeFocused();
+  });
 });

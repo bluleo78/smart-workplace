@@ -161,6 +161,8 @@ interface HeaderProps {
   onMove: (id: number, delta: -1 | 1) => void;
   onRename: (id: number, name: string) => Promise<unknown>;
   onDelete: (id: number) => void;
+  /** 삭제 확인 창이 닫힐 때의 초점 처리 — 지운 뒤에는 이 머리줄이 사라져 호출부가 갈 곳을 정한다(WP-3674). */
+  onDeleteCloseAutoFocus?: (e: Event) => void;
   /** 삭제 설명의 대상 이름 — 「<noun> N개는 그룹 없음으로 옮겨집니다」. 기본 「에이전트」. */
   noun?: string;
   /** data-testid 접두어 — `${testIdPrefix}-group-header-…` 등. 기본 'agent'. */
@@ -258,6 +260,8 @@ export function AgentGroupHeaderRow(p: HeaderProps) {
       className={cn('bg-muted/40 transition-colors hover:bg-muted/40 [&>td]:py-0', p.highlighted && 'bg-primary/10 hover:bg-primary/10')}
       data-highlighted={p.highlighted ? 'true' : undefined}
       data-testid={`${tid}-group-header-${key}`}
+      // 삭제 뒤 초점이 갈 이웃 후보 — ⋯ 메뉴가 있는 머리줄만(WP-3674).
+      data-focus-row={!p.fixed && gid != null ? `${tid}-group-${gid}` : undefined}
     >
       <TableCell className="hidden w-8 px-1 md:table-cell" />
       <TableCell className={nameCellClassName}>
@@ -320,6 +324,7 @@ export function AgentGroupHeaderRow(p: HeaderProps) {
               open={deleteOpen}
               onOpenChange={setDeleteOpen}
               onConfirm={() => p.onDelete(gid)}
+              onCloseAutoFocus={p.onDeleteCloseAutoFocus}
               confirmTestId={`${tid}-group-delete-confirm-${gid}`}
             />
           </>

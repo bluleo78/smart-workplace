@@ -4,14 +4,14 @@ import { describe, expect, test } from 'vitest'
 
 import { useNeighborFocusAfterDelete } from './useNeighborFocusAfterDelete'
 
-/** 행 목록과 추가 단추. plain 행은 메뉴 단추가 없는 읽기 전용 행(체크 상자만). */
-function setup({ ids = [1, 2, 3], plain = [] as number[] } = {}) {
+/** 행 목록과 추가 단추. plain 행은 메뉴 단추가 없는 읽기 전용 행(체크 상자만). add=false 면 추가 단추가 없는 목록. */
+function setup({ ids = [1, 2, 3], plain = [] as number[], add = true } = {}) {
   render(
     <>
       <button data-mobile-sidebar-trigger>☰</button>
       <input aria-label="다른 곳" />
       <div>
-        <button data-focus-add>추가</button>
+        {add && <button data-focus-add>추가</button>}
         {ids.map((id) => (
           <div key={id} data-focus-row={`r-${id}`}>
             {plain.includes(id) ? <input type="checkbox" aria-label={`체크 ${id}`} /> : <button aria-haspopup="menu">메뉴 {id}</button>}
@@ -107,6 +107,25 @@ describe('useNeighborFocusAfterDelete', () => {
     deleteThenClose(focus, 'r-2')
     deleteThenClose(focus, 'r-3')
     expect(menu(1)).toHaveFocus()
+  })
+
+  test('행이 하나뿐이면 목록 밖 후보로 간다', () => {
+    render(<button>밖</button>)
+    const outside = screen.getByRole('button', { name: '밖' })
+    const focus = setup({ ids: [1], add: false })
+    focus.begin('r-1', outside).succeeded()
+    const e = closeEvent()
+    focus.onCloseAutoFocus(e)
+    expect(outside).toHaveFocus()
+    expect(e.defaultPrevented).toBe(true)
+  })
+
+  test('이웃 행이 있으면 목록 밖 후보로 가지 않는다', () => {
+    render(<button>밖</button>)
+    const focus = setup({ ids: [1, 2], add: false })
+    focus.begin('r-1', screen.getByRole('button', { name: '밖' })).succeeded()
+    focus.onCloseAutoFocus(closeEvent())
+    expect(menu(2)).toHaveFocus()
   })
 
   test('창을 취소하면 넘긴 행의 메뉴 단추로 돌아간다', () => {

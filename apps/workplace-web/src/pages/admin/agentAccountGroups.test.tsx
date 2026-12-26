@@ -45,6 +45,9 @@ interface Call {
 function render({ accounts, groups = [], orderStatus = 200, createStatus = 201, renameStatus = 200, groupsGet }: Setup = {}) {
   const list = accounts ?? [acc(1, '계정A', null), acc(2, '계정B', null), acc(3, '계정C', null)]
   const calls: Call[] = []
+  // 지운 그룹 — 서버처럼 다음 조회부터 그룹에서 빼고 소속 계정은 그룹 없음으로 돌려준다.
+  const deleted = new Set<number>()
+  const current = () => list.map((a) => (a.groupId != null && deleted.has(a.groupId) ? { ...a, groupId: null } : a))
   let groupGets = 0
   const rec = async (method: string, request: Request) => {
     const text = await request.clone().text()
@@ -54,12 +57,12 @@ function render({ accounts, groups = [], orderStatus = 200, createStatus = 201, 
   const view = renderScreen(<AgentManagementPage />, {
     path: '/settings/agents/accounts',
     handlers: [
-      http.get(API, () => HttpResponse.json(list)),
+      http.get(API, () => HttpResponse.json(current())),
       http.get(GROUP_API, async () => {
         groupGets += 1
         if (groupsGet === 'pending') await delay('infinite')
         if (groupsGet === 'fail') return HttpResponse.json({ message: 'x' }, { status: 500 })
-        return HttpResponse.json(groups)
+        return HttpResponse.json(groups.filter((g) => !deleted.has(g.id)))
       }),
       http.put(`${API}/order`, async ({ request }) => {
         await rec('PUT', request)
@@ -81,8 +84,9 @@ function render({ accounts, groups = [], orderStatus = 200, createStatus = 201, 
         await rec('PUT', request)
         return HttpResponse.json(groups)
       }),
-      http.delete(`${GROUP_API}/:id`, async ({ request }) => {
+      http.delete(`${GROUP_API}/:id`, async ({ request, params }) => {
         await rec('DELETE', request)
+        deleted.add(Number(params.id))
         return new HttpResponse(null, { status: 204 })
       }),
     ],
@@ -342,6 +346,40 @@ test('headerMenu_delete_confirmsThenDeletes', async () => {
   expect(calls).toEqual([])
   await user.click(within(dialog).getByRole('button', { name: '삭제' }))
   await waitFor(() => expect(calls).toEqual([{ method: 'DELETE', url: '/admin/agent-account-groups/1', body: undefined }]))
+})
+
+/** 머리줄 ⋯ → 「그룹 삭제…」 → 확인까지 키보드로만 하고, 확인 창과 머리줄이 사라질 때까지 기다린다. */
+async function deleteGroupByKeyboard(user: ReturnType<typeof render>['user'], groupId: number) {
+  const menu = await screen.findByTestId(`agent-account-group-menu-${groupId}`)
+  menu.focus()
+  await user.keyboard('{Enter}')
+  const item = await screen.findByTestId(`agent-account-group-delete-${groupId}`)
+  item.focus()
+  await user.keyboard('{Enter}')
+  const dialog = await screen.findByRole('alertdialog')
+  within(dialog).getByRole('button', { name: '삭제' }).focus()
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  await waitFor(() => expect(screen.queryByTestId(`agent-account-group-header-${groupId}`)).toBeNull())
+}
+
+// WP-3674: 그룹을 지운 뒤 초점은 이웃 그룹의 ⋯, 남은 그룹이 없으면 머리 「+ 그룹」.
+test('headerMenu_delete_movesFocusToNextGroupMenu', async () => {
+  const { user } = render({ accounts: grouped, groups: twoGroups })
+  await deleteGroupByKeyboard(user, 1)
+  await waitFor(() => expect(screen.getByTestId('agent-account-group-menu-2')).toHaveFocus())
+})
+
+test('headerMenu_deleteLastInOrder_movesFocusToPreviousGroupMenu', async () => {
+  const { user } = render({ accounts: grouped, groups: twoGroups })
+  await deleteGroupByKeyboard(user, 2)
+  await waitFor(() => expect(screen.getByTestId('agent-account-group-menu-1')).toHaveFocus())
+})
+
+test('headerMenu_deleteOnlyGroup_movesFocusToGroupAdd', async () => {
+  const { user } = render({ accounts: grouped, groups: [G(1, '개발')] })
+  await deleteGroupByKeyboard(user, 1)
+  await waitFor(() => expect(screen.getByTestId('agent-account-group-add')).toHaveFocus())
 })
 
 test('headerGroupButton_opensNameInput_enterCreates_escCancels', async () => {

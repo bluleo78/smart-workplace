@@ -1,13 +1,14 @@
 // 목록 행을 확인 창으로 지운 뒤 초점이 body 로 사라지지 않게 이웃 행으로 옮긴다(WP-3566).
 // 이슈 목록은 묶음·창 렌더링까지 다루는 pages/projects/hooks/useDeletedRowFocus 를 쓴다 — 이쪽은 사이드바처럼 작은 목록용이다.
 // 행에는 data-focus-row="<키>", 같은 묶음의 추가 단추에는 data-focus-add 를 단다(행들은 같은 부모의 자식).
+// 추가 단추가 목록 밖(페이지 머리)에 있으면 begin 의 둘째 인자로 넘긴다(WP-3674).
 import { useCallback, useEffect, useRef } from 'react'
 
 import { FOCUSABLE, focusNearest, focusOpenedFrom } from '@/hooks/useDialogFocusRestore'
 import { focusLostOrDetached } from '@/hooks/useRestoreFocusOnExit'
 
 interface PendingMove {
-  /** 옮길 후보 — 다음 행들, 이전 행들(가까운 순), 추가 단추 */
+  /** 옮길 후보 — 다음 행들, 이전 행들(가까운 순), 추가 단추, 목록 밖 후보 */
   candidates: HTMLElement[]
   closed: boolean
   deleted: boolean
@@ -33,10 +34,10 @@ function focusAny(elements: HTMLElement[]): boolean {
   const moved = () => document.activeElement !== before && !focusLostOrDetached()
   for (const el of elements) {
     if (!el.isConnected) continue
-    // 행이면 ⋯ 단추, 읽기 전용 행처럼 없으면 첫 조작 대상(체크 상자), 추가 단추면 그 자신
-    const target = el.matches('[data-focus-add]')
-      ? el
-      : (el.querySelector<HTMLElement>('[aria-haspopup="menu"]') ?? el.querySelector<HTMLElement>(FOCUSABLE))
+    // 행이면 ⋯ 단추, 읽기 전용 행처럼 없으면 첫 조작 대상(체크 상자), 행이 아니면(추가 단추·목록 밖 후보) 그 자신
+    const target = el.matches('[data-focus-row]')
+      ? (el.querySelector<HTMLElement>('[aria-haspopup="menu"]') ?? el.querySelector<HTMLElement>(FOCUSABLE))
+      : el
     if (!target) continue
     focusNearest(target, false, false)
     if (moved()) return true
@@ -102,11 +103,15 @@ export function useNeighborFocusAfterDelete() {
     }
   }, [])
 
-  /** 삭제를 확정할 때 부른다. rowKey 는 행의 data-focus-row 값 */
-  const begin = useCallback((rowKey: string) => {
+  /**
+   * 삭제를 확정할 때 부른다. rowKey 는 행의 data-focus-row 값.
+   * outsideFallback: 남은 행도 추가 단추도 없을 때 갈 목록 밖 단추(페이지 머리의 「+ 그룹」 등).
+   */
+  const begin = useCallback((rowKey: string, outsideFallback?: HTMLElement | null) => {
     stopWaiting.current?.()
     const row = rowOf(rowKey)
-    const move: PendingMove = { candidates: candidatesOf(row), closed: false, deleted: false }
+    const candidates = [...candidatesOf(row), ...(outsideFallback ? [outsideFallback] : [])]
+    const move: PendingMove = { candidates, closed: false, deleted: false }
     pending.current = move
     if (row) leavingRows.add(row)
     return {
