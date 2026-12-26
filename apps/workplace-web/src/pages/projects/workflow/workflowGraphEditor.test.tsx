@@ -2510,7 +2510,8 @@ it('narrow_escapeInField_keepsSheet', async () => {
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '노드 설정' })).toBeNull())
 })
 
-// WP-2178 — 서랍이 열려 있는 동안은 폭이 바뀌어도 연 순간의 모양(aside/시트)을 지킨다. 바뀌면 안쪽이 다시 마운트되어 열어 둔 창·입력이 사라진다.
+// WP-2178 — 서랍이 열려 있는 동안은 폭이 바뀌어도 연 순간의 요소(aside/시트)를 지킨다. 바뀌면 안쪽이 다시 마운트되어 열어 둔 창·입력이 사라진다.
+// aside 의 모양은 CSS 로 바닥 시트가 된다(WP-3703, E2E 가 잰다).
 it('drawerOpenWide_thenNarrow_staysSameAside_reopenBecomesSheet', async () => {
   const user = userEvent.setup()
   renderWithProviders(<Harness initial={FIXTURE} />)
@@ -2526,6 +2527,22 @@ it('drawerOpenWide_thenNarrow_staysSameAside_reopenBecomesSheet', async () => {
   await waitFor(() => expect(screen.queryByRole('complementary', { name: '노드 설정' })).toBeNull())
   clickNode('dev')
   expect(await screen.findByRole('dialog', { name: '노드 설정' })).toBeInTheDocument()
+})
+
+// WP-3703 — 이름을 고치던 중 폭이 줄어 서랍이 바닥 시트 모양이 되어도 쓰던 글과 초점이 그대로다(다시 마운트하지 않는다)
+it('drawerOpenWide_thenNarrow_keepsNameDraftAndFocus', async () => {
+  const user = userEvent.setup()
+  renderWithProviders(<Harness initial={FIXTURE} />)
+  setEditorWidth(1200)
+  clickNode('dev')
+  await user.click(await screen.findByRole('button', { name: '이름 고치기' }))
+  const input = await screen.findByLabelText('노드 이름')
+  await user.clear(input)
+  await user.type(input, '쓰던 이름')
+  setEditorWidth(390)
+  expect(screen.getByLabelText('노드 이름')).toBe(input)
+  expect(input).toHaveValue('쓰던 이름')
+  expect(input).toHaveFocus()
 })
 
 // WP-2178 — 반대로 시트가 열린 채 폭이 넓어져도 닫을 때까지 시트로 남는다

@@ -4,10 +4,14 @@ import { type ReactNode, useCallback, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { isEditableTarget, isPlainEscape } from '@/lib/escapeOverlay'
+import { cn } from '@/lib/utils'
+
+import { DOCKED_TOUCH } from './dockedSheet'
 
 /**
  * 서랍 껍데기(WP-2091) — 노드 설정·워크플로우 개요 서랍이 함께 쓰는 틀. 머리 줄(제목 + 「서랍 닫기」)과 본문을 그린다.
  * 넓은 폭: 화면 고정(Sheet)이 아니라 캔버스의 flex 형제(aside)라 캔버스를 밀어내고 앱 옆 패널(AI·도움말)을 덮지 않는다.
+ * 넓을 때 연 채 편집기가 좁아지면(WP-3703) 같은 aside 요소가 CSS(@3xl/editor)만으로 편집기 바닥에 붙는 시트 모양이 된다 — 다시 마운트하지 않아 쓰던 글이 남고, 모달이 아니라 도움말·AI 패널을 함께 쓴다.
  * 좁은 폭(narrow, WP-2178): 캔버스 아래에 쌓으면 뷰포트 밖에 열려 눌러도 티가 안 나므로 아래 시트(Sheet)로 띄운다 — 머리·본문은 같다.
  * 서랍 안에서 Esc 를 누르면 닫는다 — 안쪽 컨트롤이 이미 Esc 를 썼거나(defaultPrevented) 입력 칸 안의 Esc 면 그 칸의 일로 두고 닫지 않는다(칸의 포커스만 푼다).
  */
@@ -37,11 +41,13 @@ export function DrawerShell({ label, heading, onClose, narrow, shellRef, childre
     containerRef.current?.focus()
     return true
   }
+  // 손잡이 막대 — 모달 시트와 바닥 시트 모양이 함께 쓰고, 옆 서랍일 때는 숨는다(WP-3703)
+  const handle = <div className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-muted-foreground/30 @3xl/editor:hidden" />
   const head = (
     <div className="flex items-center gap-2 p-3">
       {heading}
-      {/* 좁은 폭(아래 시트)은 손가락으로 누르므로 40px 터치 대상 */}
-      <Button type="button" variant="ghost" size={narrow ? 'icon-lg' : 'icon-sm'} className="ml-auto shrink-0" aria-label="서랍 닫기" onClick={onClose}><X /></Button>
+      {/* 좁은 폭(아래 시트)은 손가락으로 누르므로 40px 터치 대상 — 넓을 때 연 aside 가 바닥 시트 모양이 된 동안도 같다(WP-3703) */}
+      <Button type="button" variant="ghost" size={narrow ? 'icon-lg' : 'icon-sm'} className={cn('ml-auto shrink-0', DOCKED_TOUCH)} aria-label="서랍 닫기" onClick={onClose}><X /></Button>
     </div>
   )
 
@@ -62,7 +68,7 @@ export function DrawerShell({ label, heading, onClose, narrow, shellRef, childre
             keepEditing(event)
           }}
         >
-          <div className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-muted-foreground/30" />
+          {handle}
           <SheetTitle className="sr-only">{label}</SheetTitle>
           {head}
           {children}
@@ -72,13 +78,15 @@ export function DrawerShell({ label, heading, onClose, narrow, shellRef, childre
   }
 
   return (
-    // @3xl 이상 넓은 폭에서만 그려진다 — 캔버스 오른쪽 380px(왼쪽 경계선). 판단 기준은 편집기 루트 @container/editor(뷰포트 아님).
+    // 넓을 때 연 서랍. 편집기가 넓으면(@3xl/editor 이상) 캔버스 오른쪽 380px(왼쪽 경계선), 연 채 좁아지면 캔버스 줄 바닥에 겹치는 시트로
+    // 모양만 바뀌고 요소는 그대로다(WP-3703). 위로 15% 는 캔버스를 남긴다. 판단 기준은 편집기 루트 @container/editor(뷰포트 아님).
+    // WorkflowGraphEditor 의 applyReveal 이 이 요소의 position(absolute)으로 바닥 시트를 판정하므로 클래스를 바꿀 때 함께 본다.
     <aside
       ref={setContainer}
       aria-label={label}
       // 개요↔노드 서랍이 바뀔 때 서랍 안에 있던 포커스를 새 서랍(이 영역)으로 옮길 수 있게 한다 — 탭 순서에는 넣지 않는다
       tabIndex={-1}
-      className="flex w-[380px] shrink-0 flex-col overflow-y-auto border-l bg-card text-sm outline-none"
+      className="absolute inset-x-0 bottom-0 z-10 flex max-h-[85%] flex-col overflow-y-auto rounded-t-2xl border-t bg-card text-sm shadow-lg outline-none @3xl/editor:static @3xl/editor:z-auto @3xl/editor:max-h-none @3xl/editor:w-[380px] @3xl/editor:shrink-0 @3xl/editor:rounded-none @3xl/editor:border-t-0 @3xl/editor:border-l @3xl/editor:shadow-none"
       onKeyDown={(event) => {
         // 안쪽 컨트롤(메뉴·입력 조합 등)이 Esc 를 먼저 썼거나 한글 조합 중이면 서랍은 닫지 않는다(hooks/useIssueOrigin 과 같은 가드, WP-2091)
         if (!isPlainEscape(event.nativeEvent)) return
@@ -89,6 +97,7 @@ export function DrawerShell({ label, heading, onClose, narrow, shellRef, childre
         onClose()
       }}
     >
+      {handle}
       {head}
       {children}
     </aside>
