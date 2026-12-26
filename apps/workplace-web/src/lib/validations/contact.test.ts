@@ -157,7 +157,7 @@ describe('저장된 이메일을 그대로 둔 수정 (WP-2837 리뷰 후속)', 
 
   it('저장된 값에 앞뒤 공백이 남아 있어도 그대로 둔 이메일로 본다', () => {
     expect(buildExternalContactSchema(' "a"@x.com ').safeParse(form('"a"@x.com')).success).toBe(true)
-    expect(toUpdateContactBody(form('"a"@x.com'), form(' "a"@x.com '))).not.toHaveProperty('email')
+    expect(toUpdateContactBody(form('"a"@x.com'), form(' "a"@x.com '), form(' "a"@x.com '))).not.toHaveProperty('email')
   })
 
   it('다른 잘못된 이메일로 바꾸면 수정 스키마도 칸 오류로 돌려준다', () => {
@@ -173,31 +173,51 @@ describe('저장된 이메일을 그대로 둔 수정 (WP-2837 리뷰 후속)', 
 
   it('바뀐 칸만 PATCH 바디에 넣는다(WP-3637)', () => {
     const base = form('"a"@x.com')
-    expect(toUpdateContactBody(base, base)).toEqual({})
-    expect(toUpdateContactBody({ ...base, notes: '새 메모', visibility: 'PERSONAL' }, base)).toEqual({
+    expect(toUpdateContactBody(base, base, base)).toEqual({})
+    const next = { ...base, notes: '새 메모', visibility: 'PERSONAL' as const }
+    expect(toUpdateContactBody(next, base, next)).toEqual({
       notes: '새 메모',
       visibility: 'PERSONAL',
     })
   })
 
-  it('앞뒤 공백만 다른 문자열은 바뀌지 않은 것으로 본다', () => {
-    const base = form('"a"@x.com')
-    expect(toUpdateContactBody(base, { ...base, name: ` ${base.name} `, phone: `${base.phone} ` })).toEqual({})
+  it('지나가기만 한 칸(입력값이 저장된 값 그대로)은 저장값에 앞뒤 공백이 있어도 보내지 않는다', () => {
+    const data = form('"a"@x.com')
+    const stored = { ...data, name: ` ${data.name} `, phone: `${data.phone} ` }
+    expect(toUpdateContactBody(data, stored, stored)).toEqual({})
+  })
+
+  it('공백·빈 줄만 덧붙여 다듬으면 저장된 값과 같은 칸은 보내지 않는다(남이 고친 값을 옛 값으로 덮지 않게)', () => {
+    const base = { ...form(''), notes: '메모' }
+    expect(toUpdateContactBody(base, base, { ...base, phone: `${base.phone} `, notes: '메모\n' })).toEqual({})
+  })
+
+  it('한 줄 칸의 저장값에 있던 줄바꿈을 브라우저가 지운 것은 고친 것이 아니다', () => {
+    const data = form('')
+    const stored = { ...data, phone: `${data.phone}\n` }
+    expect(toUpdateContactBody(data, stored, data)).toEqual({})
+  })
+
+  it('앞뒤 빈 줄만 지운 메모는 고친 값이라 보낸다', () => {
+    const data = { ...form(''), notes: '메모' }
+    expect(toUpdateContactBody(data, { ...data, notes: '\n메모\n\n' }, data)).toEqual({ notes: '메모' })
   })
 
   it('줄바꿈 표기(CRLF·CR)만 다른 메모는 바뀌지 않은 것으로 본다', () => {
     const base = { ...form(''), notes: 'a\r\nb\rc' }
-    expect(toUpdateContactBody({ ...base, notes: 'a\nb\nc' }, base)).toEqual({})
+    const lf = { ...base, notes: 'a\nb\nc' }
+    expect(toUpdateContactBody(lf, base, lf)).toEqual({})
   })
 
   it('이메일을 바꾸거나 비우면 바디에 넣는다', () => {
-    expect(toUpdateContactBody(form('new@x.com'), form('"a"@x.com'))).toEqual({ email: 'new@x.com' })
-    expect(toUpdateContactBody(form(''), form('"a"@x.com'))).toEqual({ email: '' })
+    expect(toUpdateContactBody(form('new@x.com'), form('"a"@x.com'), form('new@x.com'))).toEqual({ email: 'new@x.com' })
+    expect(toUpdateContactBody(form(''), form('"a"@x.com'), form(''))).toEqual({ email: '' })
   })
 
   it('비운 칸은 빈 문자열로 보낸다', () => {
     const base = form('')
-    expect(toUpdateContactBody({ ...base, phone: '' }, base)).toEqual({ phone: '' })
+    const cleared = { ...base, phone: '' }
+    expect(toUpdateContactBody(cleared, base, cleared)).toEqual({ phone: '' })
   })
 })
 

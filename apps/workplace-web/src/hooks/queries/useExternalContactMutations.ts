@@ -43,7 +43,9 @@ export function useUpdateExternalContact() {
       body: UpdateExternalContactRequest
       force?: boolean
     }) => contactsApi.updateExternal(id, body, force).then((r) => r.data),
-    onSuccess: () => {
+    onSuccess: (saved, { id }) => {
+      // 저장 결과를 상세 캐시에 먼저 넣는다(WP-3637) — 재조회 전에 「수정」을 다시 열면 옛 값으로 채워져, 내 저장이 남의 수정으로 알려진다.
+      qc.setQueryData(contactKeys.external(id), saved)
       qc.invalidateQueries({ queryKey: contactKeys.all })
       // 그룹 화면 멤버 행은 ['user-groups'] 캐시라 contacts 무효화로는 갱신되지 않는다(WP-2681).
       qc.invalidateQueries({ queryKey: userGroupKeys.all })

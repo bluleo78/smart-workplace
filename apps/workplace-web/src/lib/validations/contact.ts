@@ -101,23 +101,38 @@ export type ExternalContactFormData = z.infer<typeof externalContactSchema>
  * 브라우저 칸은 blur 때 값을 다듬어 돌려줘(textarea 는 줄바꿈, type=email 은 앞뒤 공백), 글자 그대로 견주면 지나가기만 한 칸이 고친 칸이 된다.
  */
 export function isSameFieldValue(a: string, b: string): boolean {
-  const normalize = (value: string) => value.replace(/\r\n?/g, '\n').trim()
-  return normalize(a) === normalize(b)
+  return normalizeNewlines(a).trim() === normalizeNewlines(b).trim()
+}
+
+/** 줄바꿈을 모두 지운다. */
+function removeNewlines(value: string): string {
+  return value.replace(/[\r\n]/g, '')
+}
+
+/** 줄바꿈 표기(CRLF·CR)를 LF 로 맞춘다. */
+function normalizeNewlines(value: string): string {
+  return value.replace(/\r\n?/g, '\n')
 }
 
 /**
  * 수정 폼 값을 PATCH 바디로 바꾼다 — base(창에 마지막으로 채운 값)와 다른 칸만 담는다(WP-3637, 서버는 생략한 필드를 현재 값으로 둔다, #839).
- * 손대지 않은 칸을 보내면 그사이 다른 곳에서 고친 값을 옛 값으로 덮는다. 문자열은 {@link isSameFieldValue} 로 비교한다.
+ * 손대지 않은 칸을 보내면 그사이 다른 곳에서 고친 값을 옛 값으로 덮는다. data 는 다듬은 제출 값, typed 는 다듬기 전 칸의 값이다.
+ * 고쳤는지는 다듬지 않고 가린다 — {@link isSameFieldValue} 처럼 다듬어 견주면 앞뒤 빈 줄만 지운 수정이 빠지는데도 성공 알림이 뜬다.
  * 이메일이 그대로면 빠지므로, 옛 규칙으로 저장된 이메일을 서버의 새 형식 규칙(WP-2837)이 400 으로 거절하지도 않는다.
  */
 export function toUpdateContactBody(
   data: ExternalContactFormData,
   base: ExternalContactFormData,
+  typed: ExternalContactFormData,
 ): UpdateExternalContactRequest {
   const body: UpdateExternalContactRequest = {}
   if (!isUnchangedEmail(data.email, base.email)) body.email = data.email
   for (const key of ['name', 'phone', 'organization', 'title', 'notes'] as const) {
-    if (!isSameFieldValue(data[key], base[key])) body[key] = data[key]
+    // 한 줄 칸은 브라우저가 줄바꿈을 지워 돌려주므로 빼고 견준다. 메모만 줄바꿈 표기를 맞춘다.
+    const normalize = key === 'notes' ? normalizeNewlines : removeNewlines
+    const stored = normalize(base[key])
+    // 칸을 고쳤고 보낼 값(다듬은 값)도 저장값과 달라야 보낸다 — 공백만 덧붙인 칸을 보내면 옛 값이 나간다.
+    if (normalize(typed[key]) !== stored && normalize(data[key]) !== stored) body[key] = data[key]
   }
   if (data.visibility !== base.visibility) body.visibility = data.visibility
   return body
