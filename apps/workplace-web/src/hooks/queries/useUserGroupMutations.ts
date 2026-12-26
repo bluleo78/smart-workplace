@@ -8,6 +8,7 @@ import type {
   CreateUserGroupRequest,
   GroupMemberType,
   UpdateUserGroupRequest,
+  UserGroupMemberHit,
 } from '../../types/userGroup'
 import { userGroupKeys } from './userGroupKeys'
 
@@ -70,15 +71,27 @@ export function useRemoveGroupMember() {
   })
 }
 
-/** 조직 리더 지정·해제(WP-1327) — 성공하면 그룹 상세·검색을 다시 읽어 리더가 맨 위로 오게 한다. 다 읽을 때까지 처리 중으로 두어, 옛 상태를 보고 같은 요청을 또 보내지 않게 한다(WP-3668). */
+/**
+ * 조직 리더 지정·해제(WP-1327) — 응답으로 받은 상세를 바로 넣어 리더가 맨 위로 오게 하고, 관련 조회를 모두 다시 받는다.
+ * 그 그룹의 상세·구성원 검색을 다 받을 때까지만 처리 중으로 둔다 — 옛 상태를 보고 같은 요청을 또 보내지 않게(WP-3668).
+ * 조직 트리 같은 나머지는 기다리지 않는다 — 느리거나 실패하면 그동안 왕관이 이유 없이 눌리지 않는다.
+ */
 export function useSetGroupLeader() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: ({ id, userId, leader }: { id: number; userId: number; leader: boolean }) =>
       userGroupsApi.setLeader(id, userId, leader).then((r) => r.data),
-    onSuccess: (_d, v) => {
+    onSuccess: (detail, v) => {
       toast.success(v.leader ? '리더로 지정했습니다' : '리더 지정을 해제했습니다')
-      return qc.invalidateQueries({ queryKey: userGroupKeys.all })
+      const shown = [userGroupKeys.detail(v.id), userGroupKeys.memberSearches(v.id)]
+      // 다시 받기가 실패해도 바뀐 상태가 보이게 먼저 넣는다 — 상세는 응답 그대로, 검색 결과는 그 사람의 리더 여부만.
+      qc.setQueryData(userGroupKeys.detail(v.id), detail)
+      qc.setQueriesData<UserGroupMemberHit[]>({ queryKey: userGroupKeys.memberSearches(v.id) }, (hits) =>
+        hits?.map((m) => (m.groupId === v.id && m.targetType === 'MEMBER' && m.targetId === v.userId ? { ...m, leader: v.leader } : m)),
+      )
+      void qc.invalidateQueries({ queryKey: userGroupKeys.all })
+      // 위에서 이미 나간 요청에 합류해(cancelRefetch: false) 보고 있는 두 가지만 기다린다.
+      return Promise.all(shown.map((queryKey) => qc.refetchQueries({ queryKey, type: 'active' }, { cancelRefetch: false })))
     },
     onError: (e) => handleApiError(e, '리더 지정을 바꾸지 못했습니다'),
   })

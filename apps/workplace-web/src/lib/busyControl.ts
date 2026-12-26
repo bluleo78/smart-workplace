@@ -19,8 +19,8 @@ export const BUSY_ICON_CLASS = 'text-muted-foreground/50 hover:bg-transparent ho
 export const BUSY_GHOST_ICON_CLASS =
   'text-foreground/50 hover:bg-transparent hover:text-foreground/50 dark:hover:bg-transparent'
 
-/** 켜진 것을 호박색으로 보이는 ghost 아이콘 단추(조직 리더 왕관) — BUSY_GHOST_ICON_CLASS 뒤에 두어 색만 바꾼다. 회색이 되면 꺼진 것처럼 보인다(WP-3668). */
-export const BUSY_AMBER_ICON_CLASS = 'text-amber-600/50 hover:text-amber-600/50'
+/** 켜진 것을 호박색(warning-text)으로 보이는 ghost 아이콘 단추(조직 리더 왕관) — BUSY_GHOST_ICON_CLASS 뒤에 두어 색만 바꾼다. 회색이 되면 꺼진 것처럼 보인다(WP-3668). */
+export const BUSY_WARNING_ICON_CLASS = 'text-warning-text/50 hover:text-warning-text/50'
 
 /** 바탕 없이 테두리만 있는 단추(글자색 foreground) — 글자·테두리만 옅게 하고 호버 바탕도 멈춘다(WP-3561). */
 export const BUSY_BORDERED_CLASS = 'border-border/50 text-foreground/50 hover:bg-transparent'
