@@ -15,6 +15,7 @@ import {
 } from '@/components/overlay/dropdown-menu'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { preventHeldEnter } from '@/lib/busyControl'
 import { useSortableItem } from '@/lib/dnd/useSortableItem'
 import { formatNumber } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
@@ -67,6 +68,8 @@ export function StatusRow({
       ref={setNodeRef}
       style={style}
       data-testid={`status-row-${status.id}`}
+      // 삭제로 빠진 줄의 초점을 이어 주는 표식(WP-3664).
+      data-status-row=""
       className={cn(
         'flex min-h-10 items-center gap-2 rounded-md border bg-card px-2 py-1.5',
         isDragging && 'relative z-10 shadow-md',
@@ -115,8 +118,10 @@ export function StatusRow({
             size="icon"
             className="-my-1 -mr-1 size-10 shrink-0"
             data-testid={`status-menu-${status.id}`}
+            data-status-menu=""
             aria-label={`${status.name} 메뉴`}
             onClick={onOpenSheet}
+            onKeyDown={preventHeldEnter}
           >
             <MoreHorizontal className="h-4 w-4" />
           </Button>
@@ -139,6 +144,9 @@ function StatusRowMenu({ status, actions }: { status: ProjectStatus; actions: St
           size="icon"
           className="-mr-1 h-7 w-7 shrink-0"
           data-testid={`status-menu-${status.id}`}
+          // 이웃 줄을 지운 뒤 초점이 오는 곳 — 그때 누르고 있던 Enter 가 메뉴를 열지 않게 막는다(WP-3664).
+          data-status-menu=""
+          onKeyDown={preventHeldEnter}
           aria-label={`${status.name} 메뉴`}
         >
           <MoreHorizontal className="h-4 w-4" />
