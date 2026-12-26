@@ -786,6 +786,9 @@ test('위키 서식 — 크기·밑줄·글자색·배경색·정렬을 이어�
 
   // 메뉴를 닫은 뒤에도 선택이 남아 막대가 그대로다 — ⌘U 단축키로 밑줄, 메뉴로 색·배경·정렬.
   await expect(page.getByTestId('wiki-ai-toolbar')).toBeVisible()
+  // 크기를 고른 직후 한 프레임은 초점이 메뉴 항목에 있어, 그때 누른 ⌘U 는 편집기에 가지 않는다 — 메뉴가 닫히고 초점이 돌아온 뒤 누른다(WP-3634).
+  await expect(page.getByTestId('wiki-format-size-menu')).toBeHidden()
+  await expect(page.locator('.ProseMirror')).toBeFocused()
   await page.keyboard.press('ControlOrMeta+u')
   await expect(page.getByTestId('wiki-format-tb-underline')).toHaveAttribute('aria-pressed', 'true')
   await page.getByTestId('wiki-format-tb-color').click()
