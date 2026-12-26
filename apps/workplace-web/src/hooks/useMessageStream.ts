@@ -135,6 +135,12 @@ function invalidateLists(qc: QueryClient, channelId: number) {
   void refreshSummary(qc);
 }
 
+// 스레드 인박스(크로스채널 미읽음 스레드)의 목록과 안 읽은 수를 함께 다시 받는다.
+function invalidateThreadsInbox(qc: QueryClient) {
+  qc.invalidateQueries({ queryKey: messagingKeys.threadsInbox() });
+  qc.invalidateQueries({ queryKey: messagingKeys.threadsInboxUnreadCount() });
+}
+
 // 스레드 답글을 thread 캐시에 반영. 미오픈 스레드면 no-op(열 때 refetch).
 function upsertReply(qc: QueryClient, msg: MessageResponse) {
   if (msg.parentMessageId == null) return;
@@ -212,8 +218,7 @@ export function handleMessagingEvent(
     // 미오픈 채널 포함 사이드바 배지 갱신.
     invalidateLists(qc, channelId);
     // 인박스(크로스채널 미읽음 스레드)도 답글 생성 시 갱신.
-    qc.invalidateQueries({ queryKey: messagingKeys.threadsInbox() });
-    qc.invalidateQueries({ queryKey: messagingKeys.threadsInboxUnreadCount() });
+    invalidateThreadsInbox(qc);
     return;
   } else if (eventName === 'messaging.message.updated') {
     // payload: {channelId,id,body,mentions,editedAt,attachments}
@@ -248,8 +253,18 @@ export function handleMessagingEvent(
     // 목록 행 미리보기(WP-135)가 이 메시지일 수 있으므로 채널·DM 목록 재조회.
     invalidateLists(qc, channelId);
     // 인박스(크로스채널 미읽음 스레드)도 답글 삭제 시 갱신.
-    qc.invalidateQueries({ queryKey: messagingKeys.threadsInbox() });
-    qc.invalidateQueries({ queryKey: messagingKeys.threadsInboxUnreadCount() });
+    invalidateThreadsInbox(qc);
+  } else if (eventName === 'messaging.attention.changed') {
+    // payload: {channelId} — 내게 붙은 AI 「확인 필요」 판정이 바뀌었다(WP-3658). 판정은 홈 요약에만 담기므로 요약만 다시 받는다.
+    void refreshSummary(qc);
+  } else if (eventName === 'messaging.thread.read') {
+    // payload: {channelId,rootId} — 내가(이 기기 또는 다른 기기에서) 스레드를 읽었다(WP-3658). 읽은 기기가 다시 받아도 결과는 같다.
+    const rootId = Number(d.rootId);
+    if (!rootId) return;
+    // 받아 둔 메시지가 없는 채널은 그대로 둔다.
+    patchMessage(qc, channelId, rootId, { unreadReplyCount: 0 });
+    invalidateLists(qc, channelId);
+    invalidateThreadsInbox(qc);
   } else if (eventName === 'messaging.message.progress') {
     // AI 에이전트 스트리밍 진행 — progress 버스로 ghost bubble 컴포넌트에 전달.
     emitMessagingProgress({

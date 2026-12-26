@@ -35,6 +35,7 @@ import com.workplace.messaging.outbound.MessagingDomainEvents.MessagePushCandida
 import com.workplace.messaging.outbound.MessagingDomainEvents.MessageReadEvent;
 import com.workplace.messaging.outbound.MessagingDomainEvents.MessageUpdatedEvent;
 import com.workplace.messaging.outbound.MessagingDomainEvents.MessagingChannelProgressEvent;
+import com.workplace.messaging.outbound.MessagingDomainEvents.ThreadReadEvent;
 import com.workplace.messaging.repository.ChannelMemberRepository;
 import com.workplace.messaging.repository.ChannelRepository;
 import com.workplace.messaging.repository.LinkPreviewRepository;
@@ -375,8 +376,15 @@ public class MessageService {
         messageRepo.findRef(rootId).orElseThrow(() -> new MessageNotFoundException(rootId));
     ensureMessageVisible(ref.channelId(), callerId, rootId);
     long maxReply = messageRepo.maxReplyId(rootId);
+    // 지울 미읽음이 있었는지는 watermark 를 올리기 전에 읽는다(WP-3658).
+    boolean hadUnread =
+        threadReadRepo.countUnreadForRoots(List.of(rootId), callerId).getOrDefault(rootId, 0) > 0;
     // 답글이 0개여도 팔로우 행은 보장(watermark=0). 이후 새 답글이 미읽음으로 잡힌다.
     threadReadRepo.markRead(rootId, callerId, maxReply);
+    // 미읽음이 실제로 사라졌을 때만 알린다 — 패널을 다시 열 때마다 신호를 보내지 않는다.
+    if (hadUnread) {
+      publisher.publishEvent(new ThreadReadEvent(ref.channelId(), rootId, callerId));
+    }
   }
 
   /**

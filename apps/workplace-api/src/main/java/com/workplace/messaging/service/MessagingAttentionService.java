@@ -9,6 +9,7 @@ import com.workplace.auth.service.AssistantResolution;
 import com.workplace.auth.service.AssistantResolver;
 import com.workplace.auth.service.AssistantSpec;
 import com.workplace.messaging.outbound.AiAgentMessagingClient;
+import com.workplace.messaging.outbound.MessagingDomainEvents.AttentionChangedEvent;
 import com.workplace.messaging.outbound.dto.MessagingClassifyRequest;
 import com.workplace.messaging.repository.ChannelMemberRepository;
 import com.workplace.messaging.repository.ChannelRepository;
@@ -17,8 +18,10 @@ import com.workplace.messaging.repository.MessageRepository;
 import com.workplace.messaging.repository.MessagingClassifyWatermarkRepository;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,6 +47,7 @@ public class MessagingAttentionService {
   private final AiAgentMessagingClient aiClient;
   private final AssistantResolver assistantResolver;
   private final AssistantLimitGuard limitGuard;
+  private final ApplicationEventPublisher publisher;
 
   /** 한 배치에서 가져올 최대 메시지 수. */
   private static final int BATCH_LIMIT = 30;
@@ -173,6 +177,18 @@ public class MessagingAttentionService {
     // ⑥ 양성 결과만 fan-out write. upsert 는 멱등(읽은 뒤 새 관련 메시지 도착 시 reason/watermark 갱신).
     for (var rel : res.relevant()) {
       attnRepo.upsert(channelId, rel.userId(), rel.reason(), newWatermark);
+    }
+
+    // 열려 있는 화면이 바로 다시 받도록 표시가 붙은 채널 멤버에게 알린다(WP-3658). 판정이 멤버가 아닌 id 를 돌려줘도 보내지 않는다.
+    var memberIds = members.stream().map(m -> m.userId()).collect(Collectors.toSet());
+    List<Long> flagged =
+        res.relevant().stream()
+            .map(rel -> rel.userId())
+            .filter(memberIds::contains)
+            .distinct()
+            .toList();
+    if (!flagged.isEmpty()) {
+      publisher.publishEvent(new AttentionChangedEvent(channelId, flagged));
     }
   }
 }
