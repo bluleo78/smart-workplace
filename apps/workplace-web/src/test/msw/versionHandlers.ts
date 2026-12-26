@@ -60,6 +60,18 @@ export function versionApi(opts: VersionApiOptions = {}) {
       list = list.map((v) => (v.id === id ? { ...v, status: 'RELEASED', releasedAt: new Date().toISOString() } : v))
       return HttpResponse.json(list.find((v) => v.id === id))
     }),
+    http.post(`${BASE}/versions/:id/unrelease`, ({ params }) => {
+      const id = Number(params.id)
+      list = list.map((v) => (v.id === id ? { ...v, status: 'UNRELEASED', releasedAt: null } : v))
+      return HttpResponse.json(list.find((v) => v.id === id))
+    }),
+    // 보관·복원 — 복원은 미출시로 돌아가는 것만 흉내 낸다.
+    http.patch(`${BASE}/versions/:id`, async ({ request, params }) => {
+      const id = Number(params.id)
+      const { archived } = (await request.json()) as { archived?: boolean }
+      if (archived !== undefined) list = list.map((v) => (v.id === id ? { ...v, status: archived ? 'ARCHIVED' : 'UNRELEASED' } : v))
+      return HttpResponse.json(list.find((v) => v.id === id))
+    }),
     http.get(`${BASE}/issues/1`, () => HttpResponse.json(createIssueDetail({ summary: issue }))),
     http.get(`${BASE}/issues/1/watchers`, () => HttpResponse.json([])),
     http.get(`${BASE}/issues/1/attachments`, () => HttpResponse.json([])),

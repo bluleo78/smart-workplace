@@ -80,6 +80,49 @@ describe('출시 대화상자 → release 요청', () => {
   })
 })
 
+// 누른 단추가 사라지면 포커스가 body 로 떨어져 다음 Tab 이 화면 처음부터 시작했다(WP-3652).
+describe('버전 상세 — 누른 단추가 사라진 뒤 포커스', () => {
+  test('키보드로 출시를 마치면 남아 있는 「편집」으로 간다', async () => {
+    const { user, dialog } = await openRelease({ versions: [createVersion({ id: 1, name: '1.0.0', releaseDate: '2026-12-01' })] })
+    within(dialog).getByTestId('version-release-submit').focus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByTestId('version-unrelease')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('version-edit')).toHaveFocus())
+  })
+
+  test('출시 창을 취소하면 「출시」로 돌아가고 「편집」으로 옮기지 않는다', async () => {
+    const { user } = await openRelease({ versions: [createVersion({ id: 1, name: '1.0.0', releaseDate: '2026-12-01' })] })
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.getByTestId('version-release')).toHaveFocus())
+  })
+
+  test.each([
+    ['RELEASED', 'version-unrelease'],
+    ['ARCHIVED', 'version-restore'],
+  ] as const)('%s 에서 키보드로 상태를 되돌려도 「편집」으로 간다', async (status, button) => {
+    const api = versionApi({ versions: [createVersion({ id: 1, name: '1.0.0', status })] })
+    const { user } = renderScreen(atRoute('/projects/:key/versions/:versionId', <VersionDetailPage />), {
+      path: `/projects/${KEY}/versions/1`,
+      handlers: [...api.handlers, ...shellHandlers],
+    })
+    ;(await screen.findByTestId(button)).focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(screen.queryByTestId(button)).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('version-edit')).toHaveFocus())
+  })
+
+  test('마우스로 출시를 취소하면 포커스를 옮기지 않는다', async () => {
+    const api = versionApi({ versions: [createVersion({ id: 1, name: '1.0.0', status: 'RELEASED' })] })
+    const { user } = renderScreen(atRoute('/projects/:key/versions/:versionId', <VersionDetailPage />), {
+      path: `/projects/${KEY}/versions/1`,
+      handlers: [...api.handlers, ...shellHandlers],
+    })
+    await user.click(await screen.findByTestId('version-unrelease'))
+    expect(await screen.findByTestId('version-release')).toBeInTheDocument()
+    expect(screen.getByTestId('version-edit')).not.toHaveFocus()
+  })
+})
+
 describe('버전 목록 — 관리 권한', () => {
   /** 같은 데이터로 목록을 열고 행이 그려지고 구성원 응답이 나간 뒤를 돌려준다 — 그 전의 「없음」 은 권한 판정 전이라 의미가 없다. */
   async function openList(canManageVersions: boolean) {

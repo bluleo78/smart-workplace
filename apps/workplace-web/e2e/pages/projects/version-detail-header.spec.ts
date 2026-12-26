@@ -36,9 +36,33 @@ async function expectTitleFits(page: Page) {
     .toBeLessThanOrEqual(0)
 }
 
+// 「출시 취소」는 「출시」보다 넓어 이 폭(1280px 창 + 도움말)에서 이름이 조금 길면 출시하자마자 단추가 ⋯ 로 접힌다 — 포커스를 받은 「편집」까지 사라진다.
+test('키보드로 출시한 뒤 단추가 접혀도 포커스가 머리 줄에 남는다', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+  await openDetail(page, { name: '2026년 1월 정기 배포 긴급 수정', status: 'UNRELEASED', releaseDate: '2026-12-31' }, 1280)
+  await openHelpPanel(page)
+  await settleTopCenter(page)
+  await mockApi(page, 'GET', `${BASE}/versions/1/issue-count`, { fix: 0, affects: 0, unresolvedFix: 0 })
+  const released = createVersion({ id: 1, name: '2026년 1월 정기 배포 긴급 수정', status: 'RELEASED', releaseDate: '2026-12-31' })
+  await page.route(`**${BASE}/versions/1/release`, async (route) => {
+    // 출시가 끝난 뒤의 재조회부터 「출시됨」을 받는다.
+    await mockApi(page, 'GET', `${BASE}/versions`, [released])
+    await route.fulfill({ json: released })
+  })
+
+  await expect(page.getByTestId('version-edit')).toBeVisible()
+  await page.getByTestId('version-release').press('Enter')
+  await expect(page.getByTestId('version-release-submit')).toBeEnabled()
+  await page.getByTestId('version-release-submit').press('Enter')
+  await expect(page.getByTestId('version-status-body')).toHaveText('출시됨')
+  await settleTopCenter(page)
+  await expect(page.getByTestId('version-edit')).toBeHidden()
+  await expect(page.getByTestId('mobile-header-more')).toBeFocused()
+})
+
 test.describe('버전 상세 머리 줄 — 좁은 폭', { tag: '@layout' }, () => {
   test('도움말을 열면 버전 이름이 온전히 보이고 상태 배지는 본문으로 옮겨 간다', async ({ authenticatedPage: page }) => {
-    await openDetail(page, { name: 'v1.0', status: 'UNRELEASED' }, 1024)
+    // 1280px 창 + 도움말은 본문이 640px 다. 단추가 접히지 않고 「출시 취소」가 「출시」보다 넓어, 배지가 머리 줄에 남으면 이름이 가장 많이 잘린다.
+    await openDetail(page, { name: '2026년 2월 정기 배포', status: 'RELEASED' }, 1280)
     const inHeader = page.getByTestId('version-status-header')
     const inBody = page.getByTestId('version-status-body')
     await expect(inHeader).toBeVisible()
@@ -49,7 +73,7 @@ test.describe('버전 상세 머리 줄 — 좁은 폭', { tag: '@layout' }, () 
     await expectTitleFits(page)
     await expect(inHeader).toBeHidden()
     await expect(inBody).toBeVisible()
-    await expect(inBody).toHaveText('미출시')
+    await expect(inBody).toHaveText('출시됨')
 
     // 「?」를 다시 눌러 패널을 닫으면 배지는 머리 줄로 돌아온다(늘 한 곳).
     await page.getByTestId('help-toggle').click()
@@ -58,6 +82,16 @@ test.describe('버전 상세 머리 줄 — 좁은 폭', { tag: '@layout' }, () 
     await expect(inHeader).toBeVisible()
     await expect(inBody).toBeHidden()
   })
+
+  // 패널이 없어도 좁은 창에서는 상단 가운데 단추가 제목 자리를 줄인다 — 1024px 은 단추가 접힌 폭, 1140px 은 막 펼쳐진 폭이다.
+  for (const width of [1024, 1140]) {
+    test(`${width}px 창에서는 패널 없이도 배지가 본문에 있어 보통 길이의 이름이 온전하다`, async ({ authenticatedPage: page }) => {
+      await openDetail(page, { name: '2026년 2월 정기 배포', status: 'RELEASED' }, width)
+      await expectTitleFits(page)
+      await expect(page.getByTestId('version-status-header')).toBeHidden()
+      await expect(page.getByTestId('version-status-body')).toBeVisible()
+    })
+  }
 
   /** 1024px 창에서 도움말까지 연다(화면 384px) — 비서가 켜진 기본 fixture 라 AI 동그라미도 머리 줄에 들어온다. */
   async function openNarrow(page: Page, version: Partial<VersionResponse>) {

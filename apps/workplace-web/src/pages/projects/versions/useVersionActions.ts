@@ -10,22 +10,33 @@ export function useVersionActions(projectKey: string) {
   const update = useUpdateVersion(projectKey);
   const unrelease = useUnreleaseVersion(projectKey);
 
-  function setArchived(v: VersionResponse, archived: boolean) {
+  // onFailed — 실패해 상태가 그대로일 때 부른 쪽이 정리할 것(예: 포커스 옮길 준비 거두기, WP-3652).
+  function setArchived(v: VersionResponse, archived: boolean, onFailed?: () => void) {
     update.mutate(
       { id: v.id, body: { archived } },
       {
         onSuccess: () => toast.success(archived ? '버전을 보관했어요' : '버전을 복원했어요'),
-        onError: (e) => handleApiError(e, archived ? '보관하지 못했습니다' : '복원하지 못했습니다'),
+        onError: (e) => {
+          onFailed?.();
+          handleApiError(e, archived ? '보관하지 못했습니다' : '복원하지 못했습니다');
+        },
       },
     );
   }
 
-  function cancelRelease(v: VersionResponse) {
+  function cancelRelease(v: VersionResponse, onFailed?: () => void) {
     unrelease.mutate(v.id, {
       onSuccess: () => toast.success('출시를 취소했어요'),
-      onError: (e) => handleApiError(e, '출시를 취소하지 못했습니다'),
+      onError: (e) => {
+        onFailed?.();
+        handleApiError(e, '출시를 취소하지 못했습니다');
+      },
     });
   }
 
-  return { archive: (v: VersionResponse) => setArchived(v, true), restore: (v: VersionResponse) => setArchived(v, false), cancelRelease };
+  return {
+    archive: (v: VersionResponse) => setArchived(v, true),
+    restore: (v: VersionResponse, onFailed?: () => void) => setArchived(v, false, onFailed),
+    cancelRelease,
+  };
 }

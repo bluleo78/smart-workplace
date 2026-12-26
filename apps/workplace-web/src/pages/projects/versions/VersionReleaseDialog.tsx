@@ -21,15 +21,18 @@ export function VersionReleaseDialog({
   projectKey,
   version,
   onClose,
+  onReleased,
 }: {
   projectKey: string;
   /** 출시할 버전 — null 이면 닫힘. */
   version: VersionResponse | null;
   onClose: () => void;
+  /** 출시에 성공해 창을 닫기 직전 — 취소로 닫을 때는 부르지 않는다. */
+  onReleased?: () => void;
 }) {
   return (
     <Dialog open={version != null} onOpenChange={(o) => { if (!o) onClose(); }}>
-      {version && <ReleaseForm key={version.id} projectKey={projectKey} version={version} onClose={onClose} />}
+      {version && <ReleaseForm key={version.id} projectKey={projectKey} version={version} onClose={onClose} onReleased={onReleased} />}
     </Dialog>
   );
 }
@@ -40,10 +43,13 @@ function ReleaseForm({
   projectKey,
   version,
   onClose,
+  onReleased,
 }: {
   projectKey: string;
   version: VersionResponse;
   onClose: () => void;
+  /** 출시에 성공해 창을 닫기 직전 — 취소로 닫을 때는 부르지 않는다. */
+  onReleased?: () => void;
 }) {
   const versions = useVersions(projectKey);
   const count = useVersionIssueCount(projectKey, version.id);
@@ -75,6 +81,7 @@ function ReleaseForm({
         body: { releaseDate: date, ...(moving && targetId != null ? { moveUnresolvedTo: targetId } : {}) },
       });
       toast.success('버전을 출시했어요');
+      onReleased?.();
       onClose();
     } catch (e) {
       setError(extractApiError(e, '출시하지 못했습니다'));
