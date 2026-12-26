@@ -135,7 +135,7 @@ export function DriveAttachmentsView() {
       onChange={setQ}
       placeholder="파일 이름 검색…"
       aria-label="파일 이름 검색"
-      className={isMobile ? 'w-36 flex-none' : 'ml-auto'}
+      className={isMobile ? 'w-36 flex-none' : 'ml-auto @max-[35rem]:max-w-none @max-[35rem]:basis-full'}
     />
   )
 
@@ -154,29 +154,34 @@ export function DriveAttachmentsView() {
       </p>
       {/* 출처 필터칩 + 검색 — 헤더 아래 본문 첫 줄. 목록을 스크롤해도 남도록 스크롤 영역 밖에 둔다.
           칩은 6개(WP-1392)라 좁은 폭에서 넘치면 줄바꿈·잘림 대신 칩 줄만 가로로 스크롤한다(칩은 줄지 않게 shrink-0, 스크롤바는 숨김). */}
-      <div className={cn('flex shrink-0 items-center gap-2 border-b py-2', pageGutterClass)}>
-        {isMobile && search}
-        <div
-          data-testid="drive-attachment-filters"
-          className={cn('flex min-w-0 items-center gap-2 overflow-x-auto', HIDE_SCROLLBAR, isMobile && 'flex-1')}
-        >
-          {SOURCE_FILTERS.map((s) => (
-            <button
-              key={s}
-              type="button"
-              onClick={() => setSource(s)}
-              data-testid={`drive-attachment-filter-${s.toLowerCase()}`}
-              aria-pressed={source === s}
-              className={cn(
-                'shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors',
-                source === s ? TOGGLE_ON_CLASS : 'border-border text-muted-foreground hover:bg-accent/50',
-              )}
-            >
-              {SOURCE_LABELS[s]}
-            </button>
-          ))}
+      {/* 옆 패널(도움말·AI)이 열리면 창 폭과 상관없이 본문이 좁아져 검색칸이 눌린다 — 본문 폭(컨테이너 쿼리)으로 재서
+          35rem 미만이면 검색칸을 아랫줄에 통째로 둔다. 35rem = 칩 326 + 간격 8 + 검색칸 192 + 여백 32 = 558px 를 담는 폭(WP-3656).
+          모바일은 컨테이너를 두지 않아 기존 모양 그대로다. */}
+      <div className={cn('shrink-0', !isMobile && '@container')}>
+        <div className={cn('flex items-center gap-2 border-b py-2 @max-[35rem]:flex-wrap', pageGutterClass)}>
+          {isMobile && search}
+          <div
+            data-testid="drive-attachment-filters"
+            className={cn('flex min-w-0 items-center gap-2 overflow-x-auto', HIDE_SCROLLBAR, isMobile && 'flex-1')}
+          >
+            {SOURCE_FILTERS.map((s) => (
+              <button
+                key={s}
+                type="button"
+                onClick={() => setSource(s)}
+                data-testid={`drive-attachment-filter-${s.toLowerCase()}`}
+                aria-pressed={source === s}
+                className={cn(
+                  'shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors',
+                  source === s ? TOGGLE_ON_CLASS : 'border-border text-muted-foreground hover:bg-accent/50',
+                )}
+              >
+                {SOURCE_LABELS[s]}
+              </button>
+            ))}
+          </div>
+          {!isMobile && search}
         </div>
-        {!isMobile && search}
       </div>
 
       {/* 본문 — 실패/로딩/빈상태/목록. 그룹 띠(배경·구분선)가 끝까지 닿도록 본문 여백을 비우고 행이 pageGutterClass 를 갖는다.
@@ -197,7 +202,8 @@ export function DriveAttachmentsView() {
             description="볼 수 있는 이슈·이슈챗·채팅·노트의 첨부와 내 메일의 첨부가 여기에 모입니다"
           />
         ) : (
-          <div>
+          // 목록 폭을 재는 컨테이너 — 35rem 미만이면 행을 두 줄로 접는다(WP-3656). 모바일은 두지 않는다.
+          <div className={cn(!isMobile && '@container')}>
             {groups.map((g) => {
               const isCollapsed = collapsed.has(g.key)
               return (
@@ -246,82 +252,91 @@ export function DriveAttachmentsView() {
                           <li
                             key={rowKey(a)}
                             data-testid={`drive-attachment-row-${id}`}
-                            className={cn('group flex items-center gap-3 py-2 pl-10 text-sm hover:bg-accent/40', pageGutterClass)}
+                            className={cn('group flex items-center gap-3 py-2 pl-10 text-sm hover:bg-accent/40 @max-[35rem]:items-start', pageGutterClass)}
                           >
                             {/* 메일 첨부는 core 파일이 아니라 썸네일이 없다 — 형식 아이콘만(WP-1392). */}
-                            {fileId != null ? (
-                              <DriveThumbnail fileId={fileId} category={mimeToCategory(a.mimeType)} mimeType={a.mimeType} name={a.name} />
-                            ) : (
-                              <span className="flex h-8 w-8 shrink-0 items-center justify-center" data-testid="drive-attachment-type-icon">
-                                <FileTypeIcon mimeType={a.mimeType} className="h-8 w-8 p-1" />
-                              </span>
-                            )}
-
-                            {/* 파일명 — 클릭 시 미리보기. 이슈 본문 이미지는 「· 본문」을 붙여 업로드 첨부와 구분한다(WP-1392 시안). */}
-                            <div className="flex min-w-0 flex-1 items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => viewer.open(a)}
-                                title={a.name}
-                                className="min-w-0 truncate text-left font-medium hover:underline"
-                              >
-                                {a.name}
-                              </button>
-                              {a.kind === 'BODY_IMAGE' && (
-                                <span data-testid="drive-attachment-body-image" className="shrink-0 text-xs text-muted-foreground">
-                                  · 본문
+                            {/* 12rem 미만(패널을 넓히고 앱 메뉴까지 펼친 경우)에서는 아이콘 칸을 숨겨 이름 자리를 남긴다(WP-3656). */}
+                            <div className="flex shrink-0 @max-[12rem]:hidden">
+                              {fileId != null ? (
+                                <DriveThumbnail fileId={fileId} category={mimeToCategory(a.mimeType)} mimeType={a.mimeType} name={a.name} />
+                              ) : (
+                                <span className="flex h-8 w-8 shrink-0 items-center justify-center" data-testid="drive-attachment-type-icon">
+                                  <FileTypeIcon mimeType={a.mimeType} className="h-8 w-8 p-1" />
                                 </span>
                               )}
                             </div>
 
-                            {/* 파일 크기 */}
-                            <span className="hidden shrink-0 text-xs text-muted-foreground sm:block">
-                              {formatFileSize(a.sizeBytes)}
-                            </span>
+                            {/* 이름 | 크기·단추 — 좁은 목록(35rem 미만)은 크기·단추를 이름 아랫줄로 내려 이름 자리를 남긴다. 더 좁아 둘째 줄도 모자라면
+                                저장 단추가 셋째 줄로 내려간다(WP-3656). */}
+                            <div className="flex min-w-0 flex-1 items-center gap-3 @max-[35rem]:flex-col @max-[35rem]:items-stretch @max-[35rem]:gap-1">
+                              {/* 파일명 — 클릭 시 미리보기. 이슈 본문 이미지는 「· 본문」을 붙여 업로드 첨부와 구분한다(WP-1392 시안). */}
+                              <div className="flex min-w-0 flex-1 items-center gap-1 @max-[35rem]:min-h-8">
+                                <button
+                                  type="button"
+                                  onClick={() => viewer.open(a)}
+                                  title={a.name}
+                                  className="min-w-0 truncate text-left font-medium hover:underline"
+                                >
+                                  {a.name}
+                                </button>
+                                {a.kind === 'BODY_IMAGE' && (
+                                  <span data-testid="drive-attachment-body-image" className="shrink-0 text-xs text-muted-foreground">
+                                    · 본문
+                                  </span>
+                                )}
+                              </div>
 
-                            {/* 다운로드(호버·키보드 포커스) — downloadUrl 사용(메일 첨부도 서버가 준 메일 첨부 경로). display:none 이면 Tab 순서에서
-                                빠지므로 투명도로 감춘다(WP-498). 터치 기기는 예전처럼 감춘다(행 눌러 미리보기에서 받는다). */}
-                            <Button
-                              variant="ghost"
-                              size="xs"
-                              onClick={() => void driveApi.downloadByPath(a.downloadUrl, a.name)}
-                              data-testid={`drive-attachment-download-${id}`}
-                              className="shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden"
-                            >
-                              다운로드
-                            </Button>
+                              <div className="flex shrink-0 items-center gap-3 @max-[35rem]:flex-wrap @max-[35rem]:gap-x-2 @max-[35rem]:gap-y-1">
+                                {/* 파일 크기 */}
+                                <span className="hidden shrink-0 text-xs text-muted-foreground sm:block @max-[35rem]:mr-auto">
+                                  {formatFileSize(a.sizeBytes)}
+                                </span>
 
-                            {/* 드라이브에 저장(WP-1525 에서 뷰어 ☁ 와 같은 이름으로) — 업로드 첨부는 가져오기, 메일 첨부는 메일 첨부 저장(WP-1400)으로 같은 폴더 선택 흐름을 탄다.
-                                다운로드(로컬)와 구분되는 라벨. */}
-                            {importTarget != null && (
-                              <Button
-                                variant="outline"
-                                size="xs"
-                                data-testid={`drive-attachment-save-${id}`}
-                                // 조회 중(busy)에는 disabled 가 아닌 aria-disabled 로 막는다 — 방금 누른 버튼에 disabled 를 달면 포커스가 body 로
-                                // 떨어져 폴더 창이 닫힐 때 이 버튼으로 돌아오지 못한다. 누름은 begin 이 busy 면 무시한다. 모양은 Button 의 disabled 와 같게.
-                                aria-disabled={importer.busy || undefined}
-                                onClick={() => importer.begin(importTarget, { name: a.name, mimeType: a.mimeType })}
-                                className="shrink-0 aria-disabled:pointer-events-none aria-disabled:opacity-50"
-                              >
-                                드라이브에 저장
-                              </Button>
-                            )}
-                            {/* 저장 대상이 없는 행(id 가 빠진 메일 행 등)도 같은 폭의 빈 자리를 둬 크기·다운로드 열이 다른 행과 줄 맞게 한다 —
-                                보이지 않고(invisible) 보조 기술·Tab 에서도 빠진다(WP-1392 라이브 확인에서 크기 열이 오른쪽으로 밀림). */}
-                            {importTarget == null && (
-                              <Button
-                                variant="outline"
-                                size="xs"
-                                aria-hidden
-                                tabIndex={-1}
-                                disabled
-                                data-testid={`drive-attachment-save-spacer-${id}`}
-                                className="invisible shrink-0"
-                              >
-                                드라이브에 저장
-                              </Button>
-                            )}
+                                {/* 다운로드(호버·키보드 포커스) — downloadUrl 사용(메일 첨부도 서버가 준 메일 첨부 경로). display:none 이면 Tab 순서에서
+                                    빠지므로 투명도로 감춘다(WP-498). 터치 기기는 예전처럼 감춘다(행 눌러 미리보기에서 받는다). */}
+                                <Button
+                                  variant="ghost"
+                                  size="xs"
+                                  onClick={() => void driveApi.downloadByPath(a.downloadUrl, a.name)}
+                                  data-testid={`drive-attachment-download-${id}`}
+                                  className="shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden"
+                                >
+                                  다운로드
+                                </Button>
+
+                                {/* 드라이브에 저장(WP-1525 에서 뷰어 ☁ 와 같은 이름으로) — 업로드 첨부는 가져오기, 메일 첨부는 메일 첨부 저장(WP-1400)으로 같은 폴더 선택 흐름을 탄다.
+                                    다운로드(로컬)와 구분되는 라벨. */}
+                                {importTarget != null && (
+                                  <Button
+                                    variant="outline"
+                                    size="xs"
+                                    data-testid={`drive-attachment-save-${id}`}
+                                    // 조회 중(busy)에는 disabled 가 아닌 aria-disabled 로 막는다 — 방금 누른 버튼에 disabled 를 달면 포커스가 body 로
+                                    // 떨어져 폴더 창이 닫힐 때 이 버튼으로 돌아오지 못한다. 누름은 begin 이 busy 면 무시한다. 모양은 Button 의 disabled 와 같게.
+                                    aria-disabled={importer.busy || undefined}
+                                    onClick={() => importer.begin(importTarget, { name: a.name, mimeType: a.mimeType })}
+                                    className="shrink-0 aria-disabled:pointer-events-none aria-disabled:opacity-50"
+                                  >
+                                    드라이브에 저장
+                                  </Button>
+                                )}
+                                {/* 저장 대상이 없는 행(id 가 빠진 메일 행 등)도 같은 폭의 빈 자리를 둬 크기·다운로드 열이 다른 행과 줄 맞게 한다 —
+                                    보이지 않고(invisible) 보조 기술·Tab 에서도 빠진다(WP-1392 라이브 확인에서 크기 열이 오른쪽으로 밀림). */}
+                                {importTarget == null && (
+                                  <Button
+                                    variant="outline"
+                                    size="xs"
+                                    aria-hidden
+                                    tabIndex={-1}
+                                    disabled
+                                    data-testid={`drive-attachment-save-spacer-${id}`}
+                                    className="invisible shrink-0"
+                                  >
+                                    드라이브에 저장
+                                  </Button>
+                                )}
+                              </div>
+                            </div>
                           </li>
                         )
                       })}
