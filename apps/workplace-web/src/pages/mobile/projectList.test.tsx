@@ -42,12 +42,12 @@ test('보조줄 — 팀은 키·%·개수, OPEN 은 「접수함」(이슈 0건�
 })
 
 // WP-3707 — 모바일 행의 별도 데스크톱과 같은 이름이고, 켜짐은 눌림으로만 알린다.
-test('별을 켜면 눌림이 되고 이름은 「즐겨찾기」 그대로다', async () => {
+test('별을 켜면 눌림이 되고 이름은 「고객 포털 리뉴얼 즐겨찾기」 그대로다', async () => {
   const favorites = projectFavoriteHandlers()
   const { user } = renderMobileRoute('/projects', <ProjectListPage />, { path: '/projects', handlers: [...handlers, ...favorites.handlers] })
   await user.click(await screen.findByTestId('fav-toggle-WEB'))
   await waitFor(() => expect(screen.getByTestId('fav-toggle-WEB')).toHaveAttribute('aria-pressed', 'true'))
-  expect(screen.getByTestId('fav-toggle-WEB')).toHaveAccessibleName('즐겨찾기')
+  expect(screen.getByTestId('fav-toggle-WEB')).toHaveAccessibleName('고객 포털 리뉴얼 즐겨찾기')
 })
 
 test('행(이름 영역)을 누르면 그 프로젝트 상세로 이동한다', async () => {

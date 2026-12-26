@@ -154,7 +154,7 @@ function RecentRow({ item, now }: { item: WikiRecentItem; now: Date }) {
         {activity}
       </span>
       <div role="cell" className="flex justify-end">
-        <WikiStarButton pageId={item.pageId} variant="row" className="size-8" />
+        <WikiStarButton pageId={item.pageId} pageTitle={title} variant="row" className="size-8" />
       </div>
       <div role="cell" className="flex justify-end">
         <DropdownMenu>

@@ -155,6 +155,9 @@ describe('노트 즐겨찾기 별', () => {
     })
     const star5 = within(await screen.findByTestId('wiki-recent-row-5')).getByTestId('wiki-star-button')
     const star6 = within(await screen.findByTestId('wiki-recent-row-6')).getByTestId('wiki-star-button')
+    // 행의 별은 어느 노트의 별인지 이름으로 들린다(WP-3707).
+    expect(star5).toHaveAccessibleName('노트5 즐겨찾기')
+    expect(star6).toHaveAccessibleName('노트6 즐겨찾기')
     await user.click(star5)
     await user.click(star6)
     expect(await screen.findByText('즐겨찾기를 바꾸지 못했습니다')).toBeInTheDocument()

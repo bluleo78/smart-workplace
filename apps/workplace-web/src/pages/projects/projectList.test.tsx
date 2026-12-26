@@ -127,7 +127,7 @@ describe('프로젝트 목록', () => {
     const favorites = projectFavoriteHandlers()
     const { user, queryClient } = await open(projects, favorites)
     const star = await screen.findByTestId('fav-toggle-DONE1')
-    expect(star).toHaveAccessibleName('즐겨찾기')
+    expect(star).toHaveAccessibleName('완료 프로젝트 즐겨찾기')
     await user.click(star)
     expect(await screen.findByTestId('fav-group')).toBeInTheDocument()
     await waitFor(() => expect(favorites.requests).toEqual(['PUT DONE1']))
@@ -137,7 +137,7 @@ describe('프로젝트 목록', () => {
     await queryClient.invalidateQueries()
     await waitFor(() => expect(screen.getByTestId('fav-toggle-DONE1')).toHaveAttribute('aria-pressed', 'true'))
     // 켜져도 이름은 같다 — 상태는 눌림이 말한다(WP-3707).
-    expect(screen.getByTestId('fav-toggle-DONE1')).toHaveAccessibleName('즐겨찾기')
+    expect(screen.getByTestId('fav-toggle-DONE1')).toHaveAccessibleName('완료 프로젝트 즐겨찾기')
   })
 
   // WP-863 — 첫 페이지(20개)만 받아 21번째부터 목록·이름순 정렬·즐겨찾기에서 사라졌다. 끝 페이지까지 이어 받는다.

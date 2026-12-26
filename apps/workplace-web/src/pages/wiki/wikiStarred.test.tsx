@@ -115,7 +115,7 @@ function statefulStarServer(ids: number[]) {
 /** 그 행의 채워진 별을 눌러 빼고, 행이 사라질 때까지 기다린다. */
 async function unstarRow(user: ReturnType<typeof renderScreen>['user'], id: number) {
   const row = await screen.findByTestId(`wiki-starred-row-${id}`)
-  await user.click(await within(row).findByRole('button', { name: '즐겨찾기', pressed: true }))
+  await user.click(await within(row).findByRole('button', { name: `노트${id} 즐겨찾기`, pressed: true }))
   await waitFor(() => expect(screen.queryByTestId(`wiki-starred-row-${id}`)).not.toBeInTheDocument())
 }
 
@@ -228,7 +228,7 @@ describe('노트 즐겨찾기 화면', () => {
       ],
     })
     const row = await screen.findByTestId('wiki-starred-row-1')
-    await user.click(await within(row).findByRole('button', { name: '즐겨찾기', pressed: true }))
+    await user.click(await within(row).findByRole('button', { name: '노트1 즐겨찾기', pressed: true }))
     expect(await screen.findByTestId('wiki-starred-empty')).toBeInTheDocument()
     expect(calls).toEqual(['DELETE 1'])
   })
@@ -258,7 +258,7 @@ describe('노트 즐겨찾기 화면', () => {
       ],
     })
     const row = await screen.findByTestId('wiki-starred-row-1')
-    await user.click(await within(row).findByRole('button', { name: '즐겨찾기', pressed: true }))
+    await user.click(await within(row).findByRole('button', { name: '노트1 즐겨찾기', pressed: true }))
     await waitFor(() => expect(screen.queryByTestId('wiki-starred-row-1')).not.toBeInTheDocument())
     expect(screen.getByTestId('wiki-starred-row-2')).toBeInTheDocument()
     release()
@@ -318,7 +318,7 @@ describe('노트 즐겨찾기 화면', () => {
     // 첫 id 요청이 나가 붙들린 상태에서만 누른다.
     await waitFor(() => expect(idsCalls).toBeGreaterThanOrEqual(1))
     const wasGone = watchRowGone('wiki-starred-row-2')
-    await user.click(within(row1).getByRole('button', { name: '즐겨찾기', pressed: false }))
+    await user.click(within(row1).getByRole('button', { name: '노트1 즐겨찾기', pressed: false }))
     const row2 = screen.getByTestId('wiki-starred-row-2')
     await waitFor(() => expect(within(row2).getByTestId('wiki-star-button')).toHaveAttribute('aria-pressed', 'true'))
     expect(idsCalls).toBeGreaterThanOrEqual(2)
@@ -335,7 +335,7 @@ describe('노트 즐겨찾기 화면', () => {
     const row1 = await screen.findByTestId('wiki-starred-row-1')
     await waitFor(() => expect(counts.ids).toBeGreaterThanOrEqual(1))
     const wasGone = watchRowGone('wiki-starred-row-2')
-    await user.click(within(row1).getByRole('button', { name: '즐겨찾기', pressed: false }))
+    await user.click(within(row1).getByRole('button', { name: '노트1 즐겨찾기', pressed: false }))
     const row2 = screen.getByTestId('wiki-starred-row-2')
     await waitFor(() => expect(within(row2).getByTestId('wiki-star-button')).toHaveAttribute('aria-pressed', 'true'))
     expect(counts.ids).toBeGreaterThanOrEqual(2)
@@ -359,8 +359,8 @@ describe('노트 즐겨찾기 화면', () => {
     await settle(queryClient)
     // 클릭 뒤 생긴 ids 요청만 센다 — 준비가 끝난 뒤 카운터를 0 으로 되돌린다.
     counts.ids = 0
-    await user.click(within(row2).getByRole('button', { name: '즐겨찾기', pressed: false }))
-    await user.click(within(row1).getByRole('button', { name: '즐겨찾기', pressed: false }))
+    await user.click(within(row2).getByRole('button', { name: '노트2 즐겨찾기', pressed: false }))
+    await user.click(within(row1).getByRole('button', { name: '노트1 즐겨찾기', pressed: false }))
     release()
     await waitFor(() => expect(counts.puts).toBe(2))
     await settle(queryClient)
@@ -384,7 +384,7 @@ describe('노트 즐겨찾기 화면', () => {
     await waitFor(() => expect(within(row1).getByTestId('wiki-star-button')).toHaveAttribute('aria-pressed', 'true'))
     await settle(queryClient)
     idsCalls = 0
-    await user.click(within(row1).getByRole('button', { name: '즐겨찾기', pressed: true }))
+    await user.click(within(row1).getByRole('button', { name: '노트1 즐겨찾기', pressed: true }))
     await waitFor(() => expect(screen.queryByTestId('wiki-starred-row-1')).not.toBeInTheDocument())
     await settle(queryClient)
     expect(idsCalls).toBe(0)
@@ -399,7 +399,7 @@ describe('노트 즐겨찾기 화면', () => {
     })
     const row1 = await screen.findByTestId('wiki-starred-row-1')
     await settle(queryClient)
-    await user.click(within(row1).getByRole('button', { name: '즐겨찾기', pressed: false }))
+    await user.click(within(row1).getByRole('button', { name: '노트1 즐겨찾기', pressed: false }))
     await settle(queryClient)
     // 서버 값은 [1] — 실패한 토글이 없던 값을 [] 로 되돌려 별이 꺼진 채 남으면 안 된다.
     await waitFor(() => expect(within(screen.getByTestId('wiki-starred-row-1')).getByTestId('wiki-star-button')).toHaveAttribute('aria-pressed', 'true'))
@@ -423,7 +423,7 @@ describe('노트 즐겨찾기 화면', () => {
       ],
     })
     const row = await screen.findByTestId('wiki-starred-row-1')
-    await user.click(await within(row).findByRole('button', { name: '즐겨찾기', pressed: true }))
+    await user.click(await within(row).findByRole('button', { name: '노트1 즐겨찾기', pressed: true }))
     await waitFor(() => expect(screen.queryByTestId('wiki-starred-row-1')).not.toBeInTheDocument())
     expect(screen.queryByTestId('wiki-starred-empty')).not.toBeInTheDocument()
     expect(screen.getByTestId('wiki-starred-more')).toBeInTheDocument()
