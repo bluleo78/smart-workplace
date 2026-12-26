@@ -292,6 +292,47 @@ export function restoreTimedRange(
 }
 
 // ────────────────────────────────────────────────────────────
+// 길이 지키기 — 시작을 옮기면 종료가 같은 길이로 따라간다(WP-3688)
+// 폼 값(YYYY-MM-DDTHH:mm)을 로컬이 아닌 UTC 로 읽어 센다 — 로컬로 세면 서머타임이 바뀌는 구간에서 길이가 한 시간 어긋난다.
+// ────────────────────────────────────────────────────────────
+
+const FORM_VALUE_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/
+
+/** UTC 밀리초 → 폼 값. 날짜가 아니거나 연도가 4자리를 넘으면(toISOString 이 '+010000-' 꼴로 쓴다) null */
+function utcToFormValue(ms: number): string | null {
+  const date = new Date(ms)
+  if (!isValid(date)) return null
+  const value = date.toISOString().slice(0, 16)
+  return FORM_VALUE_PATTERN.test(value) ? value : null
+}
+
+/** 폼 값 → UTC 밀리초. 형식이 다르거나 없는 날짜면 null — 2026-02-30 은 3월로 넘어가므로 다시 글자로 바꾼 값이 입력과 같은지 본다 */
+function formValueToUtc(value: string): number | null {
+  if (!FORM_VALUE_PATTERN.test(value)) return null
+  const ms = Date.parse(`${value}Z`)
+  return utcToFormValue(ms) === value ? ms : null
+}
+
+/** 폼 값이 실제 있는 날짜·시각으로 읽히는가 — 비었거나 덜 쳤거나 연도가 5자리면 false */
+export function isReadableFormValue(value: string): boolean {
+  return formValueToUtc(value) !== null
+}
+
+/** 시작~종료의 길이(ms). 어느 한쪽을 못 읽거나 0 이하면 지킬 길이가 없어 null */
+export function rangeLengthMs(start: string, end: string): number | null {
+  const startMs = formValueToUtc(start)
+  const endMs = formValueToUtc(end)
+  if (startMs === null || endMs === null || endMs <= startMs) return null
+  return endMs - startMs
+}
+
+/** 시작에 길이를 더한 폼 값. 시작을 못 읽거나 결과 연도가 4자리를 넘으면 null */
+export function shiftByLength(start: string, lengthMs: number): string | null {
+  const startMs = formValueToUtc(start)
+  return startMs === null ? null : utcToFormValue(startMs + lengthMs)
+}
+
+// ────────────────────────────────────────────────────────────
 // 제출 요청 조립
 // ────────────────────────────────────────────────────────────
 
