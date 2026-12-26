@@ -160,8 +160,9 @@ export function ContactDetailPanel({
   const e = data as ExternalContactDetail
   return (
     <div data-testid="contact-detail-external" className="p-4">
-      <div className="mb-4 flex items-start justify-between gap-3">
-        <div className="min-w-0">
+      {/* WP-3646: 상세가 좁으면 이름만 0까지 줄어들어 세로로 쌓였다 — 이름에 160px(basis-40)를 먼저 주고, 모자라면 수정·삭제가 아랫줄로 간다. */}
+      <div className="mb-4 flex flex-wrap items-start gap-x-3 gap-y-2">
+        <div className="min-w-0 grow basis-40">
           <div className="flex items-center gap-2">
             {/* WP-2584: 위 멤버 제목과 같은 까닭 — 긴 무공백 이름을 줄바꿈하고 별 단추는 줄어들지 않게 한다. */}
             <h2 ref={titleRef} className="min-w-0 break-words text-lg font-semibold">{e.name}</h2>
