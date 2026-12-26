@@ -44,6 +44,7 @@ export {
   withPages,
 } from './attachment-view.js';
 export { isImageSkip, pdfNote } from './attachment-tools.js';
+export { hasVisibleChar } from './resolve.js';
 export type * from './tool-client.js';
 export {
   listConflicts,

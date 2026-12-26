@@ -138,6 +138,16 @@ describe('createWorkplaceApiClient (Internal + X-On-Behalf-Of)', () => {
     ).rejects.toThrow('이미 멤버입니다');
   });
 
+  // WP-3627: 멤버 제거 카드가 풀리는 담당 수를 알린다.
+  it('countAssignedIssues 는 요청자 신원으로 멤버의 담당 이슈 수를 읽는다', async () => {
+    const scope = nock(BASE)
+      .matchHeader('x-on-behalf-of', String(AGENT_ID))
+      .get(`${PREFIX}/projects/OPS/members/5/assigned-issue-count`)
+      .reply(200, { count: 3 });
+    await expect(newClient().countAssignedIssues(AGENT_ID, 'OPS', 5)).resolves.toBe(3);
+    expect(scope.isDone()).toBe(true);
+  });
+
   // #373: flat author 필드(authorId/authorName/authorKind) → nested author 객체 변환은
   // 공유 도구 핸들러(normalizeIssueDetail)의 책임 — toolClient 는 raw comments 를 그대로 반환.
   it('toolClient.getIssueDetail → comments 를 포함한 raw 응답을 변형 없이 그대로 반환', async () => {
