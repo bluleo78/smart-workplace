@@ -32,6 +32,11 @@ export function eventDate(e: CalendarEvent): Date {
   return e.allDay ? allDayLocalDate(e.startsAt) : new Date(e.startsAt)
 }
 
+// 일정이 끝나는 시각(배타) — eventDate 와 같은 기준이라 종일은 마지막 날 다음 날의 로컬 자정이다.
+export function eventEndDate(e: CalendarEvent): Date {
+  return e.allDay ? allDayLocalDate(e.endsAt) : new Date(e.endsAt)
+}
+
 // 청크 index 의 서버 조회 범위(ISO). startOfDay(start) + 30*index 일부터 30일.
 // addDays 는 로컬 달력 기준이라 DST 경계에서도 청크가 빈틈·겹침 없이 이어진다(앞 청크 to == 다음 청크 from).
 export function agendaChunkRange(start: Date, index: number): { from: string; to: string } {
@@ -64,8 +69,7 @@ function isTimedOnDay(item: AgendaItem): item is Extract<AgendaItem, { kind: 'ev
 // 종일은 끝(배타적 다음 날 자정)을 eventsOnDay 와 같이 복원 날짜로 비교하고, 시간 지정은 시각으로 비교한다.
 // 둘 다 끝이 정확히 day 자정이면 day 에는 걸치지 않는다(전날에 끝난 일정).
 function continuesInto(event: CalendarEvent, day: Date): boolean {
-  const end = event.allDay ? allDayLocalDate(event.endsAt) : new Date(event.endsAt)
-  return end.getTime() > day.getTime()
+  return eventEndDate(event).getTime() > day.getTime()
 }
 
 // 시간 일정의 실제 마지막 날 — 끝이 정확히 로컬 자정(00:00)이면 그 자정은 "다음 날의 시작"이 아니라 "그 전날의 끝"이라
@@ -195,16 +199,25 @@ export function agendaProgress(
 }
 
 /**
- * 데스크톱 목록에서 맨 위에 보일 행의 순번(WP-3699) — 달 전체가 한 목록이라 기준일(「오늘」·작은 달력에서 고른 날) 자리로 내려야 옮긴 것이 보인다.
- * 1일이면 맨 앞(전달에서 이어지는 일정까지 보이게), 그 밖엔 기준일 이후 첫 행, 그런 행이 없으면 마지막 행. 행이 없으면 -1.
- * times 는 행마다의 시작 시각(ms, 오름차순).
+ * 데스크톱 목록을 기준일(「오늘」·작은 달력에서 고른 날) 자리로 내릴 때 맨 위에 둘 행(WP-3699) — 달 전체가 한 목록이라 내려야 옮긴 것이 보인다.
+ * - starts: 맨 위 후보 순번. 먼저 시작해 기준일까지 이어지는 행들, 그다음 기준일 이후 첫 행(없으면 마지막 행).
+ *   그날 시작한 행이 없으면 이어지는 행이 곧 그날의 행이라 거기서 끝난다.
+ * - last: 화면 안에 함께 들어와야 하는 행(그날 시작한 마지막 행). 앞 후보부터 보아 last 까지 다 보이는 것을 고른다 —
+ *   달 초에 시작한 긴 일정에 맞추면 정작 그날 일정이 화면 아래로 밀린다. 맞는 후보가 없으면 마지막 후보.
+ * 1일이면 맨 앞(전달에서 이어지는 일정까지 보이게), 행이 없으면 null. rows 는 시작 시각(ms) 오름차순, end 는 배타.
  */
-export function agendaStartIndex(times: number[], anchor: Date): number {
-  if (times.length === 0) return -1
-  if (anchor.getDate() === 1) return 0
+export function agendaStartRows(rows: { start: number; end: number }[], anchor: Date): { starts: number[]; last: number } | null {
+  if (rows.length === 0) return null
+  if (anchor.getDate() === 1) return { starts: [0], last: 0 }
   const from = startOfDay(anchor).getTime()
-  const index = times.findIndex((t) => t >= from)
-  return index === -1 ? times.length - 1 : index
+  const to = addDays(startOfDay(anchor), 1).getTime()
+  const continuing = rows.flatMap((r, i) => (r.start < from && r.end > from ? [i] : []))
+  const next = rows.findIndex((r) => r.start >= from)
+  const startsThatDay = next !== -1 && rows[next].start < to
+  if (!startsThatDay && continuing.length > 0) return { starts: continuing, last: continuing[continuing.length - 1] }
+  const target = next === -1 ? rows.length - 1 : next
+  // 시작 순이라 다음 날 전에 시작한 행의 수 - 1 이 그날 마지막 행이다. 그날 시작한 행이 없으면 target 보다 앞이라 target 이 남는다
+  return { starts: [...continuing, target], last: Math.max(target, rows.filter((r) => r.start < to).length - 1) }
 }
 
 // 날짜 머리글 — 오늘이면 "오늘 · 10월 13일 (화)", 아니면 "10월 14일 (수)".

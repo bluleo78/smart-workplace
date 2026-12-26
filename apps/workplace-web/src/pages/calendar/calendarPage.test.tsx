@@ -945,6 +945,28 @@ describe('목록 보기는 머리에 쓴 달 (WP-3699)', () => {
     expect(await dayHeading()).toHaveTextContent('7.1 ')
   })
 
+  // ‹ › 로 넘긴 달만 1일로 두고, 사람이 고른 날은 지킨다(리뷰 후속).
+  test('월 보기에서 작은 달력으로 고른 날은 목록으로 넘어가도 그대로다', async () => {
+    const { user } = await renderCalendar()
+    await user.click(screen.getByTestId('calendar-next'))
+    const mini = screen.getByTestId('calendar-mini')
+    await user.click(mini.querySelector<HTMLElement>('[data-day="2026-07-20"] button')!)
+    await openAgenda(user)
+    await user.click(screen.getByTestId('calendar-view-day-btn'))
+    expect(await screen.findByTestId('calendar-view-day')).toHaveTextContent('7.20')
+  })
+
+  test('작은 달력의 ‹ › 는 달만 넘긴 것이라 이번 달로 돌아오면 목록이 오늘 기준이다', async () => {
+    const { user } = await renderCalendar()
+    const mini = within(screen.getByTestId('calendar-mini'))
+    await user.click(mini.getByRole('button', { name: /다음/ }))
+    expect(screen.getByTestId('calendar-title')).toHaveTextContent('2026년 7월')
+    await user.click(mini.getByRole('button', { name: /이전/ }))
+    await openAgenda(user)
+    await user.click(screen.getByTestId('calendar-view-day-btn'))
+    expect(await screen.findByTestId('calendar-view-day')).toHaveTextContent('6.10')
+  })
+
   test('이웃 달 일정만 있으면 빈 상태를 보인다', async () => {
     const { user } = await renderCalendar({ events: [events[2], events[3]] })
     const agenda = await openAgenda(user)

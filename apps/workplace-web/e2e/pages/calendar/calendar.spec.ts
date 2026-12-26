@@ -1,6 +1,6 @@
 // 캘린더 E2E — 브라우저가 필요한 판정만 남겼다(WP-966).
 // - @wiring: /calendar 진입 → 일정 API → 월 보기 칩 + 보기 전환(화면당 1건)
-// - @layout: 데스크톱 목록 보기 세로 스크롤(WP-1662)·이슈 마감 줄 긴 제목 줄바꿈(WP-3540), 상세 전 참석자 줄 자리(높이),주 보기 종일 칸 정렬·날짜 열 높이·겹치는 일정 나란히(WP-1138)·좁은 칸 넘침과 빈 열 넓히기(WP-1154)·맞닿은 일정 2px 틈(WP-2927), 모바일 오늘 배지 넘침, lg 경계를 넘어도 그리드 유지(WP-1472)
+// - @layout: 데스크톱 목록 보기 세로 스크롤(WP-1662)·기준일 자리(WP-3699)·이슈 마감 줄 긴 제목 줄바꿈(WP-3540), 상세 전 참석자 줄 자리(높이),주 보기 종일 칸 정렬·날짜 열 높이·겹치는 일정 나란히(WP-1138)·좁은 칸 넘침과 빈 열 넓히기(WP-1154)·맞닿은 일정 2px 틈(WP-2927), 모바일 오늘 배지 넘침, lg 경계를 넘어도 그리드 유지(WP-1472)
 // - @input: 주 보기 시간 구간 끌어 만들기(끌기·한 칸 누르기·저장을 한 로드에서)
 // 헤더 접근성 이름·요일·오늘 강조·일정 색·반복 회차 표시, 만들기·수정·삭제·반복 범위 선택 payload, 일정 폼 입력·검증은
 // src/pages/calendar/calendarPage.test.tsx·calendarEventDialog.test.tsx(renderScreen)가 지킨다.
@@ -8,11 +8,11 @@
 import type { Page } from '@playwright/test'
 
 import type { CalendarEvent } from '../../../src/types/calendar'
-import { attendee, calendarEvent } from '../../factories/calendar.factory'
+import { attendee, calendar, calendarEvent } from '../../factories/calendar.factory'
 import { createIssue, createIssueSearchResponse } from '../../factories/issue.factory'
 import { expect, test } from '../../fixtures/auth.fixture'
 import { boxOf, expectInside } from '../../fixtures/layout'
-import { measureBox, resizeAndSettle } from '../../fixtures/wait'
+import { gate, measureBox, resizeAndSettle } from '../../fixtures/wait'
 
 /**
  * GET/POST /api/v1/calendar/events 를 메서드별로 분기 모킹.
@@ -138,47 +138,112 @@ test('데스크톱 목록 보기 — 일정이 많으면 휠로 세로 스크롤
   await expect(lastRow).toBeInViewport()
 })
 
-// WP-3699 목록이 달 전체라 기준일로 내려가지 않으면 「오늘」·작은 달력에서 고른 날이 화면 밖에 있고, 스크롤한 채 달을 넘기면 다음 달 첫머리가 가려진다.
-// 스크롤 위치는 jsdom 이 잴 수 없어 @layout.
-test('데스크톱 목록 보기 — 오늘·고른 날 자리로 옮기고 ‹ › 로 넘긴 달은 처음부터 보인다 (WP-3699)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 })
-  await page.clock.setFixedTime(new Date('2026-06-15T03:00:00Z'))
-  // 6월·7월 날마다 두 건 — id 는 월일 + 순번(6월 15일 첫 일정 = 6150)
-  const store = [6, 7].flatMap((month) =>
+/** 그 달들의 날마다 두 건 — id 는 월일 + 순번(6월 15일 첫 일정 = 6150). */
+function dailyEvents(...months: number[]): CalendarEvent[] {
+  return months.flatMap((month) =>
     Array.from({ length: 60 }, (_, i) => {
       const day = Math.floor(i / 2) + 1
       const date = `2026-0${month}-${String(day).padStart(2, '0')}`
       return calendarEvent({ id: month * 1000 + day * 10 + (i % 2), title: `${month}월 ${day}일 일정`, startsAt: `${date}T0${1 + (i % 2)}:00:00Z`, endsAt: `${date}T0${1 + (i % 2)}:30:00Z` })
     }),
   )
-  await stubCalendarEvents(page, store)
+}
+
+/** 데스크톱 목록에서 그 일정 행의 위쪽이 목록 맨 위에 붙어 있다. */
+async function expectAgendaTop(page: Page, id: number) {
+  await expect
+    .poll(async () => {
+      const [row, root] = [await page.getByTestId(`calendar-event-${id}`).boundingBox(), await page.getByTestId('calendar-view-agenda').boundingBox()]
+      return row && root ? Math.abs(row.y - root.y) : null
+    })
+    .toBeLessThanOrEqual(1)
+}
+
+// WP-3699 목록이 달 전체라 기준일로 내려가지 않으면 「오늘」·작은 달력에서 고른 날이 화면 밖에 있고, 스크롤한 채 달을 넘기면 다음 달 첫머리가 가려진다.
+// 스크롤 위치는 jsdom 이 잴 수 없어 @layout.
+test('데스크톱 목록 보기 — 오늘·고른 날 자리로 옮기고 ‹ › 로 넘긴 달은 처음부터 보인다 (WP-3699)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.clock.setFixedTime(new Date('2026-06-15T03:00:00Z'))
+  await stubCalendarEvents(page, dailyEvents(6, 7))
   await page.goto('/calendar')
   await page.getByTestId('calendar-view-agenda-btn').click()
   const agenda = page.getByTestId('calendar-view-agenda')
-  /** 그 일정 행의 위쪽이 목록 맨 위에 붙어 있다. */
-  const expectAtTop = async (id: number) =>
-    expect
-      .poll(async () => {
-        const [row, root] = [await page.getByTestId(`calendar-event-${id}`).boundingBox(), await agenda.boundingBox()]
-        return row && root ? Math.abs(row.y - root.y) : null
-      })
-      .toBeLessThanOrEqual(1)
 
-  await expectAtTop(6150)
+  await expectAgendaTop(page, 6150)
   // 읽느라 내린 뒤 「오늘」을 누르면 같은 날이어도 돌아온다
   await agenda.evaluate((el) => el.scrollTo(0, 0))
-  await expectAtTop(6010)
+  await expectAgendaTop(page, 6010)
   await page.getByTestId('calendar-today').click()
-  await expectAtTop(6150)
+  await expectAgendaTop(page, 6150)
+  // 작은 달력에서 이미 고른 날을 다시 눌러도 돌아온다
+  await agenda.evaluate((el) => el.scrollTo(0, 0))
+  await expectAgendaTop(page, 6010)
+  await page.getByTestId('calendar-mini').locator('[data-day="2026-06-15"] button').click()
+  await expectAgendaTop(page, 6150)
   // 같은 달의 다른 날
   await page.getByTestId('calendar-mini').locator('[data-day="2026-06-05"] button').click()
-  await expectAtTop(6050)
+  await expectAgendaTop(page, 6050)
   // 넘긴 달은 1일부터 — 이미 받아 둔 달로 돌아와도 같다
   await page.getByTestId('calendar-next').click()
-  await expectAtTop(7010)
+  await expectAgendaTop(page, 7010)
   await agenda.evaluate((el) => el.scrollTo(0, el.scrollHeight))
   await page.getByTestId('calendar-prev').click()
-  await expectAtTop(6010)
+  await expectAgendaTop(page, 6010)
+})
+
+// WP-3699 리뷰 후속 — 일정·마감·캘린더 목록은 따로 온다. 하나가 늦거나 실패해도 온 행만으로 오늘 자리에 맞추고, 사람이 스크롤한 뒤에는 늦게 온 행이 자리를 빼앗지 않는다.
+test('데스크톱 목록 보기 — 캘린더 목록·마감이 늦게 와도 오늘 자리로 옮기고, 스크롤한 뒤에는 옮기지 않는다 (WP-3699)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.clock.setFixedTime(new Date('2026-06-15T03:00:00Z'))
+  await stubCalendarEvents(page, dailyEvents(6))
+  const calendars = gate()
+  const dues = gate()
+  await page.route(
+    (url) => url.pathname === '/api/v1/calendars',
+    async (route) => {
+      await calendars.p
+      await route.fulfill({ json: [calendar({ id: 1 })] })
+    },
+  )
+  await page.route(
+    (url) => url.pathname === '/api/v1/me/issues' && url.searchParams.has('dueFrom'),
+    async (route) => {
+      await dues.p
+      await route.fulfill({ json: createIssueSearchResponse([createIssue({ id: 1, projectKey: 'WP', number: 1, title: '늦게 온 마감', dueDate: '2026-06-03' })]) })
+    },
+  )
+  await page.goto('/calendar')
+  // 「초대받은 일정」을 끄면 캘린더 목록이 오기 전에는 내 일정인지 몰라 한 건도 보이지 않는다
+  await page.getByTestId('calendar-layer-invited').click()
+  await page.getByTestId('calendar-view-agenda-btn').click()
+  const agenda = page.getByTestId('calendar-view-agenda')
+  await expect(agenda).toBeVisible()
+  await expect(page.getByTestId('calendar-event-6150')).toHaveCount(0)
+  calendars.release()
+  await expectAgendaTop(page, 6150)
+
+  await agenda.hover()
+  await page.mouse.wheel(0, -5000)
+  await expectAgendaTop(page, 6010)
+  dues.release()
+  await expect(page.getByTestId('calendar-issue-due-1')).toBeVisible()
+  await expectAgendaTop(page, 6010)
+})
+
+// WP-3699 리뷰 후속 — 오늘까지 이어지는 여러 날 일정은 시작한 날에 놓여, 오늘 시작한 행만 맨 위로 올리면 화면 위로 밀려 안 보인다.
+test('데스크톱 목록 보기 — 오늘까지 이어지는 일정부터 보이되 오늘 행은 화면 안에 남는다 (WP-3699)', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.clock.setFixedTime(new Date('2026-06-15T03:00:00Z'))
+  await stubCalendarEvents(page, [
+    ...dailyEvents(6),
+    // 달 초에 시작한 긴 일정 — 여기에 맞추면 오늘이 화면 아래로 밀린다
+    calendarEvent({ id: 1, title: '장기 파견', allDay: true, startsAt: '2026-06-02T00:00:00Z', endsAt: '2026-07-01T00:00:00Z' }),
+    calendarEvent({ id: 2, title: '컨퍼런스', allDay: true, startsAt: '2026-06-13T00:00:00Z', endsAt: '2026-06-17T00:00:00Z' }),
+  ])
+  await page.goto('/calendar')
+  await page.getByTestId('calendar-view-agenda-btn').click()
+  await expectAgendaTop(page, 2)
+  await expectInside(page.getByTestId('calendar-event-6151'), page.getByTestId('calendar-view-agenda'))
 })
 
 // WP-3540 목록 보기의 이슈 마감 줄은 제목 칸이 줄바꿈되지 않으면 긴 제목(띄어쓰기 없는 URL)에 밀려 목록 전체에 가로 스크롤이 생긴다.

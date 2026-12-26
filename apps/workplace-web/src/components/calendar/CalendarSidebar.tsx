@@ -37,6 +37,8 @@ interface CalendarSidebarProps {
   anchor: Date
   /** 미니 캘린더에서 날짜/월 선택 시 본문 anchor 이동. */
   onSelectDate: (date: Date) => void
+  /** 미니 달력의 ‹ › 로 달을 넘김(그 달 1일) — 날을 고른 것과 구분한다. */
+  onMonthChange: (month: Date) => void
   /** 사이드바 표시 레이어 상태. */
   layers: CalendarLayers
   /** issueDues / invited 토글 변경. */
@@ -76,6 +78,7 @@ export const CalendarSidebar = memo(function CalendarSidebar({
   onNew,
   anchor,
   onSelectDate,
+  onMonthChange,
   layers,
   onToggleLayer,
   calendars,
@@ -122,10 +125,12 @@ export const CalendarSidebar = memo(function CalendarSidebar({
           <div data-testid="calendar-mini">
             <Calendar
               mode="single"
+              // required — 이미 고른 날을 다시 눌러도 선택이 풀리지 않고 onSelect 가 와서 본문이 그 날 자리로 돌아간다(WP-3699).
+              required
               selected={anchor}
               month={anchor}
-              onSelect={(d) => d && onSelectDate(d)}
-              onMonthChange={onSelectDate}
+              onSelect={onSelectDate}
+              onMonthChange={onMonthChange}
               // WP-3176: 본문 월 뷰 grid 와 이름이 겹치지 않게 「미니 달력 …」으로 구분
               labels={miniCalendarLabels}
               // WP-3142: 클릭 타겟 32px — 칸 높이 2rem(--cell-size), 폭은 사이드바 기본 폭 240 에서 (240-8)/7≈33px. 좌우 패딩은 px-1 로 줄여 폭을 확보한다.
