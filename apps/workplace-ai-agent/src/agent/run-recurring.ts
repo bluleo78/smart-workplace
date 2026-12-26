@@ -57,9 +57,16 @@ export function recurringLimits(): { timeoutMs: number; maxTurns: number } {
 
 // 보고 글 길이 상한 — API 가 챗 글 한도(4000자)로 다시 자르므로 여기서는 전송량만 묶는다.
 const REPORT_MAX_CHARS = 8000;
+// API 챗 글 한도 — 넘으면 API 가 뒤를 자른다.
+const CHAT_BODY_MAX = 4000;
 // WP-3621: 멈춘 쓰기를 허락받는 질문 글의 상한 — API 챗 글 한도 4000자에서 앞에 붙는 「**[지금 실행]** 」 여유 100자를 뺐다.
 // 넘으면 API 가 뒤를 잘라, 누른 사람이 보지 못한 쓰기까지 답 한 번에 허락된다.
-const QUESTION_MAX_CHARS = 3900;
+const QUESTION_MAX_CHARS = CHAT_BODY_MAX - 100;
+// WP-3631: 「지금 실행」 질문 앞에 API 가 붙이는 머리말 — API(IssueRecurrenceService.TEST_LABEL)와 같은 글이어야 한다. 확인하지 못한 쓰기 안내가
+// 없는 질문의 상한을 이 길이만큼 줄인다.
+const TEST_LABEL = '**[지금 실행]** ';
+// WP-3631: 「정해 주세요」 절 제목이 첫 줄일 때 머리말과 제목 사이에 두는 줄 — API 가 보고 글 앞 공백을 지우므로 빈 줄로는 떼어 놓지 못한다.
+const TEST_LEAD_LINE = '확인해 주세요.\n';
 // WP-3621: 모델이 쓴 질문을 쓰기 목록 뒤에 보일 때 모델 글에 적어도 남기는 길이 — 목록이 짧으면 남는 자리를 모두 쓴다.
 // WP-3626: 목록을 늘 붙이므로 짧게 둔다 — 길게 잡으면 참고용 글 때문에 물을 수 있는 쓰기가 질문에서 빠진다.
 const MODEL_QUESTION_MIN_CHARS = 600;
@@ -384,7 +391,8 @@ export async function runRecurring(
   const unmarked = question == null && !decision && looksLikeUnmarkedQuestion(text);
   logTrace(question != null || decision || unmarked ? 'question' : 'ok', snap);
   // WP-3626: 모델이 쓴 질문에도 확인하지 못한 쓰기 안내를 앞에 붙인다 — 아래 세 질문 경로가 함께 쓴다.
-  const reportQuestion = (body: string) => report(true, withNote(note(), body), true);
+  // WP-3631: 안내가 없는 질문도 챗 글 한도에 맞춘다 — 테스트 실행은 API 가 앞에 붙이는 머리말까지 계산한다.
+  const reportQuestion = (body: string) => report(true, withNote(note(), body, test ? TEST_LABEL : ''), true);
   if (question != null) {
     await reportQuestion(question || asking);
     return;
@@ -670,10 +678,16 @@ function breakBareUrls(text: string): string {
   return text.replace(/:\/\//g, '：//').replace(/(www)\./gi, '$1．');
 }
 
-// WP-3626: 멈춘 쓰기가 없는 질문 앞에 확인하지 못한 쓰기 안내를 붙인다. 한도를 넘으면 API 가 뒤를 자르므로 글을 줄인다. 안내가 없으면 글을
-// 그대로 보낸다.
-function withNote(note: string, text: string): string {
-  return note ? note + clipQuestion(text, QUESTION_MAX_CHARS - note.length) : text;
+// WP-3626: 멈춘 쓰기가 없는 질문 앞에 확인하지 못한 쓰기 안내를 붙인다. 한도를 넘으면 API 가 뒤를 자르므로 글을 줄인다. 안내가 없으면
+// API 머리말(label)까지 챗 글 한도에 들게 줄인다(WP-3631) — 한도 이하인 글은 그대로다. 「정해 주세요」 절 제목이 첫 줄이면 머리말이 제목 줄에
+// 붙어 답을 받은 이어 처리가 절을 알아보지 못하므로 안내 한 줄을 앞에 둔다.
+function withNote(note: string, text: string, label: string): string {
+  // 안내가 앞에 있으면 절 제목이 첫 줄일 수 없다.
+  if (note) return note + clipQuestion(text, QUESTION_MAX_CHARS - note.length);
+  const max = CHAT_BODY_MAX - label.length;
+  const body = clipQuestion(text, max);
+  if (!label || !hasDecisionSection(body) || hasDecisionSection(label + body)) return body;
+  return TEST_LEAD_LINE + clipQuestion(text, max - TEST_LEAD_LINE.length);
 }
 
 // 쓰기 목록 — 사람 말 이름·도구 이름·인자 요약.
