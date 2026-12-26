@@ -17,7 +17,12 @@ export function spyScrollTo(): Element[] {
   return scrolled
 }
 
-type Observer = { callback: IntersectionObserverCallback; targets: Set<Element>; self: IntersectionObserver }
+/** targets 는 지켜보는 요소 → 마지막으로 알린 교차 상태(아직 알린 적 없으면 undefined). */
+type Observer = {
+  callback: IntersectionObserverCallback
+  targets: Map<Element, boolean | undefined>
+  self: IntersectionObserver
+}
 
 /**
  * 손으로 움직이는 IntersectionObserver — set(predicate) 로 지켜보는 요소마다 화면 안/밖을 정해 콜백을 부른다.
@@ -32,11 +37,12 @@ export function controlIntersection() {
     readonly thresholds = []
     private entry: Observer
     constructor(callback: IntersectionObserverCallback) {
-      this.entry = { callback, targets: new Set(), self: this as unknown as IntersectionObserver }
+      this.entry = { callback, targets: new Map(), self: this as unknown as IntersectionObserver }
       observers.add(this.entry)
     }
     observe(el: Element) {
-      this.entry.targets.add(el)
+      // 이미 지켜보는 요소는 그대로 둔다 — 기록을 지우면 같은 상태를 다시 알리게 된다(WP-3653).
+      if (!this.entry.targets.has(el)) this.entry.targets.set(el, undefined)
     }
     unobserve(el: Element) {
       this.entry.targets.delete(el)
@@ -54,21 +60,31 @@ export function controlIntersection() {
   onTestFinished(() => {
     globalThis.IntersectionObserver = original
   })
-  /** 지켜보는 요소마다 inView(el) 결과로 교차 이벤트를 보낸다. */
-  function set(inView: (el: Element) => boolean) {
+  /** 지켜보는 요소의 inView(el) 결과를 교차 이벤트로 보낸다. onlyChanged 면 마지막으로 알린 상태와 다른 요소만. */
+  function notify(inView: (el: Element) => boolean, onlyChanged: boolean) {
     act(() => {
       for (const o of [...observers]) {
-        const entries = [...o.targets].map(
-          (target) => ({ target, isIntersecting: inView(target) }) as IntersectionObserverEntry,
-        )
+        const entries: IntersectionObserverEntry[] = []
+        for (const [target, last] of [...o.targets]) {
+          const isIntersecting = inView(target)
+          if (onlyChanged && isIntersecting === last) continue
+          // 콜백보다 먼저 적는다 — 콜백 안의 unobserve 가 뒤의 기록에 덮이지 않게.
+          o.targets.set(target, isIntersecting)
+          entries.push({ target, isIntersecting } as IntersectionObserverEntry)
+        }
         if (entries.length > 0) o.callback(entries, o.self)
       }
     })
   }
+  /** 지켜보는 요소마다 inView(el) 결과로 교차 이벤트를 보낸다(상태가 그대로여도 늘 알린다). */
+  function set(inView: (el: Element) => boolean) {
+    notify(inView, false)
+  }
   return {
     set,
     /**
-     * done() 이 통과할 때까지 신호를 다시 보내고 done 의 값을 돌려준다(inView 기본은 지켜보는 요소가 모두 보임).
+     * done() 이 통과할 때까지 상태가 바뀐(아직 안 알린 것 포함) 요소에 신호를 보내고 done 의 값을 돌려준다(inView 기본은 지켜보는 요소가 모두 보임).
+     * 진짜 관찰자는 상태가 바뀔 때만 알린다 — 되풀이해 알리면 화면이 실패를 그리기 전에 실패한 요청이 두 번 나간 것처럼 보인다(WP-3653).
      * 지켜보기 전에 보낸 신호는 받을 대상이 없어 사라지는데, 느린 CI 에서는 화면이 그려진 뒤에야 목록 끝을 지켜보기 시작할 수 있다(WP-3264·WP-3288). 이미 통과하면 더 보내지 않는다 —
      * 더 보내면 그다음 쪽까지 불린다. 끝내 통과하지 못하면 done 의 오류로 실패한다. done 은 동기여야 한다(findBy 말고 getBy).
      */
@@ -77,14 +93,14 @@ export function controlIntersection() {
         try {
           return done()
         } catch {
-          set(inView)
+          notify(inView, true)
           return done()
         }
       })
     },
     /** 지금 지켜보는 요소들(disconnect·unobserve 한 것은 없다). */
     watching(): Element[] {
-      return [...observers].flatMap((o) => [...o.targets])
+      return [...observers].flatMap((o) => [...o.targets.keys()])
     },
   }
 }

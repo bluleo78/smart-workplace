@@ -58,6 +58,15 @@ async function firstCommitRows(initialRows?: number): Promise<number | undefined
   return counts.find((n) => n > 0)
 }
 
+/** 푸터를 두 번 화면에 들여 3쪽(60행)까지 불러온다. */
+async function loadThreePages(io: ReturnType<typeof controlIntersection>) {
+  await io.setUntil(() => expect(screen.getAllByTestId('inbox-item')).toHaveLength(40))
+  // 쪽이 붙으면 목록 끝이 화면 밖으로 밀렸다가 다시 보인다. 응답이 빨라 「받는 중」이 그려지지 않으면 앞 관찰자가 그대로 남아,
+  // 숨김을 알리지 않으면 「보임」이 바뀐 상태가 아니어서 다음 쪽을 부르지 않는다(WP-3653).
+  io.set(() => false)
+  await io.setUntil(() => expect(screen.getAllByTestId('inbox-item')).toHaveLength(60))
+}
+
 describe('알림 창 행 다시 그리기(WP-2886)', () => {
   test('다음 페이지가 붙어도 이미 그린 행은 다시 그리지 않는다', async () => {
     const io = controlIntersection()
@@ -77,8 +86,8 @@ describe('알림 창 행 다시 그리기(WP-2886)', () => {
     const io = controlIntersection()
     const { user } = renderScreen(<InboxHarness />, { path: '/', handlers: handlers(60) })
     await screen.findAllByTestId('inbox-item')
-    // 푸터가 보인다는 알림을 쪽마다 다시 보낸다 → 3쪽까지 불러온다
-    await io.setUntil(() => expect(screen.getAllByTestId('inbox-item')).toHaveLength(60))
+    // 3쪽까지 불러온다
+    await loadThreePages(io)
     io.set(() => false)
     await user.click(screen.getByTestId('inbox-tab-archive'))
     await screen.findByTestId('inbox-unarchive')
@@ -159,7 +168,7 @@ describe('알림 창 행 다시 그리기(WP-2886)', () => {
     const { user } = renderScreen(<InboxHarness />, { path: '/', handlers: handlers(80) })
     await screen.findAllByTestId('inbox-item')
     // 3쪽(60행)까지만 불러온다 — 4쪽이 남아 돌아왔을 때도 푸터가 그려진다.
-    await io.setUntil(() => expect(screen.getAllByTestId('inbox-item')).toHaveLength(60))
+    await loadThreePages(io)
     await user.click(screen.getByTestId('inbox-tab-archive'))
     await screen.findByTestId('inbox-unarchive')
     observedAt.length = 0
