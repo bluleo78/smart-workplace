@@ -36,6 +36,7 @@ import { clipSegments, entryPosition } from '@/pages/projects/components/issueLi
 import type { AgentWorkView, IssueResponse } from '@/types/issue'
 
 import { type AiTaskEntry, familyLastReport, familyReportAt } from './aiTaskGroups'
+import { KEY_COL_MIN_REM, keyColumnRem } from './aiTaskKeyColumn'
 import { type AiTableEntry, buildAiTableEntries, entryOriginKey } from './aiTaskTableEntries'
 import { EpicHeadTitle, NoEpicHeadTitle } from './EpicHeadTitle'
 
@@ -88,6 +89,7 @@ const RECURRENCE_HIDE_NARROW_CLASS = 'hidden @min-[49.75rem]/ai:inline-flex'
  * 3단계 — 진행률을 합친 단계의 고정 칸은 34.75rem(AI 진행이 합친 배지 몫 7.25rem 으로 넓어짐)이라 49.75rem(= 34.75 + 15) 미만에서는
  * 최근 보고를 9.25rem → 4.5rem 으로 줄인다(한 줄 말줄임 + title 툴팁). 4.5rem 은 표식 하나만 들어가는 폭이라 더 줄이지 않아,
  * 그때 고정 칸은 30rem(WP-3544 의 0.75rem 은 제목이 낸다) — 1024 기본 배치(표 712px = 44.5rem)에서 제목 14.5rem.
+ * 위 합은 ID 열 4.5rem 기준이다 — 긴 키가 늘린 몫(16자 키에서 3.44rem, WP-3679)은 제목 칸이 내고, 3단계에서는 표 최소 폭에 더해 제목 최소 몫 11rem 을 지킨다.
  */
 const TOOL_COL_CLASS = 'hidden @min-[60.25rem]/ai:table-cell'
 const PROGRESS_COL_CLASS = 'hidden @min-[53.25rem]/ai:table-cell'
@@ -230,7 +232,8 @@ const AiTaskRow = memo(function AiTaskRow({ it, inGroup, showParent, depth, inde
     <tr className="row-divider hover:bg-accent" data-testid={tid} data-menu-origin={formatIssueKey(it.projectKey, it.number)} {...rowPosition(index, windowed)}>
       <td className="py-2.5"><IssueStatusIcon status={it.status} name={it.statusName} color={it.statusColor} /></td>
       <td><IssuePriorityBars priority={it.priority} /></td>
-      <td className="font-mono text-muted-foreground">{it.projectKey}-{it.number}</td>
+      {/* 이슈 목록(IssueListTable)과 같은 작은 고정폭 글자 한 줄 — 열 폭은 가장 긴 키에 맞춘다(WP-3679). */}
+      <td className="whitespace-nowrap font-mono text-xs text-muted-foreground">{formatIssueKey(it.projectKey, it.number)}</td>
       {/* overflow-hidden 은 패딩 없는 안쪽 줄에 둔다 — 표 min-w 가 제목 최소 몫을 지키지만, 부모 칩·하위 진행 표시처럼 더 붙는 행이 옆 칸을 덮지 않게 안전망으로 자른다.
           간격(pr-4)·들여쓰기는 바깥 감싸개에 둔다 — 자르는 상자와 같은 곳에 두면 넘친 칩이 패딩 자리까지 채워 옆 칸과 붙는다. */}
       <td>
@@ -331,6 +334,8 @@ export function AiTasksTable({
   }, [limit, setLimit, shown.length, manyRows])
   // 지금 붙일 행 수 — 아래 항목 배열은 limit 이 아니라 이것에 의존해, 전부 넘긴 뒤의 limit 변화로 다시 만들지 않는다.
   const count = manyRows ? shown.length : Math.min(limit, shown.length)
+  // ID 열 폭 — 지금 붙인 행이 아니라 불러온 행 전체로 정해, 나눠 붙이기·창 렌더링 중에 열이 흔들리지 않는다(WP-3679).
+  const keyRem = useMemo(() => keyColumnRem(shown), [shown])
   const drawnAll = count === shown.length
   // 건수가 같은 재조회도 알려야 해 위 효과와 나눠 배열 참조에 건다(WP-3344) — boolean 이면 옛 목록의 「다 그림」과 구분되지 않는다.
   useEffect(() => {
@@ -373,10 +378,12 @@ export function AiTasksTable({
       {/* table-fixed — 제목·최근 보고 두 칸이 남는 폭을 나눠 갖고 말줄임한다(긴 글이 표를 밀어내지 않게). */}
       {/* min-w — 두 칸을 접고도 표가 좁으면(앱 레일을 펼친 1024 등) 제목이 8rem 아래로 줄어 옆 칸을 덮지 않게 가로 스크롤로 넘긴다(WP-917).
           41rem = 3단계까지 접은 고정 칸 30rem + 가장 깊은 행(가족 하위, depth 2 — WP-1800) 제목 최소 몫 11rem
-          (들여쓰기 pl-10 2.5 + 유형 아이콘 1 + gap 0.5 + 링크 min-w 6 + pr-4 1) — 이보다 좁으면 링크가 잘리지 않고 말줄임(…)으로 줄어든다. */}
+          (들여쓰기 pl-10 2.5 + 유형 아이콘 1 + gap 0.5 + 링크 min-w 6 + pr-4 1) — 이보다 좁으면 링크가 잘리지 않고 말줄임(…)으로 줄어든다.
+          ID 열이 긴 키로 늘어난 만큼은 여기에도 더한다(위 「좁은 폭 접기」 설명, WP-3679). */}
       <table
         ref={setTableEl}
-        className="w-full min-w-[41rem] table-fixed text-sm"
+        className="w-full table-fixed text-sm"
+        style={{ minWidth: `${41 + keyRem - KEY_COL_MIN_REM}rem` }}
         onFocusCapture={onFocusCapture}
         onBlurCapture={onBlurCapture}
         aria-rowcount={windowed ? (hasMore ? -1 : entries.length + 1) : undefined}
@@ -386,7 +393,7 @@ export function AiTasksTable({
           <tr className="border-b" aria-rowindex={windowed ? 1 : undefined}>
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-7')}><span className="sr-only">상태</span></th>
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-7')}><span className="sr-only">우선순위</span></th>
-            <th className={cn(LIST_HEAD_CELL_CLASS, 'w-[72px]')}>ID</th>
+            <th className={LIST_HEAD_CELL_CLASS} style={{ width: `${keyRem}rem` }}>ID</th>
             <th className={LIST_HEAD_CELL_CLASS}>제목</th>
             {/* 진행률을 배지에 합치는 좁은 폭에서는 「검토 필요 100%」가 다음 칸을 덮지 않게 92px → 7.25rem 으로 넓힌다. */}
             <th className={cn(LIST_HEAD_CELL_CLASS, 'w-[7.25rem] @min-[53.25rem]/ai:w-[92px]')}>AI 진행</th>
