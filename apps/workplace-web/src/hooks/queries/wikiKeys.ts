@@ -1,4 +1,6 @@
-import type { QueryClient } from '@tanstack/react-query'
+import type { Query, QueryClient } from '@tanstack/react-query'
+
+import type { WikiPageDetail } from '../../types/wiki'
 
 export const wikiKeys = {
   all: ['wiki'] as const,
@@ -73,6 +75,14 @@ export function invalidateWikiLists(qc: QueryClient): void {
  */
 export function dropInactiveWikiPage(qc: QueryClient, pageId: number): void {
   qc.removeQueries({ queryKey: wikiKeys.page(pageId), exact: true, type: 'inactive' })
+}
+
+/** 그 스페이스에 속한 노트 상세(공유 링크로 받은 것 포함)를 고르는 필터 — 키에는 스페이스가 없어 받아 둔 상세의 spaceId 로 찾는다. */
+export function wikiPagesOfSpace(spaceId: number) {
+  return {
+    queryKey: ['wiki', 'page'],
+    predicate: (q: Query) => (q.state.data as Pick<WikiPageDetail, 'spaceId'> | undefined)?.spaceId === spaceId,
+  }
 }
 
 /** 페이지 상세 캐시 키 — 공유 토큰으로 받았으면 그 토큰의 키, 아니면 멤버 키. */

@@ -19,6 +19,7 @@ import { wikiSpaceShareTarget } from '@/lib/shareTarget'
 import { cn } from '@/lib/utils'
 
 import { wikiApi } from '../../api/wiki'
+import { useIsDeletingWikiPage } from '../../hooks/queries/useWikiMutations'
 import { useWikiPage } from '../../hooks/queries/useWikiPage'
 import { useWikiSpaces } from '../../hooks/queries/useWikiSpaces'
 import { useWikiTree } from '../../hooks/queries/useWikiTree'
@@ -88,6 +89,8 @@ export function WikiPageView({
   const [goneState, setGoneState] = useState<GoneErrorState>({ pageId: null, error: null })
   const nextGone = trackGoneError(goneState, { pageId, isSuccess, goneError: gone ? error : null })
   if (nextGone !== goneState) setGoneState(nextGone)
+  // 내가 지우는 중이면 곧 다른 화면으로 옮긴다 — 그 사이에는 안내를 그리지 않는다(WP-3636).
+  const deletingByMe = useIsDeletingWikiPage(pageId, spaceId)
   const { create: createPage, isPending: createPending } = useCreateWikiPageAndOpen(spaceId)
   const navigate = useNavigate()
   // 실패·접근 불가 안내의 「노트 목록으로」가 함께 쓰는 나가는 길 — 노트 홈.
@@ -245,7 +248,7 @@ export function WikiPageView({
   if (page.spaceId !== spaceId) return <Navigate to={routes.pagePath(page.spaceId, page.id)} replace />
   // 「HTML 문서」(WP-1307)는 블록 편집기(동기화 서버) 대신 원본을 격리 iframe 으로 그리는 화면 — 서버가 동기화 접근을 409 로 막는다.
   // 지워졌거나 볼 수 없게 됐으면(WP-3636) 안내를 넘긴다 — 동기화 세션이 없어 삭제를 따로 알 길이 없다. 그릴 때는 뷰가 편집 상태를 보고 정한다.
-  if (isHtmlPage(page)) return <WikiHtmlDocumentView key={page.id} page={page} spaceId={spaceId} goneNotice={nextGone.error ? goneNotice(nextGone.error) : undefined} />
+  if (isHtmlPage(page)) return <WikiHtmlDocumentView key={page.id} page={page} spaceId={spaceId} goneNotice={nextGone.error ? goneNotice(nextGone.error) : undefined} holdGoneNotice={deletingByMe} />
   // 지연 마운트(WP-2790) — 네트워크로 처음 도착한 노트만, 미룬 값이 따라잡을 때까지 skeleton 을 유지한다.
   if (holdEditorMount({ sawLoading: nextArrival.sawLoading, deferredPageId: deferredPage?.id })) return <WikiPageSkeleton testId="wiki-page-skeleton" />
   return <WikiEditor key={page.id} page={page} spaceId={spaceId} />

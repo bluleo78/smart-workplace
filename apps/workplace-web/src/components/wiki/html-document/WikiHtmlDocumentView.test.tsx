@@ -23,8 +23,10 @@ import { renderScreen, type ScreenUser } from '@/test/renderScreen'
 import type { WikiHtmlDraftInfo, WikiHtmlLockStatus, WikiPageDetail, WikiRevisionDetail, WikiRevisionList, WikiRole } from '@/types/wiki'
 
 import { wikiHtmlLock, wikiHtmlPageDetail, wikiPageSummary, wikiSpace } from '../../../../e2e/factories/wiki.factory'
+import { useDeletePage, useDeleteSpace } from '../../../hooks/queries/useWikiMutations'
 import { wikiKeys } from '../../../hooks/queries/wikiKeys'
 import { HTML_TEXT_EDIT_FLUSH_GIVE_UP_MS } from '../../../hooks/useHtmlTextEdit'
+import { handleResourceEvent } from '../../../hooks/useResourceStream'
 import { handleWikiEvent } from '../../../hooks/useWikiStream'
 import { hasUnsavedInput } from '../../../lib/unsavedInput'
 import { WikiPageView } from '../WikiPageView'
@@ -124,8 +126,11 @@ function open({
   draft = null,
   handlers = [],
   leavable = false,
+  beside,
 }: {
   leavable?: boolean
+  /** 페이지 옆에 함께 띄울 것 — 사이드바처럼 같은 문서를 지우는 화면. */
+  beside?: ReactNode
   role?: WikiRole
   detail?: () => WikiPageDetail
   lock?: () => WikiHtmlLockStatus
@@ -133,7 +138,12 @@ function open({
   handlers?: RequestHandler[]
 } = {}) {
   const lockCalls: LockCall[] = []
-  const page = <WikiPageView pageId={PAGE_ID} spaceId={1} />
+  const page = (
+    <>
+      {beside}
+      <WikiPageView pageId={PAGE_ID} spaceId={1} />
+    </>
+  )
   const view = renderScreen(leavable ? <Leavable>{page}</Leavable> : page, {
     path: `/wiki/spaces/1/pages/${PAGE_ID}`,
     handlers: [
@@ -4081,4 +4091,105 @@ test('편집 중에 지워진 뒤 다시 받기가 서버 오류여도 취소하
   await waitFor(() => expect(queryClient.getQueryState(wikiKeys.page(PAGE_ID))?.error).toMatchObject({ response: { status: 500 } }))
   await user.click(screen.getByTestId('wiki-html-source-cancel'))
   await expectUnavailable()
+})
+
+// 스페이스가 통째로 지워지면 노트별 삭제 알림은 오지 않는다 — 스페이스 삭제 알림 하나로 그 안의 문서가 안내로 바뀐다.
+test('보던 HTML 문서의 스페이스가 지워지면 안내로 바뀐다(WP-3636)', async () => {
+  const detail = switchableDetail()
+  const { queryClient } = open({ handlers: [detail.handler, noShareEntry().handler] })
+  await screen.findByTestId('wiki-html-frame')
+  detail.reply(404)
+  act(() => handleResourceEvent(queryClient, { resource: 'wiki-space', op: 'deleted', spaceId: 1 }))
+  await expectUnavailable()
+})
+
+/** 사이드바처럼 페이지 옆에서 이 문서(또는 스페이스)를 지우는 단추. */
+function DeleteButtons() {
+  const deletePage = useDeletePage(1)
+  const deleteSpace = useDeleteSpace()
+  return (
+    <>
+      <button type="button" onClick={() => deletePage.mutate(PAGE_ID)}>
+        문서 지우기
+      </button>
+      <button type="button" onClick={() => deleteSpace.mutate(1)}>
+        스페이스 지우기
+      </button>
+    </>
+  )
+}
+
+// 삭제 알림(SSE)은 삭제 응답·화면 이동보다 먼저 올 수 있다 — 지운 본인에게 「불러올 수 없습니다」가 비치면 실패한 것처럼 보인다.
+test.each([
+  { button: '문서 지우기', path: `/api/v1/wiki/pages/${PAGE_ID}`, receive: receiveDeleted },
+  {
+    button: '스페이스 지우기',
+    path: '/api/v1/wiki/spaces/1',
+    receive: (queryClient: QueryClient) =>
+      act(() => handleResourceEvent(queryClient, { resource: 'wiki-space', op: 'deleted', spaceId: 1 })),
+  },
+])('내가 「$button」 하는 동안에는 삭제 알림이 먼저 와도 안내를 그리지 않고, 끝나면 그린다(WP-3636)', async ({ button, path, receive }) => {
+  const detail = switchableDetail()
+  const entry = noShareEntry()
+  const hold = createGate()
+  const { user, queryClient } = open({
+    beside: <DeleteButtons />,
+    handlers: [
+      detail.handler,
+      entry.handler,
+      http.delete(path, async () => {
+        await hold.opened
+        return rejected(500)
+      }),
+    ],
+  })
+  try {
+    await screen.findByTestId('wiki-html-frame')
+    await user.click(screen.getByRole('button', { name: button }))
+    detail.reply(404)
+    receive(queryClient)
+    await detailFailed(queryClient)
+    await settleAbsence()
+    expect(screen.getByTestId('wiki-html-frame')).toBeInTheDocument()
+    expect(screen.queryByTestId('wiki-page-unavailable')).not.toBeInTheDocument()
+    expect(entry.calls.asked).toBe(0)
+    // 지우기가 끝났는데도 이 화면에 남아 있으면 안내를 막지 않는다.
+    hold.release()
+    await expectUnavailable()
+  } finally {
+    hold.release()
+  }
+})
+
+test('편집 중인 문서를 내가 지우면 편집 세션을 끝내, 떠날 때 지운 문서에 임시 저장을 보내지 않는다(WP-3636)', async () => {
+  const detail = switchableDetail()
+  const hold = createGate()
+  const beats = vi.fn(() => rejected(404))
+  const { user, queryClient } = open({
+    leavable: true,
+    beside: <DeleteButtons />,
+    handlers: [
+      detail.handler,
+      noShareEntry().handler,
+      http.put(`/api/v1/wiki/pages/${PAGE_ID}/html-lock`, beats),
+      http.delete(`/api/v1/wiki/pages/${PAGE_ID}`, async () => {
+        await hold.opened
+        return new HttpResponse(null, { status: 204 })
+      }),
+    ],
+  })
+  try {
+    await user.click(await screen.findByTestId('wiki-html-mode-edit'))
+    await toSource(user)
+    setSource('<p>고치던 글</p>')
+    await user.click(screen.getByRole('button', { name: '문서 지우기' }))
+    detail.reply(404)
+    receiveDeleted(queryClient)
+    expect(await screen.findByTestId('wiki-html-access-lost')).toBeInTheDocument()
+    leave()
+    await settleAbsence()
+    expect(beats).not.toHaveBeenCalled()
+  } finally {
+    hold.release()
+  }
 })

@@ -141,12 +141,15 @@ export function WikiHtmlDocumentView({
   spaceId,
   share,
   goneNotice,
+  holdGoneNotice = false,
 }: {
   page: WikiPageDetail
   spaceId: number
   share?: WikiHtmlDocumentShare
   /** 문서가 지워졌거나 볼 수 없게 됐을 때 대신 그릴 안내(WP-3636). */
   goneNotice?: ReactNode
+  /** 내가 지우는 중이라 곧 다른 화면으로 옮긴다 — 안내를 그리지 않고 문서를 둔다. 편집 세션은 그대로 끝나, 떠날 때 지운 문서에 임시 저장을 보내지 않는다(WP-3636). */
+  holdGoneNotice?: boolean
 }) {
   const navigate = useNavigate()
   const routes = useWikiRoutes()
@@ -574,7 +577,7 @@ export function WikiHtmlDocumentView({
   )
 
   // 지워졌거나 볼 수 없게 된 문서(WP-3636) — 고치던 글이 있거나 이어 고칠지 묻는 중이면 화면을 바꾸지 않는다. 모든 훅 뒤에 둔다.
-  if (goneNotice && !draft && !session.resume) return goneNotice
+  if (goneNotice && !holdGoneNotice && !draft && !session.resume) return goneNotice
 
   return (
     <WikiHtmlBlockScopeProvider scope={blockScope}>

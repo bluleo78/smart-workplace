@@ -1,4 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useDeferredValue } from 'react'
 import { toast } from 'sonner'
 
 import { wikiApi } from '../../api/wiki'
@@ -186,9 +187,31 @@ export function useSetPageEditLock(pageId: number, shareToken?: string) {
   })
 }
 
+/** 노트·스페이스 삭제 mutation 의 키 — 지우는 중인지 다른 화면이 본다(useIsDeletingWikiPage). 둘 다 변수는 지우는 것의 id 다. */
+const deletePageMutationKey = ['wiki', 'delete-page'] as const
+const deleteSpaceMutationKey = ['wiki', 'delete-space'] as const
+
+/**
+ * 내가 이 노트(또는 노트가 든 스페이스)를 지우는 중인지(WP-3636) — 삭제 알림이 삭제 응답이나 화면 이동보다 먼저 와도 보던 화면에
+ * 「불러올 수 없습니다」를 비추지 않게 한다. 실패하면 false 로 돌아온다.
+ * 노트: 끝난 직후의 한 번은 미룬 값으로 잇는다 — 화면 이동은 낮은 우선순위로 그려져, 바로 false 가 되면 옮기기 전에 안내가 한 번 그려진다.
+ * 스페이스: 지운 뒤에는 늘 /wiki 로 옮기고 그 화면의 코드를 내려받느라 늦을 수 있어, 성공한 뒤에도 true 로 둔다.
+ */
+export function useIsDeletingWikiPage(pageId: number | null, spaceId: number): boolean {
+  const pages = useMutationState({ filters: { mutationKey: deletePageMutationKey, status: 'pending' }, select: (m) => m.state.variables })
+  const spaces = useMutationState({
+    filters: { mutationKey: deleteSpaceMutationKey, predicate: (m) => m.state.status !== 'error' },
+    select: (m) => m.state.variables,
+  })
+  const deleting = pages.includes(pageId) || spaces.includes(spaceId)
+  const settling = useDeferredValue(deleting)
+  return deleting || settling
+}
+
 export function useDeletePage(spaceId: number) {
   const qc = useQueryClient()
   return useMutation({
+    mutationKey: deletePageMutationKey,
     mutationFn: (pageId: number) => wikiApi.deletePage(pageId).then((r) => r.data),
     onSuccess: (_, pageId) => {
       // 사이드바에서 다른 노트를 지운 경우처럼 보는 화면이 없는 노트의 캐시는 버린다.
@@ -299,6 +322,7 @@ export function useRenameSpace() {
 export function useDeleteSpace({ onDeleted }: { onDeleted?: (spaceId: number) => void } = {}) {
   const qc = useQueryClient()
   return useMutation({
+    mutationKey: deleteSpaceMutationKey,
     mutationFn: wikiApi.deleteSpace,
     onSuccess: (_, spaceId) => {
       onDeleted?.(spaceId)
