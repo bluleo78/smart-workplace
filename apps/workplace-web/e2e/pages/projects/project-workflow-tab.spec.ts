@@ -1360,6 +1360,26 @@ test('workflowGraph_closeOverview_returnsFocusToOpener', { tag: '@input' }, asyn
   await expect(page.locator('body')).not.toBeFocused()
 })
 
+// WP-3672 — 마지막 노드를 키보드로 지우면 되돌아갈 노드가 없어 초점이 body 로 떨어졌다. 메뉴·서랍(좁은 폭은 아래 시트)이 닫히며 하는
+// 자체 초점 처리까지 겹치는 자리라 실제 브라우저로 넓은·좁은 폭을 함께 본다.
+for (const width of [1280, 700]) {
+  test(`workflowGraph_deleteLastNode_focusesAddNodeButton (${width})`, { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    await mockWorkflow(page, 'name: 작업 정리\nnodes:\n  done:\n    type: end')
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/projects/WP/workflow')
+    const node = page.locator('.react-flow__node[data-id="done"]')
+    await node.press('Enter')
+    await page.getByRole('button', { name: '노드 메뉴' }).press('Enter')
+    await page.getByRole('menuitem', { name: '노드 삭제' }).press('Enter')
+    await expect(page.locator('.react-flow__node')).toHaveCount(0)
+    const addNode = page.getByRole('button', { name: '+ 노드' })
+    await expect(addNode).toBeFocused()
+    // 초점이 남아 있어 그대로 Enter 로 새 노드를 더할 수 있다
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('menuitem', { name: '종료' })).toBeVisible()
+  })
+}
+
 /** 게시본이 있고 초안 원문 = 게시본 원문이라 변경 0 이 되도록 응답을 덧씌운다(나중에 등록한 라우트가 우선). */
 async function mockUnchangedPublished(page: Page, yaml: string, name = '작업 정리') {
   await mockWorkflow(page, yaml)
