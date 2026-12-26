@@ -4,7 +4,7 @@
 // e2e/pages/chat/{chat-dm,messaging-compose-selfdm,messaging-phase-c}.spec.ts 에서 옮겼다. DM 스레드(인박스 → DM 화면, 채널 주소 → DM 화면)는 WP-1083.
 // 그 spec 들에는 받는 사람 입력의 포커스·키보드 탐색(@input), 에디터에 글자를 쳐서 보내는 흐름(@input·@flow), 헤더 정렬·잘림(@layout)이 남는다.
 // 채팅 라우트만 renderScreen 으로 띄운다(testkit-b5).
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, test } from 'vitest'
 
@@ -394,6 +394,68 @@ describe('새 메시지 — 받는 사람', () => {
     expect(remove).toBeEnabled()
     await view.user.click(remove)
     expect(screen.queryByTestId('recipient-chip-2')).not.toBeInTheDocument()
+  })
+
+  /** 후보가 둘인 새 메시지 화면 — 잘못 추가될 사람(캐럴)이 있어야 결함이 드러난다(WP-3709). */
+  function openTwoCandidates(urls: URL[] = []) {
+    const people = [
+      { userId: 2, name: '밥', username: 'bob', kind: 'HUMAN' as const },
+      { userId: 3, name: '캐럴', username: 'carol', kind: 'HUMAN' as const },
+    ]
+    return renderChat('/chat/new', { auth, handlers: [membersHandler(people, urls)] })
+  }
+
+  /** 지금 칩으로 올라간 받는 사람들. */
+  const recipientChips = () => within(screen.getByTestId('new-message-recipients')).queryAllByTestId(/^recipient-chip-/)
+
+  // WP-3709: 단추의 Enter 는 cmdk(강조 후보 선택)가 아니라 그 단추의 것이다.
+  test('칩의 제거 단추에서 Enter 를 누르면 그 칩만 빠진다 (WP-3709)', async () => {
+    const view = openTwoCandidates()
+    const input = await screen.findByTestId('new-message-recipient-input')
+    await view.user.click(input)
+    await view.user.click(await screen.findByTestId('member-search-row-2'))
+    expect(await screen.findByTestId('member-search-row-3')).toBeInTheDocument()
+    await view.user.tab({ shift: true })
+    expect(screen.getByRole('button', { name: '밥 제거' })).toHaveFocus()
+    await view.user.keyboard('{Enter}')
+    expect(recipientChips()).toHaveLength(0)
+    expect(input).toHaveFocus()
+  })
+
+  test('필터 단추에서 Enter 를 누르면 필터가 바뀌고 사람이 추가되지 않는다 (WP-3709)', async () => {
+    const urls: URL[] = []
+    const view = openTwoCandidates(urls)
+    await view.user.click(await screen.findByTestId('new-message-recipient-input'))
+    await view.user.click(await screen.findByTestId('member-search-row-2'))
+    expect(await screen.findByTestId('member-search-row-3')).toBeInTheDocument()
+    const agent = screen.getByTestId('member-search-filter-AGENT')
+    act(() => agent.focus())
+    await view.user.keyboard('{Enter}')
+    expect(agent).toHaveAttribute('aria-pressed', 'true')
+    expect(recipientChips()).toHaveLength(1)
+    await waitFor(() => expect(urls.at(-1)?.searchParams.get('kind')).toBe('AGENT'))
+    expect(screen.getByTestId('recipient-suggestions')).toBeInTheDocument()
+    // Space 는 전처럼 단추를 누른다.
+    const human = screen.getByTestId('member-search-filter-HUMAN')
+    act(() => human.focus())
+    await view.user.keyboard(' ')
+    expect(human).toHaveAttribute('aria-pressed', 'true')
+    expect(recipientChips()).toHaveLength(1)
+  })
+
+  // 칩 제거 단추에서 누르고 있던 Enter 는 초점이 입력칸으로 옮겨온 뒤 반복 입력으로 이어진다.
+  test('입력칸에서 Enter 를 누른 채 있어도 한 사람만 추가된다 (WP-3709)', async () => {
+    const view = openTwoCandidates()
+    const input = await screen.findByTestId('new-message-recipient-input')
+    await view.user.click(input)
+    expect(await screen.findByTestId('member-search-row-3')).toBeInTheDocument()
+    await view.user.keyboard('{Enter}')
+    expect(recipientChips()).toHaveLength(1)
+    expect(await screen.findByTestId('member-search-row-3')).toBeInTheDocument()
+    fireEvent.keyDown(input, { key: 'Enter', repeat: true })
+    expect(recipientChips()).toHaveLength(1)
+    await view.user.keyboard('{Enter}')
+    expect(recipientChips()).toHaveLength(2)
   })
 
   // 본인 포함 8명 상한 — 7명을 고르면 후보 자리에 안내가 뜨고 더 추가되지 않는다. 입력은 살아 있어 Backspace 로 지우면 다시 고른다(#883).
