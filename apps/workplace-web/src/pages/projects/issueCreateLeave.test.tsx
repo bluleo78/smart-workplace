@@ -39,6 +39,18 @@ const handlers = () => [
   ...emptySearchHandlers(),
 ]
 
+/** 프로젝트를 고르는 창 — 고를 수 있는 프로젝트가 둘(AP·WP)이다. */
+const twoProjectHandlers = () => [
+  http.get(`${API}/projects`, () =>
+    HttpResponse.json({
+      content: [createProject({ id: 2, key: 'AP', name: '알파 프로젝트' }), createProject({ key: KEY, name: '원래 프로젝트' })],
+      page: 0, size: 100, totalElements: 2, totalPages: 1,
+    }),
+  ),
+  ...createDialogHandlers('AP'),
+  ...handlers(),
+]
+
 /** 프로젝트 화면처럼 라우트 안에 사는 만들기 창 — 다른 화면으로 가면 창째 사라진다. */
 function Host() {
   const [open, setOpen] = useState(true)
@@ -242,6 +254,40 @@ describe('늦게 온 만들기 응답', () => {
     await waitFor(() => expect(createDialog()).not.toBeInTheDocument())
     expect(posts).toEqual(['적던 제목', '다음 이슈'])
   })
+
+  it('만드는 동안은 프로젝트를 바꿀 수 없고, 실패하면 다시 고를 수 있다', async () => {
+    const { promise, release } = gate()
+    const posts: string[] = []
+    const { user } = renderScreen(<IssueCreateDialog projectKey={KEY} selectProject open onOpenChange={() => {}} />, {
+      path: HERE,
+      handlers: [
+        http.post(`${API}/projects/:key/issues`, async ({ params }) => {
+          posts.push(String(params.key))
+          await promise
+          return HttpResponse.json({ status: 500, message: '잠시 뒤 다시 시도해 주세요' }, { status: 500 })
+        }),
+        ...twoProjectHandlers(),
+      ],
+    })
+    await fillIssueDraft()
+    const project = screen.getByTestId('create-project-select')
+    expect(project).not.toHaveAttribute('aria-disabled', 'true')
+
+    await user.click(screen.getByRole('button', { name: '생성' }))
+    await waitFor(() => expect(posts).toEqual([KEY]))
+    expect(project).toHaveAttribute('aria-disabled', 'true')
+    // 눌러도 목록이 열리지 않아 다른 프로젝트를 고를 수 없다.
+    await user.click(project)
+    expect(screen.queryByRole('option')).not.toBeInTheDocument()
+    // 이미지 때문에 잠긴 것이 아니므로 그 안내는 보이지 않는다.
+    expect(screen.queryByTestId('create-project-locked')).not.toBeInTheDocument()
+
+    release()
+    await waitFor(() => expect(project).not.toHaveAttribute('aria-disabled', 'true'))
+    await user.click(project)
+    expect(await screen.findByRole('option', { name: '알파 프로젝트' })).toBeInTheDocument()
+    expect(titleInput()).toHaveValue('적던 제목')
+  })
 })
 
 /** 프로젝트 탭 틀처럼 일부 화면(TAB) 사이에서만 남는 만들기 창 — 틀은 어느 주소에서든 그려 둔다. */
@@ -406,16 +452,7 @@ describe('앱 전역에서 연 새 이슈 창', () => {
       </GlobalPersonCardAssignHost>,
       {
         path: HERE,
-        handlers: [
-          http.get(`${API}/projects`, () =>
-            HttpResponse.json({
-              content: [createProject({ id: 2, key: 'AP', name: '알파 프로젝트' }), createProject({ key: KEY, name: '원래 프로젝트' })],
-              page: 0, size: 100, totalElements: 2, totalPages: 1,
-            }),
-          ),
-          ...createDialogHandlers('AP'),
-          ...handlers(),
-        ],
+        handlers: twoProjectHandlers(),
       },
     )
     await user.click(screen.getByRole('button', { name: '일 맡기기' }))

@@ -65,6 +65,9 @@ const issueCreateResolver: Resolver<CreateIssueFormData> = async (values, contex
   return { values: {}, errors };
 };
 
+/** 프로젝트 고르기 칸을 잠근 까닭 — 본문에 이슈 이미지가 있거나 올리는 중(WP-1768) · 만드는 중(WP-3640) · 잠그지 않음. */
+export type ProjectLock = 'image' | 'creating' | null;
+
 // 이슈 생성 폼 로직 — 데스크톱 다이얼로그와 모바일 시트가 공유한다(WP-196). 렌더링은 각 컴포넌트 몫.
 export function useIssueCreateForm({
   projectKey, open, onOpenChange, initialTypeId, initialStatusId, initialAgentId, contentKey,
@@ -461,7 +464,7 @@ export function useIssueCreateForm({
     if (!open) return;
     const { title, body } = form.getValues();
     reset({ priority: 'MID', title, body });
-    // 업로드 상태는 거두지 않는다 — 올리는 중이면 프로젝트 칸이 잠겨(projectLocked) 여기 올 때는 늘 false 다.
+    // 업로드 상태는 거두지 않는다 — 올리는 중이면 프로젝트 칸이 잠겨(projectLock) 여기 올 때는 늘 false 다.
     setClassifyReason(null);
     setEpic(null);
     setComponentIds([]);
@@ -511,7 +514,9 @@ export function useIssueCreateForm({
   // 지금 프로젝트의 이미지를 넣었거나 올리는 중이면 프로젝트를 바꾸지 못하게 해 이미지가 조용히 사라지지 않게 한다.
   // 다른 프로젝트 이미지(다른 이슈 본문에서 붙여넣은 주소 등)는 어차피 이 이슈에 이어지지 않으므로 잠그지 않는다.
   const hasOwnImage = useMemo(() => bodyHasProjectImage(bodyValue ?? '', projectKey), [bodyValue, projectKey]);
-  const projectLocked = uploading || hasOwnImage;
+  // 만드는 중에도 잠근다(WP-3640) — 응답 전에 프로젝트를 바꾸면 앞 프로젝트에 이미 만들어지는 이슈가 창에 그대로 남아, 새 프로젝트에 한 번 더 만들게 된다.
+  // 이미지 잠금이 겹치면 「이미지」가 앞선다 — 안내 문구가 만드는 동안 사라졌다 나타나지 않게.
+  const projectLock: ProjectLock = uploading || hasOwnImage ? 'image' : submitting ? 'creating' : null;
   useUnsavedChangesWarning(open && hasContent);
 
   // 제목이 비거나 공백만 남으면 AI 제안 이유를 지운다 — 옛 제목 기준 이유가 새 제목 아래 다시 뜨지 않게 한다.
@@ -654,8 +659,8 @@ export function useIssueCreateForm({
     isSubmitting: uploading || submitting,
     isCreating: submitting,
     hasContent, epic, setEpic,
-    // 프로젝트 고르기 칸을 잠글지(WP-1768) — 본문에 이슈 이미지가 있거나 올리는 중.
-    projectLocked,
+    // 프로젝트 고르기 칸을 잠근 까닭(없으면 null).
+    projectLock,
     // 구성요소(WP-933) — 칸 노출 여부·목록(보관 포함)·고른 id.
     showComponents, componentList, componentIds, setComponentIds,
     // 라벨(WP-2311) — 프로젝트 라벨 목록·고른 id·사람이 바꿨는가. setLabelIds 는 사람이 바꿀 때 쓴다(touched 표시).

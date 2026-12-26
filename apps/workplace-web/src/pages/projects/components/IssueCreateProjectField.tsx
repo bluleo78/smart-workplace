@@ -6,28 +6,33 @@ import {
 } from '@/components/overlay/select';
 
 import type { ProjectResponse } from '../../../types/project';
+import type { ProjectLock } from '../hooks/useIssueCreateForm';
 
 /** 「프로젝트」 칸 — 고르면 창이 그 프로젝트로 유형·후보를 다시 받는다(제목·본문은 남는다). */
 export function IssueCreateProjectField({
   projects,
   value,
   onChange,
-  locked,
+  lock,
 }: {
   projects: readonly ProjectResponse[];
   value: string;
   onChange: (key: string) => void;
-  /** 본문에 이미지를 넣었거나 올리는 중 — 이미지는 이 프로젝트 주소로 올라가 다른 프로젝트 이슈에 이어지지 않으므로 바꾸지 못하게 잠그고 이유를 보인다. */
-  locked?: boolean;
+  /**
+   * 잠근 까닭. 이미지(image)는 이 프로젝트 주소로 올라가 다른 프로젝트 이슈에 이어지지 않으므로 이유를 함께 보인다.
+   * 만드는 중(creating)은 「생성 중…」 단추가 까닭을 말하고 곧 풀리므로 문구 없이 잠그기만 한다 — 초점을 잃지 않게 disabled 대신 locked 로.
+   */
+  lock: ProjectLock;
 }) {
+  const imageLocked = lock === 'image';
   return (
     <div className="space-y-2">
       <label className="block text-sm font-medium" htmlFor="issue-create-project">프로젝트</label>
-      <Select value={value} onValueChange={(v) => { if (v) onChange(v); }} disabled={locked}>
+      <Select value={value} onValueChange={(v) => { if (v) onChange(v); }} disabled={imageLocked} locked={lock === 'creating'}>
         <SelectTrigger
           id="issue-create-project"
           aria-label="프로젝트"
-          aria-describedby={locked ? 'issue-create-project-locked' : undefined}
+          aria-describedby={imageLocked ? 'issue-create-project-locked' : undefined}
           className="w-full"
           data-testid="create-project-select"
         >
@@ -39,7 +44,7 @@ export function IssueCreateProjectField({
           ))}
         </SelectContent>
       </Select>
-      {locked && (
+      {imageLocked && (
         <p id="issue-create-project-locked" className="text-xs text-muted-foreground" data-testid="create-project-locked">
           이미지를 넣은 뒤에는 프로젝트를 바꿀 수 없습니다
         </p>
