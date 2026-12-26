@@ -24,13 +24,7 @@ import { cn } from '@/lib/utils'
 import type { WikiStarredItem } from '@/types/wiki'
 
 import { wikiPathLine } from './wikiPathLine'
-
-/**
- * 표 열 — 제목(남는 폭) · 공간 · 즐겨찾기한 때 · 별 · ⋯. 좁은 폭(sm 미만)은 제목 칸과 별·⋯ 만 두고
- * 공간·즐겨찾기한 때는 제목 칸 안 줄로 접어 가로로 넘치지 않게 한다(「최근」과 같은 규칙).
- */
-const ROW_GRID =
-  'grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-6 gap-y-2 sm:grid-cols-[minmax(0,1fr)_9rem_12rem_2rem_2rem] sm:gap-3'
+import { WIKI_NARROW_ONLY, WIKI_ROW_GRID, WIKI_WIDE_CELL, WIKI_WIDE_HEADER } from './wikiRowGrid'
 
 /** 아직 받은 줄이 없을 때의 목록 — 매 렌더 같은 배열이라 memo 가 깨지지 않는다. */
 const NO_ITEMS: WikiStarredItem[] = []
@@ -75,9 +69,9 @@ export function WikiStarredView() {
     )
   } else {
     body = (
-      <div role="table" aria-label="즐겨찾기" data-testid="wiki-starred-list">
-        {/* 머리 줄 — 넓은 폭에서만(좁은 폭은 제목 칸 안 줄로 접는다). */}
-        <div role="row" className={cn(ROW_GRID, 'hidden border-b py-2 text-xs text-muted-foreground sm:grid', pageGutterClass)}>
+      <div role="table" aria-label="즐겨찾기" data-testid="wiki-starred-list" className="@container">
+        {/* 머리 줄 — 목록이 넓을 때만(좁으면 제목 칸 안 줄로 접는다). */}
+        <div role="row" className={cn(WIKI_ROW_GRID, WIKI_WIDE_HEADER, 'border-b py-2 text-xs text-muted-foreground', pageGutterClass)}>
           <span role="columnheader">제목</span>
           <span role="columnheader">공간</span>
           <span role="columnheader">즐겨찾기한 때</span>
@@ -109,11 +103,11 @@ export function WikiStarredView() {
   )
 }
 
-/** 목록 한 줄 — 제목(아이콘·제목 / 경로) · 공간 · 즐겨찾기한 때 · 별 · ⋯. 좁은 폭은 세 줄(제목 / 경로 / 즐겨찾기한 때). */
+/** 목록 한 줄 — 제목(아이콘·제목 / 경로) · 공간 · 즐겨찾기한 때 · 별 · ⋯. 목록이 좁으면 세 줄(제목 / 경로 / 즐겨찾기한 때). */
 function StarredRow({ item, now }: { item: WikiStarredItem; now: Date }) {
   const when = formatRelativeTime(item.starredAt, now)
   const title = item.title || '제목 없음'
-  // 경로 줄 — 좁은 폭은 「공간 › 상위」, 넓은 폭은 상위만(공간은 오른쪽 「공간」 칸이 보여 준다, WP-2699).
+  // 경로 줄 — 목록이 좁으면 「공간 › 상위」, 넓으면 상위만(공간은 오른쪽 「공간」 칸이 보여 준다, WP-2699).
   const { prefix, rest } = wikiPathLine(item)
   // ⋯ 메뉴 — 새 탭에서 열기(앱 안 경로) · 링크 복사(서버가 준 절대 주소 그대로). 「최근」과 같다.
   const actions: MobileSheetAction[] = [
@@ -134,7 +128,7 @@ function StarredRow({ item, now }: { item: WikiStarredItem; now: Date }) {
     <div
       role="row"
       data-testid={`wiki-starred-row-${item.pageId}`}
-      className={cn(ROW_GRID, 'border-b py-2 text-sm hover:bg-accent/40', pageGutterClass)}
+      className={cn(WIKI_ROW_GRID, 'border-b py-2 text-sm hover:bg-accent/40', pageGutterClass)}
     >
       <div role="cell" className="flex min-w-0 items-center gap-3">
         <FileText aria-hidden className="h-5 w-5 shrink-0 text-muted-foreground" />
@@ -142,23 +136,24 @@ function StarredRow({ item, now }: { item: WikiStarredItem; now: Date }) {
           <Link
             to={wikiSpacePagePath(item.spaceId, item.pageId)}
             className="block max-w-full truncate font-medium hover:underline"
+            title={title}
           >
             {title}
           </Link>
-          <p data-testid={`wiki-starred-path-${item.pageId}`} className={cn('truncate text-xs text-muted-foreground', !rest && 'sm:hidden')}>
-            <span className="sm:hidden">{prefix}</span>
+          <p data-testid={`wiki-starred-path-${item.pageId}`} title={prefix + rest} className={cn('truncate text-xs text-muted-foreground', !rest && WIKI_NARROW_ONLY)}>
+            <span className={WIKI_NARROW_ONLY}>{prefix}</span>
             {rest}
           </p>
-          {/* 좁은 폭 — 즐겨찾기한 때 칸이 없으니 셋째 줄로 접어 둔다. */}
-          <p className="truncate text-xs text-muted-foreground sm:hidden" data-testid={`wiki-starred-when-mobile-${item.pageId}`}>
+          {/* 좁은 목록 — 즐겨찾기한 때 칸이 없으니 셋째 줄로 접어 둔다. */}
+          <p className={cn('truncate text-xs text-muted-foreground', WIKI_NARROW_ONLY)} data-testid={`wiki-starred-when-mobile-${item.pageId}`} title={when}>
             {when}
           </p>
         </div>
       </div>
-      <span role="cell" className="hidden min-w-0 truncate text-muted-foreground sm:block">
+      <span role="cell" title={item.spaceName} className={cn(WIKI_WIDE_CELL, 'min-w-0 truncate text-muted-foreground')}>
         {item.spaceName}
       </span>
-      <span role="cell" data-testid={`wiki-starred-when-${item.pageId}`} className="hidden min-w-0 truncate text-muted-foreground sm:block">
+      <span role="cell" data-testid={`wiki-starred-when-${item.pageId}`} className={cn(WIKI_WIDE_CELL, 'min-w-0 truncate text-muted-foreground')}>
         {when}
       </span>
       <div role="cell" className="flex justify-end">

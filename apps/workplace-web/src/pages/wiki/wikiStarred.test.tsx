@@ -132,15 +132,40 @@ describe('노트 즐겨찾기 화면', () => {
     const path2 = screen.getByTestId('wiki-starred-path-2')
     expect(path1).toHaveTextContent('제품팀 › 회의록')
     expect(path2).toHaveTextContent('제품팀')
-    // WP-2699: 넓은 폭 경로 줄 — 공간 구간은 span.sm:hidden 에 숨고 상위(회의록)가 그 뒤에 형제로 남아
+    // WP-2699: 넓은 폭 경로 줄 — 공간 구간은 span.@min-[44rem]:hidden 에 숨고 상위(회의록)가 그 뒤에 형제로 남아
     // 오른쪽 「공간」 칸과 겹치지 않는다. 조상 없는 행(2)은 줄 자체가 넓은 폭에서 감춰진다.
-    expect(path1).not.toHaveClass('sm:hidden')
+    expect(path1).not.toHaveClass('@min-[44rem]:hidden')
     const spaceSpan = path1.firstElementChild
-    expect(spaceSpan).toHaveClass('sm:hidden')
+    expect(spaceSpan).toHaveClass('@min-[44rem]:hidden')
     expect(spaceSpan).toHaveTextContent('제품팀')
     expect(spaceSpan?.nextSibling?.textContent).toBe('회의록')
-    expect(path2).toHaveClass('sm:hidden')
+    expect(path2).toHaveClass('@min-[44rem]:hidden')
     expect(within(rows[0]).getByRole('link', { name: '노트2' })).toHaveAttribute('href', '/wiki/spaces/3/pages/2')
+  })
+
+  test('목록 폭 기준으로 접는다 (WP-3654)', async () => {
+    // 옆 패널(도움말·AI)이 열리면 창은 넓어도 목록이 좁아진다 — 창 폭(sm:)이 아니라 목록 폭으로 열을 정해야 제목 칸이 남는다.
+    renderScreen(<WikiStarredView />, { path: '/wiki/starred', handlers: [starredHandler([item(1), item(2, { title: '' })]), idsHandler([1, 2])] })
+    const list = await screen.findByTestId('wiki-starred-list')
+    expect(list).toHaveClass('@container')
+    const columns = '@min-[44rem]:grid-cols-[minmax(0,1fr)_9rem_12rem_2rem_2rem]'
+    expect(within(list).getByRole('columnheader', { name: '제목' }).parentElement).toHaveClass(columns)
+    expect(within(list).getByTestId('wiki-starred-row-1')).toHaveClass(columns)
+    expect(list.outerHTML).not.toMatch(/(^|[\s"])sm:/)
+  })
+
+  test('잘린 글은 title 로 읽는다 (WP-3654)', async () => {
+    renderScreen(<WikiStarredView />, { path: '/wiki/starred', handlers: [starredHandler([item(1), item(2, { title: '' })]), idsHandler([1, 2])] })
+    const link = await screen.findByRole('link', { name: '노트1' })
+    expect(link).toHaveAttribute('title', '노트1')
+    // 제목이 빈 페이지는 보이는 글(「제목 없음」)과 title 이 같다.
+    expect(screen.getByRole('link', { name: '제목 없음' })).toHaveAttribute('title', '제목 없음')
+    // 경로 줄은 넓은 폭에서 공간 구간이 숨어도 「공간 › 상위」 전체를 담는다.
+    expect(screen.getByTestId('wiki-starred-path-1')).toHaveAttribute('title', '제품팀 › 회의록')
+    const folded = screen.getByTestId('wiki-starred-when-mobile-1')
+    expect(folded).toHaveAttribute('title', folded.textContent!)
+    // 상위가 없는 행은 넓은 폭에서 경로 줄도 숨으니, 잘린 공간 이름은 공간 칸에서 읽는다.
+    expect(screen.getAllByTitle('제품팀', { exact: true })[0]).toHaveAttribute('role', 'cell')
   })
 
   test('showsEmpty — 「즐겨찾기 없음」과 다음 행동 단추', async () => {
