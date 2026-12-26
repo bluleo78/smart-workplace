@@ -418,13 +418,17 @@ describe('저장 중에 다시 연 같은 일정의 두 번째 저장(WP-3493 �
     await screen.findByTestId('calendar-form-start')
     const before = { start: value('start'), end: value('end') }
     const day = before.start.slice(0, 10)
-    set('end', `${day}T15:00`)
+    // 시작을 고치면 종료가 따라가므로(WP-3688) 시작부터 넣는다.
     set('start', `${day}T14:00`)
+    set('end', `${day}T15:00`)
     await saveAndReopen(user, patch.bodies)
     expect(value('start')).toBe(before.start)
     const halfPast = `${before.start.slice(0, 13)}:30`
-    if (touched) set('start', halfPast)
-    else await typeTitle(user, '제목만 고침')
+    if (touched) {
+      set('start', halfPast)
+      // 따라 옮겨진 종료를 되돌려 시작 한 칸만 손댄 상태를 만든다(WP-3688).
+      set('end', before.end)
+    } else await typeTitle(user, '제목만 고침')
     await patch.release()
     const expected = touched ? { start: halfPast, end: before.end } : { start: `${day}T14:00`, end: `${day}T15:00` }
     await waitFor(() => expect({ start: value('start'), end: value('end') }).toEqual(expected))
@@ -910,8 +914,8 @@ describe('저장 뒤 목록 재조회 전에 다시 연 일정(WP-3511)', () => 
     const { user } = await renderCalendar({ events: STAMPED }, { handlers: server.handlers })
     await openEvent(user, occTestId(OCC_DATES[0]))
     const day = ((await screen.findByTestId('calendar-form-start')) as HTMLInputElement).value.slice(0, 10)
-    fireEvent.change(screen.getByTestId('calendar-form-end'), { target: { value: `${day}T15:00` } })
     fireEvent.change(screen.getByTestId('calendar-form-start'), { target: { value: `${day}T14:00` } })
+    fireEvent.change(screen.getByTestId('calendar-form-end'), { target: { value: `${day}T15:00` } })
     await save(user, 'all')
     await openEvent(user, occTestId(OCC_DATES[1]))
     await typeLocation('3층')

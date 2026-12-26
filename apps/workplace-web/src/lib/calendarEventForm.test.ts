@@ -1,6 +1,6 @@
 // EventDialog 에서 분리한 일정 폼 로직 단위 테스트(WP-412).
 // 이전 E2E(외부 읽기전용·참석자·종일·리마인더·반복 종료일)가 다이얼로그를 띄워 확인하던 판정을 입력→출력으로 고정한다.
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { Attendee } from '../types/calendar'
 import {
@@ -12,10 +12,13 @@ import {
   eventFormSchema,
   type EventFormValues,
   eventShowAsFormValue,
+  isReadableFormValue,
   keepShowAsOnlyIfChanged,
   keepStoredAllDayInstants,
   normalizeAllDayRange,
+  rangeLengthMs,
   restoreTimedRange,
+  shiftByLength,
   shouldShowRsvp,
   toEventRequest,
 } from './calendarEventForm'
@@ -528,5 +531,46 @@ describe('keepShowAsOnlyIfChanged', () => {
   })
   it('바꿨으면 바꾼 값을 싣는다 — busy 로 되돌린 것도 바꾼 것이다', () => {
     expect(keepShowAsOnlyIfChanged({ title: 'a', showAs: 'busy' as const }, 'tentative')).toEqual({ title: 'a', showAs: 'busy' })
+  })
+})
+
+describe('시작을 옮길 때 길이 지키기 (WP-3688)', () => {
+  it('실제 있는 날짜·시각만 읽을 수 있는 값으로 본다', () => {
+    expect(isReadableFormValue('2026-12-28T01:00')).toBe(true)
+    for (const v of ['', '12026-12-28T01:00', '2026-02-30T01:00']) expect(isReadableFormValue(v)).toBe(false)
+  })
+
+  const HOUR = 3_600_000
+
+  it('두 폼 값의 차이를 길이로 센다', () => {
+    expect(rangeLengthMs('2026-12-28T01:00', '2026-12-28T02:00')).toBe(HOUR)
+    expect(rangeLengthMs('2026-06-10T00:00', '2026-06-13T00:00')).toBe(72 * HOUR)
+  })
+
+  it('읽을 수 없는 값이거나 길이가 0 이하면 null', () => {
+    for (const [s, e] of [['', '2026-12-28T02:00'], ['2026-12-28T01:00', ''], ['12026-12-28T01:00', '2026-12-28T02:00'],
+      ['2026-12-28T02:00', '2026-12-28T02:00'], ['2026-12-28T03:00', '2026-12-28T02:00'], ['2026-02-30T01:00', '2026-03-05T02:00']])
+      expect(rangeLengthMs(s, e)).toBeNull()
+  })
+
+  it('시작에 길이를 더한 폼 값을 만든다', () => {
+    expect(shiftByLength('2026-12-22T01:00', HOUR)).toBe('2026-12-22T02:00')
+    expect(shiftByLength('2026-12-31T23:30', HOUR)).toBe('2027-01-01T00:30')
+    expect(shiftByLength('0002-12-22T01:00', HOUR)).toBe('0002-12-22T02:00')
+  })
+
+  it('시작을 못 읽거나 결과 연도가 4자리를 넘으면 null', () => {
+    for (const s of ['', '12026-12-28T01:00', '2026-02-30T01:00', '9999-12-31T23:30']) expect(shiftByLength(s, HOUR)).toBeNull()
+  })
+
+  it('서머타임이 바뀌는 구간에서도 화면 시각의 차이로 센다', () => {
+    vi.stubEnv('TZ', 'America/New_York')
+    try {
+      // 2026-03-08 02:00 은 뉴욕에 없는 시각 — 로컬로 세면 2시간이 된다
+      expect(rangeLengthMs('2026-03-08T01:00', '2026-03-08T04:00')).toBe(3 * HOUR)
+      expect(shiftByLength('2026-03-08T01:00', 3 * HOUR)).toBe('2026-03-08T04:00')
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 })

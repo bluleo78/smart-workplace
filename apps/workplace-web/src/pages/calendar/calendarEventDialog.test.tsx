@@ -1086,6 +1086,22 @@ describe('종일', () => {
     expect(screen.getByTestId('calendar-form-end')).toHaveValue('2026-06-15')
   })
 
+  // WP-3688 — 예전엔 종료가 그대로 남아 1시간 회의가 경고 없이 여러 날 일정으로 저장됐다.
+  test('시작만 앞당겨 저장하면 종료도 같은 길이로 옮겨져 저장된다 (WP-3688)', async () => {
+    const { user, requests } = await renderCalendar({
+      events: [calendarEvent({ id: 1, title: '주간 회의', startsAt: '2026-06-10T01:00:00Z', endsAt: '2026-06-10T02:00:00Z' })],
+    })
+    await user.click((await screen.findAllByTestId('calendar-event-1'))[0])
+    await screen.findByTestId('calendar-form-start')
+    setValue('calendar-form-start', '2026-06-04T10:00')
+    expect(screen.getByTestId('calendar-form-end')).toHaveValue('2026-06-04T11:00')
+    await user.click(screen.getByTestId('calendar-form-submit'))
+    await waitFor(() => expect(requests.patches).toHaveLength(1))
+    const body = requests.patches[0].body as { startsAt: string; endsAt: string }
+    expect(new Date(body.startsAt).toISOString()).toBe('2026-06-04T01:00:00.000Z')
+    expect(new Date(body.endsAt).toISOString()).toBe('2026-06-04T02:00:00.000Z')
+  })
+
   // WP-711 — 종일을 켰다 끄면 체크 전 시각으로 돌아오고 그 시각으로 저장된다(예전엔 00:00~익일 00:00 시간 일정이 됐다).
   test('종일을 켰다 끄면 원래 시각으로 돌아오고 그 시각으로 저장된다 (WP-711)', async () => {
     const { user, requests } = await renderCalendar({ events: [calendarEvent({ id: 1, title: '주간 회의' })] })
