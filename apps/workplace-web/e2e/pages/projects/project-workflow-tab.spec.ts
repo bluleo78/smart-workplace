@@ -2425,12 +2425,21 @@ test('workflowTab_headerRow_pickerPlusTabsShareBoxShape', { tag: '@layout' }, as
   expect(narrowPicker.x + narrowPicker.width).toBeLessThanOrEqual(narrowPlus.x)
 })
 
+/**
+ * 서랍을 연 뒤 800ms 의 드러내기 마감(lateReveal)을 시계로 넘긴다(WP-3703) — 마감 안의 크기 변화는 원래도 고른 노드를 드러내 버그가 가려진다.
+ * 화면을 열기 전에 page.clock.install() 을 해 둬야 한다. 시계는 그 뒤에도 실제 시간대로 흘러 시야 이동(d3 전환)은 멈추지 않는다.
+ */
+async function passLateReveal(page: Page) {
+  await page.clock.fastForward(1000)
+}
+
 // WP-3147 — 노드 서랍(aside)이 열린 채 창 폭이 줄어도 고른 노드는 캔버스 안에 있다(서랍 폭만큼 줄어든 캔버스에 시야를 다시 맞춘다).
 // 목 그래프가 넓으면 80% 하한 때문에 다 들어오지 않을 수 있어 단언은 고른 노드에만 한다.
 test('workflowGraph_drawerOpen_narrowWindow_keepsSelectedNodeInCanvas', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   const wide = 'name: 작업 정리\nnodes:\n  first:\n    type: agent_task\n    outcomes:\n      ok: { to: second }\n  second:\n    type: agent_task\n    outcomes:\n      ok: { to: third }\n  third:\n    type: agent_task\n    outcomes:\n      ok: { to: last }\n  last:\n    type: agent_task\nlayout:\n  first: { x: 0, y: 0 }\n  second: { x: 300, y: 0 }\n  third: { x: 600, y: 0 }\n  last: { x: 900, y: 0 }'
   await mockWorkflow(page, wide)
   await page.setViewportSize({ width: 1440, height: 900 })
+  await page.clock.install()
   await page.goto('/projects/WP/workflow')
   const canvas = page.getByTestId('workflow-graph-canvas')
   const last = page.locator('.react-flow__node[data-id="last"]')
@@ -2438,10 +2447,7 @@ test('workflowGraph_drawerOpen_narrowWindow_keepsSelectedNodeInCanvas', { tag: '
   await last.click({ position: { x: 8, y: 8 } })
   const panel = page.getByRole('complementary', { name: '노드 설정' })
   await expect(panel).toBeVisible()
-  // 서랍을 연 직후 800ms 의 기존 드러내기 마감(lateReveal)이 지나기를 기다린다 — 마감 안의 크기 변화는 원래도 고른 노드를 드러내 버그가 가려진다.
-  // 앱 내부 타이머 경과를 조건으로 알 방법이 없어(page.clock 은 d3 전환을 멈춘다) 고정 대기를 둔다.
-  // eslint-disable-next-line playwright/no-wait-for-timeout -- 앱 내부 800ms 마감이 지나기를 기다리는 부재 확인용 대기라 조건으로 바꿀 수 없다
-  await page.waitForTimeout(1000)
+  await passLateReveal(page)
 
   await page.setViewportSize({ width: 1280, height: 900 })
   await expect.poll(async () => {
@@ -2563,14 +2569,14 @@ test('workflowGraph_narrowEditor_dockedSheet_shortWindow_keepsNodeAboveSheet', {
   const chain = 'name: 작업 정리\nnodes:\n  first:\n    type: agent_task\n    outcomes:\n      ok: { to: second }\n  second:\n    type: agent_task\n    outcomes:\n      ok: { to: third }\n  third:\n    type: agent_task\n    outcomes:\n      ok: { to: done }\n  done:\n    type: end\nlayout:\n  first: { x: 0, y: 0 }\n  second: { x: 0, y: 150 }\n  third: { x: 0, y: 300 }\n  done: { x: 0, y: 450 }'
   await mockWorkflow(page, chain)
   await page.setViewportSize({ width: 1440, height: 1200 })
+  await page.clock.install()
   await page.goto('/projects/WP/workflow')
   // 종료 노드 서랍은 이름만 있어 시트가 낮다 — 시트 위에 노드가 다 들어갈 띠가 남는다
   const done = page.locator('.react-flow__node[data-id="done"]')
   await done.click({ position: { x: 8, y: 8 } })
   const drawer = page.getByRole('complementary', { name: '노드 설정' })
   await expect(drawer).toBeVisible()
-  // eslint-disable-next-line playwright/no-wait-for-timeout -- 앱 내부 800ms 드러내기 마감(lateReveal)이 지나기를 기다리는 대기라 조건으로 바꿀 수 없다
-  await page.waitForTimeout(1000)
+  await passLateReveal(page)
 
   await page.setViewportSize({ width: 1024, height: 650 })
   const row = page.getByTestId('workflow-graph-canvas').locator('..')
@@ -2582,18 +2588,27 @@ test('workflowGraph_narrowEditor_dockedSheet_shortWindow_keepsNodeAboveSheet', {
 test('workflowGraph_narrowEditor_dockedSheet_keepsNodeAboveSheet', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
   await mockWorkflow(page, VERTICAL_CHAIN)
   await page.setViewportSize({ width: 1440, height: 1200 })
+  await page.clock.install()
   await page.goto('/projects/WP/workflow')
   const last = page.locator('.react-flow__node[data-id="last"]')
   const second = page.locator('.react-flow__node[data-id="second"]')
   await last.click({ position: { x: 8, y: 8 } })
   const drawer = page.getByRole('complementary', { name: '노드 설정' })
   await expect(drawer).toBeVisible()
-  // 서랍을 연 직후 800ms 의 드러내기 마감(lateReveal) 안에서는 크기 변화가 원래도 노드를 드러낸다 — 지난 뒤를 본다.
-  // eslint-disable-next-line playwright/no-wait-for-timeout -- 앱 내부 800ms 마감이 지나기를 기다리는 대기라 조건으로 바꿀 수 없다
-  await page.waitForTimeout(1000)
+  await passLateReveal(page)
 
+  // 시트가 덮는 아래쪽 도구(배율·「맞춤」)와 범례는 옆 서랍일 때 있고, 바닥 시트가 떠 있는 동안에는 없다 — Tab 초점이 가려진 단추로 가지 않는다
+  const fit = page.getByRole('button', { name: '맞춤', exact: true })
+  const legend = page.getByTestId('workflow-graph-legend-toggle').or(page.getByTestId('workflow-graph-legend')).filter({ visible: true })
+  await expect(fit).toBeVisible()
+  await expect(legend).toHaveCount(1)
+  await fit.focus()
   await page.setViewportSize({ width: 1024, height: 1200 })
   await expectNodeAboveSheet(page, last, drawer)
+  await expect(fit).toHaveCount(0)
+  await expect(legend).toHaveCount(0)
+  // 숨은 단추에 있던 초점은 서랍으로 옮겨진다
+  await expect(drawer).toBeFocused()
 
   // 시트가 뜬 채 다른 노드를 연다 — 띠 밖의 노드라 마우스로는 누를 수 없어 키보드로 고른다
   await second.focus()
@@ -2606,12 +2621,88 @@ test('workflowGraph_narrowEditor_dockedSheet_keepsNodeAboveSheet', { tag: '@layo
   await expect.poll(async () => (await drawer.boundingBox())?.width).toBe(380)
   await expect.poll(() => nodesOutsideCanvas(page)).toEqual([])
   await expect(drawer).toBeVisible()
+  await expect(fit).toBeVisible()
+  await expect(legend).toHaveCount(1)
 
   await page.setViewportSize({ width: 1024, height: 1200 })
   await expectNodeAboveSheet(page, second, drawer)
   await drawer.getByRole('button', { name: '서랍 닫기' }).click()
   await expect(drawer).toBeHidden()
   await expect.poll(() => nodesOutsideCanvas(page)).toEqual([])
+  await expect(fit).toBeVisible()
+  await expect(legend).toHaveCount(1)
+})
+
+// WP-3703 — 바닥 시트가 뜬 뒤 출력 줄을 펼쳐 시트가 높아져도 고른 노드는 시트 위에 남는다. 사용자가 시야를 옮겼으면 그대로 둔다.
+test('workflowGraph_dockedSheet_growsAfterOpen_keepsNodeAboveSheet', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockWorkflow(page, VERTICAL_CHAIN.replace('\nlayout:', '\n    outputs: { prUrl: { type: url, required: true } }\nlayout:'))
+  await page.setViewportSize({ width: 1440, height: 1200 })
+  await page.clock.install()
+  await page.goto('/projects/WP/workflow')
+  const canvas = page.getByTestId('workflow-graph-canvas')
+  const last = page.locator('.react-flow__node[data-id="last"]')
+  await last.click({ position: { x: 8, y: 8 } })
+  const drawer = page.getByRole('complementary', { name: '노드 설정' })
+  const outputRow = drawer.locator('button[aria-expanded]:not([aria-haspopup])')
+  await expect(outputRow).toHaveAttribute('aria-expanded', 'false')
+  await page.setViewportSize({ width: 1024, height: 1200 })
+  await expectNodeAboveSheet(page, last, drawer)
+  await passLateReveal(page)
+  const lowHeight = (await measureBox(drawer)).height
+
+  await outputRow.click()
+  await expect.poll(async () => (await measureBox(drawer)).height).toBeGreaterThan(lowHeight + 30)
+  await expectNodeAboveSheet(page, last, drawer)
+
+  // 시야를 직접 끌어 옮긴 뒤에는 시트가 다시 높아져도 시야를 되돌리지 않는다
+  await outputRow.click()
+  await expect.poll(async () => (await measureBox(drawer)).height).toBe(lowHeight)
+  const c = await measureBox(canvas)
+  const from = { x: c.x + c.width * 0.85, y: c.y + 120 }
+  const viewport = page.locator('.react-flow__viewport')
+  const revealed = await viewport.getAttribute('style')
+  await page.mouse.move(from.x, from.y)
+  await page.mouse.down()
+  await page.mouse.move(from.x, from.y + 60, { steps: 5 })
+  await page.mouse.up()
+  // 끌기가 정말 시야를 옮겼는지 먼저 본다 — 안 옮겼으면 아래 단언이 헛돈다
+  await expect(viewport).not.toHaveAttribute('style', revealed ?? '')
+  const moved = await viewport.getAttribute('style')
+  await outputRow.click()
+  await expect.poll(async () => (await measureBox(drawer)).height).toBeGreaterThan(lowHeight + 30)
+  // 드러내기 이동(250ms)이 걸렸다면 끝났을 만큼 시계를 넘긴다
+  await page.clock.fastForward(500)
+  await expect(viewport).toHaveAttribute('style', moved ?? '')
+})
+
+// WP-3703 — 옆 서랍 아래쪽 칸을 쓰던 중 바닥 시트로 바뀌면 그 칸이 시트의 보이는 범위 안으로 스크롤된다
+test('workflowGraph_dockedSheet_keepsFocusedFieldVisible', { tag: '@layout' }, async ({ authenticatedPage: page }) => {
+  await mockWorkflow(page)
+  await page.setViewportSize({ width: 1440, height: 800 })
+  await page.goto('/projects/WP/workflow')
+  await page.locator('.react-flow__node[data-id="review"]').click({ position: { x: 8, y: 8 } })
+  const drawer = page.getByRole('complementary', { name: '노드 설정' })
+  // 「설정」 탭 맨 아래 단추 — 넓을 때는 스크롤 없이 보인다
+  const bottomField = drawer.getByRole('tabpanel').getByRole('button').last()
+  await bottomField.focus()
+  await expect(bottomField).toBeInViewport({ ratio: 1 })
+
+  await page.setViewportSize({ width: 1024, height: 500 })
+  await expectBottomSheet(page, drawer)
+  await expect.poll(() => drawer.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+  await expect(bottomField).toBeFocused()
+  await expect(bottomField).toBeInViewport({ ratio: 1 })
+
+  // 초점을 둔 채 위로 올려 읽는 중 폭만 바뀌면 스크롤을 되돌리지 않는다
+  await drawer.hover()
+  await page.mouse.wheel(0, -2000)
+  await expect.poll(() => drawer.evaluate((el) => el.scrollTop)).toBe(0)
+  const sheet = await measureBox(drawer)
+  // 1060 은 앱 배치와 시트 높이가 1024 와 같은 폭이다(1024 아래로는 앱 사이드바 배치가 바뀌어 높이도 달라진다)
+  await page.setViewportSize({ width: 1060, height: 500 })
+  await expect.poll(async () => (await measureBox(drawer)).width).toBeGreaterThan(sheet.width)
+  expect((await measureBox(drawer)).height).toBe(sheet.height)
+  expect(await drawer.evaluate((el) => el.scrollTop)).toBe(0)
 })
 
 // WP-3703 — AI 옆 패널의 기본 폭은 서랍 폭(380px)과 같아, 패널을 여닫으면 캔버스 크기는 그대로인 채 서랍만 바닥 시트 ↔ 옆 서랍으로 바뀐다.
@@ -2620,6 +2711,7 @@ test('workflowGraph_aiPanelToggle_sameCanvasSize_revealsAndRefits', { tag: '@lay
   await mockWorkflow(page, VERTICAL_CHAIN)
   // 편집기 폭이 768 이상 1000 미만인 창 — 패널 앞뒤로 탭 머리 줄 배치가 같아 캔버스 높이도 그대로다
   await page.setViewportSize({ width: 1150, height: 1200 })
+  await page.clock.install()
   await page.goto('/projects/WP/workflow')
   const canvas = page.getByTestId('workflow-graph-canvas')
   const last = page.locator('.react-flow__node[data-id="last"]')
@@ -2627,8 +2719,7 @@ test('workflowGraph_aiPanelToggle_sameCanvasSize_revealsAndRefits', { tag: '@lay
   const drawer = page.getByRole('complementary', { name: '노드 설정' })
   await expect(drawer).toBeVisible()
   await expect.poll(async () => (await drawer.boundingBox())?.width).toBe(380)
-  // eslint-disable-next-line playwright/no-wait-for-timeout -- 앱 내부 800ms 드러내기 마감(lateReveal)이 지나기를 기다리는 대기라 조건으로 바꿀 수 없다
-  await page.waitForTimeout(1000)
+  await passLateReveal(page)
   const canvasSize = async () => {
     const box = await measureBox(canvas)
     return { width: box.width, height: box.height }
