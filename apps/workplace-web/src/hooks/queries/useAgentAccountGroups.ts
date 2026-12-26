@@ -115,8 +115,9 @@ export function useDeleteAgentAccountGroup() {
   return useMutation({
     mutationFn: (id: number) => deleteAgentAccountGroup(id),
     onSuccess: () => {
-      invalidateBoth(qc);
       toast.success('그룹을 지웠습니다');
+      // 목록을 다시 받을 때까지 끝난 것으로 보지 않는다 — 그동안 남아 있는 머리줄에서 또 지우지 않게(WP-3674).
+      return invalidateAccountsAndGroups(qc);
     },
     onError: (e) => handleApiError(e, '그룹을 지우지 못했습니다'),
   });

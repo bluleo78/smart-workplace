@@ -55,7 +55,8 @@ import type { AgentGroup, AgentResponse } from '../../../types/agent';
 import type { AgentAccountResponse } from '../../../types/agentAccount';
 import { AgentGroupCreateRow, AgentGroupEmptyRow, AgentGroupHeaderRow } from './agent-list/AgentGroupHeaderRow';
 import { AgentGroupMenu } from './agent-list/AgentGroupMenu';
-import { findHeaderOpener } from './agent-list/findHeaderOpener';
+import { findGroupAddOpener } from './agent-list/findGroupAddOpener';
+import { useAgentGroupDelete } from './agent-list/useAgentGroupDelete';
 import { useNewGroupMenuFocus } from './agent-list/useNewGroupMenuFocus';
 import { useNewGroupRow } from './agent-list/useNewGroupRow';
 import { AgentAccountCell, AgentMobileRuntime, AgentRunLocationCell, AgentRunModeCell, AgentRunStateCell, AgentTypeBadge } from './AgentRuntimeCell';
@@ -114,6 +115,8 @@ export function AgentListTab({ createOpen, onCreateOpenChange, includePersonal, 
   const renameGroup = useRenameAgentGroup();
   const reorderGroups = useReorderAgentGroups().mutate;
   const deleteGroup = useDeleteAgentGroup();
+  // 그룹 삭제와 지운 뒤 초점(WP-3674) — 남은 그룹이 없으면 머리 「+ 그룹」.
+  const groupDelete = useAgentGroupDelete(deleteGroup.mutateAsync, 'agent');
   const setGroup = useSetAgentGroup();
   // 끄는 동안만 「그룹 없음」 놓을 자리를 보인다 — 비었어도 끌어 넣을 곳이 있게.
   const [dragging, setDragging] = useState(false);
@@ -302,7 +305,7 @@ export function AgentListTab({ createOpen, onCreateOpenChange, includePersonal, 
       returnFocusTo={
         agentIdOfNewGroup != null
           ? () => document.querySelector<HTMLElement>(`[data-testid="agent-menu-${agentIdOfNewGroup}"]`)
-          : () => findHeaderOpener(['agent-group-add', 'mobile-header-more']) ?? null
+          : () => findGroupAddOpener('agent')
       }
       onSubmit={async (name) => {
         const created = await createGroup.mutateAsync({ name, agentId: newGroup.ownerId });
@@ -416,7 +419,8 @@ export function AgentListTab({ createOpen, onCreateOpenChange, includePersonal, 
                       highlighted={row.groupId != null && row.groupId === highlightId}
                       onMove={onMoveGroup}
                       onRename={(id, name) => renameGroup.mutateAsync({ id, name })}
-                      onDelete={(id) => deleteGroup.mutate(id)}
+                      onDelete={groupDelete.onDelete}
+                      onDeleteCloseAutoFocus={groupDelete.onCloseAutoFocus}
                     />
                   );
                 }

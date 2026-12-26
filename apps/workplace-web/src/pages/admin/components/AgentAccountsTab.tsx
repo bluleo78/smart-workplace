@@ -83,7 +83,8 @@ import type { AgentAccountBoundAgent, AgentAccountGroup, AgentAccountResponse } 
 
 import { AgentGroupCreateRow, AgentGroupEmptyRow, AgentGroupHeaderRow } from './agent-list/AgentGroupHeaderRow';
 import { AgentGroupMenu } from './agent-list/AgentGroupMenu';
-import { findHeaderOpener } from './agent-list/findHeaderOpener';
+import { findGroupAddOpener } from './agent-list/findGroupAddOpener';
+import { useAgentGroupDelete } from './agent-list/useAgentGroupDelete';
 import { useNewGroupMenuFocus } from './agent-list/useNewGroupMenuFocus';
 import { useNewGroupRow } from './agent-list/useNewGroupRow';
 import { AgentAccountDialog } from './AgentAccountDialog';
@@ -158,6 +159,8 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
   const renameGroup = useRenameAgentAccountGroup();
   const reorderGroups = useReorderAgentAccountGroups().mutate;
   const deleteGroup = useDeleteAgentAccountGroup();
+  // 그룹 삭제와 지운 뒤 초점(WP-3674) — 남은 그룹이 없으면 머리 「+ 그룹」.
+  const groupDelete = useAgentGroupDelete(deleteGroup.mutateAsync, TEST_ID_PREFIX);
   const setGroup = useSetAgentAccountGroup().mutate;
   // 끄는 동안만 「그룹 없음」 놓을 자리를 보인다 — 비었어도 끌어 넣을 곳이 있게.
   const [dragging, setDragging] = useState(false);
@@ -338,7 +341,7 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
       returnFocusTo={
         accountIdOfNewGroup != null
           ? () => document.querySelector<HTMLElement>(`[data-testid="agent-account-menu-${accountIdOfNewGroup}"]`)
-          : () => findHeaderOpener(['agent-account-group-add', 'mobile-header-more']) ?? null
+          : () => findGroupAddOpener(TEST_ID_PREFIX)
       }
       onSubmit={async (name) => {
         const created = await createGroup.mutateAsync({ name, accountId: newGroup.ownerId });
@@ -449,7 +452,8 @@ export function AgentAccountsTab({ createOpen, onCreateOpenChange, newGroupReque
                         nameCellClassName={NAME_CELL_CLASS}
                         onMove={onMoveGroup}
                         onRename={(id, name) => renameGroup.mutateAsync({ id, name })}
-                        onDelete={(id) => deleteGroup.mutate(id)}
+                        onDelete={groupDelete.onDelete}
+                        onDeleteCloseAutoFocus={groupDelete.onCloseAutoFocus}
                       />
                     );
                   }

@@ -5,6 +5,7 @@ import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, test } from 'vitest'
 
 import { helpBundleHandlers } from '@/test/kits/help/helpBundleKit'
+import { gate } from '@/test/loadErrorRetry'
 import { shellHandlers } from '@/test/msw/baseHandlers'
 import { server } from '@/test/msw/server'
 import { renderScreen } from '@/test/renderScreen'
@@ -43,11 +44,20 @@ interface Setup {
   groups?: AgentGroup[]
   orderStatus?: number
   createStatus?: number
+  /** 그룹 삭제 응답 상태 — 204 면 다음 목록 조회에서 그 그룹이 빠진다. */
+  deleteStatus?: number
+  /** 그룹 삭제 응답을 붙잡는 약속 — 풀기 전까지 DELETE 가 끝나지 않는다. */
+  deleteHold?: Promise<void>
+  /** 지운 뒤 그룹 목록 재조회를 붙잡는 약속 — 풀기 전까지 지운 머리줄이 남아 있다. */
+  refetchHold?: Promise<void>
 }
 
-function render({ agents, groups = [], orderStatus = 200, createStatus = 201 }: Setup = {}) {
+function render({ agents, groups = [], orderStatus = 200, createStatus = 201, deleteStatus = 204, deleteHold, refetchHold }: Setup = {}) {
   const list = agents ?? [agent(1, '에이전트A', null), agent(2, '에이전트B', null), agent(3, '에이전트C', null)]
   const calls: { method: string; url: string; body: unknown }[] = []
+  // 지운 그룹 — 서버처럼 다음 조회부터 그룹에서 빼고 소속 에이전트는 그룹 없음으로 돌려준다.
+  const deleted = new Set<number>()
+  const current = () => list.map((a) => (a.groupId != null && deleted.has(a.groupId) ? { ...a, groupId: null } : a))
   const rec = async (method: string, request: Request) => {
     const text = await request.clone().text()
     calls.push({ method, url: new URL(request.url).pathname.replace('/api/v1', ''), body: text ? JSON.parse(text) : undefined })
@@ -56,9 +66,12 @@ function render({ agents, groups = [], orderStatus = 200, createStatus = 201 }: 
     path: '/settings/agents',
     handlers: [
       http.get('/api/v1/admin/agents', ({ request }) =>
-        HttpResponse.json(new URL(request.url).searchParams.get('includePersonal') === 'true' ? list : list.filter((a) => a.type !== 'PERSONAL')),
+        HttpResponse.json(new URL(request.url).searchParams.get('includePersonal') === 'true' ? current() : current().filter((a) => a.type !== 'PERSONAL')),
       ),
-      http.get('/api/v1/admin/agent-groups', () => HttpResponse.json(groups)),
+      http.get('/api/v1/admin/agent-groups', async () => {
+        if (deleted.size > 0) await refetchHold
+        return HttpResponse.json(groups.filter((g) => !deleted.has(g.id)))
+      }),
       http.put('/api/v1/admin/agents/order', async ({ request }) => {
         await rec('PUT', request)
         return orderStatus === 200 ? HttpResponse.json(list) : HttpResponse.json({ message: 'x' }, { status: orderStatus })
@@ -81,8 +94,11 @@ function render({ agents, groups = [], orderStatus = 200, createStatus = 201 }: 
         await rec('PUT', request)
         return HttpResponse.json(groups)
       }),
-      http.delete('/api/v1/admin/agent-groups/:id', async ({ request }) => {
+      http.delete('/api/v1/admin/agent-groups/:id', async ({ request, params }) => {
         await rec('DELETE', request)
+        await deleteHold
+        if (deleteStatus !== 204) return HttpResponse.json({ message: '삭제 실패' }, { status: deleteStatus })
+        deleted.add(Number(params.id))
         return new HttpResponse(null, { status: 204 })
       }),
       http.get('/api/v1/admin/workspace-assistant', () =>
@@ -393,6 +409,103 @@ test('headerMenu_delete_confirmsThenDeletes', async () => {
   expect(calls).toEqual([])
   await user.click(within(dialog).getByRole('button', { name: '삭제' }))
   await waitFor(() => expect(calls).toEqual([{ method: 'DELETE', url: '/admin/agent-groups/1', body: undefined }]))
+})
+
+/** 머리줄 ⋯ → 「그룹 삭제…」 → 확인까지 키보드로만 한다. 확인 창이 사라질 때까지 기다린다. */
+async function deleteGroupByKeyboard(user: ReturnType<typeof render>['user'], groupId: number) {
+  const menu = await screen.findByTestId(`agent-group-menu-${groupId}`)
+  menu.focus()
+  await user.keyboard('{Enter}')
+  const item = await screen.findByTestId(`agent-group-delete-${groupId}`)
+  item.focus()
+  await user.keyboard('{Enter}')
+  const dialog = await screen.findByRole('alertdialog')
+  within(dialog).getByRole('button', { name: '삭제' }).focus()
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+}
+
+/** 그룹 머리줄이 사라질 때까지 — 삭제 뒤 목록을 다시 받아 그린 것을 확인한다. */
+const headerGone = (groupId: number) => waitFor(() => expect(screen.queryByTestId(`agent-group-header-${groupId}`)).toBeNull())
+
+// WP-3674: 그룹을 지우면 확인 창을 연 ⋯ 가 머리줄과 함께 사라진다 — 초점이 body 로 빠지지 않아야 한다.
+test('headerMenu_delete_movesFocusToNextGroupMenu', async () => {
+  const { user } = render({ agents: grouped, groups: twoGroups })
+  await deleteGroupByKeyboard(user, 1)
+  await headerGone(1)
+  await waitFor(() => expect(screen.getByTestId('agent-group-menu-2')).toHaveFocus())
+})
+
+test('headerMenu_deleteLastInOrder_movesFocusToPreviousGroupMenu', async () => {
+  const { user } = render({ agents: grouped, groups: twoGroups })
+  await deleteGroupByKeyboard(user, 2)
+  await headerGone(2)
+  await waitFor(() => expect(screen.getByTestId('agent-group-menu-1')).toHaveFocus())
+})
+
+test('headerMenu_deleteOnlyGroup_movesFocusToGroupAdd', async () => {
+  const { user } = render({ agents: grouped, groups: [G(1, '개발')] })
+  await deleteGroupByKeyboard(user, 1)
+  await headerGone(1)
+  await waitFor(() => expect(screen.getByTestId('agent-group-add')).toHaveFocus())
+})
+
+test('headerMenu_delete_failure_keepsFocusOnItsMenu', async () => {
+  const { user } = render({ agents: grouped, groups: twoGroups, deleteStatus: 500 })
+  await deleteGroupByKeyboard(user, 1)
+  expect(await screen.findByText('삭제 실패')).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByTestId('agent-group-menu-1')).toHaveFocus())
+})
+
+test('headerMenu_delete_doesNotStealFocusMovedElsewhere', async () => {
+  const { promise: deleteHold, release } = gate()
+  const { user } = render({ agents: grouped, groups: twoGroups, deleteHold })
+  await deleteGroupByKeyboard(user, 1)
+  await waitFor(() => expect(screen.getByTestId('agent-group-menu-1')).toHaveFocus())
+  const other = screen.getByTestId('new-agent-trigger')
+  other.focus()
+  release()
+  await headerGone(1)
+  expect(other).toHaveFocus()
+})
+
+// 응답 전에 둘을 잇달아 지우면 곧 사라질 그룹이 아니라 남는 그룹으로 간다.
+test('headerMenu_deleteTwoInARow_skipsLeavingGroup', async () => {
+  const { promise: deleteHold, release } = gate()
+  const { user } = render({ agents: grouped, groups: [...twoGroups, G(3, '운영')], deleteHold })
+  await deleteGroupByKeyboard(user, 1)
+  await waitFor(() => expect(screen.getByTestId('agent-group-menu-1')).toHaveFocus())
+  await deleteGroupByKeyboard(user, 2)
+  await waitFor(() => expect(screen.getByTestId('agent-group-menu-2')).toHaveFocus())
+  release()
+  await headerGone(1)
+  await headerGone(2)
+  await waitFor(() => expect(screen.getByTestId('agent-group-menu-3')).toHaveFocus())
+})
+
+// 응답 전에는 머리줄이 남아 있어 또 지울 수 있다 — 요청은 한 번만 보낸다.
+test('headerMenu_deleteSameGroupTwice_sendsOnce', async () => {
+  const { promise: deleteHold, release } = gate()
+  const { user, calls } = render({ agents: grouped, groups: twoGroups, deleteHold })
+  await deleteGroupByKeyboard(user, 1)
+  await deleteGroupByKeyboard(user, 1)
+  release()
+  await headerGone(1)
+  await waitFor(() => expect(screen.getByTestId('agent-group-menu-2')).toHaveFocus())
+  expect(calls).toHaveLength(1)
+})
+
+// 지운 뒤 목록을 다시 받는 동안에도 머리줄이 남아 있다 — 또 확인해도 요청은 한 번이고, 머리줄이 사라지면 초점은 이웃으로 간다.
+test('headerMenu_deleteAgainBeforeRefetch_sendsOnceAndMovesFocus', async () => {
+  const { promise: refetchHold, release } = gate()
+  const { user, calls } = render({ agents: grouped, groups: twoGroups, refetchHold })
+  await deleteGroupByKeyboard(user, 1)
+  expect(await screen.findByText('그룹을 지웠습니다')).toBeInTheDocument()
+  await deleteGroupByKeyboard(user, 1)
+  release()
+  await headerGone(1)
+  await waitFor(() => expect(screen.getByTestId('agent-group-menu-2')).toHaveFocus())
+  expect(calls).toHaveLength(1)
 })
 
 test('ungroupedHeader_hasNoMenu', async () => {

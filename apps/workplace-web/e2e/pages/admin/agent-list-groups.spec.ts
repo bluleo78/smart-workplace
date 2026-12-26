@@ -1,8 +1,11 @@
-// /settings/agents — 에이전트 그룹으로 끌어 옮기기(WP-2916) E2E. 손잡이를 마우스로 끌어 다른 그룹의 「비어 있음」 자리에 놓는 실제 브라우저 입력(@input)만 지킨다.
-// 머리줄·메뉴·그룹 만들기·삭제는 src/pages/admin/agentListGroups.test.tsx 가 지킨다.
+// /settings/agents — 에이전트 그룹으로 끌어 옮기기(WP-2916)와 그룹 삭제 뒤 초점(WP-3674) E2E. 손잡이를 마우스로 끌어 다른 그룹의 「비어 있음」 자리에 놓기,
+// 확인 창이 닫힌 뒤의 초점 이동 — 실제 브라우저 입력(@input)만 지킨다. 머리줄·메뉴·그룹 만들기·삭제는 src/pages/admin/agentListGroups.test.tsx 가 지킨다.
+import type { Page } from '@playwright/test';
+
+import { restoreAnimations } from '../../fixtures/animations';
 import { expect, test } from '../../fixtures/auth.fixture';
 import type { AgentGroup, AgentResponse } from '../../../src/types/agent';
-import { dropDnd, stableBox } from '../../fixtures/wait';
+import { dropDnd, gate, stableBox } from '../../fixtures/wait';
 
 const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
@@ -29,6 +32,12 @@ const GROUPS: AgentGroup[] = [
   { id: 2, name: '보안', sortOrder: 1 },
 ];
 
+/** 공통 비서 없음 — 목록 화면이 늘 부르는 조회. */
+const mockAssistant = (page: Page) =>
+  page.route('**/api/v1/admin/workspace-assistant', (r) =>
+    r.fulfill(json({ agentUserId: null, agentName: null, hasActiveToken: false, model: null, thinkingDepth: null })),
+  );
+
 test.describe('/settings/agents 그룹으로 끌어 옮기기', () => {
   test('개발 그룹의 에이전트를 빈 보안 그룹 자리로 끌면 소속이 보안으로 바뀌어 저장된다', { tag: '@input' }, async ({ adminPage: page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -43,9 +52,7 @@ test.describe('/settings/agents 그룹으로 끌어 옮기기', () => {
       current = body.agentIds.map((id, i) => ({ ...current.find((a) => a.id === id)!, groupId: body.groupIds?.[i] ?? null }));
       return r.fulfill(json(current));
     });
-    await page.route('**/api/v1/admin/workspace-assistant', (r) =>
-      r.fulfill(json({ agentUserId: null, agentName: null, hasActiveToken: false, model: null, thinkingDepth: null })),
-    );
+    await mockAssistant(page);
 
     await page.goto('/settings/agents');
     await expect(page.getByTestId('agent-group-empty-2')).toBeVisible();
@@ -67,5 +74,77 @@ test.describe('/settings/agents 그룹으로 끌어 옮기기', () => {
     await expect(page.getByTestId('agent-group-count-2')).toHaveText('1');
     await expect(page.getByTestId('agent-group-header-1')).toContainText('개발');
     await expect(page.getByTestId('agent-group-count-1')).toHaveText('0');
+  });
+});
+
+/** 그룹 삭제를 모킹한다 — DELETE 가 204 로 답하면 다음 목록에서 그 그룹이 빠진다. hold 를 주면 풀릴 때까지 응답을 붙잡는다. */
+async function mockGroupDelete(page: Page, initial: AgentGroup[], hold?: Promise<void>) {
+  let groups = initial;
+  await page.route(/\/api\/v1\/admin\/agents(\?.*)?$/, (r) => (r.request().method() === 'GET' ? r.fulfill(json([agent(1, null)])) : r.fallback()));
+  await page.route('**/api/v1/admin/agent-groups', (r) => (r.request().method() === 'GET' ? r.fulfill(json(groups)) : r.fallback()));
+  await page.route('**/api/v1/admin/agent-groups/*', async (r) => {
+    if (r.request().method() !== 'DELETE') return r.fallback();
+    await hold;
+    const id = Number(new URL(r.request().url()).pathname.split('/').pop());
+    groups = groups.filter((g) => g.id !== id);
+    return r.fulfill({ status: 204 });
+  });
+  await mockAssistant(page);
+}
+
+/**
+ * 머리줄 ⋯ → 「그룹 삭제…」 → 확인까지 키보드로만 한다. 확인 창을 돌려준다.
+ * slowClose: 확인 창의 퇴장을 1.5초로 늘려 응답과 목록 재조회가 창 닫힘보다 먼저 오게 한다 — 실제 제품처럼 머리줄이 창을 품은 채 사라진다.
+ */
+async function deleteGroupByKeyboard(page: Page, groupId: number, { slowClose = false } = {}) {
+  await page.getByTestId(`agent-group-menu-${groupId}`).press('Enter');
+  await page.getByTestId(`agent-group-delete-${groupId}`).press('Enter');
+  const dialog = page.getByRole('alertdialog');
+  if (slowClose) {
+    await expect(dialog).toBeVisible();
+    await restoreAnimations(page);
+    await page.addStyleTag({ content: '[role="alertdialog"][data-state="closed"] { animation-duration: 1.5s !important; }' });
+  }
+  await dialog.getByRole('button', { name: '삭제' }).press('Enter');
+  return dialog;
+}
+
+test.describe('/settings/agents 그룹 삭제 뒤 초점', { tag: '@input' }, () => {
+  test('응답이 확인 창이 닫히기 전에 오면 다음 그룹의 ⋯ 로 간다', async ({ adminPage: page }) => {
+    await mockGroupDelete(page, GROUPS);
+    await page.goto('/settings/agents');
+    await deleteGroupByKeyboard(page, 1, { slowClose: true });
+    await expect(page.getByTestId('agent-group-header-1')).toHaveCount(0);
+    await expect(page.getByTestId('agent-group-menu-2')).toBeFocused();
+  });
+
+  test('응답이 확인 창이 닫힌 뒤에 와도 다음 그룹의 ⋯ 로 간다', async ({ adminPage: page }) => {
+    const hold = gate();
+    await mockGroupDelete(page, GROUPS, hold.p);
+    await page.goto('/settings/agents');
+    const dialog = await deleteGroupByKeyboard(page, 1);
+    await expect(dialog).toBeHidden();
+    await expect(page.getByTestId('agent-group-menu-1')).toBeFocused();
+    hold.release();
+    await expect(page.getByTestId('agent-group-header-1')).toHaveCount(0);
+    await expect(page.getByTestId('agent-group-menu-2')).toBeFocused();
+  });
+
+  test('하나뿐인 그룹을 지우면 머리 「+ 그룹」으로 간다', async ({ adminPage: page }) => {
+    await mockGroupDelete(page, [GROUPS[0]]);
+    await page.goto('/settings/agents');
+    await deleteGroupByKeyboard(page, 1);
+    await expect(page.getByTestId('agent-group-header-1')).toHaveCount(0);
+    await expect(page.getByTestId('agent-group-add')).toBeFocused();
+  });
+
+  test('모바일에서 하나뿐인 그룹을 지우면 머리에 보이는 「+ 그룹」으로 간다', async ({ adminPage: page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockGroupDelete(page, [GROUPS[0]]);
+    await page.goto('/settings/agents');
+    await deleteGroupByKeyboard(page, 1);
+    await expect(page.getByTestId('agent-group-header-1')).toHaveCount(0);
+    await expect(page.getByTestId('agent-group-add')).toBeInViewport();
+    await expect(page.getByTestId('agent-group-add')).toBeFocused();
   });
 });
