@@ -34,7 +34,7 @@ import { getIssueTypeLabel } from '../../../lib/issueTypeLabels';
 import { selectableCreateProjects } from '../../../lib/projectPermissions';
 import { SUPPORTED_DATE_MAX, SUPPORTED_DATE_MIN } from '../../../lib/supportedDate';
 import type { IssuePriority } from '../../../types/issue';
-import { useIssueCreateForm } from '../hooks/useIssueCreateForm';
+import { type ProjectLock, useIssueCreateForm } from '../hooks/useIssueCreateForm';
 import { CreateAiHandoffSection } from './CreateAiHandoffSection';
 import { CreateLabelsField } from './CreateLabelsField';
 import { CreateTemplateField } from './CreateTemplateField';
@@ -58,9 +58,9 @@ type Props = {
 
 /**
  * 데스크톱·모바일 구현이 받는 것 — renderProjectField 는 프로젝트 고르기 모드일 때 폼 맨 위에 그릴 칸.
- * locked(본문에 이미지가 있거나 올리는 중)는 폼 훅만 알아 칸을 그리는 쪽에 넘겨 받는다.
+ * lock(칸을 잠근 까닭)은 폼 훅만 알아 칸을 그리는 쪽에 넘겨 받는다.
  */
-export type IssueCreateFormProps = Omit<Props, 'selectProject'> & { renderProjectField?: (locked: boolean) => ReactNode };
+export type IssueCreateFormProps = Omit<Props, 'selectProject'> & { renderProjectField?: (lock: ProjectLock) => ReactNode };
 
 // 새 이슈 생성 진입점 — 모바일(<1024px)은 전체 화면 시트(WP-196), 데스크톱은 기존 모달.
 // 훅 순서가 바뀌지 않도록 분기는 이 얇은 래퍼에서만 하고 각 구현이 자기 훅을 쓴다.
@@ -125,8 +125,8 @@ function ProjectPickingIssueCreate({ isMobile, ...props }: Omit<Props, 'selectPr
     );
   }
 
-  const renderProjectField = (locked: boolean) => (
-    <IssueCreateProjectField projects={projects} value={projectKey} onChange={setPicked} locked={locked} />
+  const renderProjectField = (lock: ProjectLock) => (
+    <IssueCreateProjectField projects={projects} value={projectKey} onChange={setPicked} lock={lock} />
   );
   // 고를 수 있는 것은 팀 프로젝트뿐이라 personal 은 기본값(false) 그대로 둔다.
   const formProps = { ...props, projectKey, renderProjectField };
@@ -263,7 +263,7 @@ function DesktopIssueCreateDialog({ projectKey, open, onOpenChange, personal = f
             막아 zod 의 한국어 안내가 그려지지 않는다(WP-900·WP-906). 검증은 zod 스키마 한 곳에서 한다. */}
         <form ref={formRef} noValidate onSubmit={submitWhenReady} className="space-y-4">
           {/* 프로젝트 고르기(WP-1768) — 프로젝트 없이 연 창만. 맨 위에 둔다(유형·담당 AI 후보가 이 값에 따라 바뀐다). */}
-          {renderProjectField?.(f.projectLocked)}
+          {renderProjectField?.(f.projectLock)}
           {/* 보드 컬럼에서 연 경우 그 상태로 만들어진다는 것을 알린다(WP-464). */}
           {f.statusNote && (
             <p className="text-sm text-muted-foreground" data-testid="create-status-note">상태: {f.statusNote}</p>
