@@ -60,9 +60,11 @@ function isUnchangedEmail(value: string, storedEmail: string | null | undefined)
  * 외부 연락처 폼 스키마를 만든다. storedEmail 은 수정 때 이미 저장된 이메일이다(만들기는 생략).
  * 이메일이 저장된 값 그대로면 형식 판정을 건너뛴다(WP-2837 리뷰 후속) — 규칙을 좁히기 전에 저장된 따옴표 로컬 파트(`"a"@x.com`) 같은
  * 값은 새 규칙에 맞지 않아, 전화·메모만 고쳐도 이메일을 바꿔야 저장되던 것을 막는다. 그대로인 이메일은 PATCH 에서도 빠지므로
- * ({@link toUpdateContactBody}) 서버 판정에도 걸리지 않는다. 길이 상한은 저장된 값도 넘지 않으므로 그대로 둔다.
+ * ({@link toUpdateContactBody}) 서버 판정에도 걸리지 않는다. 이메일 길이 상한은 저장된 값도 넘지 않으므로 그대로 둔다.
+ * storedNotes 는 수정 때 이미 저장된 메모다(WP-3660). 상한이 생기기 전에 저장된 2,000자 넘는 메모를 고치지 않았으면 길이를
+ * 보지 않아, 다른 칸만 고쳐도 메모를 줄여야 저장되던 것을 막는다. 그대로인 메모는 PATCH 에서도 빠진다.
  */
-export function buildExternalContactSchema(storedEmail?: string | null) {
+export function buildExternalContactSchema(storedEmail?: string | null, storedNotes?: string | null) {
   return z.object({
     name: z.string().trim().min(1, '이름을 입력하세요').max(120, '120자 이내'),
     email: z
@@ -86,7 +88,16 @@ export function buildExternalContactSchema(storedEmail?: string | null) {
     phone: z.string().trim().max(40, '40자 이내'),
     organization: z.string().trim().max(120, '120자 이내'),
     title: z.string().trim().max(100, '100자 이내'),
-    notes: z.string().trim().max(CONTACT_NOTES_MAX, `메모는 ${CONTACT_NOTES_MAX}자 이하여야 합니다`),
+    // WP-3660: 고쳤는지는 다듬기 전 칸의 값으로 가려야 해서(앞뒤 빈 줄만 지운 것도 고친 것) refine 을 trim 앞에 두고 길이는 다듬어 잰다.
+    notes: z
+      .string()
+      .refine(
+        (value) =>
+          value.trim().length <= CONTACT_NOTES_MAX ||
+          (storedNotes != null && isUnchangedText('notes', value, storedNotes)),
+        `메모는 ${CONTACT_NOTES_MAX}자 이하여야 합니다`,
+      )
+      .trim(),
     visibility: z.enum(['SHARED', 'PERSONAL']),
   })
 }
@@ -115,9 +126,25 @@ function normalizeNewlines(value: string): string {
 }
 
 /**
+ * 글자 칸을 고치지 않았는가 — PATCH 에서 빼기와 메모 길이 판정 건너뛰기가 같은 기준을 쓰게 한 곳에 둔다(WP-3660).
+ * typed 는 다듬기 전 칸의 값이다. 다듬지 않고 가린다 — {@link isSameFieldValue} 처럼 다듬어 견주면 앞뒤 빈 줄만 지운 수정이
+ * 빠지는데도 성공 알림이 뜬다. 다만 다듬은 값이 저장값과 같으면(공백만 덧붙인 칸) 그대로로 본다 — 보내면 옛 값이 나간다.
+ */
+function isUnchangedText(
+  key: 'name' | 'phone' | 'organization' | 'title' | 'notes',
+  typed: string,
+  stored: string,
+): boolean {
+  // 한 줄 칸은 브라우저가 줄바꿈을 지워 돌려주므로 빼고 견준다. 메모만 줄바꿈 표기를 맞춘다.
+  const normalize = key === 'notes' ? normalizeNewlines : removeNewlines
+  const base = normalize(stored)
+  return normalize(typed) === base || normalize(typed.trim()) === base
+}
+
+/**
  * 수정 폼 값을 PATCH 바디로 바꾼다 — base(창에 마지막으로 채운 값)와 다른 칸만 담는다(WP-3637, 서버는 생략한 필드를 현재 값으로 둔다, #839).
  * 손대지 않은 칸을 보내면 그사이 다른 곳에서 고친 값을 옛 값으로 덮는다. data 는 다듬은 제출 값, typed 는 다듬기 전 칸의 값이다.
- * 고쳤는지는 다듬지 않고 가린다 — {@link isSameFieldValue} 처럼 다듬어 견주면 앞뒤 빈 줄만 지운 수정이 빠지는데도 성공 알림이 뜬다.
+ * 글자 칸을 고쳤는지는 {@link isUnchangedText} 가 가린다.
  * 이메일이 그대로면 빠지므로, 옛 규칙으로 저장된 이메일을 서버의 새 형식 규칙(WP-2837)이 400 으로 거절하지도 않는다.
  */
 export function toUpdateContactBody(
@@ -128,11 +155,7 @@ export function toUpdateContactBody(
   const body: UpdateExternalContactRequest = {}
   if (!isUnchangedEmail(data.email, base.email)) body.email = data.email
   for (const key of ['name', 'phone', 'organization', 'title', 'notes'] as const) {
-    // 한 줄 칸은 브라우저가 줄바꿈을 지워 돌려주므로 빼고 견준다. 메모만 줄바꿈 표기를 맞춘다.
-    const normalize = key === 'notes' ? normalizeNewlines : removeNewlines
-    const stored = normalize(base[key])
-    // 칸을 고쳤고 보낼 값(다듬은 값)도 저장값과 달라야 보낸다 — 공백만 덧붙인 칸을 보내면 옛 값이 나간다.
-    if (normalize(typed[key]) !== stored && normalize(data[key]) !== stored) body[key] = data[key]
+    if (!isUnchangedText(key, typed[key], base[key])) body[key] = data[key]
   }
   if (data.visibility !== base.visibility) body.visibility = data.visibility
   return body
