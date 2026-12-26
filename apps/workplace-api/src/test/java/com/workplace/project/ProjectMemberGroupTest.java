@@ -5,6 +5,7 @@ import static com.workplace.jooq.Tables.ISSUE_ASSIGNEE;
 import static com.workplace.jooq.Tables.ISSUE_HISTORY;
 import static com.workplace.jooq.Tables.PROJECT_MEMBER;
 import static com.workplace.jooq.Tables.PROJECT_MEMBER_GROUP;
+import static com.workplace.jooq.Tables.USER;
 import static com.workplace.jooq.Tables.USER_GROUP;
 import static com.workplace.jooq.Tables.USER_GROUP_MEMBER;
 import static com.workplace.support.TestFixtures.uniqueProjectKey;
@@ -286,7 +287,19 @@ class ProjectMemberGroupTest extends IntegrationTestBase {
     var preview =
         memberRepository.findMemberPreviewsByProjects(List.of(team.id()), 3).get(team.id());
     assertThat(preview.count()).isEqualTo(3);
-    assertThat(preview.topNames()).hasSize(3);
+    // WP-3643: 직접 멤버 뒤 부서 멤버 순서의 id 와, 그 id 사용자의 이름이 짝으로 온다.
+    assertThat(preview.top())
+        .extracting(m -> m.id())
+        .containsExactly(ownerId, devMemberId, backendMemberId);
+    assertThat(preview.top())
+        .allSatisfy(
+            m ->
+                assertThat(m.name())
+                    .isEqualTo(
+                        dsl.select(USER.NAME)
+                            .from(USER)
+                            .where(USER.ID.eq(m.id()))
+                            .fetchOne(USER.NAME)));
   }
 
   /** 부서로 들어온 사람도 담당자로 지정할 수 있다(AssigneePolicy 가 실효 멤버로 판정). 부서 밖 사람은 거절. */

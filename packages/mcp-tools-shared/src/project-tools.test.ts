@@ -278,10 +278,10 @@ describe('프로젝트 정리 뷰 (WP-353)', () => {
   // 서버 ProjectResponse 형태 — id·ownerId·memberNames·isDefault:false·description:null 은 LLM 에 쓸모없다.
   const row = {
     id: 5, key: 'WP', name: '워크플레이스', description: null, ownerId: 9, type: 'TEAM', isDefault: false,
-    createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-10-01T00:00:00Z', issueTotal: 10, issueDone: 4, memberCount: 3, memberNames: ['앨리스', '밥', '캐롤'], viewerIsMember: true,
+    createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-10-01T00:00:00Z', issueTotal: 10, issueDone: 4, memberCount: 3, memberNames: ['앨리스', '밥', '캐롤'], memberIds: [9, 10, 11], viewerIsMember: true,
   };
 
-  it('list_projects 는 id·ownerId·memberNames 와 값이 없는/기본값 키를 뺀다', async () => {
+  it('list_projects 는 id·ownerId·memberNames·memberIds 와 값이 없는/기본값 키를 뺀다', async () => {
     const c = mockClient();
     vi.mocked(c.listProjects).mockResolvedValue({ items: [row], total: 1, hasMore: false, page: 0 });
     const out = JSON.parse(resultText(await tool(c, 'list_projects').handler({})));

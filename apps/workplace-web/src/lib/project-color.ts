@@ -2,7 +2,7 @@
 // 같은 key 는 항상 같은 색(hue). 사이드바 프로젝트 항목의 컬러 사각형에 사용.
 import { hslToRgb, relativeLuminance } from './cssColor'
 
-/** 문자열 → 32bit unsigned 해시 — 같은 입력은 항상 같은 출력. 프로젝트·이름 색, 외부 참석자 아바타 색 시드(WP-708)에 쓴다. */
+/** 문자열 → 32bit unsigned 해시 — 같은 입력은 항상 같은 출력. 프로젝트 색, 외부 참석자 아바타 색 시드(WP-708)에 쓴다. */
 export function hashString(text: string): number {
   let h = 0
   for (let i = 0; i < text.length; i++) h = (Math.imul(h, 31) + text.charCodeAt(i)) >>> 0
@@ -66,14 +66,4 @@ export function projectColor(key: string): { bg: string; fg: string } {
 /** key 앞 1–2자 대문자 — 컬러 사각형 안에 표시. */
 export function projectInitial(key: string): string {
   return key.slice(0, 2).toUpperCase()
-}
-
-/** 이름 문자열 → 결정적 HSL 색(멤버 아바타 배경). 흰 글자 대비는 initialColor 가 보장한다(WP-1620). */
-export function nameColor(name: string): { bg: string; fg: string } {
-  return initialColor(hashString(name) % 360)
-}
-
-/** 이름 첫 글자(대문자) — 아바타 안에 표시. */
-export function nameInitial(name: string): string {
-  return (name.trim()[0] ?? '?').toUpperCase()
 }

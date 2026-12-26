@@ -289,10 +289,11 @@ function toCyclesView(cycles: IssueRow['cycles']): { name?: string; status?: str
  * 소유자는 get_project 의 members 에 role: OWNER 로 username·name 과 함께 나오므로(이미 함께 조회하는 값) 정보가 사라지지 않는다.
  * 크기 정리(WP-353): 프로젝트 도구는 모두 projectKey 로 가리키므로 숫자 id 를 빼고(서버 필드 key 는 projectKey 로 이름을 바꾼다), 상위 3명 이름(memberNames — 프론트 아바타용)과
  * 기본 프로젝트가 아닐 때의 isDefault:false, 값이 없는 키(설명 null 등)를 뺀다. 프로젝트마다 반복되는 필드라 목록에서 효과가 크다.
+ * WP-3643: memberIds(memberNames 와 같은 순서 — 화면 아바타용)는 숫자 사용자 id 라 빼야 한다(#833).
  */
 export function toProjectView(project: Record<string, unknown>) {
   // 서버 필드 key 는 출력에서 projectKey 로 부른다 — 이 값을 받는 입력(get_project·list_issues·create_issue 등)과 같은 이름(README 파라미터 명명 규칙 2).
-  const { isDefault, key, ...rest } = omitKeys(project, 'ownerId', 'id', 'memberNames');
+  const { isDefault, key, ...rest } = omitKeys(project, 'ownerId', 'id', 'memberNames', 'memberIds');
   return dropEmpty({ ...(key !== undefined && { projectKey: key }), ...rest, ...(isDefault === true && { isDefault: true }) });
 }
 

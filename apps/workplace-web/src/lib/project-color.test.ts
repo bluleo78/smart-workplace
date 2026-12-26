@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { initialColor, nameColor, projectColor, projectInitial } from './project-color'
+import { initialColor, projectColor, projectInitial } from './project-color'
 import { contrast } from './test/cssContrast'
 
 // ── 테스트 전용 대비 계산(WP-1620) ──
@@ -91,11 +91,9 @@ describe('initialColor — 흰 글자 대비 4.5:1 (WP-1620)', () => {
     expect(initialColor(59.6)).toEqual(initialColor(60))
   })
 
-  it('projectColor·nameColor 실제 출력도 ≥ 4.5', () => {
+  it('projectColor 실제 출력도 ≥ 4.5', () => {
     const keys = ['WP', 'AI', 'OPS', 'DESIGN', 'X']
-    const names = ['Wonjun', 'Woo', 'William', '홍길동', 'Alice', 'Bob']
     for (const k of keys) expect(whiteContrast(projectColor(k).bg), k).toBeGreaterThanOrEqual(4.5)
-    for (const n of names) expect(whiteContrast(nameColor(n).bg), n).toBeGreaterThanOrEqual(4.5)
   })
 })
 

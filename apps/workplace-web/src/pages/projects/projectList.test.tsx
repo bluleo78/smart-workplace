@@ -8,6 +8,8 @@ import { Route, Routes } from 'react-router-dom'
 import { describe, expect, test } from 'vitest'
 
 import { IssueModuleLayout } from '@/components/issue/IssueModuleLayout'
+import { AvatarMapContext } from '@/hooks/avatar-map-context'
+import { presenceStyle } from '@/lib/collab/presence'
 import ProjectListPage from '@/pages/projects/ProjectListPage'
 import { projectFavoriteHandlers } from '@/test/kits/projects/projectFavorites'
 import { renderScreen } from '@/test/renderScreen'
@@ -17,29 +19,35 @@ import { createPageResponse } from '../../../e2e/fixtures/api-mock'
 
 // 프로젝트마다 id 를 다르게 준다 — 목록 행 키가 project.id 라(WP-2881) 같은 기본 id 면 키가 겹쳐 행이 중복으로 그려진다.
 const projects = [
-  createProject({ id: 1, key: 'EX', name: '예제', type: 'TEAM', issueTotal: 18, issueDone: 11, memberCount: 4, memberNames: ['김하나', '이둘', '박셋'] }),
-  createProject({ id: 2, key: 'EMP', name: '빈 프로젝트', type: 'TEAM', issueTotal: 0, issueDone: 0, memberCount: 1, memberNames: ['최멤버'] }),
-  createProject({ id: 3, key: 'DONE1', name: '완료 프로젝트', type: 'TEAM', issueTotal: 12, issueDone: 12, memberCount: 2, memberNames: ['한', '서'] }),
+  createProject({ id: 1, key: 'EX', name: '예제', type: 'TEAM', issueTotal: 18, issueDone: 11, memberCount: 4, memberIds: [1, 2, 3], memberNames: ['김하나', '이둘', '박셋'] }),
+  createProject({ id: 2, key: 'EMP', name: '빈 프로젝트', type: 'TEAM', issueTotal: 0, issueDone: 0, memberCount: 1, memberIds: [4], memberNames: ['최멤버'] }),
+  createProject({ id: 3, key: 'DONE1', name: '완료 프로젝트', type: 'TEAM', issueTotal: 12, issueDone: 12, memberCount: 2, memberIds: [5, 6], memberNames: ['한', '서'] }),
 ]
+
+// 이름이 같은 두 사람과 표시 수(3)를 넘는 멤버가 있는 프로젝트.
+const sameNames = createProject({ id: 4, key: 'SAME', name: '동명이인', type: 'TEAM', memberCount: 5, memberIds: [11, 12, 13], memberNames: ['김하나', '김하나', '박셋'] })
 
 /**
  * /projects 를 작업 모듈 레이아웃(사이드바)과 목록 화면만으로 띄운다 — 즐겨찾기는 사이드바에도 반영되므로 둘 다 둔다.
  * 행을 눌러 가는 상세는 띄우지 않고 주소로 본다. 화면이 부르는 조회는 프로젝트 목록·즐겨찾기(서버, WP-1001)·고정한 뷰(사이드바)다.
  */
-function renderProjects(handlers: RequestHandler[], favorites = projectFavoriteHandlers()) {
+function renderProjects(handlers: RequestHandler[], favorites = projectFavoriteHandlers(), avatars = new Map<number, string>()) {
   return renderScreen(
-    <Routes>
-      <Route element={<IssueModuleLayout />}>
-        <Route path="/projects" element={<ProjectListPage />} />
-      </Route>
-    </Routes>,
+    // 아바타 주소 표(WP-1222) — 앱에서는 셸이 주는 값을 여기서는 테스트가 준다.
+    <AvatarMapContext value={avatars}>
+      <Routes>
+        <Route element={<IssueModuleLayout />}>
+          <Route path="/projects" element={<ProjectListPage />} />
+        </Route>
+      </Routes>
+    </AvatarMapContext>,
     { path: '/projects', handlers: [...handlers, ...favorites.handlers, http.get('/api/v1/me/pinned-views', () => HttpResponse.json([]))] },
   )
 }
 
 /** 목록을 연다 — 기본은 세 프로젝트 한 페이지. */
-async function open(list = projects, favorites = projectFavoriteHandlers()) {
-  return renderProjects([http.get('/api/v1/projects', () => HttpResponse.json(createPageResponse(list)))], favorites)
+async function open(list = projects, favorites = projectFavoriteHandlers(), avatars?: Map<number, string>) {
+  return renderProjects([http.get('/api/v1/projects', () => HttpResponse.json(createPageResponse(list)))], favorites, avatars)
 }
 
 describe('프로젝트 목록', () => {
@@ -72,6 +80,34 @@ describe('프로젝트 목록', () => {
     expect(await chip('TA')).toHaveTextContent(/^팀$/)
     expect(await chip('ME')).toHaveTextContent(/^개인$/)
     expect(await chip('OP')).toHaveTextContent(/^접수함$/)
+  })
+
+  // WP-3643 — 이름 해시가 아니라 다른 화면과 같은 사람 색(사용자 id)이라, 이름이 같은 두 사람도 색이 갈린다.
+  test('멤버 아바타는 이름이 아니라 사용자 id 로 색이 정해진다 (WP-3643)', async () => {
+    await open([sameNames])
+    const row = await screen.findByTestId('project-row-SAME')
+    const avatars = within(row).getAllByTestId(/^user-avatar-\d+$/)
+    expect(avatars.map((a) => a.dataset.testid)).toEqual(['user-avatar-11', 'user-avatar-12', 'user-avatar-13'])
+    const colors = avatars.map((a) => a.style.getPropertyValue('--presence-color'))
+    expect(colors).toEqual([11, 12, 13].map((id) => (presenceStyle(id) as Record<string, string>)['--presence-color']))
+    expect(colors[0]).not.toBe(colors[1])
+    expect(avatars.map((a) => a.title)).toEqual(['김하나', '김하나', '박셋'])
+    expect(row).toHaveTextContent('+2')
+  })
+
+  test('프로필 이미지를 올린 멤버는 목록에서도 이미지로 보인다 (WP-3643)', async () => {
+    await open([sameNames], projectFavoriteHandlers(), new Map([[11, '/api/v1/avatars/11/h1']]))
+    const row = await screen.findByTestId('project-row-SAME')
+    expect(within(within(row).getByTestId('user-avatar-11')).getByTestId('avatar-img')).toHaveAttribute('src', '/api/v1/avatars/11/h1/64')
+    expect(within(within(row).getByTestId('user-avatar-12')).queryByTestId('avatar-img')).not.toBeInTheDocument()
+  })
+
+  // 롤링 배포 중 옛 서버 응답에는 memberIds 가 없다 — 이름 해시 색으로 되돌아가지 않고 인원수만 보인다.
+  test('memberIds 가 없는 응답이면 아바타 없이 인원수만 보인다 (WP-3643)', async () => {
+    await open([createProject({ id: 5, key: 'OLDAPI', name: '옛 서버', type: 'TEAM', memberCount: 4, memberIds: undefined, memberNames: ['김하나', '이둘', '박셋'] })])
+    const row = await screen.findByTestId('project-row-OLDAPI')
+    expect(within(row).queryAllByTestId(/^user-avatar-/)).toHaveLength(0)
+    expect(row).toHaveTextContent('+4')
   })
 
   test('목록이 비면 빈 상태를 보인다', async () => {
