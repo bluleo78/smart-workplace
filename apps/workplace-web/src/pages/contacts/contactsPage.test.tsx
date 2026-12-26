@@ -25,6 +25,7 @@ import {
   memberDetail,
   page as makePage,
 } from '../../../e2e/factories/contacts.factory'
+import { sharedDetail, tree } from '../../../e2e/factories/userGroups.factory'
 import { contactKeys } from '../../hooks/queries/contactKeys'
 import type { ContactSummary } from '../../types/contact'
 
@@ -458,6 +459,88 @@ test('검색어를 친 직후 「전체 연락처 보기」를 누르면 남은 
   await act(() => delay(400))
   expect(location()).not.toContain('q=')
   expect(lists.some((l) => l.url.searchParams.get('search') === '없는사람')).toBe(false)
+})
+
+// ── 그룹 범위를 푸는 단추의 초점(WP-3669) ─────────────────────────
+
+/** 그룹 보기(개발본부 10)가 부르는 트리·상세·하위 조직 검색(결과 0건) GET. */
+const groupHandlers = () => [
+  http.get('/api/v1/user-groups', () => HttpResponse.json(tree())),
+  http.get('/api/v1/user-groups/:id', () => HttpResponse.json(sharedDetail())),
+  http.get('/api/v1/user-groups/:id/members/search', () => HttpResponse.json([])),
+]
+
+/** 그룹 보기를 띄운다. 전체 목록에는 행을 둔다 — 0건이면 0건 복구가 초점을 옮겨 수정 없이도 통과할 수 있다. */
+const renderGroup = (path: string) =>
+  renderContacts(path, {
+    handlers: [...groupHandlers(), listHandler([], () => [external({ name: '개발담당' })])],
+  })
+
+/** 단추에 초점을 두고 Enter. */
+async function pressByKeyboard(user: ReturnType<typeof renderContacts>['user'], testId: string) {
+  const button = await screen.findByTestId(testId)
+  act(() => button.focus())
+  await user.keyboard('{Enter}')
+}
+
+test('그룹 범위 칩을 키보드로 풀면 초점이 검색 칸으로 간다(WP-3669)', async () => {
+  const { user, location } = renderGroup('/contacts?group=10')
+  await screen.findByTestId('group-contact-view')
+  await pressByKeyboard(user, 'contact-search-scope')
+  await screen.findByTestId('contact-row-EXTERNAL-100')
+  expect(screen.getByTestId('contact-search')).toHaveFocus()
+  expect(location()).not.toContain('group=')
+})
+
+test('「전체에서 찾기」를 키보드로 누르면 초점이 검색 칸으로 가고 검색어가 남는다(WP-3669)', async () => {
+  const { user, location } = renderGroup('/contacts?group=10&q=개발')
+  await pressByKeyboard(user, 'group-search-all')
+  await screen.findByTestId('contact-row-EXTERNAL-100')
+  expect(screen.getByTestId('contact-search')).toHaveFocus()
+  expect(screen.getByTestId('contact-search')).toHaveValue('개발')
+  expect(location()).toContain('q=')
+  expect(location()).not.toContain('group=')
+})
+
+test('터치 기기에서 범위를 풀면 검색 칸 대신 전체 목록 첫 행으로 간다(WP-3669)', async () => {
+  touch.coarse = true
+  const { user } = renderGroup('/contacts?group=10')
+  await screen.findByTestId('group-contact-view')
+  await pressByKeyboard(user, 'contact-search-scope')
+  await screen.findByTestId('contact-row-EXTERNAL-100')
+  await waitFor(() => expect(rowName(100)).toHaveFocus())
+  expect(screen.getByTestId('contact-search')).not.toHaveFocus()
+})
+
+test('터치 기기에서 전체 결과도 0건이면 빈 안내의 단추로 간다(WP-3669)', async () => {
+  touch.coarse = true
+  const { user } = renderGroup('/contacts?group=10&q=없는사람')
+  await screen.findByTestId('group-contact-view')
+  await pressByKeyboard(user, 'contact-search-scope')
+  await waitFor(() => expect(screen.getByTestId('contact-empty-clear-search')).toHaveFocus())
+})
+
+test('검색어를 친 직후(300ms 안) 범위 칩을 눌러도 입력한 검색어가 남는다(WP-3669)', async () => {
+  const { user, location } = renderGroup('/contacts?group=10')
+  await screen.findByTestId('group-contact-view')
+  fireEvent.change(screen.getByTestId('contact-search'), { target: { value: '개발' } })
+  await pressByKeyboard(user, 'contact-search-scope')
+  await waitFor(() => expect(location()).toContain('q='))
+  expect(location()).not.toContain('group=')
+  expect(screen.getByTestId('contact-search')).toHaveValue('개발')
+})
+
+// 남은 debounce 가 목록이 온 뒤에 q 를 쓰면 목록이 한 번 더 바뀌어 첫 행 예약이 버려진다 — q 는 그룹을 풀 때 함께 쓴다.
+test('터치 기기에서 검색어를 친 직후(300ms 안) 범위를 풀어도 첫 행에 초점이 남는다(WP-3669)', async () => {
+  touch.coarse = true
+  const { user, location } = renderGroup('/contacts?group=10')
+  await screen.findByTestId('group-contact-view')
+  fireEvent.change(screen.getByTestId('contact-search'), { target: { value: '개발' } })
+  await pressByKeyboard(user, 'contact-search-scope')
+  // 주소에 검색어가 바로 실려야 한다 — debounce(300ms)를 기다리지 않는다.
+  expect(location()).toContain('q=')
+  await nextFrames()
+  await waitFor(() => expect(rowName(100)).toHaveFocus())
 })
 
 /**

@@ -357,6 +357,12 @@ function useDetailTitleInView(target: HTMLElement | null, isMobile: boolean): bo
   return inView
 }
 
+/** 검색어를 주소의 q 에 쓴다 — 빈 값이면 지운다. */
+function setOrDeleteQuery(sp: URLSearchParams, q: string): void {
+  if (q) sp.set('q', q)
+  else sp.delete('q')
+}
+
 /** 통합 연락처 목록 + 마스터-디테일. 보기(type·group)는 ContactSidebar 와 URL searchParams 로 공유하고, 검색(q)은 목록 위 키워드 필터 줄이 쓴다(WP-976, WP-1355). */
 // WP-2875 연락처 삭제 뒤 초점 다시 확인(50ms 간격).
 // 옮기기 시도 — 8회 ≈ 400ms, 목록 갱신을 넘긴다. 마지막 회차엔 인접 행이 없어도 대체로 옮긴다.
@@ -484,20 +490,22 @@ export function ContactsPage() {
       (prev) => {
         const sp = new URLSearchParams(prev)
         if (parseGroupId(sp.get('group')) == null) sp.delete('contact')
-        if (q) sp.set('q', q)
-        else sp.delete('q')
+        setOrDeleteQuery(sp, q)
         return sp
       },
       { replace: true },
     )
   // 그룹 보기 떠나기 — 범위 칩 ×·「전체에서 찾기」(그룹만 풀고 검색어는 남겨 전체에서 같은 말로 찾는다)와
   // 보던 그룹(또는 조상)이 삭제됐을 때 통합 목록 복귀가 같은 동작이다. 열린 상세도 함께 닫는다.
-  const leaveGroup = () =>
+  // typed 를 주면 검색 칸의 값을 같은 이동에서 q 로 쓴다(WP-3669) — 남은 debounce 가 뒤늦게 q 를 쓰면 목록이 한 번 더 바뀌어 초점 예약이 버려진다.
+  const leaveGroup = (typed?: string) =>
     setParams(
       (prev) => {
         const sp = new URLSearchParams(prev)
         sp.delete('group')
         sp.delete('contact')
+        // 공백뿐이면 빈 검색어로 본다(useSearchDraft 와 같은 규칙).
+        if (typed != null) setOrDeleteQuery(sp, typed.trim() ? typed : '')
         return sp
       },
       { replace: true },
@@ -659,6 +667,13 @@ export function ContactsPage() {
       searchBox?.blur()
       reserveFirstRow()
     } else searchBox?.focus()
+  }
+  // 범위 칩 ×·「전체에서 찾기」(WP-3669) — 누른 단추가 그룹 범위와 함께 사라져 초점이 body 로 떨어지므로 「검색어 지우기」와 같이 먼저 옮긴다.
+  // 검색어는 남긴다 — debounce 중인 입력까지 바로 q 로 써서, 뒤늦은 쓰기는 같은 값이라 버려진다.
+  const searchAllFromGroup = (): void => {
+    const typed = document.querySelector<HTMLInputElement>('[data-testid="contact-search"]')?.value
+    moveFocusBeforeClear()
+    leaveGroup(typed)
   }
   // 검색어 지우기 — URL 의 q 만 writeQuery 로 지운다(통합 목록이라 열린 상세도 같은 항목에서 닫힌다, WP-1869).
   // 입력칸 draft 는 ContactSearchInput 안의 useSearchDraft 가 바깥 변경(내가 쓴 값이 아님)으로 보고 바로 비운다(WP-1948).
@@ -837,7 +852,7 @@ export function ContactsPage() {
               }
               chips={
                 groupId != null ? (
-                  <SearchScopeChip name={scopeName} onClear={leaveGroup} className="max-w-48" />
+                  <SearchScopeChip name={scopeName} onClear={searchAllFromGroup} className="max-w-48" />
                 ) : showOrganizationChip ? (
                   <QuickFilterBar
                     facets={organizationFacets}
@@ -866,9 +881,9 @@ export function ContactsPage() {
                 selected={selected}
                 onSelect={selectContact}
                 search={search}
-                onSearchAll={leaveGroup}
+                onSearchAll={searchAllFromGroup}
                 // WP-1937 — 삭제된 그룹 주소(404) 안내의 「전체 연락처 보기」: 그룹 범위를 풀어 통합 목록으로 돌아간다.
-                onLeaveGroup={leaveGroup}
+                onLeaveGroup={() => leaveGroup()}
               />
             ) : failedWithoutData(contactsQuery) ? (
               // 실패 먼저 — 다시 시도하면 status 가 pending 으로 돌아가 안내·초점을 잃는다(WP-881·WP-1820, lib/queryFailure).
