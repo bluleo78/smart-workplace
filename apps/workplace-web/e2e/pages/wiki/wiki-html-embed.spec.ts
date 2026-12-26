@@ -561,6 +561,28 @@ test.describe('노트 HTML 블록 (WP-1242)', () => {
     await turnOnNoteScripts(page)
     await expect(frame.locator('#rt')).toHaveText('그림')
   })
+  // WP-3623 — 포커스를 뗀 편집기에 실제 Backspace 가 닿는지는 브라우저에서만 안다(@input).
+  test('블록을 통째 선택한 채 「글자 고치기」를 켜고 글자를 누르기 전에 Backspace 를 쳐도 블록이 남는다(WP-3623)', { tag: '@input' }, async ({ authenticatedPage: page }) => {
+    const pageId = 78
+    const source = '<h1 id="t">3분기 회고</h1>'
+    await mockWikiPageEditor(page, { spaceId: 1, pageId, title: '글자 고치기 키', body: ['앞 문단', '', '```html-embed', source, '```', '', '뒤 문단'].join('\n'), role: 'EDITOR' })
+    await openWikiEditor(page, { spaceId: 1, pageId })
+    const block = page.getByTestId('wiki-html-embed')
+    await block.hover()
+    await block.getByTestId('wiki-html-embed-label').click()
+    await expect(nodeView(block)).toHaveClass(SELECTED)
+    await expect(page.locator('.ProseMirror')).toBeFocused()
+    await block.getByTestId('wiki-html-embed-text-edit').click()
+    await expect(block.getByTestId('wiki-html-embed-text-edit')).toHaveAttribute('aria-pressed', 'true')
+    await page.keyboard.press('Backspace')
+    // 블록이 그대로라 이어서 글자를 고칠 수 있다.
+    const title = page.frameLocator('[data-testid="wiki-html-embed-frame"]').locator('#t')
+    await title.click()
+    await page.keyboard.press('End')
+    await page.keyboard.type(' 최종')
+    await expect(title).toHaveText('3분기 회고 최종')
+    await expect.poll(() => savedMarkdown(page, pageId)).toContain('<h1 id="t">3분기 회고 최종</h1>')
+  })
   // WP-3588 — 떠날 때 편집기·노드뷰가 정리되는 순서와, 그때 넣은 글자가 동기화 서버까지 가는지는 브라우저에서만 안다(@platform).
   test('「글자 고치기」로 친 직후 다른 노트로 옮겼다 돌아와도 마지막 글자가 있다(WP-3588)', { tag: ['@platform'] }, async ({ authenticatedPage: page }) => {
     const pageId = 77

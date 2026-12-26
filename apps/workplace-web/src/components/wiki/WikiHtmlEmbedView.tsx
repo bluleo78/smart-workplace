@@ -28,7 +28,7 @@ import { SandboxedHtmlFrame } from '../SandboxedHtmlFrame'
 import { useEmbedFrame } from './useEmbedFrame'
 import { ScriptPausedBadge, useHtmlSourceScripts } from './wikiHtmlBlockSecurity'
 import { useWikiHtmlEmbedAi } from './WikiHtmlEmbedAiContext'
-import { WikiHtmlEmbedAiPanel } from './WikiHtmlEmbedAiPanel'
+import { type AiFixApplyResult, WikiHtmlEmbedAiPanel } from './WikiHtmlEmbedAiPanel'
 import { WikiHtmlEmbedExpandDialog, WikiHtmlEmbedReuploadDialog } from './WikiHtmlEmbedDialogs'
 import { htmlEmbedKeyHint, VISUAL_EDIT_HINT_NONE } from './wikiHtmlEmbedHint'
 import {
@@ -171,12 +171,14 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
   const [textEdit, setTextEdit] = useState<{ base: string; pageScripts: boolean; generation: number } | null>(null)
   const textEditOn = editable && textEdit != null
   const writtenRef = useRef<string | null>(null)
-  // 내가 방금 바꾼 소스 — 글자 고치기를 끈 직후·AI 결과를 적용한 직후(WP-3623)에 늦춘 미리보기(동료 편집 박자 2초)가 따라올 때까지
-  // 바뀐 소스를 바로 보인다(고치기 전 모습이 남거나 잠깐 돌아오지 않게).
+  // 글자 고치기를 켜며 편집기에서 포커스를 뗐는지(WP-3623) — 그대로 끝내면 돌려줘 ⌘Z·Enter·Esc 가 다시 듣게 한다.
+  const blurredRef = useRef(false)
+  // 내가 방금 바꾼 소스 — 글자 고치기를 끈 직후·AI 결과를 적용하거나 「다시 올리기」로 바꾼 직후(WP-3623)에
+  // 늦춘 미리보기(동료 편집 박자 2초)가 따라올 때까지 바뀐 소스를 바로 보인다(고치기 전 모습이 남거나 잠깐 돌아오지 않게).
   const [settledSource, setSettledSource] = useState<string | null>(null)
   if (settledSource != null && previewSource === source) setSettledSource(null)
   // 블록 화면 요소 — 노트가 문서에서 떨어진(언마운트되지 않고 남은) 블록을 세지 않게 넘긴다(WP-1290).
-  // 노트에 알리는 소스는 화면에 보이는 것 — 글자 고치기를 끈 직후·AI 결과를 적용한 직후엔 바뀐 소스(settledSource)를 알린다.
+  // 노트에 알리는 소스는 화면에 보이는 것 — 내가 방금 바꾼 직후엔 바뀐 소스(settledSource)를 알린다.
   // 늦춘 미리보기를 알리면 그것이 따라올 때 노트 지문이 한 번 더 바뀌어, 그 사이 켠 스위치가 다시 꺼진다.
   const wrapperRef = useRef<HTMLDivElement>(null)
   // 「크게 보기」도 같은 소스를 띄운다 — 옛 미리보기를 주면 고친 직후 허용 목록에 없는 소스로 멈춰 보인다(WP-3504).
@@ -397,6 +399,12 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
   const selectBlock = withPos((pos) => selectHtmlEmbed(view, pos))
   const removeBlock = withPos((pos) => deleteHtmlEmbed(view, pos))
   const replaceSource = withPos((pos, next: string) => replaceHtmlEmbedSource(view, pos, next))
+  /** 소스를 통째로 바꾸고 늦춘 미리보기(2초)를 기다리지 않고 바로 보인다 — AI 「적용」·「다시 올리기」(WP-3623). 블록이 없으면 false. */
+  const replaceAndShow = (next: string): boolean => {
+    if (!replaceSource(next)) return false
+    setSettledSource(liveSource())
+    return true
+  }
 
   /**
    * 글자 고치기에서 받은 것을 소스에 넣는다(입력이 쉴 때마다·끝낼 때) — base 에 되돌린 결과로 소스를 한 거래로 바꾼다.
@@ -421,6 +429,10 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
     if (current == null) return
     // closeAi 를 쓰지 않는다 — 블록을 통째 선택하며 편집기에 포커스를 줘, 글자를 누르기 전에 친 Backspace 가 블록을 지운다.
     setAiOpen(false)
+    // 블록이 이미 통째로 선택돼 있으면(「적용」 직후 포함) 편집기에 포커스가 남아 있다 — 같은 까닭으로 뗀다.
+    // 글자를 누르지 않고 끝내면 되돌린다(finishTextEdit).
+    blurredRef.current = view.hasFocus()
+    if (blurredRef.current) view.dom.blur()
     writtenRef.current = current
     textEditor.reset()
     // 띄울 것은 늦춘 미리보기가 아니라 지금 소스라, 허용 여부도 지금 소스로 본다(WP-3504). 미리보기의 판정(script.running)을 쓰면
@@ -444,6 +456,8 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
     if (goneRef.current || writtenRef.current == null) return proceed()
     if (complete) {
       endTextEdit()
+      // 이어 열 것이 없고 포커스가 아직 아무 데도 없을 때만 — 그사이 다른 칸으로 옮긴 포커스는 뺏지 않는다.
+      if (!next && blurredRef.current && document.activeElement === document.body) view.focus()
       return proceed()
     }
     // 문서가 다시 열렸으면 옛 창의 답은 오지 않는다 — 다시 눌러도 받을 것이 없어 끝내고 알린다.
@@ -472,15 +486,16 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
     setAiOpen(false)
     if (!view.isDestroyed) selectBlock()
   }
-  /** 「적용」 — 소스를 한 거래로 바꾸고(⌘Z 한 번에 돌아감) 칸을 닫아 블록을 통째 선택한다. 블록·편집기가 사라졌으면 false.
-   * 적용은 ack 를 기다린 뒤에 불려 그사이 편집기가 내려갔을 수 있어 먼저 본다. */
-  const applyAi = (html: string): boolean => {
-    if (view.isDestroyed || !replaceSource(html)) return false
-    // 늦춘 미리보기를 기다리지 않고 적용한 소스를 바로 보인다(WP-3623).
-    setSettledSource(liveSource())
+  /** 「적용」 — 소스를 한 거래로 바꾸고(⌘Z 한 번에 돌아감) 칸을 닫아 블록을 통째 선택한다.
+   * 적용은 ack 를 기다린 뒤에 불려 그사이 편집기가 내려갔거나(missing) 동료가 소스를 고쳤을(changed) 수 있어 먼저 본다. */
+  const applyAi = (html: string, expected: string): AiFixApplyResult => {
+    const current = liveSource()
+    if (current == null) return 'missing'
+    if (current !== expected) return 'changed'
+    if (!replaceAndShow(html)) return 'missing'
     setAiOpen(false)
     selectBlock()
-    return true
+    return 'applied'
   }
 
   // 고른 요소 칩 줄(WP-1301) — 고르기를 켰거나 고른 것이 있을 때만. 한 번 만들어 「AI로 고치기」 칸 안 또는 블록 아래 한곳에 둔다.
@@ -701,7 +716,7 @@ export function WikiHtmlEmbedView({ node, editor, view, getPos, decorations }: R
         </div>
       )}
       {/* 대화상자는 열려 있을 때만 그린다 — 닫으면 내려가 칸·불러온 파일이 함께 비워진다(늦게 끝난 파일 읽기도 내려간 대화상자에 남는다). */}
-      {editable && dialog === 'reupload' && <WikiHtmlEmbedReuploadDialog {...dialogProps('reupload')} onReplace={replaceSource} />}
+      {editable && dialog === 'reupload' && <WikiHtmlEmbedReuploadDialog {...dialogProps('reupload')} onReplace={replaceAndShow} />}
       {editable && dialog === 'expand' && (
         // 늦춘 소스 — 큰 창이 떠 있는 동안 동료·내 타자마다 iframe 을 새로 만들지 않게(블록 미리보기와 같은 박자).
         <WikiHtmlEmbedExpandDialog {...dialogProps('expand')} source={shownSource} />

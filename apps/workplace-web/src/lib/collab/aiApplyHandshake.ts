@@ -34,10 +34,11 @@ export interface AiApplyHandle {
   acked: boolean
   /**
    * 중단되지 않았고 canInsert 가 참이면 insert 를 부르고 true. 아니면 넣지 않고 서버의 AI 태그를 지운다(ai-cancel) — false.
+   * insert 가 false 를 돌려주면(넣을 자리·소스가 그사이 바뀌어 스스로 그만둠) 넣지 않은 것으로 보고 똑같이 태그를 지운다.
    * ack 없이(시간 초과) 넣을 때도 넣기 전에 ai-cancel 을 먼저 보낸다 — 서버가 늦게 단 태그가 남으면 이 삽입과 무관한 다음 사람 저장에
    * 거짓 ✦ 가 붙는다(같은 소켓이라 취소가 삽입보다 먼저 처리된다). ai-apply 를 보내지 않았으면 취소도 보내지 않는다.
    */
-  commit(insert: () => void): boolean
+  commit(insert: () => void | boolean): boolean
 }
 
 /** 지금 보내면 서버가 받아 답할 수 있는 상태인지 — 연결·동기화됐고 읽기 전용이 아님. */
@@ -81,7 +82,10 @@ export function requestAiApply(
         return false
       }
       if (!acked) cancel()
-      insert()
+      if (insert() === false) {
+        cancel()
+        return false
+      }
       return true
     },
   })

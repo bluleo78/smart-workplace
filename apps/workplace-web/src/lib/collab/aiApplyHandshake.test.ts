@@ -159,6 +159,18 @@ describe('requestAiApply', () => {
     ])
   })
 
+  it('insert 가 넣지 않고 false 를 돌려주면 commit 도 false 이고 ai-cancel 로 태그를 지운다(WP-3623)', async () => {
+    const { provider, sent, emit } = fakeProvider()
+    const p = requestAiApply(() => provider)
+    const id = sent[0].requestId
+    emit({ type: COLLAB_AI_APPLY_ACK_TYPE, requestId: id })
+    expect((await p).commit(() => false)).toBe(false)
+    expect(sent).toEqual([
+      { type: COLLAB_AI_APPLY_TYPE, requestId: id },
+      { type: COLLAB_AI_CANCEL_TYPE, requestId: id },
+    ])
+  })
+
   it('취소는 그때의 provider 로 보내고, ack 리스너는 보낸 provider 에서 거둔다(기다리는 사이 세션이 바뀐 경우)', async () => {
     const first = fakeProvider()
     const now = fakeProvider()

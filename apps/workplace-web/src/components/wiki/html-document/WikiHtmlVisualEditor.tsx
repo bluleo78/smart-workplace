@@ -148,8 +148,7 @@ export function WikiHtmlVisualEditor({
       pageId,
       commit: async (insert, signal) => {
         if (signal?.aborted) return false
-        insert()
-        return true
+        return insert()
       },
     }),
     [pageId],
@@ -201,12 +200,13 @@ export function WikiHtmlVisualEditor({
             prompt={aiPrompt}
             onPromptChange={setAiPrompt}
             onClose={() => setAiOpen(false)}
+            // 위 commit 은 기다림 없이 바로 넣어 누른 뒤 소스가 바뀔 틈이 없다 — 견주지 않는다.
             onApply={(html) => {
               setAiOpen(false)
               // 모으던 옛 글자가 화면을 다시 띄울 때 AI 결과를 덮지 않게 버린다(WP-3505).
               reset()
               onReplace(html)
-              return true
+              return 'applied'
             }}
           />
         ) : (

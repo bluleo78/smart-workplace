@@ -43,6 +43,9 @@ function focusEnd(el: HTMLTextAreaElement | null) {
   el.setSelectionRange(el.value.length, el.value.length)
 }
 
+/** 「적용」 결과 — 바꿨다(applied) · 누른 뒤 소스가 바뀌어 넣지 않았다(changed) · 바꿀 블록이 없다(missing). */
+export type AiFixApplyResult = 'applied' | 'changed' | 'missing'
+
 export interface WikiHtmlEmbedAiPanelProps {
   ai: WikiHtmlEmbedAi
   /** 지금 블록 소스(노드 글자) — 보낼 때 읽고, 요청 뒤 바뀌었는지 견준다(「지금」 미리보기는 요청 때 소스로 고정). */
@@ -61,8 +64,8 @@ export interface WikiHtmlEmbedAiPanelProps {
   onPromptChange: (text: string) => void
   /** 칸 닫기(Esc) — 블록 화면이 칸을 내리고 블록 통째 선택으로 돌아간다. */
   onClose: () => void
-  /** 「적용」 — 블록 소스를 바꾼다(한 거래). 블록이 사라졌으면 false. */
-  onApply: (html: string) => boolean
+  /** 「적용」 — 넣는 순간의 소스가 expected(누른 때 본 소스)와 같을 때만 바꾼다(한 거래). 기다리는 사이 들어온 동료 편집을 덮지 않게(WP-3623). */
+  onApply: (html: string, expected: string) => AiFixApplyResult
   /** 고칠 대상을 부르는 말 — 안내·알림 문구에 쓴다(기본 「블록」, HTML 문서 페이지는 「문서」 — WP-1309). */
   subject?: string
 }
@@ -182,12 +185,16 @@ export function WikiHtmlEmbedAiPanel({
     setApplying(true)
     const waiting = new AbortController()
     applyAbortRef.current = waiting
+    // 누른 때 본 소스 — 이미 바뀌었다고 알린 소스(stale)를 덮는 것은 알고 누른 것이라 막지 않고, 누른 뒤 바뀐 것만 막는다.
+    const expected = source
+    let changed = false
     let replaced = false
     try {
-      const committed = await ai.commit(() => {
-        replaced = onApply(run.result)
+      replaced = await ai.commit(() => {
+        const outcome = onApply(run.result, expected)
+        changed = outcome === 'changed'
+        return outcome === 'applied'
       }, waiting.signal)
-      replaced = committed && replaced
     } finally {
       if (applyAbortRef.current === waiting) applyAbortRef.current = null
       setApplying(false)
@@ -195,6 +202,7 @@ export function WikiHtmlEmbedAiPanel({
     // 그사이 편집할 수 없게 됐거나(권한 강등·연결 끊김) 블록이 지워졌으면 넣지 않았다 — 결과는 남겨 두고 알린다.
     // 기다리는 사이 칸을 닫았으면(넣지 않음) 사용자가 그만둔 것이라 알리지 않는다. 넣은 뒤 칸이 닫히며 끊긴 것은 넣은 쪽으로 친다.
     if (replaced) onPromptChange('')
+    else if (changed) toast.warning(`적용하는 사이 이 ${subject} 소스가 바뀌어 넣지 않았습니다 — 바뀐 내용을 확인해 주세요.`)
     else if (!waiting.signal.aborted) toast.error(`${subject}${eulReul(subject)} 바꾸지 못했습니다 — 편집할 수 있는 상태인지 확인해 주세요.`)
   }
 
